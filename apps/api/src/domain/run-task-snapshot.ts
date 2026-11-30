@@ -21,7 +21,8 @@ function fingerprint(ticket: { title: string; objective: string; designSpec: { v
  *
  * A retry that re-leases the same run keeps the first capture, like the memory
  * snapshot, so the record is what the worker was first given. A run with no
- * linked ticket records nothing.
+ * linked ticket records nothing. Returns the snapshot the run is recorded
+ * with, which is also what it is briefed with.
  */
 export async function captureRunTaskSnapshot(
   db: Db,
@@ -37,10 +38,10 @@ export async function captureRunTaskSnapshot(
       reason?: string | null;
     }>;
   },
-): Promise<void> {
-  if (!input.projectTaskId) return;
+): Promise<RunTaskSnapshot | null> {
+  if (!input.projectTaskId) return null;
   const ticket = await getProjectTaskView(db, input.projectTaskId);
-  if (!ticket) return;
+  if (!ticket) return null;
   const snapshot: RunTaskSnapshot = {
     taskId: ticket.id,
     title: ticket.title,
@@ -72,10 +73,39 @@ export async function captureRunTaskSnapshot(
     fingerprint: fingerprint(ticket),
     capturedAt: new Date().toISOString(),
   };
-  await db.rows(`update runs set task_snapshot = $2::jsonb where id = $1 and task_snapshot is null`, [
-    input.runId,
-    JSON.stringify(snapshot),
-  ]);
+  const stored = await db.one<Row>(
+    `update runs set task_snapshot = coalesce(task_snapshot, $2::jsonb) where id = $1 returning task_snapshot`,
+    [input.runId, JSON.stringify(snapshot)],
+  );
+  return parseJson<RunTaskSnapshot>(stored?.task_snapshot) ?? snapshot;
+}
+
+/** How much of a ticket's description a run's prompt carries; the rest stays on the ticket. */
+export const TICKET_BRIEF_MAX_CHARS = 12_000;
+
+/**
+ * The ticket a run delivers, as prompt text. A ticket is often started with a
+ * short objective of its own ("deliver the ticket"), and a continued
+ * workstream starts from a transcript, so without this the run would be told
+ * to deliver a ticket it cannot read. Empty when the run has no ticket, the
+ * ticket has no description, or the objective already carries it.
+ */
+export function ticketBriefPrompt(ticket: RunTaskSnapshot | null, objective: string | null | undefined): string {
+  const description = ticket?.description.trim() ?? "";
+  if (!ticket || !description || String(objective ?? "").includes(description)) return "";
+  const name = [ticket.identifier, `"${ticket.title}"`].filter(Boolean).join(" ");
+  const cut = description.length > TICKET_BRIEF_MAX_CHARS;
+  return [
+    "",
+    "",
+    "## The ticket",
+    `This run delivers ticket ${name}${ticket.url ? ` (${ticket.url})` : ""}. Its description when this run started:`,
+    "",
+    cut ? description.slice(0, TICKET_BRIEF_MAX_CHARS).trimEnd() : description,
+    ...(cut
+      ? ["", `(The description is cut at ${TICKET_BRIEF_MAX_CHARS} characters; ${ticket.url ? `read the rest at ${ticket.url}` : "the rest is on the ticket"}.)`]
+      : []),
+  ].join("\n");
 }
 
 /**

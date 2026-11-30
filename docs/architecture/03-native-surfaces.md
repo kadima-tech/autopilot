@@ -523,7 +523,11 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     default when the choice changes, the default is sent as
     `{adapter}/default`, and Continue is blocked while the model is
     unsupported. On success the snapshot is re-read and the new workstream
-    selected.
+    selected. The server writes the source's transcript into the new
+    workstream's objective, naming the source workstream and its pull
+    request, and carries the images the source was given. The new workstream
+    keeps the ticket link, so its runs are briefed with the ticket's
+    description like every ticket run (`ticketBriefPrompt`).
 
   One write runs at a time in the header and one in the chat. Its button shows a pending label,
   a refusal shows the server's `error` inline, and success shows the web's

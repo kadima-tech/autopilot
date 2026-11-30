@@ -12,7 +12,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,7 @@ use crate::state::Shared;
 use crate::vault::{credential_rejected_message, decrypt_lease_credential, looks_like_credential_rejection, Redactor};
 use crate::workspace::{
     control_url, expanded_git_env, lease_forge, local_only_head, materialise_design, prepare_git_worktree, prepare_shared_checkout, push_git_worktree, push_retryable,
-    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, uncommit_turn, GitPushReport, PreparedGitWorktree, PushRefused,
+    rebase_control_url, rebase_tool_grants, rebase_tools, scratch_path, GitPushReport, PreparedGitWorktree, PushRefused,
 };
 
 /// Where one run's events, usage and logs go; every path is redacted.
@@ -296,11 +296,10 @@ fn push_failure_message(err: &anyhow::Error, computer: &str) -> String {
     format!("The work is committed on {computer} but was not pushed. {} {}", autopilot_worker_kit::error_text(err), kept_here(computer, push_refusal(err)))
 }
 
-/// Run one lease to its `complete` message. `keep_work` is set when the
-/// control plane cancelled to steer the turn: its unfinished work is kept.
-pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken, keep_work: Arc<AtomicBool>) {
+/// Run one lease to its `complete` message.
+pub async fn run_chat_lease(shared: Arc<Shared>, lease: Lease, cancel: CancellationToken) {
     let harness = Registered(lease.adapter.clone());
-    run_lease_with(shared, lease, cancel, keep_work, &harness).await
+    run_lease_with(shared, lease, cancel, &harness).await
 }
 
 /// `run_chat_lease` with the harness given, so a test can stand in for one.
@@ -308,7 +307,6 @@ async fn run_lease_with(
     shared: Arc<Shared>,
     lease: Lease,
     cancel: CancellationToken,
-    keep_work: Arc<AtomicBool>,
     harness: &dyn TurnHarness,
 ) {
     let chat = chat_for_lease(lease.chat.as_ref(), lease.purpose, lease.conflict_fix.unwrap_or(false), tool_urls(&lease).as_ref());
@@ -363,10 +361,6 @@ async fn run_lease_with(
         }
         Err(failure) => {
             let aborted = cancel.is_cancelled();
-            // A forge push lands on the branch itself, so a cancelled turn's
-            // work is pushed only when the control plane asked to keep it.
-            let forge = matches!(lease.git, Some(LeaseGit::Forge(_)));
-            let dropped = aborted && forge && !keep_work.load(Ordering::SeqCst);
             let (mut message, report) = match failure {
                 Failure::Push(err) => (
                     push_failure_message(&err, &shared.name),
@@ -374,34 +368,34 @@ async fn run_lease_with(
                 ),
                 Failure::Turn(err) => {
                     let mut message = turn_failure_message(&err, &lease.adapter, git.harness_credential.as_ref());
-                    if dropped {
-                        if let Some(prepared) = git.prepared.as_ref() {
-                            uncommit_turn(prepared).await;
-                        }
-                        (message, GitPushReport { unpushed_head: unpushed_head(&lease, &git).await, ..Default::default() })
-                    } else {
-                        // Whatever the harness committed reaches the branch; the
-                        // control plane decides whether to integrate it.
-                        let keep = aborted.then(|| format!("Interrupted: {}", lease.task.title));
-                        let report = match push(&lease, &git, keep.as_deref()).await {
-                            Ok(report) => report,
-                            Err(push_error) => {
-                                let unpushed_head = unpushed_head(&lease, &git).await;
-                                let refused = push_refusal(&push_error);
-                                if unpushed_head.is_some() {
-                                    message = format!(
-                                        "{message}\nWhat this run committed was not pushed either. {} {}",
-                                        autopilot_worker_kit::error_text(&push_error),
-                                        kept_here(&shared.name, refused)
-                                    );
-                                }
-                                GitPushReport { unpushed_head, refused, ..Default::default() }
+                    // Everything the turn left, committed or not, reaches the
+                    // branch: the next run may land on another computer, and
+                    // work kept only on this one would be lost to it.
+                    let keep = format!("Interrupted: {}", lease.task.title);
+                    let report = match push(&lease, &git, Some(&keep)).await {
+                        Ok(report) => report,
+                        Err(push_error) => {
+                            let unpushed_head = unpushed_head(&lease, &git).await;
+                            let refused = push_refusal(&push_error);
+                            if unpushed_head.is_some() {
+                                message = format!(
+                                    "{message}\nWhat this run committed was not pushed either. {} {}",
+                                    autopilot_worker_kit::error_text(&push_error),
+                                    kept_here(&shared.name, refused)
+                                );
                             }
-                        };
-                        (message, report)
-                    }
+                            GitPushReport { unpushed_head, refused, ..Default::default() }
+                        }
+                    };
+                    (message, report)
                 }
             };
+            if shared.stopping.load(Ordering::SeqCst) {
+                // Not a cancellation: the control plane resumes the run, from the branch just pushed.
+                sink.log(&format!("stopped {} as the worker shuts down; its work is on the branch", lease.run_id));
+                heartbeat.abort();
+                return;
+            }
             message = redactor.text(&message);
             let mut fields = json!({ "status": if aborted { "cancelled" } else { "failed" }, "error": message, "usage": usage() });
             report_fields(&mut fields, report);
@@ -563,9 +557,11 @@ async fn turn(
     };
     // Images travel with the lease and are written into the workspace; the
     // prompt names their absolute paths.
+    let mut images = String::new();
     if let Some(attachments) = lease.task.attachments.as_ref().filter(|list| !list.is_empty()) {
         let (files, section) = prepare_attachments(&worktree, attachments).await?;
         task.objective = [task.objective.as_str(), section.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n\n");
+        images = section;
         for attachment in &mut task.attachments {
             attachment.path = files.iter().find(|file| file.id == attachment.data.attachment.id).map(|file| file.path.clone());
         }
@@ -587,7 +583,7 @@ async fn turn(
         // long lines are wrapped here too.
         let path = worktree.join(&context.file);
         write_private(&path, &wrap_planning_context(&task.objective, PLANNING_CONTEXT_MAX_LINE_LENGTH)).await?;
-        task.objective = context_file_objective(context, &path, lease.task.message.as_deref());
+        task.objective = context_file_objective(context, &path, lease.task.message.as_deref(), &images);
     }
 
     let worktree_text = worktree.display().to_string();
@@ -672,12 +668,12 @@ fn unpushed_work_note(count: usize, branch: &str) -> String {
 /// What the harness is told when the objective went to a context file: read
 /// the file, then the turn's new messages inline. Without them a resumed
 /// session gets the same words as its last turn and answers that nothing is new.
-fn context_file_objective(context: &LeaseContextFile, path: &Path, message: Option<&str>) -> String {
+/// The prompt of a turn whose brief is in a file: the instruction to read it,
+/// then what is new this turn inline (the user's message and the images they
+/// attached), since a resumed session answers without reopening the file.
+fn context_file_objective(context: &LeaseContextFile, path: &Path, message: Option<&str>, images: &str) -> String {
     let read = context.objective.replace("{path}", &path.display().to_string());
-    match message.map(str::trim).filter(|message| !message.is_empty()) {
-        Some(message) => format!("{read}\n\n{message}"),
-        None => read,
-    }
+    [read.as_str(), message.unwrap_or_default().trim(), images.trim()].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("\n\n")
 }
 
 async fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
@@ -707,7 +703,7 @@ mod tests {
     use crate::workspace::testing::{accept_any_token, forge, forge_head, require_token};
     use crate::workspace::GitTransport;
     use autopilot_contracts::harness_credentials::{create_vault_key, encrypt_harness_credential};
-    use autopilot_worker_kit::git::commit_worktree_changes;
+    use autopilot_worker_kit::git::{commit_worktree_changes, git};
 
     const TOKEN: &str = "sk-ant-oat01-the-claude-token";
 
@@ -750,14 +746,14 @@ mod tests {
         let path = Path::new("/scratch/breakout/pconv_1/session/project-context.txt");
         let said = "New in this conversation since your last turn:\n[{\"type\":\"user.message\",\"text\":\"Review bots: amend the existing ticket\"}]";
 
-        let told = context_file_objective(context, path, Some(said));
+        let told = context_file_objective(context, path, Some(said), "");
         assert!(told.starts_with(&format!("Read {} for the breakout problem", path.display())), "{told}");
         assert!(told.ends_with(said), "the agent is given what the user said, not only told to read a file: {told}");
         // Two turns with different messages are no longer the same prompt.
-        assert_ne!(told, context_file_objective(context, path, Some("[{\"type\":\"user.message\",\"text\":\"Roadmapping\"}]")));
+        assert_ne!(told, context_file_objective(context, path, Some("[{\"type\":\"user.message\",\"text\":\"Roadmapping\"}]"), ""));
         // An older control plane sends no message: the prompt is the file instruction alone.
-        assert_eq!(context_file_objective(context, path, None), context.objective.replace("{path}", &path.display().to_string()));
-        assert_eq!(context_file_objective(context, path, Some("  \n")), context_file_objective(context, path, None));
+        assert_eq!(context_file_objective(context, path, None, ""), context.objective.replace("{path}", &path.display().to_string()));
+        assert_eq!(context_file_objective(context, path, Some("  \n"), ""), context_file_objective(context, path, None, ""));
     }
 
     /// A harness that commits one file per name it is given, and records the objective it was handed.
@@ -821,19 +817,24 @@ mod tests {
 
     /// Run the lease and return its `complete` message and every progress line.
     async fn run(runtime: &mut Runtime, lease: Lease, harness: &dyn TurnHarness) -> (Value, Vec<String>) {
-        run_lease_with(runtime.shared.clone(), lease, CancellationToken::new(), Arc::new(AtomicBool::new(false)), harness).await;
+        run_lease_with(runtime.shared.clone(), lease, CancellationToken::new(), harness).await;
+        sent(runtime).unwrap_or_else(|| panic!("the lease sent no complete message"))
+    }
+
+    /// The `complete` message the lease sent, if any, and every progress line before it.
+    fn sent(runtime: &mut Runtime) -> Option<(Value, Vec<String>)> {
         let mut progress = Vec::new();
         while let Ok(raw) = runtime.outbox.try_recv() {
             assert!(!raw.contains(TOKEN), "{raw}");
             let message: Value = serde_json::from_str(&raw).unwrap();
             if message.get("status").is_some() {
-                return (message, progress);
+                return Some((message, progress));
             }
             if message.pointer("/event/type").and_then(Value::as_str) == Some("run.progress") {
                 progress.push(message.pointer("/event/payload/message").and_then(Value::as_str).unwrap_or_default().to_owned());
             }
         }
-        panic!("the lease sent no complete message");
+        None
     }
 
     #[tokio::test]
@@ -870,5 +871,100 @@ mod tests {
         let told = idle.objective.lock().unwrap().clone();
         assert!(told.starts_with("Workspace note: this checkout already holds 1 commit from an earlier run of this workstream"), "{told}");
         assert!(told.ends_with("Do it"), "{told}");
+    }
+
+    /// A harness that records the prompt it was handed and changes nothing.
+    #[derive(Default)]
+    struct Listening {
+        prompt: Mutex<String>,
+    }
+
+    impl TurnHarness for Listening {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                *self.prompt.lock().unwrap() = ctx.prompt.task.clone();
+                Ok(AdapterResult { summary: "done".into(), reply: None })
+            })
+        }
+    }
+
+    /// A harness that leaves work uncommitted and is stopped mid-turn.
+    struct Stopped {
+        cancel: CancellationToken,
+        content: &'static str,
+    }
+
+    impl TurnHarness for Stopped {
+        fn run<'a>(&'a self, ctx: &'a AdapterContext) -> HarnessFuture<'a> {
+            Box::pin(async move {
+                tokio::fs::write(ctx.worktree.join("half.txt"), format!("{}\n", self.content)).await?;
+                self.cancel.cancel();
+                anyhow::bail!("stopped")
+            })
+        }
+    }
+
+    /// #704: a PM turn reads its brief from a file, and a resumed session
+    /// answers the inline message without opening it again. The images the
+    /// user attached must be in the prompt itself, not only in that file.
+    #[tokio::test]
+    async fn a_pm_turn_names_the_attached_images_in_its_prompt() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = runtime(root.path());
+        let chat = lease_chat(ChatSurface::Planning, &LeaseChatOptions::default());
+        use base64::Engine;
+        let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nimage");
+        let message = "New in this conversation since your last turn:\n[{\"type\":\"user.message\",\"text\":\"I mean these tickets\"}]";
+        let lease: Lease = serde_json::from_value(json!({
+            "leaseId": "lease_pm", "epoch": 1, "runId": "turn_pm", "workstreamId": "pconv_1", "adapter": "scripted", "model": "default",
+            "purpose": "planning", "chat": chat, "resumeSessionId": "sess_1",
+            "task": { "title": "Project manager: Autopilot", "objective": "Project brief", "risk": "low", "message": message,
+                      "attachments": [{ "id": "att_1", "name": "Board tickets.png", "mimeType": "image/png", "size": 13, "data": png }] },
+            "profile": null, "credential": null,
+            "workspace": { "path": "", "transport": "git", "branch": "", "baseRef": "", "baseBranch": "", "repoPath": "" }
+        }))
+        .unwrap();
+        let listening = Listening::default();
+        let (complete, _) = run(&mut runtime, lease, &listening).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        let prompt = listening.prompt.lock().unwrap().clone();
+        let image = root.path().join("data").join("scratch");
+        let written = prompt.lines().find(|line| line.contains("01-board-tickets.png")).unwrap_or_else(|| panic!("the prompt names no attached image:\n{prompt}"));
+        let path = written.split('`').nth(1).expect("the image path is quoted");
+        assert!(Path::new(path).starts_with(&image), "{path}");
+        assert_eq!(std::fs::read(path).unwrap(), b"\x89PNG\r\n\x1a\nimage");
+        assert!(prompt.contains("I mean these tickets"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_turn_pushes_its_unfinished_work_and_a_shutdown_leaves_the_run_to_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let mut runtime = runtime(root.path());
+        let on_forge = |head: String| {
+            let forge = forge.clone();
+            async move { git(&forge, &["show", &format!("{head}:half.txt")]).await.ok() }
+        };
+
+        let cancel = CancellationToken::new();
+        run_lease_with(runtime.shared.clone(), lease(&runtime, "run_1", &url), cancel.clone(), &Stopped { cancel, content: "unfinished" }).await;
+        let (complete, _) = sent(&mut runtime).expect("a cancelled run reports itself");
+        assert_eq!(complete["status"], "cancelled", "{complete}");
+        let head = forge_head(&forge).await.expect("the unfinished work reached the branch");
+        assert_eq!(on_forge(head.clone()).await.as_deref(), Some("unfinished"));
+        assert_eq!(git(&forge, &["log", "-1", "--format=%s", &head]).await.unwrap(), "Interrupted: Add the feature");
+
+        runtime.shared.stopping.store(true, Ordering::SeqCst);
+        let cancel = CancellationToken::new();
+        let mut stopping = lease(&runtime, "run_2", &url);
+        if let Some(LeaseGit::Forge(forge)) = stopping.git.as_mut() {
+            forge.expected_head = Some(head.clone());
+        }
+        run_lease_with(runtime.shared.clone(), stopping, cancel.clone(), &Stopped { cancel, content: "more" }).await;
+        assert!(sent(&mut runtime).is_none(), "a shutdown is not a cancellation: the control plane resumes the run");
+        let after = forge_head(&forge).await.unwrap();
+        assert_ne!(after, head, "the second run's work was pushed too");
+        assert_eq!(on_forge(after).await.as_deref(), Some("more"));
     }
 }

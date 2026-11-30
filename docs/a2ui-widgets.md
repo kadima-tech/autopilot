@@ -69,22 +69,41 @@ A2UI is transport-agnostic, so this app defines how it rides on chat text
   is always answered with `INVALID_FUNCTION_CALL`, as the spec requires.
 - No inline catalogs, custom catalogs or catalog mixing (only the basic one is
   advertised). `allowedParents`/`allowedChildren` are not used by that catalog.
-- Rendering limits of the GPUI toolkit: `Video`/`AudioPlayer` show a row with
-  an "Open" button (system player) instead of an inline player; `DateTimeInput`
-  is a validated text field writing ISO 8601 (no native picker); icons are
-  Unicode glyphs; `Image` uses gpui's loader (remote images show only if the
-  app has an HTTP client, otherwise the description placeholder). `@accessibility`
-  `hidden` is honoured; `label`/`description`/`live` are parsed and resolved
-  but GPUI 0.2 has no accessibility API to hand them to.
-- `formatDate` has no time-zone database: offsets are converted to UTC,
-  offset-less values are shown as written. Number/currency formatting is en-US.
+- `@accessibility` `hidden` is honoured; `label`/`description`/`live` are
+  parsed and resolved but **blocked**: GPUI 0.2 has no accessibility API to
+  hand them to.
+- `Video`/`AudioPlayer` play inline only on macOS (see below); elsewhere they
+  show a row with an "Open" button for the system player.
+- Number grouping is always in threes (no Indian lakh grouping), and plural
+  categories (`pluralize`) are English (`zero`/`one`/`other`).
 - An input whose `value` is not a data binding is shown but its edits are not
   kept (the spec requires a binding for edits to reach the model).
+
+## Media, icons, dates and formatting
+
+| Item | How it renders |
+| --- | --- |
+| `Image` | GPUI's `img()` loads `http(s)` URLs through the app's HTTP client (`autopilot_ui::web_client`, ureq: `GET` only, redirects followed, 32 MB cap), which the host registers with `Application::with_http_client`. Base64 `data:image/…` URLs are decoded locally. A relative URL has nothing to resolve against and shows the description, as does an image that fails to load; "Loading…" shows while it loads (`media::picture`). |
+| `Video`, `AudioPlayer` | On macOS the system WebKit (`autopilot_ui::web_preview`) plays them inline with its own controls, in a page holding just the `<video>`/`<audio>` element (and `posterUrl`) under a CSP that only allows media and images (`media::document`). Like every web preview it hides under a dialog or popover. |
+| `Icon` | Every catalog name is a Material Symbols SVG (`apps/native/ui/assets/icons/a2ui`, Apache 2.0), drawn with `svg()` in the text colour; `{"svgPath": …}` is drawn from the path data on a 24×24 grid. Buttons show their child's icon next to its text. The host's `AssetSource` serves them through `autopilot_ui::icons::asset`. |
+| `DateTimeInput` | A text field (typed values are checked and written as ISO 8601) plus a picker button: a month calendar in the user's language with their first weekday, `min`/`max` days disabled, and hour/minute steppers for a time. |
+| `formatDate` | Patterns use the user's locale names (months, weekdays, AM/PM). A value with an offset (`Z`, `±HH:MM`) or a timestamp is an instant and is shown on the user's clock, daylight saving included; a value without an offset is a local date and time and is shown as written. `format: 'ISO'` gives the instant in UTC. Note that the A2UI reference renderers keep the written offset instead. |
+| `formatNumber`, `formatCurrency` | The user's decimal and group separators, and the currency symbol on the side (and with the spacing) their locale puts it; ISO 4217 default decimals. |
+
+The locale is read once at start from Foundation (`autopilot_ui::locale`:
+`NSLocale`, `NSDateFormatter`, `NSNumberFormatter`, `NSCalendar`; the offset
+from `NSTimeZone` per instant) and kept in `autopilot_shared::locale`, whose
+rules are pure. Off macOS, and in tests, it is en-US in UTC.
+
+`cargo run -p autopilot-chat --example a2ui` shows them in a conversation
+(`-- --picker` shows the launch kit alone with its date picker open).
 
 ## Safety
 
 A surface has no side effects of its own: user input only edits the surface's
 data model or returns `action` messages through the chat's normal send path.
 `openUrl` runs only from a button action and only for absolute http(s) URLs;
-media URLs follow the spec's scheme allowlist. A message that cannot be read
+media URLs follow the spec's scheme allowlist. Showing a remote image or
+playing remote media fetches it from that host, as any A2UI renderer does;
+the fetch is a plain `GET` with no cookies or credentials. A message that cannot be read
 stays in the transcript as a JSON code block.

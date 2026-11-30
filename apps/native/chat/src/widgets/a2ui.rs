@@ -8,19 +8,21 @@
 //! message to the chat's send path. Nothing here runs a command or calls an
 //! endpoint.
 
-use autopilot_shared::chat::a2ui::catalog::icon_glyph;
 use autopilot_shared::chat::a2ui::data::Tokens;
-use autopilot_shared::chat::a2ui::functions::Effect;
+use autopilot_shared::chat::a2ui::functions::{Effect, Moment};
 use autopilot_shared::chat::a2ui::inputs;
+use autopilot_shared::chat::a2ui::media::{self, Picture, Player};
 use autopilot_shared::chat::a2ui::surface::{IconName, Input, Kind, Node};
 use autopilot_shared::chat::a2ui::{transport, Entry, Session};
+use autopilot_shared::locale;
 use autopilot_ui::markdown::{self, LinkHandler};
 use autopilot_ui::theme::{color, text, theme};
+use autopilot_ui::{icons, popover, web_preview};
 use autopilot_ui::{Button, Checkbox, Chip, ChoiceBuilder, Dialog, Field, TextInput, Tabs};
 use gpui::{
     canvas, div, img, prelude::*, px, AnyElement, App, Bounds, ClickEvent, Context, Entity,
-    FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
-    SharedString, Window,
+    FontWeight, Image, ImageFormat, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ObjectFit, Pixels, SharedString, Window,
 };
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -116,6 +118,9 @@ pub struct SurfaceView {
     tracks: HashMap<String, Rc<Cell<Bounds<Pixels>>>>,
     /// Why typed date-and-time text is not written, by node key.
     typing_problems: HashMap<String, String>,
+    /// The open date-and-time pickers, by node key, with the month shown
+    /// once the user moved off the value's month.
+    pickers: HashMap<String, Option<(i64, u32)>>,
 }
 
 impl SurfaceView {
@@ -133,7 +138,14 @@ impl SurfaceView {
             filters: HashMap::new(),
             tracks: HashMap::new(),
             typing_problems: HashMap::new(),
+            pickers: HashMap::new(),
         }
+    }
+
+    /// Open the date-and-time picker of component `id` (outside a template).
+    pub fn open_picker(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.pickers.insert(id.to_owned(), None);
+        cx.notify();
     }
 
     /// Write the user's edit to the data model.
@@ -243,18 +255,11 @@ impl SurfaceView {
                     .children(paragraphs)
                     .into_any_element()
             }
-            Kind::Icon(name) => {
-                let glyph = match name {
-                    IconName::Named(name) => icon_glyph(name),
-                    IconName::Svg(_) => "◇",
-                };
-                div().text_size(px(18.)).child(glyph).into_any_element()
-            }
+            Kind::Icon(name) => icon(name, ICON_SIZE, base.text),
             Kind::Image { url, description, fit, variant } => image(&key, url.as_deref(), description, fit, variant),
-            Kind::Video { url, poster } => media_row("▶", "Video", url.as_deref(), poster.as_deref(), &key, &self.links),
+            Kind::Video { url, poster } => player(Player::Video, "", url.as_deref(), poster.as_deref(), &self.id, &key, &self.links),
             Kind::Audio { url, description } => {
-                let title = if description.is_empty() { "Audio" } else { description };
-                media_row("♪", title, url.as_deref(), None, &key, &self.links)
+                player(Player::Audio, description, url.as_deref(), None, &self.id, &key, &self.links)
             }
             Kind::Row { children, justify, align } => {
                 let kids = self.children(children, window, cx);
@@ -348,19 +353,27 @@ impl SurfaceView {
                 }
             }
             Kind::Button { child, variant, enabled, problems } => {
-                let label = button_label(child);
+                let (glyph, label) = button_content(child);
                 let node = node.clone();
                 let id = SharedString::from(format!("a2ui-button-{}-{key}", self.id));
                 let click = cx.listener(move |this, _: &ClickEvent, window, cx| this.activate(&node, window, cx));
                 let button: AnyElement = if variant == "borderless" {
+                    let tint = if *enabled { base.accent } else { base.faint };
                     div()
                         .id(id)
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
                         .when(*enabled, |el| el.cursor_pointer().on_click(click))
-                        .text_color(color(if *enabled { base.accent } else { base.faint }))
-                        .child(label)
+                        .text_color(color(tint))
+                        .children(glyph.map(|name| icon(&name, ICON_SIZE - 2., tint)))
+                        .when(!label.is_empty(), |el| el.child(label))
                         .into_any_element()
                 } else {
-                    let button = Button::new(id, label).disabled(!enabled).on_click(click);
+                    let mut button = Button::new(id, label).disabled(!enabled).on_click(click);
+                    if let Some(name) = glyph {
+                        button = button.leading(move |tint| icon(&name, ICON_SIZE - 4., tint));
+                    }
                     (if variant == "primary" { button.primary() } else { button }).into_any_element()
                 };
                 div()
@@ -400,7 +413,7 @@ impl SurfaceView {
                 self.slider(&key, label, *min, *max, *steps, *value, input, cx)
             }
             Kind::DateTime { label, value, date, time, min, max, input } => {
-                self.date_time(&key, label, value, *date, *time, min, max, input, cx)
+                self.date_time(&key, label, value, *date, *time, min, max, input, window, cx)
             }
         }
     }
@@ -607,8 +620,10 @@ impl SurfaceView {
         min: &str,
         max: &str,
         input: &Input,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let node_key = key.to_owned();
         let key = format!("dt:{key}");
         let shown = inputs::datetime_display(value, date, time);
         let entity = self.text_input(&key, &shown, inputs::datetime_hint(date, time), input, |input| input, cx);
@@ -640,8 +655,174 @@ impl SurfaceView {
         }
         problems.extend(self.typing_problems.get(&key).cloned());
         let label = if label.is_empty() { "Date and time" } else { label };
-        field(label, entity.into_any_element(), &problems, input.binding.is_none())
+        let base = theme().base;
+        let today = today();
+        let start = inputs::datetime_start(value, &today);
+        let open = self.pickers.get(&node_key).map(|month| month.unwrap_or((start.year, start.month)));
+        let toggle = {
+            let node_key = node_key.clone();
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if this.pickers.remove(&node_key).is_none() {
+                    this.pickers.insert(node_key.clone(), None);
+                }
+                cx.notify();
+            })
+        };
+        let opener = Button::new(SharedString::from(format!("a2ui-pick-{}-{node_key}", self.id)), "")
+            .disabled(input.binding.is_none())
+            .tooltip_text(if date { "Choose a date" } else { "Choose a time" })
+            .leading(move |tint| icon(&IconName::Named(if date { "calendarToday" } else { "event" }.into()), 16., tint))
+            .on_click(toggle);
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().flex_1().min_w_0().child(entity))
+            .child(opener);
+        // The panel opens below the field, as a select's menu does.
+        let mut layers = Vec::new();
+        if let (Some(month), Some(binding)) = (open, input.binding.clone()) {
+            let panel = self.picker(&node_key, month, &start, &today, date, time, min, max, binding, cx);
+            let close_key = node_key.clone();
+            let weak = cx.entity().downgrade();
+            layers.extend(popover::popover(
+                SharedString::from(format!("a2ui-picker-{}-{node_key}", self.id)),
+                window,
+                move |_, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.pickers.remove(&close_key);
+                        cx.notify();
+                    });
+                },
+                popover::surface(SharedString::from(format!("a2ui-picker-panel-{}-{node_key}", self.id)))
+                    .p(px(10.))
+                    .text_color(color(base.text))
+                    .child(panel),
+            ));
+        }
+        let control = div().flex().flex_col().min_w_0().child(row).children(layers);
+        field(label, control.into_any_element(), &problems, input.binding.is_none())
     }
+
+    /// The picker's panel: a month calendar for a date, steppers for a time.
+    #[allow(clippy::too_many_arguments)]
+    fn picker(
+        &mut self,
+        key: &str,
+        (year, month): (i64, u32),
+        value: &Moment,
+        today: &Moment,
+        date: bool,
+        time: bool,
+        min: &str,
+        max: &str,
+        binding: Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let base = theme().base;
+        let locale = locale::current();
+        let id = |part: &str| SharedString::from(format!("a2ui-picker-{}-{key}-{part}", self.id));
+        let mut body = Vec::new();
+        if date {
+            let [back, forward] = [-1, 1].map(|delta| {
+                let key = key.to_owned();
+                cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                    this.pickers.insert(key.clone(), Some(inputs::shift_month(year, month, delta)));
+                    cx.notify();
+                })
+            });
+            let arrow = |name: &str, tip: &'static str| {
+                let name = IconName::Named(name.into());
+                move |button: Button| button.tooltip_text(tip).leading(move |tint| icon(&name, 16., tint))
+            };
+            let header = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(arrow("arrowBack", "Previous month")(Button::new(id("prev"), "")).on_click(back))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{} {year}", locale.months[month as usize - 1])),
+                )
+                .child(arrow("arrowForward", "Next month")(Button::new(id("next"), "")).on_click(forward));
+            body.push(header.into_any_element());
+            let first = locale.first_weekday;
+            let names = div().flex().children((0..7).map(|ix| {
+                div()
+                    .w(px(32.))
+                    .text_center()
+                    .text_size(text::small())
+                    .text_color(color(base.faint))
+                    .child(locale.short_weekdays[(first + ix) % 7].clone())
+            }));
+            body.push(names.into_any_element());
+            for (week_ix, week) in inputs::month_grid(year, month, first).into_iter().enumerate() {
+                let days = week.into_iter().enumerate().map(|(ix, day)| {
+                    let cell = div().w(px(32.)).h(px(28.)).flex().items_center().justify_center().rounded(px(6.));
+                    let Some(day) = day else { return cell.into_any_element() };
+                    let selected = (value.year, value.month, value.day) == (year, month, day);
+                    let is_today = (today.year, today.month, today.day) == (year, month, day);
+                    let allowed = inputs::day_in_range(year, month, day, min, max);
+                    let picked = Moment { year, month, day, ..*value };
+                    let (binding, key) = (binding.clone(), key.to_owned());
+                    let close = !time;
+                    cell.id(id(&format!("d{week_ix}-{ix}")))
+                        .child(day.to_string())
+                        .when(is_today && !selected, |el| el.border_1().border_color(color(base.accent_dim)))
+                        .when(selected, |el| el.bg(color(base.accent)).text_color(color(base.bg)))
+                        .when(!allowed, |el| el.text_color(color(base.faint)).opacity(0.5))
+                        .when(allowed, |el| {
+                            el.cursor_pointer()
+                                .when(!selected, |el| el.hover(|el| el.bg(color(base.panel_3))))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.write(&binding, Value::String(inputs::datetime_value(&picked, date, time)), cx);
+                                    if close {
+                                        this.pickers.remove(&key);
+                                    }
+                                }))
+                        })
+                        .into_any_element()
+                });
+                body.push(div().flex().children(days).into_any_element());
+            }
+        }
+        if time {
+            let step = |part: &str, minutes: i64, label: &'static str, cx: &mut Context<Self>| {
+                let binding = binding.clone();
+                let next = inputs::shift_clock(value, minutes);
+                Button::new(id(part), label).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.write(&binding, Value::String(inputs::datetime_value(&next, date, time)), cx);
+                }))
+            };
+            let readout = |text: String| div().w(px(28.)).text_center().font_weight(FontWeight::SEMIBOLD).child(text);
+            let clock = div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .when(date, |el| el.mt(px(6.)))
+                .child(step("h-", -60, "−", cx))
+                .child(readout(format!("{:02}", value.hour)))
+                .child(step("h+", 60, "+", cx))
+                .child(div().text_color(color(base.faint)).child(":"))
+                .child(step("m-", -5, "−", cx))
+                .child(readout(format!("{:02}", value.minute)))
+                .child(step("m+", 5, "+", cx));
+            body.push(clock.into_any_element());
+        }
+        div().flex().flex_col().gap(px(4.)).children(body).into_any_element()
+    }
+}
+
+/// Today on the user's clock.
+fn today() -> Moment {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    Moment::from_millis(millis).local(&locale::current())
 }
 
 fn aligned<E: Styled>(el: E, justify: &str, align: &str) -> E {
@@ -660,19 +841,34 @@ fn aligned<E: Styled>(el: E, justify: &str, align: &str) -> E {
     }
 }
 
-/// A button's label: the text of its child, or a symbol for an icon.
-fn button_label(child: &Node) -> String {
+/// How big an `Icon` is drawn.
+const ICON_SIZE: f32 = 20.;
+
+/// An icon: the catalog's SVG for a name, or the agent's own path data.
+fn icon(name: &IconName, size: f32, tint: u32) -> AnyElement {
+    match name {
+        IconName::Named(name) => icons::a2ui(name, size, tint).unwrap_or_else(|| div().size(px(size)).into_any_element()),
+        IconName::Svg(path) => icons::path_icon(path, size, tint),
+    }
+}
+
+/// A button's content: the first icon in its child, and its text.
+fn button_content(child: &Node) -> (Option<IconName>, String) {
     match &child.kind {
-        Kind::Text { text, .. } => text.clone(),
-        Kind::Icon(IconName::Named(name)) => icon_glyph(name).to_owned(),
-        Kind::Icon(IconName::Svg(_)) => "◇".to_owned(),
-        Kind::Row { children, .. } | Kind::Column { children, .. } => children
-            .iter()
-            .map(button_label)
-            .filter(|label| !label.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
-        _ => String::new(),
+        Kind::Text { text, .. } => (None, text.clone()),
+        Kind::Icon(name) => (Some(name.clone()), String::new()),
+        Kind::Row { children, .. } | Kind::Column { children, .. } => {
+            let parts: Vec<_> = children.iter().map(button_content).collect();
+            let glyph = parts.iter().find_map(|(glyph, _)| glyph.clone());
+            let label = parts
+                .into_iter()
+                .map(|(_, label)| label)
+                .filter(|label| !label.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (glyph, label)
+        }
+        _ => (None, String::new()),
     }
 }
 
@@ -731,27 +927,80 @@ fn image(key: &str, url: Option<&str>, description: &str, fit: &str, variant: &s
         .overflow_hidden()
         .rounded(if variant == "avatar" { px(h / 2.) } else { px(6.) })
         .bg(color(base.panel_2));
-    match url {
-        Some(url) => frame
-            .child(img(url.to_owned()).object_fit(fit).size_full())
+    let label: SharedString = if description.is_empty() { "Image".into() } else { description.to_owned().into() };
+    let placeholder = move |text: SharedString| {
+        move || {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(4.))
+                .text_size(text::small())
+                .text_color(color(theme().base.faint))
+                .child(text.clone())
+                .into_any_element()
+        }
+    };
+    let source = url.and_then(media::picture).and_then(|picture| match picture {
+        Picture::Web(url) => Some(gpui::ImageSource::from(SharedString::from(url))),
+        Picture::Inline { mime, bytes } => {
+            let format = ImageFormat::from_mime_type(&mime)?;
+            Some(gpui::ImageSource::from(std::sync::Arc::new(Image::from_bytes(format, bytes))))
+        }
+    });
+    match source {
+        Some(source) => frame
+            .child(
+                img(source)
+                    .object_fit(fit)
+                    .size_full()
+                    .with_loading(placeholder("Loading…".into()))
+                    .with_fallback(placeholder(label)),
+            )
             .into_any_element(),
-        None => frame
-            .id(SharedString::from(format!("a2ui-image-{key}")))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(text::small())
-            .text_color(color(base.faint))
-            .child(if description.is_empty() { "Image".to_owned() } else { description.to_owned() })
-            .into_any_element(),
+        None => frame.id(SharedString::from(format!("a2ui-image-{key}"))).child(placeholder(label)()).into_any_element(),
     }
 }
 
-/// Video and audio: this toolkit has no media player, so the control names the
-/// media and opens it in the system's player.
-fn media_row(glyph: &str, title: &str, url: Option<&str>, poster: Option<&str>, key: &str, links: &LinkHandler) -> AnyElement {
+/// `Video` and `AudioPlayer`: the system WebKit plays the media inline with
+/// its own controls. Where it cannot (off macOS, or a URL with nothing to
+/// resolve against), a row names the media and opens it elsewhere.
+fn player(kind: Player, title: &str, url: Option<&str>, poster: Option<&str>, surface: &str, key: &str, links: &LinkHandler) -> AnyElement {
     let base = theme().base;
-    let _ = poster;
+    let page = url.filter(|_| web_preview::SUPPORTED).and_then(|url| media::document(kind, url, poster, base.panel_2));
+    let (glyph, fallback) = match kind {
+        Player::Video => ("play", "Video"),
+        Player::Audio => ("volumeUp", "Audio"),
+    };
+    let caption = (!title.is_empty()).then(|| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_color(color(base.text))
+            .child(icon(&IconName::Named(glyph.into()), 16., base.accent))
+            .child(title.to_owned())
+    });
+    if let Some(page) = page {
+        let height = match kind {
+            Player::Video => px(270.),
+            Player::Audio => px(54.),
+        };
+        let view = web_preview::web_preview(SharedString::from(format!("a2ui-media-{surface}-{key}")), page)
+            .w_full()
+            .h(height);
+        return div()
+            .w_full()
+            .max_w(px(480.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .children(caption)
+            .child(div().w_full().rounded(px(6.)).overflow_hidden().border_1().border_color(color(base.line)).child(view))
+            .into_any_element();
+    }
+    let title = if title.is_empty() { fallback } else { title };
     let row = div()
         .w_full()
         .flex()
@@ -762,18 +1011,28 @@ fn media_row(glyph: &str, title: &str, url: Option<&str>, poster: Option<&str>, 
         .rounded(theme().radius())
         .border_1()
         .border_color(color(base.line))
-        .child(div().text_size(px(18.)).text_color(color(base.accent)).child(glyph.to_owned()))
+        .child(icon(&IconName::Named(glyph.into()), 18., base.accent))
         .child(div().flex_1().min_w_0().text_color(color(base.text)).child(title.to_owned()));
-    match url {
+    match url.filter(|url| media::playable(url)) {
         Some(url) => {
             let (links, url) = (links.clone(), url.to_owned());
             row.child(
-                Button::new(SharedString::from(format!("a2ui-media-{key}")), "Open")
+                Button::new(SharedString::from(format!("a2ui-media-{surface}-{key}")), "Open")
                     .on_click(move |_, _, cx| links.open_url(&url, cx)),
             )
             .into_any_element()
         }
         None => row.into_any_element(),
+    }
+}
+
+/// What the surface's frame holds. The frame is already a card, so a root
+/// `Card` (how agents usually start a surface) is that frame rather than a
+/// second border inside it.
+fn framed(root: &Node) -> &Node {
+    match &root.kind {
+        Kind::Card(child) if !root.accessibility.hidden => child,
+        _ => root,
     }
 }
 
@@ -797,12 +1056,7 @@ impl Render for SurfaceView {
         let Some(root) = resolved.root else {
             return div().into_any_element();
         };
-        // The surface is already drawn as a card; a root Card would add a
-        // second border inside it, so its child fills the surface instead.
-        let body = match &root.kind {
-            Kind::Card(child) => self.draw(child, window, cx),
-            _ => self.draw(&root, window, cx),
-        };
+        let body = self.draw(framed(&root), window, cx);
         let base = theme().base;
         div()
             .w_full()
@@ -871,5 +1125,58 @@ mod tests {
         let action = block.items[0].as_ref().unwrap();
         assert_eq!(action["action"]["context"], json!({"name": "Ada"}));
         assert_eq!(action["action"]["sourceComponentId"], "b");
+    }
+
+    /// Media, icons and an open date picker draw, and the picker opens on
+    /// the value's month.
+    /// One border around a surface whose root is a `Card`: the card's
+    /// content sits directly in the surface's frame.
+    #[test]
+    fn a_root_card_is_the_surface_frame() {
+        let root = |components: Value| {
+            let create = json!({"version": "1.0", "createSurface": {"surfaceId": "c", "catalogId": BASIC_CATALOG_ID,
+                "components": components}});
+            let text = format!("```a2ui\n{}\n```\n", Value::Array(vec![create]));
+            let mut session = Session::default();
+            session.sync([Entry { key: "a", text: &text }]);
+            session.surface("c").unwrap().resolve().root.unwrap()
+        };
+        let text = json!({"id": "t", "component": "Text", "text": "Hi"});
+        let card = root(json!([{"id": "root", "component": "Card", "child": "t"}, text.clone()]));
+        assert_eq!(framed(&card).id, "t");
+        let column = root(json!([{"id": "root", "component": "Column", "children": ["t"]}, text]));
+        assert_eq!(framed(&column).id, "root");
+    }
+
+    #[gpui::test]
+    fn media_icons_and_the_picker_draw(cx: &mut TestAppContext) {
+        cx.update(autopilot_ui::init);
+        let create = json!({"version": "1.0", "createSurface": {"surfaceId": "m", "catalogId": BASIC_CATALOG_ID,
+            "components": [
+              {"id": "root", "component": "Column", "children": ["img", "v", "a", "i", "p", "b", "d"]},
+              {"id": "img", "component": "Image", "url": "data:image/png;base64,iVBORw0KGgo="},
+              {"id": "v", "component": "Video", "url": "https://a.example/v.mp4"},
+              {"id": "a", "component": "AudioPlayer", "url": "https://a.example/a.mp3", "description": "Jingle"},
+              {"id": "i", "component": "Icon", "name": "star"},
+              {"id": "p", "component": "Icon", "name": {"svgPath": "M0 0h24v24H0z"}},
+              {"id": "bi", "component": "Icon", "name": "send"},
+              {"id": "b", "component": "Button", "child": "bi", "action": {"event": {"name": "go"}}},
+              {"id": "d", "component": "DateTimeInput", "enableDate": true, "enableTime": true, "value": {"@path": "/when"}}],
+            "dataModel": {"when": "2026-03-05T08:15:00"}}});
+        let text = format!("```a2ui\n{}\n```\n", Value::Array(vec![create]));
+        let store = A2uiStore::default();
+        cx.update(|cx| store.sync([Entry { key: "a", text: &text }], cx));
+        let reply: Reply = Rc::new(|_, _, _| {});
+        let links = LinkHandler::new(|_, _| {});
+        let (view, cx) = cx.add_window_view(|_, _| SurfaceView::new("m", store.clone(), reply, links));
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker("d", cx);
+            let _ = view.render(window, cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.pickers.get("d"), Some(&None));
+            assert_eq!(view.inputs.get("dt:d").map(|_| ()), Some(()));
+        });
     }
 }

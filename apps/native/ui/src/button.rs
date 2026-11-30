@@ -60,6 +60,7 @@ pub struct Button {
     full_width: bool,
     on_click: Option<ClickHandler>,
     trailing: Option<AnyElement>,
+    leading: Option<Box<dyn FnOnce(u32) -> AnyElement>>,
     tip: Option<SharedString>,
     focus: Option<FocusHandle>,
     tab_index: Option<isize>,
@@ -79,6 +80,7 @@ impl Button {
             full_width: false,
             on_click: None,
             trailing: None,
+            leading: None,
             tip: None,
             focus: None,
             tab_index: None,
@@ -135,6 +137,13 @@ impl Button {
         self
     }
 
+    /// An element before the label, such as an icon; `make` gets the
+    /// colour of the button's text.
+    pub fn leading(mut self, make: impl FnOnce(u32) -> AnyElement + 'static) -> Self {
+        self.leading = Some(Box::new(make));
+        self
+    }
+
     /// The button's accessible name when its visible content is an icon.
     pub fn tooltip_text(mut self, text: impl Into<SharedString>) -> Self {
         self.tip = Some(text.into());
@@ -176,6 +185,8 @@ impl RenderOnce for Button {
         let focus = self.focus.clone();
         let implicit_focus = focus.is_none() && enabled && self.on_click.is_some();
         let tab_index = self.tab_index;
+        let fg = if self.accent { theme().base.accent } else { colors.fg };
+        let leading = self.leading.map(|make| make(fg));
         div()
             .id(self.id)
             .flex_none()
@@ -185,11 +196,7 @@ impl RenderOnce for Button {
             .border_1()
             .border_color(color(colors.border))
             .bg(color(colors.bg))
-            .text_color(color(if self.accent {
-                theme().base.accent
-            } else {
-                colors.fg
-            }))
+            .text_color(color(fg))
             .text_size(text::control())
             .font_weight(if matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Success) {
                 FontWeight::SEMIBOLD
@@ -220,7 +227,10 @@ impl RenderOnce for Button {
                     })
             })
             .when_some(self.tip, |el, tip| el.tooltip(tooltip(tip)))
-            .child(label)
+            .when_some(leading, |el, leading| {
+                el.flex().items_center().gap(px(6.)).child(leading)
+            })
+            .when(!label.is_empty(), |el| el.child(label))
             .when_some(self.trailing, |el, trailing| {
                 el.flex().items_center().gap(px(6.)).child(trailing)
             })

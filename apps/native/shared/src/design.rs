@@ -99,6 +99,21 @@ pub struct ProjectTask {
     /// The worker harness/account/model this ticket starts on.
     #[serde(deserialize_with = "de::opt")]
     pub worker: Option<TaskWorkerChoice>,
+    /// The approved design spec pinned to this ticket, without its body.
+    #[serde(deserialize_with = "de::opt")]
+    pub design_spec_summary: Option<TaskDesignSpecSummary>,
+}
+
+/// A pinned design spec as the board carries it (`ProjectTaskDesignSpecSummary`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDesignSpecSummary {
+    #[serde(deserialize_with = "de::string")]
+    pub review_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub version: Option<i64>,
 }
 
 /// The worker harness/account/model a ticket starts on (`ProjectTaskWorkerChoice`).
@@ -332,6 +347,9 @@ pub struct TaskWorkstream {
     /// Recommendations the engineer left at sign-off; never blockers.
     #[serde(deserialize_with = "de::vec")]
     pub result_follow_ups: Vec<String>,
+    /// The last completed run's summary of what it delivered.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub result_summary: Option<String>,
 }
 
 /// The newest run's harness/model, as the task page reads it.
@@ -1659,6 +1677,23 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/project-tasks")
             .map(|body| body.tasks)
+    }
+
+    /// One ticket's brief: the objective the board's summary leaves out.
+    pub fn project_task_brief(&self, id: &str) -> ApiResult<String> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Task {
+            #[serde(deserialize_with = "de::string")]
+            objective: String,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            task: Task,
+        }
+        self.get_json::<Body>(&format!("/api/project-tasks/{}", encode(id)))
+            .map(|body| body.task.objective)
     }
 
     pub fn design_review(&self, id: &str) -> ApiResult<DesignReview> {

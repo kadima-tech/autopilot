@@ -34,8 +34,6 @@ fn new_incarnation() -> String {
 
 pub struct ActiveRun {
     pub cancel: CancellationToken,
-    /// Set by a steering `cancel`: the turn's unfinished work is kept.
-    pub keep_work: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub workstream_id: String,
 }
 
@@ -52,6 +50,9 @@ pub struct Shared {
     pub protocol: AtomicI64,
     pub vault: Mutex<VaultKey>,
     pub active: Mutex<HashMap<String, ActiveRun>>,
+    /// The worker is shutting down: runs push what they have and leave the
+    /// control plane to resume them, instead of reporting themselves cancelled.
+    pub stopping: std::sync::atomic::AtomicBool,
     pub sleep: SleepGuard,
     /// The (possibly encrypted) workspace checkouts live in; taken on revocation.
     pub workspace: Mutex<Option<crate::workspace_vault::OpenWorkspace>>,
@@ -72,6 +73,7 @@ impl Shared {
             protocol: AtomicI64::new(1),
             vault: Mutex::default(),
             active: Mutex::default(),
+            stopping: Default::default(),
             sleep: SleepGuard::default(),
             workspace: Mutex::default(),
             usage: Default::default(),

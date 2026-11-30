@@ -21,6 +21,7 @@ use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::harness::HarnessSelection;
 use autopilot_shared::present::now_seconds;
+use autopilot_shared::planning::task_detail::FollowUpKind;
 use autopilot_shared::planning::board::{
     board_view, overlay_moves, BoardFilters, DropPosition, TaskMove,
 };
@@ -103,6 +104,16 @@ pub struct BoardState {
     worker: Option<(String, HarnessSelection)>,
     worker_busy: bool,
     worker_error: Option<String>,
+    /// The open ticket's brief, read with the ticket (the board's summary
+    /// leaves it out), and whether a long one is unfolded.
+    brief: crate::Loaded<Option<String>>,
+    brief_expanded: bool,
+    /// The follow-up review sheet: the item and what it is for, its editable
+    /// note, its error, and the follow-ups already sent to the project manager.
+    follow_up: Option<(String, FollowUpKind)>,
+    follow_up_note: Entity<TextInput>,
+    follow_up_error: Option<String>,
+    follow_ups_sent: Vec<(String, String, FollowUpKind)>,
     /// The New task dialog, while it is open.
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     /// Each column's virtualized card list, by status.
@@ -181,6 +192,12 @@ impl BoardState {
             worker: None,
             worker_busy: false,
             worker_error: None,
+            brief: crate::Loaded::default(),
+            brief_expanded: false,
+            follow_up: None,
+            follow_up_note: cx.new(|cx| TextInput::new("The note the project manager receives", cx).multiline(8).min_rows(3)),
+            follow_up_error: None,
+            follow_ups_sent: Vec::new(),
             new_task: None,
             lists: RefCell::default(),
         }

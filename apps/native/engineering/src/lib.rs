@@ -155,7 +155,8 @@ fn default_state() -> Option<PathBuf> {
     Some(autopilot_shared::local_plugins::support_dir()?.join("state.json"))
 }
 
-/// The few icons the native app draws from SVG.
+/// The icons the native app draws from SVG: its own, and the ones the UI
+/// components ship (`autopilot_ui::icons`).
 struct Assets;
 
 impl gpui::AssetSource for Assets {
@@ -164,12 +165,16 @@ impl gpui::AssetSource for Assets {
             bug_report::ICON => Some(std::borrow::Cow::Borrowed(include_bytes!(
                 "../assets/icons/bug.svg"
             ))),
-            _ => None,
+            other => autopilot_ui::icons::asset(other).map(std::borrow::Cow::Borrowed),
         })
     }
 
-    fn list(&self, _path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
-        Ok(vec![bug_report::ICON.into()])
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        Ok(std::iter::once(bug_report::ICON.to_owned())
+            .chain(autopilot_ui::icons::assets())
+            .filter(|asset| asset.starts_with(path))
+            .map(Into::into)
+            .collect())
     }
 }
 
@@ -190,8 +195,10 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
     let open_settings = options.open_settings.clone();
     let open_updates = options.open_updates.clone();
     let open_bug_report = options.open_bug_report.clone();
+    autopilot_ui::locale::init();
     Application::new()
         .with_assets(Assets)
+        .with_http_client(autopilot_ui::web_client::WebClient::new())
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
             // Deferred for the same reason as Preferences below: the window

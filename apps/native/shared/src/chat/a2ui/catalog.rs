@@ -105,6 +105,8 @@ const WEIGHT: Prop = opt("weight", Kind::LiteralNum);
 const JUSTIFY: &[&str] = &["center", "end", "spaceAround", "spaceBetween", "spaceEvenly", "start", "stretch"];
 const ALIGN: &[&str] = &["start", "center", "end", "stretch"];
 
+/// The basic catalog's icon names. Each is drawn from its SVG in
+/// `autopilot_ui::icons`, whose test checks that none is missing.
 pub const ICONS: &[&str] = &[
     "accountCircle", "add", "arrowBack", "arrowForward", "attachFile", "calendarToday", "call", "camera",
     "check", "close", "delete", "download", "edit", "event", "error", "fastForward", "favorite",
@@ -114,65 +116,6 @@ pub const ICONS: &[&str] = &[
     "skipNext", "skipPrevious", "star", "starHalf", "starOff", "stop", "upload", "visibility",
     "visibilityOff", "volumeDown", "volumeMute", "volumeOff", "volumeUp", "warning",
 ];
-
-/// The character an icon is drawn as. The native toolkit has no icon font,
-/// so the catalog's names map to Unicode symbols.
-pub fn icon_glyph(name: &str) -> &'static str {
-    match name {
-        "accountCircle" | "person" => "◉",
-        "add" => "+",
-        "arrowBack" => "←",
-        "arrowForward" => "→",
-        "attachFile" => "⎘",
-        "calendarToday" | "event" => "▦",
-        "call" | "phone" => "✆",
-        "camera" | "photo" => "▣",
-        "check" => "✓",
-        "close" => "✕",
-        "delete" => "⌫",
-        "download" => "⇩",
-        "edit" => "✎",
-        "error" | "warning" => "⚠",
-        "fastForward" | "skipNext" => "⏭",
-        "favorite" => "♥",
-        "favoriteOff" => "♡",
-        "folder" => "▤",
-        "help" => "?",
-        "home" => "⌂",
-        "info" => "ⓘ",
-        "locationOn" => "⌖",
-        "lock" => "🔒",
-        "lockOpen" => "🔓",
-        "mail" => "✉",
-        "menu" => "☰",
-        "moreVert" => "⋮",
-        "moreHoriz" => "⋯",
-        "notifications" => "🔔",
-        "notificationsOff" => "🔕",
-        "pause" => "⏸",
-        "payment" => "▭",
-        "play" => "▶",
-        "print" => "⎙",
-        "refresh" => "↻",
-        "rewind" | "skipPrevious" => "⏮",
-        "search" => "⌕",
-        "send" => "➤",
-        "settings" => "⚙",
-        "share" => "⤴",
-        "shoppingCart" => "🛒",
-        "star" => "★",
-        "starHalf" => "⯪",
-        "starOff" => "☆",
-        "stop" => "■",
-        "upload" => "⇧",
-        "visibility" => "◔",
-        "visibilityOff" => "◌",
-        "volumeDown" | "volumeMute" => "🔉",
-        "volumeOff" => "🔇",
-        "volumeUp" => "🔊",
-        _ => "◇",
-    }
-}
 
 pub const COMPONENTS: &[ComponentSpec] = &[
     ComponentSpec {
@@ -844,11 +787,5 @@ mod tests {
         assert_eq!(FUNCTIONS.len(), 14);
         assert!(FUNCTIONS.iter().all(|f| f.callers == Callers::RendererOnly));
         assert!(function_spec("openUrl").is_some_and(|f| f.requires_user_activation));
-    }
-
-    #[test]
-    fn every_catalog_icon_has_a_glyph() {
-        assert!(ICONS.iter().all(|name| icon_glyph(name) != "◇"), "an icon has no glyph");
-        assert_eq!(icon_glyph("not-an-icon"), "◇");
     }
 }

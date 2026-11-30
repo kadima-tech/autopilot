@@ -211,12 +211,11 @@ async fn answer_workspace_probe(shared: Arc<Shared>, session: Arc<Session>, prob
 
 async fn handle_lease(shared: Arc<Shared>, lease: Lease) {
     let cancel = CancellationToken::new();
-    let keep_work = Arc::new(AtomicBool::new(false));
     let run_id = lease.run_id.clone();
-    let run = ActiveRun { cancel: cancel.clone(), keep_work: keep_work.clone(), workstream_id: lease.workstream_id.clone() };
+    let run = ActiveRun { cancel: cancel.clone(), workstream_id: lease.workstream_id.clone() };
     shared.active.lock().unwrap_or_else(|p| p.into_inner()).insert(run_id.clone(), run);
     shared.sleep.update(shared.active_count());
-    crate::lease::run_chat_lease(shared.clone(), lease, cancel, keep_work).await;
+    crate::lease::run_chat_lease(shared.clone(), lease, cancel).await;
     shared.active.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id);
     shared.sleep.update(shared.active_count());
 }
@@ -426,10 +425,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let run_id = text_field(&message, "runId");
             if let Some(run) = shared.active.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id) {
                 shared.log(&format!("cancel requested for {run_id}"));
-                // A steering interrupt keeps the turn's unfinished work.
-                if message.get("keepWork") == Some(&Value::Bool(true)) {
-                    run.keep_work.store(true, Ordering::SeqCst);
-                }
+                // `keepWork` is not read: a stopped turn always keeps its work.
                 run.cancel.cancel();
             }
         }
