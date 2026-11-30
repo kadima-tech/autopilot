@@ -538,6 +538,10 @@ test("a reclaimed run keeps the work it left in the shared worktree", async (t) 
   complete(worker, retry, { status: "cancelled" });
   await until(() => f.completed.some((entry) => entry.runId === first.runId));
   await writeFile(path.join(home, "stray.txt"), "kept\n");
+  // A follow-up cancelled in the queue never touched the checkout, so it does
+  // not hide what the stopped turn left.
+  await f.db.rows(`insert into tasks (id, workstream_id, title) values ('task_i1', 'ws_run_i', 'Queued')`);
+  await f.db.rows(`insert into runs (id, task_id, workstream_id, adapter, status) values ('run_i1', 'task_i1', 'ws_run_i', 'scripted', 'cancelled')`);
   await queueRetry(f, "run_i", "run_i2");
   await worker.nextLease();
   const stopped = await f.repos.revParse(f.mirror, "refs/heads/ws/one");
