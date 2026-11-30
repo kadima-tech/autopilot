@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PLANNING_CONTEXT_MAX_LINE_LENGTH, PLANNING_RULES } from "@autopilot/contracts";
+import { userConstraints } from "@autopilot/contracts/discovery";
 import { FINISHED_WORKSTREAM_NOTE } from "./planning-workstreams";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
@@ -941,4 +942,19 @@ test('the PM finds any ticket by search, however many tickets the brief leaves o
  assert.equal(many.tickets.length,20,'results are bounded');
  assert.deepEqual((await search('100%_')).tickets,[],'like wildcards in a query are literal');
  await assert.rejects(f.service.tool(next.tools!.token,{tool:'context',input:{query:'x',bogus:1}}),/bogus/,'an unknown filter is still named');
+});
+
+test('constraints the user stated to the PM reach the worker brief verbatim',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ let sent:any=null;
+ f.commands.execute=async(command:any)=>{sent=command;return {ok:true,result:{workstreamId:'ws-1'}};};
+ const constraint='no database operations by hand — the dev DB is shared';
+ const proposed=await f.service.tool(f.token,action('constrained',{kind:'delegate',taskId:'task1',objective:'Unblock deploys. A no-op migration plus a runbook is one way.',constraints:[constraint]}));
+ await f.service.applyAction((proposed.result as any).actionId);
+ assert.equal(sent?.type,'task.create');
+ const objective=String(sent.payload.objective);
+ assert.match(objective,/^Unblock deploys\. A no-op migration plus a runbook is one way\.\n\n## Constraints you stated\n/);
+ assert.ok(objective.includes(`- "${constraint}"`),objective);
+ assert.deepEqual(userConstraints(objective),[constraint]);
 });

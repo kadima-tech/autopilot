@@ -12,7 +12,7 @@
 //! autopilot image unavailable … image.add: say why a screenshot could not be captured
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
-//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request
+//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request or choice
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
@@ -647,8 +647,9 @@ async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutco
 }
 
 /// `autopilot discovery record`: what discovery found, written to the ticket.
-/// A block asks the user for the access it names; the command then waits for
-/// their answer, so the run stays open and the agent continues with it.
+/// A block asks the user for the access it names, and options ask them to
+/// choose an approach; the command then waits for their answer, so the run
+/// stays open and the agent continues with it.
 async fn discovery_record(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let input = match json_input(args) {
         Ok(input) => input,

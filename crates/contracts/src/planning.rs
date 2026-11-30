@@ -166,6 +166,10 @@ pub struct DelegateAction {
     pub task_id: String,
     #[contract(trim, min = 1, max = 30000)]
     pub objective: String,
+    /// Constraints the user stated, each quoted exactly; carried verbatim
+    /// into the worker's brief, and discovery marks an approach that breaks one.
+    #[contract(max = 10, items(trim, min = 1, max = 1000), default)]
+    pub constraints: Vec<String>,
     pub repo_id: Option<String>,
     #[contract(default = Risk::Low)]
     pub risk: Risk,

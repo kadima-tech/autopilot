@@ -24,6 +24,7 @@ import { agentStreamRows } from "./chat/agent-stream";
 import { loadHarnessFallbackOrder } from "./app-settings";
 import { findProjectTaskRow, getProjectTaskView, listProjectTaskViews, searchProjectTasks } from "./project-tasks";
 import { discoveryDecisionBlock, discoveryFromRow, discoverySplitProblem } from "./discovery";
+import { withUserConstraints } from "@autopilot/contracts/discovery";
 import { projectRepoChoice } from "./project-task-start";
 import { resolvedApplication, resolvedApplications, ticketApplication, type ResolvedApplication } from "./applications";
 import { APPLICATION_NAME_MAX } from "@autopilot/contracts";
@@ -1844,6 +1845,7 @@ export class PlanningService {
         kind: "delegate",
         taskId: String(task.id),
         objective: input.objective,
+        constraints: [],
         risk: input.risk,
       };
       const turnId = newId("pturn");
@@ -2751,7 +2753,8 @@ export class PlanningService {
           projectTaskId:action.taskId,
           repoId:action.repoId,
           title:task!.title,
-          objective:action.objective,
+          // The user's constraints ride in the brief verbatim, as its own section.
+          objective:withUserConstraints(action.objective,action.constraints),
           risk:action.risk,
         }};
       }

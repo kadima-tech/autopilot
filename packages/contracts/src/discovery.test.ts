@@ -3,6 +3,13 @@ import { test } from "node:test";
 import { BUG_REPORT_MARKER } from "./bug-report";
 import {
   DiscoveryRecordSchema,
+  discoveryChoice,
+  discoveryChoiceProblem,
+  discoveryOptionText,
+  discoveryOptionsProblem,
+  userConstraints,
+  withUserConstraints,
+  type DiscoveryOption,
   recordedReproduction,
   reproductionAfterProblem,
   reproductionHandoff,
@@ -47,4 +54,60 @@ test("the hand-off section keeps output that contains code fences inside its fen
   assert.match(section, /^## Reproduction\n\nReproduced with an investigate run on MyApp:/);
   assert.ok(section.includes("````\n```\nboom\n```\n````"), section);
   assert.ok(section.includes("**After the change**\n\n```\nfine\n```"), section);
+});
+
+test("the user's constraints ride in the brief verbatim, once, and read back the same", () => {
+  const said = ["No database operations by hand", "Keep  the\nAPI stable"];
+  const brief = withUserConstraints("Unblock deploys.", said);
+  assert.match(brief, /^Unblock deploys\.\n\n## Constraints you stated\n/);
+  assert.deepEqual(userConstraints(brief), ["No database operations by hand", "Keep the API stable"]);
+  // A re-delegation replaces the section rather than adding a second one, and keeps what follows it.
+  const again = withUserConstraints(`${brief}\n\n## Notes\n\nMore.`, ["Only one"]);
+  assert.equal(again.match(/## Constraints you stated/g)?.length, 1);
+  assert.match(again, /## Notes\n\nMore\.\n\n## Constraints you stated/);
+  assert.deepEqual(userConstraints(again), ["Only one"]);
+  assert.equal(withUserConstraints("Unblock deploys.", []), "Unblock deploys.");
+  assert.deepEqual(userConstraints("No section here"), []);
+});
+
+const option = (over: Partial<DiscoveryOption> = {}): DiscoveryOption => ({
+  title: "No-op migration plus a runbook",
+  changes: "Marks the migration applied.",
+  manualSteps: [],
+  repositories: [],
+  size: "small",
+  risk: "",
+  violates: [],
+  ...over,
+});
+
+test("an option says what is left by hand either way, its repositories, and the constraint it breaks", () => {
+  const manual = discoveryOptionText(option({ manualSteps: ["Run migrate resolve on dev"], violates: ["No database operations by hand"] }), 0);
+  assert.match(manual, /^1\. No-op migration plus a runbook \(Small\)/);
+  assert.match(manual, /You would still do by hand: Run migrate resolve on dev/);
+  assert.match(manual, /Repositories: this repository only/);
+  assert.match(manual, /Breaks your constraint: "No database operations by hand"/);
+  const clean = discoveryOptionText(option({ repositories: ["iam-service", "migration-runner"] }), 1);
+  assert.match(clean, /No manual steps/);
+  assert.match(clean, /Repositories: iam-service, migration-runner/);
+  assert.doesNotMatch(clean, /Breaks/);
+});
+
+test("options need two approaches and quote only constraints the user stated", () => {
+  const parsed = (violates: string[]) => DiscoveryRecordSchema.parse({ recommendation: "options", options: [{ ...option(), violates }, option()] }).options;
+  assert.match(discoveryOptionsProblem(parsed([]).slice(0, 1), []) ?? "", /at least two/);
+  assert.equal(discoveryOptionsProblem(parsed(["No database operations by hand"]), ["No database operations by hand"]), null);
+  assert.match(discoveryOptionsProblem(parsed(["No downtime"]), ["No database operations by hand"]) ?? "", /not one of the user's constraints/);
+  assert.match(discoveryOptionsProblem(parsed(["No downtime"]), []) ?? "", /states no constraints/);
+  assert.equal(DiscoveryRecordSchema.safeParse({ recommendation: "options", options: [{ ...option(), size: "huge" }] }).success, false);
+});
+
+test("a choice names one of the options or is the user's own approach in words", () => {
+  const options = [option(), option({ title: "Resolve mode" })];
+  assert.equal(discoveryChoiceProblem(options, 2, null), null);
+  assert.match(discoveryChoiceProblem(options, 3, null) ?? "", /no option 3/);
+  assert.match(discoveryChoiceProblem(options, null, "  ") ?? "", /write your own/);
+  assert.equal(discoveryChoiceProblem(options, null, "Do it in the deploy job"), null);
+  assert.deepEqual(discoveryChoice(options, 2, "", "u", "t"), { option: 2, title: "Resolve mode", text: "", decidedBy: "u", decidedAt: "t" });
+  assert.equal(discoveryChoice(options, null, "Mine", "u", "t").title, "Your own approach");
 });

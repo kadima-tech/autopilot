@@ -30,8 +30,8 @@ export * from "./access-grants";
 export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
-import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
-export { DISCOVERY_ACCESS_ACTION } from "./discovery";
+import { DISCOVERY_OPTIONS_MAX, DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
@@ -680,6 +680,8 @@ export const EventPayloads = {
     note: z.string().optional(),
     /** The "always allow" rule stored with this decision. */
     rule: z.string().optional(),
+    /** The approach chosen on a discovery choice (1-based). */
+    option: z.number().int().min(1).optional(),
   }),
   "session.started": z.object({
     runId: Id,
@@ -1233,6 +1235,11 @@ export const CommandPayloads = {
      * with `remember` it is where the "don't ask again" rule applies.
      */
     reach: z.enum(["computer", "project"]).optional(),
+    /**
+     * A discovery choice: the number (1-based) of the approach the user
+     * chose. Leave it out and give `note` to choose your own approach.
+     */
+    option: z.number().int().min(1).max(DISCOVERY_OPTIONS_MAX).optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /**

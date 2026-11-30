@@ -1,6 +1,16 @@
 import {
   DISCOVERY_OPEN_STATUSES,
+  DISCOVERY_OPTION_SIZES,
   DiscoveryRecordSchema,
+  discoveryChoice,
+  discoveryChoiceBrief,
+  discoveryChoiceLine,
+  discoveryChoiceProblem,
+  discoveryOptionCard,
+  discoveryOptionText,
+  discoveryOptionsProblem,
+  normalizedViolations,
+  userConstraints,
   REPRODUCTION_HOWS,
   discoveryAttention,
   discoveryMessage,
@@ -12,8 +22,11 @@ import {
   type ProjectTaskReproduction,
   type ReproductionHow,
   type DiscoveryDecisionKind,
+  type DiscoveryOption,
+  type DiscoveryOptionSize,
   type DiscoveryPackage,
   type DiscoveryRecordInput,
+  type ProjectTaskDiscoveryChoice,
   type DiscoveryStatus,
   type ProjectTaskDiscovery,
   type ProjectTaskDiscoveryDecision,
@@ -80,6 +93,30 @@ function asPackages(value: unknown): DiscoveryPackage[] {
   }));
 }
 
+function asOptions(value: unknown): DiscoveryOption[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => ({
+    title: String(item?.title ?? ""),
+    changes: String(item?.changes ?? ""),
+    manualSteps: asList(item?.manualSteps),
+    repositories: asList(item?.repositories),
+    size: DISCOVERY_OPTION_SIZES.includes(item?.size) ? (item.size as DiscoveryOptionSize) : "medium",
+    risk: String(item?.risk ?? ""),
+    violates: asList(item?.violates),
+  }));
+}
+
+function asChoice(value: any): ProjectTaskDiscoveryChoice | null {
+  if (!value || typeof value !== "object") return null;
+  return {
+    option: typeof value.option === "number" ? value.option : null,
+    title: String(value.title ?? ""),
+    text: String(value.text ?? ""),
+    decidedBy: String(value.decidedBy ?? ""),
+    decidedAt: String(value.decidedAt ?? ""),
+  };
+}
+
 function asDecision(value: any): ProjectTaskDiscoveryDecision | null {
   if (!value || typeof value !== "object") return null;
   return {
@@ -105,7 +142,7 @@ export function discoveryFromRow(row: Row): ProjectTaskDiscovery | null {
     couldNotInspect: asList(raw.couldNotInspect),
     risks: asList(raw.risks),
     summary: String(raw.summary ?? ""),
-    recommendation: raw.recommendation === "proceed" || raw.recommendation === "split" ? raw.recommendation : null,
+    recommendation: ["proceed", "split", "options"].includes(raw.recommendation) ? raw.recommendation : null,
     missingAccess: raw.missingAccess ? String(raw.missingAccess) : null,
     asked: asList(raw.asked),
     unrequestable: raw.unrequestable ? String(raw.unrequestable) : null,
@@ -113,6 +150,9 @@ export function discoveryFromRow(row: Row): ProjectTaskDiscovery | null {
     bug: raw.bug === true,
     reproduction: asReproduction(raw.reproduction),
     decision: asDecision(raw.decision),
+    options: asOptions(raw.options),
+    constraints: asList(raw.constraints),
+    choice: asChoice(raw.choice),
     workstreamId: raw.workstreamId ? String(raw.workstreamId) : null,
     updatedAt: String(raw.updatedAt ?? ""),
     failed: raw.failed === true,
@@ -148,6 +188,9 @@ function fresh(status: DiscoveryStatus, workstreamId: string | null, bug: boolea
     bug,
     reproduction: null,
     decision: null,
+    options: [],
+    constraints: [],
+    choice: null,
     workstreamId,
     updatedAt: new Date().toISOString(),
     failed: false,
@@ -173,6 +216,9 @@ export function discoveryStartBlock(row: Row): string | null {
   if (discovery.status === "split_recorded") {
     return "This ticket was split into work packages. Start one of the packages instead.";
   }
+  if (discovery.status === "options_proposed") {
+    return "Discovery found materially different approaches and is waiting for your choice. Choose one in its workstream before starting a worker.";
+  }
   // A ticket discovery could not settle starts again: the start re-runs
   // discovery, which is how a person retries a failed or unanswered one.
   return null;
@@ -193,12 +239,19 @@ This is an engineering ticket, so this run starts with discovery. Do not write o
 
 Recommendations:
 - \`proceed\`: the ticket can be implemented as specified. Everything you needed was inspected (\`couldNotInspect\` must be empty). Record it, then continue straight into implementation in this run.
+- \`options\`: there are materially different ways to solve it, and the user must choose. Materially different means one leaves manual steps for a person (database operations, console clicks, a runbook) where another does not, or they carry clearly different risk, scope or repositories. Add \`options\`: two or more objects \`{"title":"<approach>","changes":"<what it changes>","manualSteps":["<each step a person still does by hand>"],"repositories":["<every repository it touches>"],"size":"small|medium|large","risk":"<its risk>","violates":["<a constraint the user stated that it breaks, quoted exactly>"]}\`. List every manual step; leave \`manualSteps\` empty only when nothing is left by hand. Include an approach the brief recommends, but do not leave out a sound one because the brief prefers another. Recording it shows the options in the workstream and waits for the user's choice with the run still open: do not end your turn. When the command prints the choice, implement that approach. If it prints that nobody has chosen yet, run the \`${DISCOVERY_WAIT_COMMAND}\` command it names to keep waiting. A single clear approach is \`proceed\`: do not ask the user to confirm it.
 - \`split\`: the ticket should be split into several work packages to de-risk it. Add \`packages\`: at least two objects \`{"title":"<package>","risk":"<the risk this package removes>"}\`. Record it, then stop: end this run with a short summary. Do not implement anything. You never create the packages and never start them; the user decides whether to split as suggested, adjust the split or accept the risk.
 - \`blocked\`: you asked for access you need and still cannot inspect it. Add \`missingAccess\` naming exactly what access is missing and \`couldNotInspect\` listing what you could not see. Recording it asks the user for that access and waits for their answer with the run still open: do not end your turn. When the command prints the answer, continue with it: inspect what you could not, then record discovery again. If it prints that nobody has answered yet, run the \`${DISCOVERY_WAIT_COMMAND}\` command it names to keep waiting. Stop only when the user declines. Never guess, never judge on an unverified picture, and never use the user's credentials to get further.
 
 Ask before you say you have no access. A computer, an app on it, a live system, a login or Autopilot's own control plane is access you request with \`autopilot investigate request\` (see "Investigate where it happens"); the user approves it and the command waits for them. Request a target on a computer even when it is offline now. "No target is approved yet" or "the computer is offline" is not missing access until you have asked. Record \`blocked\` only once the user declined your request, or the access they approved still cannot reach what you need; a block without a request is refused unless \`unrequestable\` says why no request can give the access.
 
 Record exactly once. The record is the ticket's discovery result; keep \`inspected\`, \`couldNotInspect\` and \`risks\` short and specific.`;
+
+/** What the run is told about the constraints its brief carries, so an option that breaks one is marked. */
+function constraintsPrompt(constraints: string[]): string {
+  if (!constraints.length) return "";
+  return `\n\nThe user stated constraints (the brief's "Constraints you stated"). Every option that breaks one lists it in \`violates\`, quoted exactly:\n${constraints.map((c) => `- "${c}"`).join("\n")}`;
+}
 
 const REPRODUCTION_PROMPT = `## Reproduce it first
 
@@ -218,8 +271,14 @@ When you hand off, run the same reproduction again and pass its output to the pu
 The pull request then carries the reproduction's before and after output. It is refused without it, or when the output is unchanged.`;
 
 /** What a run on a ticket is told about discovery; a bug also gets the reproduction rule. */
-export function discoveryPrompt(bug: boolean): string {
-  return bug ? `${DISCOVERY_PROMPT}\n\n${REPRODUCTION_PROMPT}` : DISCOVERY_PROMPT;
+export function discoveryPrompt(bug: boolean, constraints: string[] = []): string {
+  const prompt = `${DISCOVERY_PROMPT}${constraintsPrompt(constraints)}`;
+  return bug ? `${prompt}\n\n${REPRODUCTION_PROMPT}` : prompt;
+}
+
+/** What a later run on the ticket is told once the user chose an approach. */
+function chosenPrompt(discovery: ProjectTaskDiscovery): string {
+  return `## Discovery is done\n\n${discoveryChoiceBrief(discovery, discovery.choice!)}`;
 }
 
 function acceptedPrompt(discovery: ProjectTaskDiscovery): string {
@@ -242,12 +301,14 @@ ${why}, so implement the ticket as specified. Do not run discovery again and do 
  */
 function openPrompt(discovery: ProjectTaskDiscovery): string {
   const attention = discoveryAttention(discovery.status)!;
-  const packages = discovery.packages.map((pkg, index) => `${index + 1}. ${pkg.title}`).join("\n");
+  const packages = discovery.packages.length
+    ? `\n\nProposed packages:\n${discovery.packages.map((pkg, index) => `${index + 1}. ${pkg.title}`).join("\n")}`
+    : discovery.options.length
+      ? `\n\nApproaches to choose from:\n${discovery.options.map(discoveryOptionText).join("\n")}`
+      : "";
   return `## Discovery is open
 
-${attention.title}: ${attention.detail}${discovery.summary ? `\n\nDiscovery found: ${discovery.summary}` : ""}${
-    packages ? `\n\nProposed packages:\n${packages}` : ""
-  }
+${attention.title}: ${attention.detail}${discovery.summary ? `\n\nDiscovery found: ${discovery.summary}` : ""}${packages}
 
 The decision is waiting on the user, and this workstream shows it as an action for them. Do not implement anything. Say that it is waiting and where the user decides, then stop.`;
 }
@@ -270,6 +331,8 @@ export async function prepareDiscoveryRun(
   db: Db,
   projectTaskId: string | null | undefined,
   workstreamId: string,
+  /** The run's brief, which carries the user's constraints. */
+  objective = "",
 ): Promise<{ prompt: string; supersededWorkstreamId: string | null; attention: DiscoveryAttentionEvent | null }> {
   const none = { prompt: "", supersededWorkstreamId: null, attention: null };
   if (!projectTaskId) return none;
@@ -277,9 +340,11 @@ export async function prepareDiscoveryRun(
   if (!discoveryApplies(task)) return none;
   const current = discoveryFromRow(task!);
   if (current?.status === "risk_accepted") return { ...none, prompt: `\n\n${acceptedPrompt(current)}` };
-  // Only a split is a decision a run waits on, and the run's workstream then
-  // carries it as a needs-you item: the brief never says more than the app shows.
-  if (current?.status === "split_proposed") {
+  if (current?.status === "option_chosen" && current.choice) return { ...none, prompt: `\n\n${chosenPrompt(current)}` };
+  // A split or a choice of approach is a decision a run waits on, and the
+  // run's workstream then carries it as a needs-you item: the brief never
+  // says more than the app shows.
+  if (current?.status === "split_proposed" || current?.status === "options_proposed") {
     return {
       ...none,
       prompt: `\n\n${openPrompt(current)}`,
@@ -292,10 +357,11 @@ export async function prepareDiscoveryRun(
   // discovery that needed a person (often a turn that failed, such as an
   // unassigned harness): this run is the retry, and inspects for itself.
   const bug = taskIsBug(task!);
-  await save(db, projectTaskId, fresh("discovering", workstreamId, bug));
+  const constraints = userConstraints(objective);
+  await save(db, projectTaskId, { ...fresh("discovering", workstreamId, bug), constraints });
   return {
     ...none,
-    prompt: `\n\n${discoveryPrompt(bug)}`,
+    prompt: `\n\n${discoveryPrompt(bug, constraints)}`,
     supersededWorkstreamId:
       (current?.status === "blocked" || current?.status === "needs_human") && current.workstreamId && current.workstreamId !== workstreamId
         ? current.workstreamId
@@ -341,11 +407,19 @@ export async function recordDiscovery(
   const input: DiscoveryRecordInput = parsed.data;
   const bug = current.bug || taskIsBug(task);
   const problem =
-    discoveryRecordProblem(input) ?? reproductionProblem(input, bug) ?? (options.canAsk ? unaskedBlockProblem(input, current.asked) : null);
+    discoveryRecordProblem(input, current.constraints) ??
+    reproductionProblem(input, bug) ??
+    (options.canAsk ? unaskedBlockProblem(input, current.asked) : null);
   if (problem) return { ok: false, error: problem };
 
   const status: DiscoveryStatus =
-    input.recommendation === "blocked" ? "blocked" : input.recommendation === "split" ? "split_proposed" : "proceed";
+    input.recommendation === "blocked"
+      ? "blocked"
+      : input.recommendation === "split"
+        ? "split_proposed"
+        : input.recommendation === "options"
+          ? "options_proposed"
+          : "proceed";
   const discovery: ProjectTaskDiscovery = {
     ...fresh(status, workstreamId, bug),
     inspected: input.inspected,
@@ -358,6 +432,11 @@ export async function recordDiscovery(
     asked: current.asked,
     unrequestable: input.recommendation === "blocked" ? input.unrequestable ?? null : null,
     packages: input.recommendation === "split" ? input.packages : [],
+    options:
+      input.recommendation === "options"
+        ? input.options.map((option) => ({ ...option, violates: normalizedViolations(option, current.constraints) }))
+        : [],
+    constraints: current.constraints,
     reproduction: input.reproduction ? recordedReproduction(input.reproduction) : null,
   };
   await save(db, String(task.id), discovery);
@@ -366,12 +445,14 @@ export async function recordDiscovery(
       ? "Recorded. Continue into implementation."
       : status === "split_proposed"
         ? "Recorded. The user decides whether to split. Stop now and do not implement anything."
-        : "Recorded. The user is asked for this access.";
+        : status === "options_proposed"
+          ? "Recorded. The user is asked to choose an approach."
+          : "Recorded. The user is asked for this access.";
   return { ok: true, discovery, message: discoveryMessage(discovery), next };
 }
 
 /** The rule behind "never judge an unverified picture"; null when the record is acceptable. */
-export function discoveryRecordProblem(input: DiscoveryRecordInput): string | null {
+export function discoveryRecordProblem(input: DiscoveryRecordInput, constraints: string[] = []): string | null {
   if (input.recommendation === "blocked") {
     if (!input.missingAccess) return "A blocked discovery must name the missing access (missingAccess).";
     return null;
@@ -383,6 +464,7 @@ export function discoveryRecordProblem(input: DiscoveryRecordInput): string | nu
   if (input.recommendation === "split" && input.packages.length < 2) {
     return "A split recommendation needs at least two work packages, each with the risk it removes.";
   }
+  if (input.recommendation === "options") return discoveryOptionsProblem(input.options, constraints);
   return null;
 }
 
@@ -615,4 +697,86 @@ export async function reopenDiscovery(db: Db, projectTaskId: string, workstreamI
   const reopened = { ...fresh("discovering", workstreamId, current.bug), asked: current.asked };
   await save(db, projectTaskId, reopened);
   return reopened;
+}
+
+/* ------------------------------------------------------------------ */
+/* Options ask the user to choose and hold the run                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The choice an options record opens: the approval card the workstream shows
+ * with every option inline. Its scope carries the options and the user's
+ * constraints, so the card renders them without reading the ticket.
+ */
+export function discoveryChoiceRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): {
+  title: string;
+  detail: string;
+  scope: Record<string, unknown>;
+} {
+  const lines = [
+    discovery.summary || "Discovery found materially different ways to solve this ticket.",
+    "The run waits for you: choose an approach, or write your own.",
+  ];
+  return {
+    title: "Choose how to solve this ticket",
+    detail: lines.join("\n"),
+    scope: {
+      projectTaskId,
+      // Each option in the words the card shows, so the app renders and never rewords them.
+      options: discovery.options.map(discoveryOptionCard),
+      constraints: discovery.constraints,
+      answerLabel: "Write your own",
+      approveLabel: "Choose",
+      declineLabel: null,
+    },
+  };
+}
+
+/** What the agent is told while its options wait for the user's choice. */
+export function discoveryChoiceWaiting(approvalId: string): string {
+  return `Nobody has chosen an approach yet. Keep the run open: run \`${DISCOVERY_WAIT_COMMAND} ${approvalId}\` to keep waiting.`;
+}
+
+/** What the agent is told once the user answered its options. */
+export function discoveryChoiceAnswer(discovery: ProjectTaskDiscovery | null, decision: "approved" | "denied", note: string | null | undefined): string {
+  if (decision === "denied" || !discovery?.choice) {
+    const said = note?.trim() ? `\n\nThe user said: ${note.trim()}` : "";
+    return `The user did not choose an approach.${said}\n\nStop now: nothing is implemented until an approach is chosen.`;
+  }
+  return discoveryChoiceBrief(discovery, discovery.choice);
+}
+
+export type DiscoveryChoiceResult = { ok: true; discovery: ProjectTaskDiscovery; message: string } | { ok: false; error: string };
+
+/**
+ * The user chose among the options: one of them by number, or their own
+ * approach in words. The choice, who made it and when stay on the ticket and
+ * discovery settles; the caller tells the run.
+ */
+export async function chooseDiscoveryOption(
+  db: Db,
+  projectTaskId: string,
+  input: { option?: number | null; text?: string | null },
+  actorId: string,
+): Promise<DiscoveryChoiceResult> {
+  const task = await db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]);
+  const current = task ? discoveryFromRow(task) : null;
+  if (!current || current.status !== "options_proposed") {
+    return { ok: false, error: current ? `There is no choice of approach open on this ticket (${current.label}).` : "This ticket has no discovery to choose on." };
+  }
+  const problem = discoveryChoiceProblem(current.options, input.option, input.text);
+  if (problem) return { ok: false, error: problem };
+  const decidedAt = new Date().toISOString();
+  const choice = discoveryChoice(current.options, input.option, input.text, actorId, decidedAt);
+  const status: DiscoveryStatus = "option_chosen";
+  const next: ProjectTaskDiscovery = {
+    ...current,
+    status,
+    choice,
+    updatedAt: decidedAt,
+    label: DISCOVERY_STATE_LABELS[status],
+    open: DISCOVERY_OPEN_STATUSES.includes(status),
+  };
+  await save(db, projectTaskId, next);
+  return { ok: true, discovery: next, message: `Discovery · You chose ${discoveryChoiceLine(choice)}. The agent continues with it.` };
 }
