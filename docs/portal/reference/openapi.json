@@ -7469,6 +7469,62 @@
         ],
         "x-generated": "typescript"
       },
+      "DiscoveryOption": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "string",
+            "description": "What this approach changes."
+          },
+          "manualSteps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a person would still have to do by hand (database operations, console clicks, a runbook). Empty when nothing."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every repository it touches, by name."
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ]
+          },
+          "risk": {
+            "type": "string",
+            "description": "The risk it carries, when it differs from the others."
+          },
+          "violates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The user's stated constraints it breaks, quoted as the brief states them."
+          }
+        },
+        "required": [
+          "title",
+          "changes",
+          "manualSteps",
+          "repositories",
+          "size",
+          "risk",
+          "violates"
+        ],
+        "description": "One materially different approach discovery found: what it changes, what a person would still do by hand, the repositories it touches, its rough size, and the user's constraints it breaks.",
+        "x-generated": "typescript"
+      },
       "DiscoveryPackage": {
         "type": "object",
         "properties": {
@@ -12630,6 +12686,13 @@
                   "objective": {
                     "type": "string"
                   },
+                  "constraints": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Constraints the user stated in the conversation (for example \"no database operations by hand\"), each quoted exactly as they said it. They are carried verbatim into the worker's brief, and discovery marks an approach that breaks one."
+                  },
                   "risk": {
                     "type": "string",
                     "enum": [
@@ -12657,6 +12720,7 @@
                   "kind",
                   "taskId",
                   "objective",
+                  "constraints",
                   "risk"
                 ]
               },
@@ -14823,7 +14887,9 @@
               "split_proposed",
               "risk_accepted",
               "split_recorded",
-              "needs_human"
+              "needs_human",
+              "options_proposed",
+              "option_chosen"
             ]
           },
           "inspected": {
@@ -14854,6 +14920,7 @@
               {
                 "type": "string",
                 "enum": [
+                  "options",
                   "split",
                   "proceed"
                 ]
@@ -14917,6 +14984,31 @@
               }
             ]
           },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryOption"
+            },
+            "description": "The materially different approaches, when discovery found more than one."
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The constraints the user stated, verbatim from the run's brief."
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryChoice"
+              }
+            ],
+            "description": "The approach the user chose among the options; null until they choose."
+          },
           "workstreamId": {
             "type": [
               "null",
@@ -14953,6 +15045,9 @@
           "bug",
           "reproduction",
           "decision",
+          "options",
+          "constraints",
+          "choice",
           "workstreamId",
           "updatedAt",
           "failed",
@@ -14960,6 +15055,41 @@
           "open"
         ],
         "description": "A ticket's discovery result, as the board and the ticket page read it.",
+        "x-generated": "typescript"
+      },
+      "ProjectTaskDiscoveryChoice": {
+        "type": "object",
+        "properties": {
+          "option": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "The chosen option's number (1-based); null when the user wrote their own approach."
+          },
+          "title": {
+            "type": "string",
+            "description": "The chosen option's title, or \"Your own approach\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the user wrote: their own approach, or a note beside an option."
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "option",
+          "title",
+          "text",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "description": "What the user chose among the options: one of them, or their own approach.",
         "x-generated": "typescript"
       },
       "ProjectTaskDiscoveryDecision": {
@@ -26708,7 +26838,7 @@
     "/api/agent/tools/discovery": {
       "post": {
         "summary": "Record a run's discovery",
-        "description": "An engineering run records what discovery found on its ticket before\nimplementing (`autopilot discovery record`): what was inspected and what\ncould not be, the risks and a recommendation. It lands on the ticket and\nin the run's conversation, once per run. `split` leaves the ticket\nwaiting on the user. `blocked` asks the user for the access it names: it\nopens an access request and answers `decision: pending` with its\n`approvalId`, which `autopilot discovery wait` polls with the run open.\nA run that may request access must have asked for it with\n`autopilot investigate request` before it records a block, unless it says\nin `unrequestable` why no request can give it.\n",
+        "description": "An engineering run records what discovery found on its ticket before\nimplementing (`autopilot discovery record`): what was inspected and what\ncould not be, the risks and a recommendation. It lands on the ticket and\nin the run's conversation, once per run. `split` leaves the ticket\nwaiting on the user. `blocked` asks the user for the access it names: it\nopens an access request and answers `decision: pending` with its\n`approvalId`, which `autopilot discovery wait` polls with the run open.\n`options` lists two or more materially different approaches (manual\nsteps, risk, scope or repositories differ); it opens a choice the\nworkstream shows with every option inline and answers the same way, and\nthe user's choice is what the wait prints. An option that names a\nconstraint it breaks must quote one the run's brief states.\nA run that may request access must have asked for it with\n`autopilot investigate request` before it records a block, unless it says\nin `unrequestable` why no request can give it.\n",
         "security": [
           {
             "leaseToken": []
@@ -26726,6 +26856,7 @@
                     "enum": [
                       "proceed",
                       "split",
+                      "options",
                       "blocked"
                     ]
                   },
@@ -26795,6 +26926,79 @@
                       "required": [
                         "title",
                         "risk"
+                      ]
+                    }
+                  },
+                  "options": {
+                    "type": "array",
+                    "maxItems": 6,
+                    "description": "For `options`: two or more materially different approaches the user chooses among.",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "changes": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000,
+                          "description": "What the approach changes."
+                        },
+                        "manualSteps": {
+                          "type": "array",
+                          "maxItems": 20,
+                          "default": [],
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1000
+                          },
+                          "description": "Every step a person would still do by hand; empty when none."
+                        },
+                        "repositories": {
+                          "type": "array",
+                          "maxItems": 10,
+                          "default": [],
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200
+                          },
+                          "description": "Every repository it touches."
+                        },
+                        "size": {
+                          "type": "string",
+                          "enum": [
+                            "small",
+                            "medium",
+                            "large"
+                          ]
+                        },
+                        "risk": {
+                          "type": "string",
+                          "maxLength": 2000,
+                          "default": ""
+                        },
+                        "violates": {
+                          "type": "array",
+                          "maxItems": 20,
+                          "default": [],
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1000
+                          },
+                          "description": "The user's constraints from the brief it breaks",
+                          "quoted exactly.": null
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "changes",
+                        "size"
                       ]
                     }
                   },
@@ -26870,17 +27074,18 @@
                           "enum": [
                             "proceed",
                             "split_proposed",
+                            "options_proposed",
                             "blocked"
                           ]
                         },
                         "decision": {
                           "type": "string",
                           "const": "pending",
-                          "description": "Only for a block."
+                          "description": "Only for a block or options."
                         },
                         "approvalId": {
                           "type": "string",
-                          "description": "Only for a block: the access request to wait on."
+                          "description": "Only for a block or options: the access request or choice to wait on."
                         },
                         "message": {
                           "type": "string"
@@ -26910,7 +27115,7 @@
             }
           },
           "400": {
-            "description": "The run is not on an engineering ticket, discovery is not open on it\n(already recorded, or not started), the record is invalid or breaks a\nrule (a block names no missing access, a split has fewer than two\npackages, a bug has no reproduction, a block was never asked for), the\ntool is not granted to this run, or the run has finished.\n",
+            "description": "The run is not on an engineering ticket, discovery is not open on it\n(already recorded, or not started), the record is invalid or breaks a\nrule (a block names no missing access, a split has fewer than two\npackages, options have fewer than two approaches or quote a constraint\nthe brief does not state, a bug has no reproduction, a block was never\nasked for), the\ntool is not granted to this run, or the run has finished.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -26936,8 +27141,8 @@
     },
     "/api/agent/tools/discovery/status": {
       "post": {
-        "summary": "Read the answer to a discovery access request",
-        "description": "The user's answer to the access request a blocked discovery opened, for\n`autopilot discovery wait` while the run holds on it. `decision` speaks\nthe tool-approval words and `message` is what the agent reads.\n",
+        "summary": "Read the answer to a discovery access request or choice",
+        "description": "The user's answer to the access request a blocked discovery opened, or\ntheir choice among the approaches an options record offered, for\n`autopilot discovery wait` while the run holds on it. `decision` speaks\nthe tool-approval words and `message` is what the agent reads: for a\nchoice, the chosen approach in full (or the user's own approach).\n",
         "security": [
           {
             "leaseToken": []
@@ -27024,7 +27229,7 @@
             }
           },
           "400": {
-            "description": "This run has no access request with that id, or it has finished.",
+            "description": "This run has no access request or choice with that id, or it has finished.",
             "content": {
               "application/json": {
                 "schema": {
@@ -33882,7 +34087,8 @@
                           "kind": "delegate",
                           "risk": "low",
                           "taskId": "ptask_5588bfbafd",
-                          "objective": "Search notes by title"
+                          "objective": "Search notes by title",
+                          "constraints": []
                         },
                         "actor": {
                           "kind": "mcp",
@@ -33901,7 +34107,8 @@
                         "kind": "delegate",
                         "risk": "low",
                         "taskId": "ptask_5588bfbafd",
-                        "objective": "Search notes by title"
+                        "objective": "Search notes by title",
+                        "constraints": []
                       },
                       "reason": "ship it",
                       "status": "pending",

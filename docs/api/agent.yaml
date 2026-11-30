@@ -616,6 +616,11 @@ paths:
         waiting on the user. `blocked` asks the user for the access it names: it
         opens an access request and answers `decision: pending` with its
         `approvalId`, which `autopilot discovery wait` polls with the run open.
+        `options` lists two or more materially different approaches (manual
+        steps, risk, scope or repositories differ); it opens a choice the
+        workstream shows with every option inline and answers the same way, and
+        the user's choice is what the wait prints. An option that names a
+        constraint it breaks must quote one the run's brief states.
         A run that may request access must have asked for it with
         `autopilot investigate request` before it records a block, unless it says
         in `unrequestable` why no request can give it.
@@ -628,7 +633,7 @@ paths:
             schema:
               type: object
               properties:
-                recommendation: { type: string, enum: [proceed, split, blocked] }
+                recommendation: { type: string, enum: [proceed, split, options, blocked] }
                 summary: { type: string, maxLength: 4000, default: "", description: What was found. }
                 inspected: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 1000 }, description: What was inspected. }
                 couldNotInspect: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 1000 }, description: What could not be inspected. }
@@ -645,6 +650,21 @@ paths:
                       title: { type: string, minLength: 1, maxLength: 200 }
                       risk: { type: string, minLength: 1, maxLength: 2000 }
                     required: [title, risk]
+                options:
+                  type: array
+                  maxItems: 6
+                  description: "For `options`: two or more materially different approaches the user chooses among."
+                  items:
+                    type: object
+                    properties:
+                      title: { type: string, minLength: 1, maxLength: 200 }
+                      changes: { type: string, minLength: 1, maxLength: 2000, description: What the approach changes. }
+                      manualSteps: { type: array, maxItems: 20, default: [], items: { type: string, minLength: 1, maxLength: 1000 }, description: Every step a person would still do by hand; empty when none. }
+                      repositories: { type: array, maxItems: 10, default: [], items: { type: string, minLength: 1, maxLength: 200 }, description: Every repository it touches. }
+                      size: { type: string, enum: [small, medium, large] }
+                      risk: { type: string, maxLength: 2000, default: "" }
+                      violates: { type: array, maxItems: 20, default: [], items: { type: string, minLength: 1, maxLength: 1000 }, description: The user's constraints from the brief it breaks, quoted exactly. }
+                    required: [title, changes, size]
                 reproduction:
                   type: object
                   description: For a bug, how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.
@@ -673,9 +693,9 @@ paths:
                   result:
                     type: object
                     properties:
-                      status: { type: string, enum: [proceed, split_proposed, blocked] }
-                      decision: { type: string, const: pending, description: Only for a block. }
-                      approvalId: { type: string, description: "Only for a block: the access request to wait on." }
+                      status: { type: string, enum: [proceed, split_proposed, options_proposed, blocked] }
+                      decision: { type: string, const: pending, description: Only for a block or options. }
+                      approvalId: { type: string, description: "Only for a block or options: the access request or choice to wait on." }
                       message: { type: string }
                     required: [status, message]
                 required: [ok, result]
@@ -691,7 +711,9 @@ paths:
             The run is not on an engineering ticket, discovery is not open on it
             (already recorded, or not started), the record is invalid or breaks a
             rule (a block names no missing access, a split has fewer than two
-            packages, a bug has no reproduction, a block was never asked for), the
+            packages, options have fewer than two approaches or quote a constraint
+            the brief does not state, a bug has no reproduction, a block was never
+            asked for), the
             tool is not granted to this run, or the run has finished.
           content:
             application/json:
@@ -702,11 +724,13 @@ paths:
 
   /api/agent/tools/discovery/status:
     post:
-      summary: Read the answer to a discovery access request
+      summary: Read the answer to a discovery access request or choice
       description: |
-        The user's answer to the access request a blocked discovery opened, for
+        The user's answer to the access request a blocked discovery opened, or
+        their choice among the approaches an options record offered, for
         `autopilot discovery wait` while the run holds on it. `decision` speaks
-        the tool-approval words and `message` is what the agent reads.
+        the tool-approval words and `message` is what the agent reads: for a
+        choice, the chosen approach in full (or the user's own approach).
       security:
         - leaseToken: []
       requestBody:
@@ -745,7 +769,7 @@ paths:
                   approvalId: apv_840510ac26
                   message: "Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait apv_840510ac26` to keep waiting."
         "400":
-          description: This run has no access request with that id, or it has finished.
+          description: This run has no access request or choice with that id, or it has finished.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

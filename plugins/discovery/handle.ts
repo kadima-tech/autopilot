@@ -83,6 +83,10 @@ function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscov
         })
       : null,
     decision: null,
+    // The discovery step records verdicts only; a choice of approach is asked in the run.
+    options: [],
+    constraints: [],
+    choice: null,
     workstreamId: null,
     updatedAt: new Date().toISOString(),
     // Discovery could not judge at all: a failed turn, not a question for a person.

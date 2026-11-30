@@ -250,7 +250,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     key: "discovery.record",
     name: "Record discovery",
     description:
-      "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split or blocked on missing access). The agent never splits a ticket or decides a split itself.",
+      "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket, decides a split or chooses among options itself.",
     permission: "ticket:discover",
     parameters: [
       param("recommendation", "string", "proceed, split or blocked.", true),

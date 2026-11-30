@@ -232,13 +232,13 @@ paths:
                     payload:
                       actionId: paction_721dccd2da
                       reason: ship it
-                      action: { kind: delegate, risk: low, taskId: ptask_5588bfbafd, objective: Search notes by title }
+                      action: { kind: delegate, risk: low, taskId: ptask_5588bfbafd, objective: Search notes by title, constraints: [] }
                       actor: { kind: mcp, id: mcp_c3bba795ad, name: Claude Code }
                     createdAt: "2026-11-27T02:24:51.198Z"
                 actions:
                   - id: paction_721dccd2da
                     conversationId: pconv_73001dfbea
-                    action: { kind: delegate, risk: low, taskId: ptask_5588bfbafd, objective: Search notes by title }
+                    action: { kind: delegate, risk: low, taskId: ptask_5588bfbafd, objective: Search notes by title, constraints: [] }
                     reason: ship it
                     status: pending
                     result: null

@@ -355,6 +355,16 @@ impl Command {
         Self::new("approval.resolve", payload, "Could not resolve the approval.")
     }
 
+    /// Choose one of the approaches discovery offered (a discovery choice):
+    /// the agent continues with option `number`.
+    pub fn choose_option(approval_id: &str, number: u32) -> Self {
+        Self::new(
+            "approval.resolve",
+            json!({ "approvalId": approval_id, "decision": "approved", "option": number }),
+            "Could not send your choice.",
+        )
+    }
+
     /// Answer an approval that asks the user something (an agent's access
     /// request): approve it with the user's words, which the agent reads.
     pub fn answer_approval(approval_id: &str, answer: &str) -> Self {

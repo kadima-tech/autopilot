@@ -53,7 +53,7 @@ import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -168,9 +168,13 @@ import {
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, requestDesignTicket, skipDesignGate } from "./design-tickets";
 import {
   decideDiscovery,
+  chooseDiscoveryOption,
   discoveryAccessAnswer,
   discoveryAccessRequest,
   discoveryAccessWaiting,
+  discoveryChoiceAnswer,
+  discoveryChoiceRequest,
+  discoveryChoiceWaiting,
   discoveryFromRow,
   accessRequestLine,
   discoveryStartBlock,
@@ -716,6 +720,7 @@ export class CommandService {
             input.payload.remember === true,
             input.payload.autoApprove === true,
             input.payload.reach,
+            input.payload.option,
           );
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
@@ -1674,9 +1679,10 @@ export class CommandService {
    * It lands on the ticket and in the run's conversation. A split leaves the
    * ticket waiting on the user and the agent is told to stop; the
    * pull-request tool refuses while the decision is open. A block asks the
-   * user for the access it names: it opens an access request on the run and
-   * answers "pending", and the agent's command waits on
-   * `discoveryAccessStatus` with the run still open.
+   * user for the access it names, and options ask them to choose an
+   * approach: either opens an approval on the run and answers "pending", and
+   * the agent's command waits on `discoveryAccessStatus` with the run still
+   * open.
    */
   async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
     const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
@@ -1691,20 +1697,26 @@ export class CommandService {
     const projectTaskId = String(ws.project_task_id);
     const events: EventInput[] = [];
     let approvalId: string | null = null;
-    if (recorded.discovery.status === "blocked") {
+    const asks =
+      recorded.discovery.status === "blocked"
+        ? { action: DISCOVERY_ACCESS_ACTION, request: discoveryAccessRequest(projectTaskId, recorded.discovery), waiting: discoveryAccessWaiting }
+        : recorded.discovery.status === "options_proposed"
+          ? { action: DISCOVERY_CHOICE_ACTION, request: discoveryChoiceRequest(projectTaskId, recorded.discovery), waiting: discoveryChoiceWaiting }
+          : null;
+    if (asks) {
       approvalId = newId("apv");
-      const request = discoveryAccessRequest(projectTaskId, recorded.discovery);
+      const { request } = asks;
       await this.db.rows(
         `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
          values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
-        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), DISCOVERY_ACCESS_ACTION, JSON.stringify(request.scope)],
+        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), asks.action, JSON.stringify(request.scope)],
       );
       events.push({
         type: "approval.requested",
         payload: {
           approvalId,
           runId: String(run.id),
-          action: DISCOVERY_ACCESS_ACTION,
+          action: asks.action,
           title: request.title,
           detail: request.detail,
           severity: "normal",
@@ -1723,14 +1735,14 @@ export class CommandService {
     });
     await this.store.append(String(ws.id), events, "worker");
     this.boardChanged();
-    if (approvalId) {
+    if (approvalId && asks) {
       return {
         ok: true,
         result: {
           status: recorded.discovery.status,
           decision: "pending",
           approvalId,
-          message: `${recorded.next} ${discoveryAccessWaiting(approvalId)}`,
+          message: `${recorded.next} ${asks.waiting(approvalId)}`,
         },
       };
     }
@@ -1739,32 +1751,86 @@ export class CommandService {
 
   /**
    * `autopilot discovery wait`: the user's answer to the run's access
-   * request, for the agent's command that holds the run open on it.
-   * `decision` speaks the tool-approval words (pending, allow, deny) and
-   * `message` is what the agent reads.
+   * request or choice of approach, for the agent's command that holds the run
+   * open on it. `decision` speaks the tool-approval words (pending, allow,
+   * deny) and `message` is what the agent reads.
    */
   async discoveryAccessStatus(input: { token?: string; approvalId?: unknown }): Promise<CommandResult> {
     const access = await this.activeRunForToken(input.token, "The run has already finished");
     if (!access.ok) return access;
     const approval = await this.db.one<Row>(
-      `select status, note from approvals where id = $1 and run_id = $2 and action = $3`,
-      [String(input.approvalId ?? ""), String(access.run.id), DISCOVERY_ACCESS_ACTION],
+      `select status, note, action, scope->>'projectTaskId' as project_task_id from approvals
+        where id = $1 and run_id = $2 and action in ($3, $4)`,
+      [String(input.approvalId ?? ""), String(access.run.id), DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION],
     );
     if (!approval) return { ok: false, error: "Unknown access request" };
     const approvalId = String(input.approvalId);
+    const choice = approval.action === DISCOVERY_CHOICE_ACTION;
     if (approval.status === "pending") {
-      return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId, message: discoveryAccessWaiting(approvalId) } };
+      const message = choice ? discoveryChoiceWaiting(approvalId) : discoveryAccessWaiting(approvalId);
+      return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId, message } };
     }
     const decided = approval.status === "approved" ? "approved" : "denied";
+    const task = choice && approval.project_task_id
+      ? await this.db.one<Row>(`select * from project_tasks where id = $1`, [approval.project_task_id])
+      : null;
     return {
       ok: true,
       result: {
         decision: (decided === "approved" ? "allow" : "deny") satisfies ToolApprovalDecision,
         approvalId,
         note: approval.note ?? undefined,
-        message: discoveryAccessAnswer(decided, approval.note),
+        message: choice
+          ? discoveryChoiceAnswer(task ? discoveryFromRow(task) : null, decided, approval.note)
+          : discoveryAccessAnswer(decided, approval.note),
       },
     };
+  }
+
+  /**
+   * The user chose among discovery's options (or wrote their own approach).
+   * The choice settles discovery on the ticket; while the run waits, its
+   * command prints it to the agent. When the run has ended without it, the
+   * choice is sent to the workstream as the user's message, which continues
+   * the work on it.
+   */
+  private async answerDiscoveryChoice(
+    approval: Row,
+    decision: "approved" | "denied",
+    note: string | undefined,
+    option: number | undefined,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const approvalId = String(approval.id);
+    const workstreamId = String(approval.workstream_id);
+    const scope = (typeof approval.scope === "string" ? JSON.parse(approval.scope) : approval.scope) ?? {};
+    const projectTaskId = typeof scope.projectTaskId === "string" ? scope.projectTaskId : null;
+    if (!projectTaskId) return { ok: false, error: "This choice names no ticket" };
+    const text = note?.trim() || undefined;
+    const events: EventInput[] = [];
+    let chosen: string | null = null;
+    if (decision === "approved") {
+      const result = await chooseDiscoveryOption(this.db, projectTaskId, { option: option ?? null, text: text ?? null }, actorId);
+      if (!result.ok) return result;
+      chosen = discoveryChoiceAnswer(result.discovery, "approved", text);
+      events.push({ type: "discovery.recorded", payload: { projectTaskId, status: result.discovery.status, message: result.message } });
+    }
+    await this.db.rows(
+      `update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1`,
+      [approvalId, decision, text ?? null, actorId],
+    );
+    events.unshift({
+      type: "approval.resolved",
+      payload: { approvalId, decision, ...(text ? { note: text } : {}), ...(option ? { option } : {}) },
+    });
+    await this.store.append(workstreamId, events, actorId);
+    this.boardChanged();
+    const run = approval.run_id ? await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]) : null;
+    if (!runIsLive(run?.status) && chosen) {
+      const sent = await this.messageToWorkstream(workstreamId, chosen, actorId);
+      if (!sent.ok) return sent;
+    }
+    return { ok: true };
   }
 
   /**
@@ -3887,6 +3953,7 @@ export class CommandService {
     remember = false,
     autoApprove = false,
     reach?: "computer" | "project",
+    option?: number,
   ): Promise<CommandResult> {
     const approval = await this.db.one<Row>(`select * from approvals where id = $1`, [approvalId]);
     if (!approval) return { ok: false, error: "Unknown approval" };
@@ -3897,6 +3964,10 @@ export class CommandService {
     if (approval.action === DISCOVERY_ACCESS_ACTION) {
       if (autoApprove || remember) return { ok: false, error: "An access request is answered by the user each time" };
       return this.answerDiscoveryAccess(approval, decision, note, actorId);
+    }
+    if (approval.action === DISCOVERY_CHOICE_ACTION) {
+      if (autoApprove || remember) return { ok: false, error: "A choice of approach is the user's each time" };
+      return this.answerDiscoveryChoice(approval, decision, note, option, actorId);
     }
 
     if (isInvestigateApprovalAction(approval.action)) {

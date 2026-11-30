@@ -172,6 +172,10 @@ pub struct ApprovalResolve {
     /// An investigation approval's reach: the computer it was asked for, or
     /// every computer the project uses.
     pub reach: Option<ApprovalReach>,
+    /// A discovery choice: the number (1-based) of the approach the user
+    /// chose. Left out with a `note`, the user chose their own approach.
+    #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
+    pub option: Option<i64>,
 }
 
 /// Where an investigation approval applies.
