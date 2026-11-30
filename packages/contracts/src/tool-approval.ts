@@ -47,6 +47,9 @@ export interface ToolApprovalSubject {
 /** The `project.configuration` key that switches auto-approve on. */
 export const AUTO_APPROVE_TOOLS_KEY = "autoApproveTools";
 
+/** The tool a worker asks under before committing more files than one run may; it always asks. */
+export const LARGE_COMMIT_TOOL = "autopilot.commit";
+
 /** Whether a project allows every tool call without asking; off unless explicitly on. */
 export function projectAutoApprovesTools(configuration: unknown): boolean {
   if (!configuration || typeof configuration !== "object" || Array.isArray(configuration)) return false;

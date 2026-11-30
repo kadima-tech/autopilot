@@ -883,7 +883,29 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
         return ToolOutcome::default();
     }
     let deadline = tokio::time::Instant::now() + Duration::from_millis(config.approval_timeout_ms.filter(|ms| *ms > 0).unwrap_or(APPROVAL_WAIT_MS));
-    let fail = |err: String| answer("deny", &format!("Autopilot could not decide on this tool call: {err}"));
+    let body = json!({ "tool": event.get("tool_name"), "input": event.get("tool_input").cloned().unwrap_or_else(|| json!({})) });
+    let result = match request_approval(&config.approval_url, token, &body, deadline).await {
+        Ok(result) => result,
+        Err(err) => return answer("deny", &format!("Autopilot could not decide on this tool call: {err}")),
+    };
+    match result.get("decision").and_then(Value::as_str) {
+        Some("allow") => answer("allow", "Approved in Autopilot."),
+        Some("deny") => {
+            // The control plane names the missing grant and where to give it.
+            if let Some(message) = result.get("message").and_then(Value::as_str).filter(|message| !message.is_empty()) {
+                return answer("deny", message);
+            }
+            let note = result.get("note").and_then(Value::as_str).map(|note| format!(" {note}")).unwrap_or_default();
+            answer("deny", &format!("The user denied this in Autopilot.{note} Do not retry it; find another way or explain what you need."))
+        }
+        _ => answer("deny", "Nobody approved this in Autopilot in time. Continue without it and say what still needs to run."),
+    }
+}
+
+/// Ask the control plane's approval endpoint about `body` (`{ tool, input }`)
+/// and wait for the user until `deadline`. The answer is the last status:
+/// its `decision` is allow, deny, or still pending once the deadline passed.
+pub async fn request_approval(approval_url: &str, token: &str, body: &Value, deadline: tokio::time::Instant) -> Result<Value, String> {
     let call = |request: reqwest::RequestBuilder| async move {
         let response = request.bearer_auth(token).header("content-type", "application/json").send().await.map_err(|err| err.to_string())?;
         let ok = response.status().is_success();
@@ -893,37 +915,14 @@ async fn approval_hook(config: &ToolConfig, token: &str, stdin: &mut dyn std::io
         }
         Ok::<Value, String>(data.get("result").cloned().unwrap_or_else(|| json!({})))
     };
-    let body = json!({ "tool": event.get("tool_name"), "input": event.get("tool_input").cloned().unwrap_or_else(|| json!({})) });
-    let mut result = match call(crate::http::client().post(&config.approval_url).json(&body)).await {
-        Ok(result) => result,
-        Err(err) => return fail(err),
-    };
+    let mut result = call(crate::http::client().post(approval_url).json(body)).await?;
     let approval_id = result.get("approvalId").and_then(Value::as_str).unwrap_or_default().to_owned();
     loop {
-        match result.get("decision").and_then(Value::as_str) {
-            Some("allow") => return answer("allow", "Approved in Autopilot."),
-            Some("deny") => {
-                // The control plane names the missing grant and where to give it.
-                if let Some(message) = result.get("message").and_then(Value::as_str).filter(|message| !message.is_empty()) {
-                    return answer("deny", message);
-                }
-                let note = result.get("note").and_then(Value::as_str).map(|note| format!(" {note}")).unwrap_or_default();
-                return answer(
-                    "deny",
-                    &format!("The user denied this in Autopilot.{note} Do not retry it; find another way or explain what you need."),
-                );
-            }
-            _ => {}
+        if matches!(result.get("decision").and_then(Value::as_str), Some("allow" | "deny")) || tokio::time::Instant::now() > deadline {
+            return Ok(result);
         }
-        if tokio::time::Instant::now() > deadline {
-            return answer("deny", "Nobody approved this in Autopilot in time. Continue without it and say what still needs to run.");
-        }
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let poll = format!("{}/{}", config.approval_url, urlencode(&approval_id));
-        result = match call(crate::http::client().get(&poll)).await {
-            Ok(result) => result,
-            Err(err) => return fail(err),
-        };
+        tokio::time::sleep(DECISION_POLL).await;
+        result = call(crate::http::client().get(format!("{approval_url}/{}", urlencode(&approval_id)))).await?;
     }
 }
 

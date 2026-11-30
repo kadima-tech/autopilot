@@ -41,6 +41,9 @@ pub struct ToolApprovalSubject {
 /// The `project.configuration` key that switches auto-approve on.
 pub const AUTO_APPROVE_TOOLS_KEY: &str = "autoApproveTools";
 
+/// The tool a worker asks under before committing more files than one run may; it always asks.
+pub const LARGE_COMMIT_TOOL: &str = "autopilot.commit";
+
 /// Whether a project allows every tool call without asking; off unless explicitly on.
 pub fn project_auto_approves_tools(configuration: &Value) -> bool {
     configuration.as_object().and_then(|config| config.get(AUTO_APPROVE_TOOLS_KEY)) == Some(&Value::Bool(true))

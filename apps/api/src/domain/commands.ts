@@ -31,6 +31,7 @@ import {
   routingSampleFromTask,
   toolApprovalAllowed,
   toolApprovalReach,
+  LARGE_COMMIT_TOOL,
   toolApprovalSubject,
   toolDenialMessage,
   type ToolApprovalDecision,
@@ -1411,6 +1412,7 @@ export class CommandService {
       input.input && typeof input.input === "object" && !Array.isArray(input.input)
         ? (input.input as Record<string, unknown>)
         : {};
+    if (tool === LARGE_COMMIT_TOOL) return this.askLargeCommit(requester, toolInput);
     const subject = toolApprovalSubject(tool, toolInput);
     const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
 
@@ -1464,6 +1466,43 @@ export class CommandService {
       { tool, rule: subject.rule, input: toolInput },
       subject.summary,
       `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
+    );
+  }
+
+  /**
+   * The worker found more changed files than one run may commit. It always
+   * asks, whatever auto-approve says: the limit exists to catch caches and
+   * build output nobody meant to commit, which only the user can tell apart
+   * from a deliberate import. One pending ask per run is shared.
+   */
+  private async askLargeCommit(requester: ToolApprovalRequester, input: Record<string, unknown>): Promise<CommandResult> {
+    const pending = await this.db.one<Row>(
+      `select id from approvals where run_id = $1 and action = 'tool' and scope->>'tool' = $2 and status = 'pending' limit 1`,
+      [requester.runId, LARGE_COMMIT_TOOL],
+    );
+    if (pending) return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId: String(pending.id) } };
+    const files = Number(input.files) || 0;
+    const count = files.toLocaleString("en-US");
+    const limit = (Number(input.limit) || 0).toLocaleString("en-US");
+    const largest = typeof input.largest === "string" ? input.largest.slice(0, 1000) : "";
+    return this.askToolApproval(
+      requester,
+      {
+        tool: LARGE_COMMIT_TOOL,
+        rule: null,
+        input: { files, largest },
+        alwaysAsk: true,
+        approveLabel: `Commit all ${count} files`,
+        declineLabel: "Don't commit",
+      },
+      `Commit ${count} files?`,
+      [
+        `This run changed ${count} files, more than the ${limit} one run commits without asking.`,
+        largest ? `Largest directories: ${largest}.` : "",
+        "Commit them if they are meant to be in the repository, such as an imported or vendored codebase. Don't commit if they are generated, cache or data files; the run then fails and leaves the worktree as it is.",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
     );
   }
 

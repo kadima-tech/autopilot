@@ -7,6 +7,7 @@ import { CommandService } from "./commands";
 import { project } from "./projector";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import { LARGE_COMMIT_TOOL } from "@autopilot/contracts";
 import { toolApprovalPolicy } from "./tool-approval-policy";
 import { loadWorkstreamView } from "./views";
 import { openMemoryDb } from "../db/testing";
@@ -298,6 +299,39 @@ test("an approval-gated GitHub operation always asks, even when the project auto
   // The approval covered that one call: the next one asks again, as does a force push.
   assert.equal(decisionOf(await ask("gh repo delete acme/app --yes")), "pending");
   assert.equal(decisionOf(await ask("git push --force origin main")), "pending");
+});
+
+test("a commit over the file limit always asks, names the directories, and one ask is shared", async (t) => {
+  const { commands, status, projection, db, setConfiguration } = await runWithToken(t);
+  await setConfiguration({ autoApproveTools: true });
+  const askCommit = () =>
+    commands.requestToolApproval({
+      token: "run-token",
+      tool: LARGE_COMMIT_TOOL,
+      input: { files: 3791, limit: 1000, largest: "openw3d/Code/ (3726), openw3d/tests/ (30)" },
+    });
+
+  const asked = await askCommit();
+  assert.equal(decisionOf(asked), "pending", "auto-approve does not decide it");
+  const approvalId = approvalOf(asked);
+  assert.equal(approvalOf(await askCommit()), approvalId, "a repeated ask waits on the same card");
+  assert.equal((await projection()).status, "needs_action");
+
+  const [row] = await db.rows<{ scope: unknown }>(`select scope from approvals where id = $1`, [approvalId]);
+  const scope = typeof row.scope === "string" ? JSON.parse(row.scope) : row.scope;
+  assert.equal(scope.alwaysAsk, true);
+  assert.equal(scope.rule, null, "Always allow cannot cover it");
+  assert.equal(scope.approveLabel, "Commit all 3,791 files");
+  const requested = (await db.rows<{ payload: { title: string; detail: string } }>(
+    `select payload from events where type = 'approval.requested' and payload->>'approvalId' = $1`,
+    [approvalId],
+  ))[0].payload;
+  assert.equal(requested.title, "Commit 3,791 files?");
+  assert.match(requested.detail, /openw3d\/Code\/ \(3726\)/);
+
+  const approved = await commands.execute({ type: "approval.resolve", payload: { approvalId, decision: "approved" } });
+  assert.equal(approved.ok, true, approved.error);
+  assert.equal((await status(approvalId)).result?.decision, "allow");
 });
 
 test("a platform-tracked GitHub operation is refused with the platform's way, and nothing is asked", async (t) => {

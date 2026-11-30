@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::bail;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::command::{self, CommandError, CommandOptions};
 use crate::context::{AdapterContext, AdapterResult};
@@ -191,8 +191,32 @@ pub fn max_commit_files() -> usize {
         .unwrap_or(1000)
 }
 
-/// Refuse a staged change larger than one run should ever commit. The index
-/// is reset so the worktree is left as the agent wrote it, for inspection.
+/// A staged change larger than one run commits without asking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OversizedCommit {
+    pub files: usize,
+    pub limit: usize,
+    /// The five directories with the most changed files, as `dir/ (count)`.
+    pub largest: String,
+}
+
+impl std::fmt::Display for OversizedCommit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Not committed: this run changed {} files, more than the {} one run may commit. Largest directories: {}. \
+             Remove generated, cache or data directories from the worktree or add them to .gitignore, then retry; \
+             approve the commit in Autopilot when the files are meant to be committed.",
+            self.files, self.limit, self.largest
+        )
+    }
+}
+
+impl std::error::Error for OversizedCommit {}
+
+/// Refuse a staged change larger than `limit` with an [`OversizedCommit`].
+/// The index is reset so the worktree is left as the agent wrote it, for
+/// inspection.
 pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result<()> {
     let staged_raw = git(worktree, &["diff", "--cached", "--name-only", "--no-renames"]).await?;
     let staged: Vec<&str> = staged_raw.split('\n').filter(|line| !line.is_empty()).collect();
@@ -215,12 +239,7 @@ pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result
     by_dir.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let largest = by_dir.iter().take(5).map(|(dir, count)| format!("{dir} ({count})")).collect::<Vec<_>>().join(", ");
     let _ = git(worktree, &["reset", "-q"]).await;
-    bail!(
-        "Not committed: this run changed {} files, more than the {limit} one run may commit. Largest directories: {largest}. \
-         Remove generated, cache or data directories from the worktree or add them to .gitignore, then retry; raise \
-         AUTOPILOT_MAX_COMMIT_FILES on the runtime for a genuinely large change.",
-        staged.len()
-    )
+    Err(OversizedCommit { files: staged.len(), limit, largest }.into())
 }
 
 /// The Git directories a harness must be able to write for ordinary git work:
@@ -382,6 +401,12 @@ async fn merge_head(worktree: &Path) -> String {
 /// A genuinely unresolved conflict is never committed: the merge is aborted
 /// first and the error names every path plus the two sides.
 pub async fn commit_worktree_changes(worktree: &Path, subject: &str) -> anyhow::Result<Option<CommittedChange>> {
+    commit_worktree_changes_up_to(worktree, subject, max_commit_files()).await
+}
+
+/// [`commit_worktree_changes`] with its own file limit; `usize::MAX` once the
+/// user approved a larger commit.
+pub async fn commit_worktree_changes_up_to(worktree: &Path, subject: &str, limit: usize) -> anyhow::Result<Option<CommittedChange>> {
     let merging = merge_head(worktree).await;
     let conflicts = unmerged_paths(worktree).await;
     if !conflicts.is_empty() {
@@ -416,7 +441,7 @@ pub async fn commit_worktree_changes(worktree: &Path, subject: &str) -> anyhow::
     // A merge legitimately brings in everything the base gained; only the
     // agent's own commit is bounded.
     if merging.is_empty() {
-        assert_commit_size(worktree, max_commit_files()).await?;
+        assert_commit_size(worktree, limit).await?;
     }
     let status = git(worktree, &["diff", "--cached", "--name-only"]).await?;
     if status.is_empty() && merging.is_empty() {
@@ -469,7 +494,17 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
         cut(&format!("Merge {} into {}", ctx.base_branch.as_deref().unwrap_or("the base branch"), ctx.branch), 72)
     };
 
-    let Some(committed) = commit_worktree_changes(&ctx.worktree, &subject).await? else {
+    let committed = match commit_worktree_changes(&ctx.worktree, &subject).await {
+        Err(err) => match err.downcast::<OversizedCommit>() {
+            Ok(oversized) => {
+                approve_oversized_commit(ctx, &oversized).await?;
+                commit_worktree_changes_up_to(&ctx.worktree, &subject, usize::MAX).await?
+            }
+            Err(err) => return Err(err),
+        },
+        Ok(committed) => committed,
+    };
+    let Some(committed) = committed else {
         let summary = cut(last_text, 400);
         return Ok(AdapterResult { summary: if summary.is_empty() { fallback_summary.to_owned() } else { summary }, reply: None });
     };
@@ -489,6 +524,28 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
         ),
         reply: None,
     })
+}
+
+/// Ask the user to approve a commit over the file limit and wait for them.
+/// Anything but an approval fails the run with the oversized message and
+/// what the user decided, leaving the worktree as the agent wrote it.
+async fn approve_oversized_commit(ctx: &AdapterContext, oversized: &OversizedCommit) -> anyhow::Result<()> {
+    let Some((url, token)) = ctx.tools.as_ref().and_then(|tools| Some((tools.approval_url.clone()?, tools.token.clone()))) else {
+        bail!("{oversized} This control plane cannot ask for approval; raise AUTOPILOT_MAX_COMMIT_FILES on the runtime instead.");
+    };
+    ctx.step(format!("Waiting for you to approve committing {} files", oversized.files), 2, 3);
+    let body = json!({
+        "tool": autopilot_contracts::tool_approval::LARGE_COMMIT_TOOL,
+        "input": { "files": oversized.files, "limit": oversized.limit, "largest": oversized.largest },
+    });
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(crate::process::APPROVAL_WAIT_MS);
+    let answer = crate::tools::request_approval(&url, &token, &body, deadline).await;
+    match answer.as_ref().ok().and_then(|result| result.get("decision")).and_then(Value::as_str) {
+        Some("allow") => Ok(()),
+        Some("deny") => bail!("{oversized} You chose not to commit them."),
+        Some(_) => bail!("{oversized} Nobody approved the commit in time."),
+        None => bail!("{oversized} Autopilot could not ask for approval: {}", answer.err().unwrap_or_default()),
+    }
 }
 
 #[cfg(test)]
@@ -549,6 +606,23 @@ mod tests {
         commit(at, "main work").await;
         git(at, &["checkout", "-q", "ws"]).await.unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn an_oversized_change_is_refused_with_its_directories_and_commits_once_allowed() {
+        let dir = repo().await;
+        std::fs::create_dir_all(dir.path().join("vendor/lib")).unwrap();
+        for index in 0..4 {
+            write(dir.path(), &format!("vendor/lib/{index}.c"), "int x;\n");
+        }
+        write(dir.path(), "README.md", "fork\n");
+        let err = commit_worktree_changes_up_to(dir.path(), "import", 3).await.unwrap_err();
+        let oversized = err.downcast::<OversizedCommit>().expect("a typed refusal the run can ask about");
+        assert_eq!(oversized, OversizedCommit { files: 5, limit: 3, largest: "vendor/lib/ (4), (root) (1)".into() });
+        assert_eq!(git(dir.path(), &["diff", "--cached", "--name-only"]).await.unwrap(), "", "the index is left unstaged");
+
+        let committed = commit_worktree_changes_up_to(dir.path(), "import", usize::MAX).await.unwrap().unwrap();
+        assert_eq!(committed.files.len(), 5);
     }
 
     #[tokio::test]
