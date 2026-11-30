@@ -328,7 +328,7 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   const first = (await f.service.lease("rt", ["codex"]))!;
   assert.equal(first.purpose, "canvas");
   assert.equal(first.chat?.surface, "canvas");
-  assert.deepEqual(first.chat?.promptParts, ["role.canvas"]);
+  assert.deepEqual(first.chat?.promptParts, ["role.canvas", "ui.a2ui"]);
   assert.equal(first.chat?.session, "harness-resume");
   assert.ok(!first.chat?.toolGrants.some((grant) => grant.id.startsWith("planning.")), "no planning tools");
   assert.equal(first.resumeSessionId, null);

@@ -39,7 +39,7 @@ test("a voice lease carries the token, the grants with usage and the voice promp
   const f = await fixture(t);
   await f.engine.send(HEAD, { text: "Report", requestKey: "h1" });
   const head = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
-  assert.deepEqual(head.chat!.promptParts, ["role.supervisor"]);
+  assert.deepEqual(head.chat!.promptParts, ["role.supervisor", "ui.a2ui"]);
   assert.deepEqual(head.chat!.toolGrants, []);
   assert.equal(head.tools, null);
   assert.equal((await f.db.one<any>(`select token from chat_turns where id=$1`, [head.runId]))!.token, null);

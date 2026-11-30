@@ -36,4 +36,4 @@ pub use catalog::BASIC_CATALOG_ID;
 pub use message::VERSION;
 pub use session::{Entry, Session};
 pub use surface::{Kind, Node, Surface};
-pub use transport::{layout, Piece, AGENT_INSTRUCTIONS};
+pub use transport::{layout, Piece};

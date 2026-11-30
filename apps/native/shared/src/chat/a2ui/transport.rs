@@ -16,8 +16,10 @@
 //!   second block with the info string `a2ui-metadata` carries
 //!   `a2uiRendererDataModel` (the transport "metadata" of the spec).
 //! - **Capabilities** are session-level in this binding: the renderer's
-//!   `a2uiRendererCapabilities` is [`capabilities`], and
-//!   [`AGENT_INSTRUCTIONS`] tells an agent what it may send.
+//!   `a2uiRendererCapabilities` is [`capabilities`]. What an agent is told it
+//!   may send is the `ui.a2ui` prompt part
+//!   (`autopilot_contracts::prompt_parts::a2ui_prompt`), granted to the chat
+//!   surfaces whose transcript this renderer draws.
 
 use super::catalog::BASIC_CATALOG_ID;
 use super::message::{Message, VERSION};
@@ -244,27 +246,6 @@ pub fn visible_user_text(text: &str) -> Option<String> {
     })
 }
 
-/// What an agent needs to know to draw A2UI in this app.
-pub const AGENT_INSTRUCTIONS: &str = r#"You can show interactive UI in this conversation with A2UI v1.0 (https://a2ui.org). Put the messages in a fenced block whose info string is `a2ui`, as a JSON array (or one message per line); prose around the block stays Markdown.
-
-- The renderer supports exactly one catalog: https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json (Text, Image, Icon, Video, AudioPlayer, Row, Column, List, Card, Tabs, Modal, Divider, Button, TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, and the catalog's functions). Set that `catalogId` in `createSurface`; there is no fallback.
-- Every `surfaceId` must be new for the whole conversation. One component must have the ID `root`.
-- Use `updateComponents` / `updateDataModel` / `deleteSurface` in later messages to change a surface.
-- When the user presses a Button with an `event` action, their next message contains an `a2ui` block with an `action` message (name, surfaceId, sourceComponentId, timestamp, context). If a surface sets `sendDataModel`, an `a2ui-metadata` block carries its data model. Problems with your messages come back as `error` messages.
-
-Example:
-
-```a2ui
-[{"version":"1.0","createSurface":{"surfaceId":"review_timing","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[
- {"id":"root","component":"Card","child":"col"},
- {"id":"col","component":"Column","children":["q","pick","go"]},
- {"id":"q","component":"Text","text":"When should we review the first rollout?"},
- {"id":"pick","component":"ChoicePicker","options":[{"label":"Friday review","value":"fri"},{"label":"Next-week review","value":"next"}],"value":{"@path":"/when"}},
- {"id":"go_label","component":"Text","text":"Send choice"},
- {"id":"go","component":"Button","variant":"primary","child":"go_label","action":{"event":{"name":"choose_review","userMessage":"Chose a review time","context":{"when":{"@path":"/when"}}}},"@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/when"}}},"message":"Choose one"}]}
-],"dataModel":{"when":[]}}}]
-```"#;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,9 +313,11 @@ mod tests {
     }
 
     #[test]
-    fn the_example_in_the_instructions_is_valid_a2ui() {
-        let start = AGENT_INSTRUCTIONS.find("```a2ui\n").unwrap() + 8;
-        let body = &AGENT_INSTRUCTIONS[start..AGENT_INSTRUCTIONS.rfind("\n```").unwrap()];
+    fn the_example_agents_are_given_is_valid_a2ui() {
+        let instructions = autopilot_contracts::prompt_parts::a2ui_prompt();
+        assert!(instructions.contains(BASIC_CATALOG_ID), "agents are told the catalog this renderer supports");
+        let start = instructions.find("```a2ui\n").unwrap() + 8;
+        let body = &instructions[start..instructions.rfind("\n```").unwrap()];
         let items = items(body, true);
         assert_eq!(items.len(), 1);
         let Ok(Message::CreateSurface(create)) = Message::parse(items[0].as_ref().unwrap()) else {

@@ -5,7 +5,7 @@ import { chatForLease, leaseChat, leaseMessageHeader, readLeaseMessage } from ".
 test("a workstream lease grants only the tools it has an endpoint for", () => {
   const chat = leaseChat("workstream", { tools: { openChangeUrl: null, imageUrl: "http://api/image" } });
   assert.deepEqual(chat.toolGrants, [{ id: "image.add", url: "http://api/image" }]);
-  assert.deepEqual(chat.promptParts, ["rules.worktree", "design.handoff", "tool.pr", "tool.image"]);
+  assert.deepEqual(chat.promptParts, ["rules.worktree", "design.handoff", "tool.pr", "tool.image", "ui.a2ui"]);
   assert.equal(chat.workspace, "git-worktree");
   assert.equal(chat.contextFile, undefined);
   assert.equal(chat.output, undefined);
@@ -18,6 +18,7 @@ test("a conflict-fix run adds its rules right after the worktree rules", () => {
     "design.handoff",
     "tool.pr",
     "tool.image",
+    "ui.a2ui",
   ]);
   assert.deepEqual(leaseChat("design", { conflictFix: true }).promptParts, ["role.design"]);
 });
@@ -84,7 +85,7 @@ test("lease messages of both protocols read back to one kind and surface", () =>
 test("supervisor leases carry only their read-only role and round-trip their surface", () => {
   const chat = leaseChat("supervisor", {tools:{openChangeUrl:"http://api/pr",imageUrl:"http://api/image",planningUrl:"http://api/planning/tools"}});
   assert.deepEqual(chat.toolGrants, []);
-  assert.deepEqual(chat.promptParts, ["role.supervisor"]);
+  assert.deepEqual(chat.promptParts, ["role.supervisor", "ui.a2ui"]);
   assert.equal(chat.workspace, "scratch");
   assert.equal(chat.contextFile?.file, "portfolio-context.txt");
   assert.deepEqual(readLeaseMessage(leaseMessageHeader("complete","supervisor",2)), {kind:"complete",surface:"supervisor",agent:"supervisor",protocol:2});

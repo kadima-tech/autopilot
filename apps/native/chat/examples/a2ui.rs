@@ -2,6 +2,10 @@
 //! decision card, a choice, a form and the rest of the basic catalog.
 //!
 //!   cargo run -p autopilot-chat --example a2ui [-- --capture out.png]
+//!
+//! `--transcript conversation.json` draws a recorded conversation instead: a
+//! JSON array of `{"role": "user" | "agent", "text": "…"}`, such as a real
+//! agent's answers to the `ui.a2ui` instructions.
 
 use autopilot_chat::ChatView;
 use autopilot_shared::chat::a2ui::BASIC_CATALOG_ID;
@@ -222,8 +226,28 @@ fn model() -> ChatViewModel {
     }
 }
 
+/// A recorded conversation, from `--transcript`.
+fn transcript(path: &str) -> ChatViewModel {
+    let raw = std::fs::read_to_string(path).unwrap_or_else(|error| panic!("could not read {path}: {error}"));
+    let messages: Vec<Value> = serde_json::from_str(&raw).unwrap_or_else(|error| panic!("{path} is not a JSON array: {error}"));
+    let entries = messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| {
+            let role = if message["role"] == "user" { ChatRole::User } else { ChatRole::Agent };
+            entry(&format!("t{index}"), role, message["text"].as_str().unwrap_or_default().to_owned())
+        })
+        .collect();
+    ChatViewModel { entries, ..Default::default() }
+}
+
 fn main() {
-    let capture = harness::fixture_flags(|_, _| {});
+    let mut recorded: Option<String> = None;
+    let capture = harness::fixture_flags(|arg, next| {
+        if arg == "--transcript" {
+            recorded = next();
+        }
+    });
     Application::new().run(move |cx: &mut App| {
         autopilot_ui::init(cx);
         let bounds = Bounds::centered(None, size(px(900.), px(1100.)), cx);
@@ -238,7 +262,7 @@ fn main() {
         let window = cx.open_window(
             harness::window_options(&capture, options),
             |window, cx| {
-                let view = model();
+                let view = recorded.as_deref().map_or_else(model, transcript);
                 let source = cx.new(|_| Fixed {
                     view,
                     composer: planning_composer(),

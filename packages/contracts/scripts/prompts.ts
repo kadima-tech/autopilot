@@ -79,6 +79,7 @@ const CASES: PromptCase[] = [
   { name: "planning-no-grants", surface: "planning", task: { title: "PM", objective: "Plan" }, toolGrants: [] },
   { name: "breakout", surface: "breakout", task: { title: "Breakout", objective: "Focus" }, tools: allTools },
   { name: "design", surface: "design", task: { title: "Design", objective: "Draw" } },
+  { name: "canvas", surface: "canvas", task: { title: "Canvas", objective: "Sketch" } },
   { name: "supervisor", surface: "supervisor", task: { title: "Portfolio", objective: "Report" } },
   {
     name: "voice",
