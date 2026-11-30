@@ -797,7 +797,12 @@ impl Render for SurfaceView {
         let Some(root) = resolved.root else {
             return div().into_any_element();
         };
-        let body = self.draw(&root, window, cx);
+        // The surface is already drawn as a card; a root Card would add a
+        // second border inside it, so its child fills the surface instead.
+        let body = match &root.kind {
+            Kind::Card(child) => self.draw(child, window, cx),
+            _ => self.draw(&root, window, cx),
+        };
         let base = theme().base;
         div()
             .w_full()
