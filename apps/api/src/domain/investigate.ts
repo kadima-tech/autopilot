@@ -75,7 +75,7 @@ import {
   type InvestigationTargetView,
   type CredentialCiphertext,
 } from "@autopilot/contracts";
-import { authorizeWrite, grantRemainingStep, pickGrant, requestWriteApproval } from "./access-grants";
+import { authorizeWrite, grantRemainingStep, pickGrant, proposeAccess, requestWriteApproval } from "./access-grants";
 import { loadGrantRow, mapGrant } from "./access-grant-store";
 import { runtimeVaultAccess } from "./harness-credentials";
 import { offeredCapabilities } from "./runtime-capabilities";
@@ -135,6 +135,13 @@ const WATCH_LINES = 5_000;
 const READ_DEFAULT_LINES = 400;
 
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.trim().slice(0, max) : "");
+
+/**
+ * How a run asks for access to an environment no grant covers yet: it
+ * proposes an agent identity of its own, which the user approves and sets up.
+ */
+export const PROPOSE_ACCESS_COMMAND =
+  'autopilot investigate propose --environment "<org / project / environment>" --kind "<a database, an API, a cloud project>" --identity "<agent identity to create>" --setup <manual|pull_request|both> [--step "<owner>: <what they do>"]... [--found "<how access is managed today>"]';
 
 /** The `runtime_id` the control-plane target keeps: it runs on no computer. */
 export const CONTROL_PLANE_RUNTIME = "control-plane";
@@ -196,7 +203,15 @@ When the problem shows up on the user's computer or in their running app, look t
 
 Find out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.
 
-Live systems. A database, an API or a deployment is a target through an approved environment grant (\`propose_environment_access\`): \`autopilot investigate request --kind system --target "<name>" --grant <grant id or environment> [--env DATABASE_URL] --scope "<what and why>"\`. The grant's credential is put in that variable (default \`${INVESTIGATION_CREDENTIAL_ENV}\`) for each command, e.g. \`autopilot investigate run --target "<name>" -- psql "$DATABASE_URL" -c "select …"\`. Read-only queries (\`select\`, \`show\`, \`explain\`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (${INVESTIGATION_LOGINS.join(", ")}) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: \`autopilot investigate request --kind control-plane --scope "<why>"\`, then \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${CONTROL_PLANE_VIEWS.join("|")}>\` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.`;
+Live systems. A database, an API or a deployment is a target through an approved environment grant: \`autopilot investigate request --kind system --target "<name>" --grant <grant id or environment> [--env DATABASE_URL] --scope "<what and why>"\`. The grant's credential is put in that variable (default \`${INVESTIGATION_CREDENTIAL_ENV}\`) for each command, e.g. \`autopilot investigate run --target "<name>" -- psql "$DATABASE_URL" -c "select …"\`. Read-only queries (\`select\`, \`show\`, \`explain\`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (${INVESTIGATION_LOGINS.join(", ")}) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: \`autopilot investigate request --kind control-plane --scope "<why>"\`, then \`autopilot investigate read --target "${CONTROL_PLANE_TARGET_NAME}" <${CONTROL_PLANE_VIEWS.join("|")}>\` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.
+
+When no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:
+
+    ${PROPOSE_ACCESS_COMMAND}
+
+### When you lack access, ask for it
+
+Whenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.`;
 }
 
 interface TargetDetails {
@@ -580,7 +595,7 @@ export class Investigations {
     if (!row) {
       return {
         ok: false,
-        error: "No environment grant of this project matches --grant. Propose an agent identity for it first (propose_environment_access); the user's own login is never used for a grant.",
+        error: `No environment grant of this project matches --grant. Propose an agent identity for it first, then request the system again once the user has set it up; the user's own login is never used for a grant:\n  ${PROPOSE_ACCESS_COMMAND}`,
         needsYou: "Propose an agent identity for this environment",
       };
     }
@@ -618,6 +633,32 @@ export class Investigations {
       targetId,
       message: `${name} is approved through the grant for ${grant.environment}. Each command gets its credential in $${envVar}; read-only queries run without asking, writes ask the user each time.`,
     };
+  }
+
+  /**
+   * `investigate propose`: an agent identity for an environment no grant
+   * covers yet (#398). The user approves the identity and finishes its setup
+   * in Autopilot; nothing waits here, since setup can take a person's time.
+   * The answer names what remains and how to reach the system once ready.
+   */
+  async propose(run: InvestigateRun, body: Record<string, unknown>): Promise<InvestigateResult> {
+    const proposed = await proposeAccess({ db: this.db, store: this.store }, run, {
+      environment: body.environment,
+      kind: body.kind,
+      identity: body.identity,
+      setupMode: body.setupMode,
+      steps: body.steps,
+      discovery: body.discovery,
+    });
+    if (!proposed.ok) return { ok: false, error: proposed.error };
+    const { grant, approvalId } = proposed;
+    const reach = `autopilot investigate request --kind system --target "<name>" --grant ${grant.id} --scope "<what and why>"`;
+    const message =
+      grant.state === "ready"
+        ? `${grant.identity} for ${grant.environment} is already set up. Reach it with: ${reach}`
+        : `${approvalId ? "Asked the user to approve" : "Already proposed:"} ${grant.identity} for ${grant.environment} (${grant.id}, ${grant.stateLabel}). Remaining: ${grantRemainingStep(grant)}. Once the user has set it up, reach it with: ${reach}`;
+    // No `state`/`decision` keys: the command must not wait on this answer.
+    return { ok: true, grantId: grant.id, grantState: grant.state, ...(approvalId ? { proposalId: approvalId } : {}), message };
   }
 
   /** `investigate request --kind control-plane`: the Autopilot control plane, approved once. */

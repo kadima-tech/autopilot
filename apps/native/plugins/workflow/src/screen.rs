@@ -6,8 +6,11 @@
 
 use autopilot_kit::screen;
 use autopilot_plugin::Workspace;
-use autopilot_shared::api::ApiClient;
-use autopilot_shared::layout::WorkspaceConfig;
+use autopilot_shared::api::{ApiClient, Project};
+use autopilot_shared::harness::{HarnessSelection, PickerContext, PickerSpec};
+use autopilot_shared::layout::{InstalledPlugin, WorkspaceConfig};
+use autopilot_shared::present::now_seconds;
+use autopilot_shared::projects::node_harness;
 use autopilot_shared::projects::workflow::default_project_workflow;
 use autopilot_shared::projects::workflow::ProjectWorkflowSource;
 use autopilot_shared::projects::workflow_editor::{
@@ -17,7 +20,8 @@ use autopilot_shared::projects::workflow_editor::{
 };
 use autopilot_shared::viewport::{wheel_zoom, Viewport, ZoomRange};
 use autopilot_ui::theme::{color, text, theme};
-use autopilot_ui::{hint_text, section_title, Button, Chip};
+use autopilot_ui::harness_picker;
+use autopilot_ui::{hint_text, section_title, Button, Chip, HarnessPicker};
 use gpui::{
     canvas, div, point, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, FocusHandle, Focusable, FontWeight,
     Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
@@ -54,6 +58,16 @@ struct OpenMenu {
     from: Option<String>,
 }
 
+/// The data a capture draws instead of a project's: installed plugins (the
+/// nodes it can offer), a stored workflow, and the project whose harness
+/// settings the inspector reads. Empty is the default workflow on no project.
+#[derive(Clone, Debug, Default)]
+pub struct PreviewFixture {
+    pub plugins: Vec<InstalledPlugin>,
+    pub workflow: Option<autopilot_shared::projects::workflow::ProjectWorkflow>,
+    pub project: Option<Project>,
+}
+
 /// What a capture shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PreviewState {
@@ -71,6 +85,8 @@ pub struct WorkflowScreen {
     client: Option<ApiClient>,
     project_id: Option<String>,
     project_name: String,
+    /// The project in scope, for its harness policy and worker default.
+    project: Option<Project>,
     offers: Vec<ContainerOffer>,
     canvas: WorkflowCanvas,
     loading: bool,
@@ -91,11 +107,16 @@ impl WorkflowScreen {
         Self::from_canvas(Some(client), WorkflowCanvas::showing(default_project_workflow().clone(), Vec::new()), cx)
     }
 
-    /// The default workflow, for a capture. Nothing is saved.
-    pub fn preview(state: PreviewState, cx: &mut Context<Self>) -> Self {
-        let offers = container_offers(&WorkspaceConfig::default().plugins);
-        let mut screen = Self::from_canvas(None, WorkflowCanvas::showing(default_project_workflow().clone(), offers.clone()), cx);
+    /// The fixture's workflow (else the default), for a capture. Nothing is saved.
+    pub fn preview(state: PreviewState, fixture: PreviewFixture, cx: &mut Context<Self>) -> Self {
+        let mut plugins = WorkspaceConfig::default().plugins;
+        plugins.extend(fixture.plugins);
+        let offers = container_offers(&plugins);
+        let workflow = fixture.workflow.unwrap_or_else(|| default_project_workflow().clone());
+        let mut screen = Self::from_canvas(None, WorkflowCanvas::showing(workflow, offers.clone()), cx);
         screen.offers = offers;
+        screen.project_name = fixture.project.as_ref().map(|project| project.name.clone()).unwrap_or_default();
+        screen.project = fixture.project;
         let menu = |target, catalog, from| OpenMenu { local_x: 36., local_y: 36., world_x: 0., world_y: 0., target, catalog, from };
         match state {
             PreviewState::Plain => {}
@@ -120,6 +141,7 @@ impl WorkflowScreen {
             client,
             project_id: None,
             project_name: String::new(),
+            project: None,
             offers: Vec::new(),
             canvas,
             loading: false,
@@ -135,9 +157,10 @@ impl WorkflowScreen {
         }
     }
 
-    pub fn set_project(&mut self, id: Option<String>, name: String, offers: Vec<ContainerOffer>, cx: &mut Context<Self>) {
+    pub fn set_project(&mut self, id: Option<String>, project: Option<Project>, offers: Vec<ContainerOffer>, cx: &mut Context<Self>) {
         let same = self.project_id == id;
-        self.project_name = name;
+        self.project_name = project.as_ref().map(|project| project.name.clone()).unwrap_or_default();
+        self.project = project;
         self.offers = offers.clone();
         if same {
             self.canvas.set_offers(offers);
@@ -511,6 +534,38 @@ impl WorkflowScreen {
         self.settle(result, cx);
     }
 
+    /// A picker context from the app-wide harness catalog and this project's
+    /// policy in effect, as every other harness choice builds it.
+    fn with_picker<T>(&self, cx: &gpui::App, f: impl FnOnce(&PickerContext) -> T) -> Option<T> {
+        let catalog = harness_picker::catalog(cx)?;
+        let catalog = catalog.read(cx);
+        let policy = self.project.as_ref().map(Project::harness_policy).unwrap_or_default();
+        let spec = PickerSpec::node_choice();
+        let ctx = PickerContext { harnesses: catalog.harnesses(), runtimes: catalog.runtimes(), policy: &policy, spec: &spec, now: now_seconds() };
+        Some(f(&ctx))
+    }
+
+    /// Change a plugin step's harness from its saved choice, and save it.
+    fn pick_harness(&mut self, node: String, change: impl FnOnce(&mut HarnessSelection, &PickerContext), cx: &mut Context<Self>) {
+        let saved = self.canvas.node_details(&node).and_then(|details| details.harness);
+        let picked = self.with_picker(cx, |ctx| {
+            let mut selection = node_harness::selection_for(saved.as_ref(), ctx);
+            change(&mut selection, ctx);
+            node_harness::node_harness(&selection, ctx)
+        });
+        match picked {
+            Some(Ok(harness)) => {
+                let result = self.canvas.set_harness(&node, harness);
+                self.settle(result, cx);
+            }
+            Some(Err(error)) => {
+                self.status = error;
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
     fn delete_selection(&mut self, cx: &mut Context<Self>) {
         let result = self.canvas.delete_selection();
         self.settle(result, cx);
@@ -519,8 +574,7 @@ impl WorkflowScreen {
 
 pub fn sync(screen: &mut WorkflowScreen, app: &Workspace, cx: &mut Context<WorkflowScreen>) {
     let id = app.scope.project_id().map(str::to_owned);
-    let name = app.scope_project().map(|project| project.name.clone()).unwrap_or_default();
-    screen.set_project(id, name, container_offers(&app.config.plugins), cx);
+    screen.set_project(id, app.scope_project().cloned(), container_offers(&app.config.plugins), cx);
 }
 
 impl Focusable for WorkflowScreen {
@@ -900,6 +954,9 @@ impl WorkflowScreen {
                 ));
             }
         }
+        if node.harness_choice {
+            column = column.child(section_title("Runs on")).child(self.harness_control(&node, cx));
+        }
         column = column.child(section_title("Options"));
         if node.options.is_empty() {
             column = column.child(hint_text("This node has no options."));
@@ -914,6 +971,61 @@ impl WorkflowScreen {
             ));
         }
         column.into_any_element()
+    }
+
+    /// The harness this plugin step runs on: the shared picker, the project
+    /// default it uses without a choice, and why a saved choice cannot run.
+    fn harness_control(&mut self, node: &NodeDetails, cx: &mut Context<Self>) -> AnyElement {
+        let base = theme().base;
+        let Some(catalog) = harness_picker::catalog(cx) else {
+            return hint_text("The harness list has not loaded yet.").into_any_element();
+        };
+        let Some((view, problem)) = self.with_picker(cx, |ctx| {
+            let selection = node_harness::selection_for(node.harness.as_ref(), ctx);
+            (selection.view(ctx), node_harness::choice_problem(&selection, ctx))
+        }) else {
+            return hint_text("The harness list has not loaded yet.").into_any_element();
+        };
+        let fallback = {
+            let harnesses = catalog.read(cx).harnesses();
+            match &self.project {
+                Some(project) => node_harness::default_harness(&project.configuration, project.harness_configuration(), harnesses),
+                None => node_harness::default_harness(&Default::default(), &Default::default(), harnesses),
+            }
+        };
+        let runs_on = if node.harness.is_some() {
+            format!("This step's own choice. Without one: {}", fallback.label)
+        } else {
+            fallback.label.clone()
+        };
+        let warn = node.harness.is_none() && fallback.missing;
+        let (instance, model) = (node.id.clone(), node.id.clone());
+        let screen = cx.entity().downgrade();
+        let model_screen = screen.clone();
+        let picker = HarnessPicker::new(SharedString::from(format!("workflow-harness-{}", node.id)), view)
+            .labels("Harness and account", "Model")
+            .catalog(&catalog, cx)
+            .disabled(self.saving || self.loading)
+            .on_instance(move |choice, _, cx| {
+                let _ = screen.update(cx, |this, cx| this.pick_harness(instance.clone(), |selection, ctx| selection.choose(choice, ctx), cx));
+            })
+            .on_model(move |value, _, cx| {
+                let _ = model_screen.update(cx, |this, cx| this.pick_harness(model.clone(), |selection, _| selection.choose_model(&value), cx));
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("workflow-harness-default-{}", node.id)))
+                    .text_size(text::small())
+                    .text_color(color(if warn { base.red } else { base.dim }))
+                    .child(runs_on),
+            )
+            .children(problem.map(|problem| div().text_size(text::small()).text_color(color(base.red)).child(problem)))
+            .child(picker)
+            .into_any_element()
     }
 
     fn option_control(&mut self, node: &str, option: &NodeOption, value: &Value, cx: &mut Context<Self>) -> AnyElement {

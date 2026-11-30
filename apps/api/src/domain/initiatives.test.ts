@@ -189,6 +189,31 @@ test("evidence-based completion: every phase closes on verified evidence, a pers
   assert.equal(current.signedOff, null);
 });
 
+test("a cancelled ticket is closed without delivery: it no longer holds its phase open, and is never shown as done", async () => {
+  const { create, tool, db } = await fixture();
+  await db.rows(`insert into project_tasks(id,project_id,title,status) values ('t_drop','p1','Validate the fields param','cancelled')`);
+  const initiative = await create();
+  await tool({ operation: "add_item", initiativeId: initiative.id, item: { kind: "ticket", taskId: "t_drop" } });
+  await db.rows(`update project_tasks set status='done' where id='t_limit'`);
+  await db.rows(`update workstreams set pr_status=$1::jsonb where id='ws_limit'`, [
+    JSON.stringify({ provider: "github", number: 61, url: "https://example.test/pr/61", state: "closed", merged: true, mergeableState: "merged" }),
+  ]);
+
+  let [current] = await listInitiatives(db, "p1");
+  const dropped = item(current, "Validate the fields param");
+  assert.equal(dropped.state, "cancelled");
+  assert.equal(dropped.stateLabel, "Cancelled");
+  assert.deepEqual(phase(current, "implementation").openItems, [], "a cancelled ticket is not open work");
+
+  const implemented = await tool({ operation: "complete", initiativeId: initiative.id, phase: "implementation", evidence: [{ kind: "pr", ref: "ws_limit", note: "the endpoint was removed" }] });
+  assert.match(implemented.result.message, /Completed implementation/);
+  [current] = await listInitiatives(db, "p1");
+  assert.equal(phase(current, "implementation").done, true);
+  assert.ok(!current.proof.some((evidence: any) => evidence.ref === "t_drop"), "a cancelled ticket proves nothing");
+  // Ticket status stays the delivery truth: the initiative still never checks a ticket item off itself.
+  await assert.rejects(tool({ operation: "complete", initiativeId: initiative.id, itemId: dropped.id, evidence: [{ kind: "run", ref: "run_ok" }] }), /ticket status is the delivery truth/);
+});
+
 test("a new conversation resumes the same initiative state, and the PM's brief agrees with the panel", async () => {
   const { create, tool, planning, db } = await fixture();
   const initiative = await create();

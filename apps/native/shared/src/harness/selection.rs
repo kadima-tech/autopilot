@@ -63,6 +63,7 @@ pub const SCRIPTED_FORK_LABEL: &str = "Scripted (deterministic)";
 pub const SCRIPTED_HINT: &str = "The scripted adapter is deterministic and does not use a model.";
 pub const NOT_SET_ROUTED: &str = "Auto — let routing choose a model";
 pub const TASK_CHOICE_HINT: &str = "The project worker default applies when this ticket starts. Pinning a harness and model here records the choice for its next run; it never starts, approves or retries anything.";
+pub const NODE_CHOICE_HINT: &str = "Choosing a harness saves it with the workflow and this step runs on it. An unavailable choice stops the step and says why; it never falls back to another harness.";
 pub const NOT_SET_PROJECT: &str = "Not set — auto-routing uses the harness default";
 
 impl PickerSpec {
@@ -119,6 +120,15 @@ impl PickerSpec {
             not_set_label: Some(NOT_SET_ROUTED.to_owned()),
             reset_model: String::new(),
             ..Self::chat()
+        }
+    }
+
+    /// A workflow plugin step's harness: the project default first, then the
+    /// allowed instances. Like a ticket's worker, the test double is not offered.
+    pub fn node_choice() -> Self {
+        Self {
+            default_hint: Some(NODE_CHOICE_HINT.to_owned()),
+            ..Self::task_choice()
         }
     }
 
@@ -406,6 +416,20 @@ impl HarnessSelection {
             (Some(model), _) => Some(model),
         };
         Ok(fields)
+    }
+
+    /// A pinned choice (a ticket's worker, a workflow step's harness): `None`
+    /// on the surface's default row, else the fields to store, which always
+    /// name a harness.
+    pub fn pinned(&self, ctx: &PickerContext) -> Result<Option<RequestFields>, String> {
+        if self.choice == InstanceChoice::Default {
+            return Ok(None);
+        }
+        let fields = self.request(ctx)?;
+        if fields.adapter.as_deref().is_none_or(str::is_empty) {
+            return Err("Choose a harness instance before saving this choice.".to_owned());
+        }
+        Ok(Some(fields))
     }
 
     pub fn view(&self, ctx: &PickerContext) -> PickerView {

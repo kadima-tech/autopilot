@@ -118,6 +118,7 @@ named! {
     "schema:VoiceView" => crate::voice::VoiceView,
     "schema:NodeTurnResultSchema" => crate::node_turns::NodeTurnResult,
     "schema:ProjectWorkflowLinkSchema" => crate::project_workflow::ProjectWorkflowLink,
+    "schema:ProjectWorkflowNodeHarnessSchema" => crate::project_workflow::ProjectWorkflowNodeHarness,
     "schema:ProjectWorkflowNodeSchema" => crate::project_workflow::ProjectWorkflowNode,
     "schema:ProjectWorkflowSchema" => crate::project_workflow::ProjectWorkflow,
     "schema:Layout" => crate::workspace::Layout,

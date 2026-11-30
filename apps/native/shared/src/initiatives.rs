@@ -52,6 +52,11 @@ pub struct InitiativeItem {
 }
 
 impl InitiativeItem {
+    /// Finished work: done, or a cancelled ticket. It stops needing attention.
+    pub fn is_closed(&self) -> bool {
+        self.state == "done" || self.state == "cancelled"
+    }
+
     /// "Check · QA": what the item is and who owns it.
     pub fn caption(&self) -> String {
         if self.owner.is_empty() {
@@ -145,6 +150,11 @@ pub const IN_FLIGHT_EMPTY: &str = "Nothing in flight";
 pub const IN_FLIGHT_EMPTY_HINT: &str = "Open outcomes will appear here as the PM tracks them.";
 pub const IN_FLIGHT_LOADING: &str = "Loading in-flight work…";
 pub const IN_FLIGHT_ERROR: &str = "Couldn’t load in-flight work";
+/// "Done (3)": the collapsed archive under an initiative's open items.
+pub fn done_items_label(count: usize) -> String {
+    format!("Done ({count})")
+}
+
 pub const RECENTLY_SIGNED_OFF: &str = "Recently signed off";
 pub const ALL_IN_FLIGHT: &str = "‹ All in flight";
 pub const LATEST_PM_UPDATE: &str = "Latest PM update";
@@ -229,6 +239,14 @@ pub fn sign_off_payload(project_id: &str, initiative_id: &str) -> serde_json::Va
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn done_and_cancelled_items_are_closed() {
+        let item = |state: &str| -> InitiativeItem { serde_json::from_value(json!({ "state": state })).unwrap() };
+        assert!(item("done").is_closed() && item("cancelled").is_closed());
+        assert!(!item("open").is_closed() && !item("watching").is_closed());
+        assert_eq!(done_items_label(3), "Done (3)");
+    }
+
     use super::*;
 
     fn sample() -> Vec<Initiative> {

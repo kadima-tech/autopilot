@@ -66,11 +66,11 @@ test("an approved design can go to discovery, and reaches engineering only throu
   assert.equal(approvedDesignReachesEngineering(deadEnd, "design", containers), false, "discovery without a line on to engineering does not hand the design over");
 });
 
-async function project() {
+async function project(configuration: Record<string, unknown> = { workflow, planning: { workerAdapter: "scripted" } }) {
   const db = await openMemoryDb();
   await startBuiltinPlugins(db);
   await db.rows(`insert into projects (id, name, slug, configuration) values ('proj_1','Queue','queue',$1::jsonb)`, [
-    JSON.stringify({ workflow, planning: { workerAdapter: "scripted" } }),
+    JSON.stringify(configuration),
   ]);
   await db.rows(
     `insert into repos (id, project_id, name, mirror_path) values ('repo_api','proj_1','api','/tmp/api'), ('repo_web','proj_1','web','/tmp/web')`,
@@ -80,6 +80,57 @@ async function project() {
   );
   return db;
 }
+
+/** The workflow with the discovery node's own harness choice. */
+function withDiscoveryHarness(harness: Record<string, unknown>) {
+  return { ...workflow, nodes: workflow.nodes.map((node) => (node.id === "discovery" ? { ...node, harness } : node)) };
+}
+
+test("the harness chosen on the discovery node runs the turn, over the project worker default", async () => {
+  const db = await project({ workflow: withDiscoveryHarness({ adapter: "scripted" }), planning: { workerAdapter: "claude" } });
+  try {
+    const receipt = await handleTicketReady(db, "proj_1", { taskId: "ptask_1" }, { enqueue: async (request) => {
+      assert.equal(request.adapter, "scripted");
+      return { id: "turn_1" };
+    } });
+    assert.ok("pending" in receipt, JSON.stringify(receipt));
+  } finally {
+    await db.close();
+  }
+});
+
+test("an unavailable harness chosen on the node fails visibly and queues nothing", async () => {
+  const db = await project({ workflow: withDiscoveryHarness({ adapter: "claude", model: "opus" }), planning: { workerAdapter: "scripted" } });
+  try {
+    let queued = false;
+    const receipt = await handleTicketReady(db, "proj_1", { taskId: "ptask_1" }, { enqueue: async () => {
+      queued = true;
+      return { id: "turn_1" };
+    } });
+    assert.equal(queued, false, "the project worker default is not used in its place");
+    assert.ok("verdict" in receipt);
+    if ("verdict" in receipt) {
+      assert.equal(receipt.verdict, "needs_human");
+      assert.match(receipt.headline, /^Discovery's harness cannot run: /);
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test("with no node choice and no project default, discovery says what to set instead of picking a harness", async () => {
+  const db = await project({ workflow });
+  try {
+    const receipt = await handleTicketReady(db, "proj_1", { taskId: "ptask_1" }, { enqueue: async () => assert.fail("nothing is queued") });
+    assert.ok("verdict" in receipt);
+    if ("verdict" in receipt) {
+      assert.equal(receipt.verdict, "needs_human");
+      assert.match(receipt.headline, /choose one for this step on the workflow screen, or set the project worker default/);
+    }
+  } finally {
+    await db.close();
+  }
+});
 
 async function finish(db: Awaited<ReturnType<typeof project>>, output: Record<string, unknown>) {
   const turn = await db.one<{ id: string }>(`select id from node_turns order by created_at desc limit 1`);

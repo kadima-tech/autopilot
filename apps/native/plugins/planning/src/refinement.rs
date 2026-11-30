@@ -22,10 +22,7 @@ use gpui::{div, prelude::*, px, AnyElement, ClickEvent, Context, SharedString, W
 impl PlanningScreen {
     /// The refinement session the open breakout holds, when it is one.
     pub(super) fn refinement_session(&self, cx: &gpui::App) -> Option<(RefinementSession, Chat)> {
-        let (conversation, chat) = self.chat.as_ref()?;
-        if !conversation.is_breakout() {
-            return None;
-        }
+        let (_, chat) = self.thread.as_ref()?;
         let source = chat.read(cx).source().read(cx);
         let session = autopilot_shared::refinement::refinement_session(&source.view().entries)?;
         Some((session, chat.clone()))

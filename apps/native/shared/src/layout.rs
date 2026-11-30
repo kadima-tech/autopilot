@@ -46,6 +46,10 @@ pub struct PluginContribution {
     /// Settings a node container declares (`NodeOption`), as written.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub options: serde_json::Value,
+    /// A node container that runs agent turns on a harness chosen per node
+    /// on the workflow screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub harness_choice: bool,
     /// A command's type column in the palette.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,

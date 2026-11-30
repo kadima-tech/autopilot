@@ -34,6 +34,20 @@ const EventType = z
   .regex(/^[a-z][a-z0-9]*(\.[a-z0-9_]+)+$/, "A trigger is a dotted event type, such as design.requested")
   .max(80);
 
+/**
+ * The harness a plugin step runs its agent turns on, chosen on the workflow
+ * screen. Absent means the project worker default (`nodeHarnessChoice`).
+ * The account and model are optional: an unset account is the project's
+ * assigned one, an unset model is the project's saved model or the harness
+ * default.
+ */
+export const ProjectWorkflowNodeHarnessSchema = z.object({
+  adapter: z.string().trim().min(1).max(80),
+  model: z.string().trim().min(1).max(160).optional(),
+  profileId: z.string().trim().min(1).max(160).optional(),
+});
+export type ProjectWorkflowNodeHarness = z.infer<typeof ProjectWorkflowNodeHarnessSchema>;
+
 /** One node the project opted into: a plugin container and the view it opens. */
 export const ProjectWorkflowNodeSchema = z.looseObject({
   /** Unique within the workflow; links name nodes by it. */
@@ -64,6 +78,11 @@ export const ProjectWorkflowNodeSchema = z.looseObject({
    * declares is kept as written and ignored.
    */
   config: z.record(LocalId, NodeConfigValue).optional(),
+  /**
+   * The harness this step runs on, for a container that declares
+   * `harnessChoice`. Absent means the project worker default.
+   */
+  harness: ProjectWorkflowNodeHarnessSchema.optional(),
 });
 export type ProjectWorkflowNode = z.infer<typeof ProjectWorkflowNodeSchema>;
 

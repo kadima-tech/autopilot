@@ -15,6 +15,7 @@
       "capability": "review",
       "subscribes": ["pr.opened", "pr.updated", "ci.status_changed"],
       "emits": ["work.state_changed", "ticket.ready"],
+      "harnessChoice": true,
       "prompt": ["role.review"],
       "workspace": "scratch",
       "leaseSession": true,

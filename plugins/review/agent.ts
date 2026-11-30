@@ -14,6 +14,7 @@ export function reviewLease(): LeaseTemplate {
     capability: REVIEW_CAPABILITY,
     subscribes: [...REVIEW_SUBSCRIBES],
     emits: [...REVIEW_EMITS],
+    harnessChoice: true,
     prompt: ["role.review"],
     workspace: "scratch",
     leaseSession: true,
