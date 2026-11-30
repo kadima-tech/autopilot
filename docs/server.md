@@ -153,6 +153,7 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
 | References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays because the Docker image runs the TypeScript API alone; without it every reference in chat read as unavailable there |
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
+| Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone answers 404 and the Stages tab says so |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
 | `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held by the parity test |
 | `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `layout.save`, `layout.reset`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |

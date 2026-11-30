@@ -496,6 +496,9 @@ pub fn assemble(facts: &StageFacts) -> Vec<WorkStage> {
 /* ------------------------------------------------------------------ */
 
 type TicketRow = (String, String, String, Option<Value>);
+type When = DateTime<Utc>;
+type RunRow = (String, Option<String>, Option<String>, When, Option<When>, Option<When>);
+type TurnRow = (String, String, Option<String>, Option<Value>, When, Option<When>, Option<When>);
 
 async fn ticket_discovery(db: &PgPool, row: TicketRow) -> sqlx::Result<Option<TicketDiscovery>> {
     let (_, title, kind, discovery) = row;
@@ -549,7 +552,7 @@ pub async fn load_stage_facts(db: &PgPool, workstream_id: &str) -> sqlx::Result<
         }
     }
 
-    let runs: Vec<(String, Option<String>, Option<String>, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> = sqlx::query_as(
+    let runs: Vec<RunRow> = sqlx::query_as(
         "select status, summary, error, created_at, started_at, finished_at from runs
           where workstream_id = $1 order by created_at asc, id asc",
     )
@@ -562,7 +565,7 @@ pub async fn load_stage_facts(db: &PgPool, workstream_id: &str) -> sqlx::Result<
         .collect();
 
     crate::plugins::refresh_harness_registry(db).await.map_err(|err| sqlx::Error::Protocol(err.to_string()))?;
-    let turns: Vec<(String, String, Option<String>, Option<Value>, DateTime<Utc>, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> = sqlx::query_as(
+    let turns: Vec<TurnRow> = sqlx::query_as(
         "select agent, status, error, output, created_at, started_at, finished_at from node_turns
           where project_id = $1 and (workstream_id = $2 or ($3::text is not null and project_task_id = $3))
           order by created_at asc, id asc",

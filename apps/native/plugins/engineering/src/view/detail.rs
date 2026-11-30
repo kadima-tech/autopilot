@@ -358,6 +358,9 @@ impl EngineeringScreen {
         if tab == Tab::Ci {
             self.ci.update(cx, |ci, cx| ci.refresh(cx));
         }
+        if tab == Tab::Stages {
+            self.stages.update(cx, |stages, cx| stages.refresh(cx));
+        }
         if tab == Tab::Memory {
             let needs = self
                 .detail
@@ -776,6 +779,12 @@ impl EngineeringScreen {
                 };
             },
         );
+    }
+
+    /// A ticket the Stages tab names (a split's resulting ticket), on its page.
+    pub(super) fn open_stage_ticket(&self, id: &str) {
+        let Some(ws) = self.selected_workstream() else { return };
+        self.open_ticket(id, false, &ws.project_id);
     }
 
     /// Show the owning surface for a ticket; the Run tab never edits one.
@@ -2154,6 +2163,13 @@ impl EngineeringScreen {
             (None, Tab::Task) => self.render_task(detail, &ws, cx),
             (None, Tab::Changes) => self.render_changes(detail, cx),
             (None, Tab::Memory) => self.render_memory(detail),
+            (None, Tab::Stages) => {
+                self.stages.update(cx, |stages, cx| {
+                    stages.show(&ws.id);
+                    stages.visit(cx);
+                });
+                self.stages.clone().into_any_element()
+            }
             (None, Tab::Ci) => {
                 self.ci.update(cx, |ci, cx| ci.visit(cx));
                 self.ci.clone().into_any_element()
