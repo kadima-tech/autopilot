@@ -7525,6 +7525,61 @@
         "description": "One materially different approach discovery found: what it changes, what a person would still do by hand, the repositories it touches, its rough size, and the user's constraints it breaks.",
         "x-generated": "typescript"
       },
+      "DiscoveryOptionCard": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "number",
+            "description": "1-based, the number the user chooses by."
+          },
+          "title": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "string"
+          },
+          "manual": {
+            "type": "string",
+            "description": "What is left by hand, or that nothing is."
+          },
+          "hasManualSteps": {
+            "type": "boolean",
+            "description": "Whether the option leaves anything for a person to do by hand."
+          },
+          "repositories": {
+            "type": "string"
+          },
+          "risk": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "breaks": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The constraints it breaks, or null."
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "size",
+          "changes",
+          "manual",
+          "hasManualSteps",
+          "repositories",
+          "risk",
+          "breaks"
+        ],
+        "description": "One option in words, as the workstream's choice card shows it and the conversation and the agent read it. The server sends these lines with the card, so every surface says the same thing.",
+        "x-generated": "typescript"
+      },
       "DiscoveryPackage": {
         "type": "object",
         "properties": {
@@ -14875,9 +14930,102 @@
         "description": "The design loop state shown on a design ticket. This is derived from the one design review attached to the ticket, so the board, the ticket page and the project Design index cannot disagree.",
         "x-generated": "typescript"
       },
-      "ProjectTaskDiscovery": {
+      "ProjectTaskDiscoveryChoice": {
         "type": "object",
         "properties": {
+          "option": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "description": "The chosen option's number (1-based); null when the user wrote their own approach."
+          },
+          "title": {
+            "type": "string",
+            "description": "The chosen option's title, or \"Your own approach\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the user wrote: their own approach, or a note beside an option."
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "option",
+          "title",
+          "text",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "description": "What the user chose among the options: one of them, or their own approach.",
+        "x-generated": "typescript"
+      },
+      "ProjectTaskDiscoveryDecision": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DiscoveryDecisionKind"
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string"
+          },
+          "accepted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The risks the user accepted; empty for a split."
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryPackage"
+            },
+            "description": "The packages recorded as tickets; empty when the risk was accepted."
+          },
+          "createdTaskIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tickets the split created, in package order."
+          }
+        },
+        "required": [
+          "kind",
+          "decidedBy",
+          "decidedAt",
+          "accepted",
+          "packages",
+          "createdTaskIds"
+        ],
+        "description": "What the user decided, by whom and when. Stays on the ticket.",
+        "x-generated": "typescript"
+      },
+      "ProjectTaskDiscoveryView": {
+        "type": "object",
+        "properties": {
+          "optionCards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryOptionCard"
+            }
+          },
+          "choiceLine": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The approach the user chose, in one line; null until they choose."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -15032,6 +15180,8 @@
           }
         },
         "required": [
+          "optionCards",
+          "choiceLine",
           "status",
           "inspected",
           "couldNotInspect",
@@ -15054,87 +15204,7 @@
           "label",
           "open"
         ],
-        "description": "A ticket's discovery result, as the board and the ticket page read it.",
-        "x-generated": "typescript"
-      },
-      "ProjectTaskDiscoveryChoice": {
-        "type": "object",
-        "properties": {
-          "option": {
-            "type": [
-              "null",
-              "number"
-            ],
-            "description": "The chosen option's number (1-based); null when the user wrote their own approach."
-          },
-          "title": {
-            "type": "string",
-            "description": "The chosen option's title, or \"Your own approach\"."
-          },
-          "text": {
-            "type": "string",
-            "description": "What the user wrote: their own approach, or a note beside an option."
-          },
-          "decidedBy": {
-            "type": "string"
-          },
-          "decidedAt": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "option",
-          "title",
-          "text",
-          "decidedBy",
-          "decidedAt"
-        ],
-        "description": "What the user chose among the options: one of them, or their own approach.",
-        "x-generated": "typescript"
-      },
-      "ProjectTaskDiscoveryDecision": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/DiscoveryDecisionKind"
-          },
-          "decidedBy": {
-            "type": "string"
-          },
-          "decidedAt": {
-            "type": "string"
-          },
-          "accepted": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The risks the user accepted; empty for a split."
-          },
-          "packages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DiscoveryPackage"
-            },
-            "description": "The packages recorded as tickets; empty when the risk was accepted."
-          },
-          "createdTaskIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The tickets the split created, in package order."
-          }
-        },
-        "required": [
-          "kind",
-          "decidedBy",
-          "decidedAt",
-          "accepted",
-          "packages",
-          "createdTaskIds"
-        ],
-        "description": "What the user decided, by whom and when. Stays on the ticket.",
+        "description": "Discovery as a ticket view carries it: the record plus each option in the words the workstream's choice card shows, and the choice in one line, so the ticket page renders them and never rewords them.",
         "x-generated": "typescript"
       },
       "ProjectTaskInvestigation": {
@@ -15427,7 +15497,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ProjectTaskDiscovery"
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
               }
             ],
             "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
@@ -15755,7 +15825,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/ProjectTaskDiscovery"
+                "$ref": "#/components/schemas/ProjectTaskDiscoveryView"
               }
             ],
             "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."

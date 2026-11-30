@@ -7,6 +7,7 @@
  * opts into that by listing a node whose capability is `discovery`.
  *
  * Precedence, first match: blocked, then needs a person, then split, then
+ * options (materially different approaches the user chooses among), then
  * ready. A later verdict does not drop the earlier findings; a blocked
  * package still carries a split it would have proposed.
  */
@@ -20,10 +21,16 @@ import {
   REPRODUCTION_COMMAND_MAX,
   REPRODUCTION_HOWS,
   REPRODUCTION_OUTPUT_MAX,
+  DISCOVERY_OPTIONS_MAX,
+  DISCOVERY_OPTIONS_MIN,
+  DiscoveryOptionSchema,
+  normalizedViolations,
+  userConstraints,
+  type DiscoveryOption,
   type ReproductionHow,
 } from "@autopilot/contracts/discovery";
 
-export const DISCOVERY_VERDICTS = ["ready", "split", "blocked", "needs_human"] as const;
+export const DISCOVERY_VERDICTS = ["ready", "split", "options", "blocked", "needs_human"] as const;
 export type DiscoveryVerdict = (typeof DISCOVERY_VERDICTS)[number];
 
 export const DISCOVERY_CAPABILITY = "discovery";
@@ -38,7 +45,9 @@ Read every repository in the project, not only the one the package names. A repo
 
 Record what you inspected, which repositories the work touches, dependencies on other tickets or work in flight, missing access or credentials, missing designs or decisions, the default branch's CI, whether contracts are intact, and work that conflicts with this package. For a bug, record the reproduction (an investigate run, a tool call, or a test that fails before the change).
 
-A split lists at least two packages. Each one names the repository it targets and the risk it removes. You do not create those packages.`;
+A split lists at least two packages. Each one names the repository it targets and the risk it removes. You do not create those packages.
+
+When there are materially different ways to solve the package, list them as \`options\` so the user chooses; you do not choose. Materially different means one leaves manual steps for a person (database operations, console clicks, a runbook) where another does not, or they carry clearly different risk or scope. Each option is \`{"title","changes","manualSteps":[every step a person still does by hand],"repositories":[every repository it touches],"size":"small|medium|large","risk","violates":[a constraint the ticket states that it breaks, quoted exactly]}\`. List at least two, or none: a single clear approach is no option.`;
 
 const CI = ["green", "red", "pending", "none", "unknown"] as const;
 const CONTRACTS = ["ok", "broken", "none", "unknown"] as const;
@@ -99,6 +108,8 @@ export interface DiscoverySnapshot {
     | { status: "not_required" | "unknown" | "approved" | "skipped" | "missing" }
     | { status: "in_progress"; designTaskId: string; designTaskTitle: string; stage: string | null };
   reproduction: { how: ReproductionHow; target: string | null; command: string; observed: string } | null;
+  /** Materially different approaches for the user to choose among; empty when there is one clear way. */
+  options: DiscoveryOption[];
 }
 
 export interface DiscoveryFinding {
@@ -137,6 +148,8 @@ export interface DiscoveryOutcome {
   blockers: DiscoveryFinding[];
   questions: string[];
   withheldSplit: DiscoveryChild[] | null;
+  /** The approaches the user chooses among, on an `options` verdict. */
+  options?: DiscoveryOption[];
 }
 
 export type DiscoveryAssessment = { ok: true; outcome: DiscoveryOutcome } | { ok: false; error: string };
@@ -263,12 +276,15 @@ function parseSnapshot(input: unknown): DiscoverySnapshot | string {
   if (typeof design === "string") return design;
   const reproduction = parseReproduction(row.reproduction ?? null);
   if (typeof reproduction === "string") return reproduction;
+  const objective = asText(pkg.objective ?? "", "objective", SUMMARY_MAX, true) ?? "";
+  const options = parseOptions(row.options ?? [], userConstraints(objective));
+  if (typeof options === "string") return options;
 
   return {
     package: {
       id,
       title,
-      objective: asText(pkg.objective ?? "", "objective", SUMMARY_MAX, true) ?? "",
+      objective,
       bug: pkg.bug,
       kind: pkg.kind,
       repoId,
@@ -287,7 +303,26 @@ function parseSnapshot(input: unknown): DiscoverySnapshot | string {
     proposal,
     design,
     reproduction,
+    options,
   };
+}
+
+/**
+ * The approaches to choose among, in the shape an engineering run records
+ * them. A constraint an option breaks is quoted as the ticket states it. One
+ * approach alone is no choice, so it is dropped and the package is judged as
+ * if none were listed.
+ */
+function parseOptions(value: unknown, constraints: string[]): DiscoveryOption[] | string {
+  if (!Array.isArray(value)) return "options must be a list.";
+  if (value.length > DISCOVERY_OPTIONS_MAX) return `options lists at most ${DISCOVERY_OPTIONS_MAX} approaches.`;
+  const options: DiscoveryOption[] = [];
+  for (const [index, entry] of value.entries()) {
+    const parsed = DiscoveryOptionSchema.safeParse(entry);
+    if (!parsed.success) return `Option ${index + 1} needs a title, what it changes and a size (small, medium or large).`;
+    options.push({ ...parsed.data, violates: normalizedViolations(parsed.data, constraints) });
+  }
+  return options.length >= DISCOVERY_OPTIONS_MIN ? options : [];
 }
 
 function parseDependencies(value: unknown): DiscoverySnapshot["dependencies"] | string {
@@ -807,6 +842,20 @@ function decide(snapshot: DiscoverySnapshot): DiscoveryOutcome {
       blockers: [missing],
       questions: [],
       withheldSplit: null,
+    };
+  }
+  if (snapshot.options.length) {
+    reasons.push(finding("options", snapshot.summary, "note"));
+    return {
+      verdict: "options",
+      headline: snapshot.summary,
+      reasons,
+      brief: null,
+      children: null,
+      blockers: [],
+      questions: [],
+      withheldSplit: null,
+      options: snapshot.options,
     };
   }
   const repo = target.kind === "one" ? target.repo : snapshot.repositories[0]!;

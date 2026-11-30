@@ -30,7 +30,7 @@ export * from "./access-grants";
 export * from "./investigate";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
-import { DISCOVERY_OPTIONS_MAX, DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
+import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
@@ -1646,6 +1646,13 @@ export const CommandPayloads = {
    */
   "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**
+   * Choose among the approaches discovery offered on a ticket, from the
+   * ticket page: one by number, or the user's own in `text`. A run waiting
+   * on the choice receives it, as from the workstream's card; when nothing
+   * waits (the separate Discovery step), the ticket starts with it.
+   */
+  "projectTask.chooseDiscoveryOption": DiscoveryChoiceSchema,
+  /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
    * Every note command carries the project id so a note can never be read or
@@ -2661,7 +2668,7 @@ export interface ProjectTaskView {
    * the user decided about it. Null on tickets that have had no discovery,
    * including every non-engineering ticket.
    */
-  discovery: ProjectTaskDiscovery | null;
+  discovery: ProjectTaskDiscoveryView | null;
   /** A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket. */
   investigation: ProjectTaskInvestigation | null;
   /**

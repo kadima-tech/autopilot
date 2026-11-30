@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-97 command types, 3 of them served by Rust.
+98 command types, 3 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -16,7 +16,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | [project](#project) | `project.vault.file.save`, `project.vault.file.remove`, `project.repository.linkCheckout`, `project.create`, `project.update`, `project.addRepository`, `project.assignRepository`, `project.removeRepository`, `project.reorder`, `project.integration.save`, `project.integration.delete`, `project.application.save`, `project.routing.save`, `project.integration.sync`, `project.importConductor`, `project.syncConductor` |
 | [forge](#forge) | `forge.repository.create` |
 | [device](#device) | `device.register` |
-| [projectTask](#projecttask) | `projectTask.create`, `projectTask.update`, `projectTask.worker`, `projectTask.assign`, `projectTask.ignore`, `projectTask.reorder`, `projectTask.delete`, `projectTask.skipDesign`, `projectTask.reenableDesign`, `projectTask.decideDiscovery` |
+| [projectTask](#projecttask) | `projectTask.create`, `projectTask.update`, `projectTask.worker`, `projectTask.assign`, `projectTask.ignore`, `projectTask.reorder`, `projectTask.delete`, `projectTask.skipDesign`, `projectTask.reenableDesign`, `projectTask.decideDiscovery`, `projectTask.chooseDiscoveryOption` |
 | [projectNote](#projectnote) | `projectNote.create`, `projectNote.update`, `projectNote.shape`, `projectNote.archive`, `projectNote.restore`, `projectNote.promote`, `projectNote.refineCreate`, `projectNote.refineUpdate`, `projectNote.transfer` |
 | [initiative](#initiative) | `initiative.edit` |
 | [config](#config) | `config.value.save`, `config.value.revoke` |
@@ -782,6 +782,18 @@ Served by the TypeScript API.
 | `packages[].title` | string | yes |  | 1–200 characters. |
 | `packages[].risk` | string | yes |  | 1–2000 characters. |
 
+### projectTask.chooseDiscoveryOption
+
+Choose among the approaches discovery offered on a ticket, from the ticket page: one by number, or the user's own in `text`. A run waiting on the choice receives it, as from the workstream's card; when nothing waits (the separate Discovery step), the ticket starts with it.
+
+Served by the TypeScript API.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `taskId` | string | yes |  | Not empty. |
+| `option` | integer |  |  | 1–6. |
+| `text` | string |  |  | At most 2000 characters. |
+
 ## projectNote
 
 ### projectNote.create
@@ -1295,7 +1307,7 @@ Served by the TypeScript API.
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ref` | object | yes |  |  |
-| `ref.surface` | "workstream" \| "planning" \| "breakout" \| "design" \| "canvas" | yes |  |  |
+| `ref.surface` | "workstream" \| "planning" \| "breakout" \| "design" \| "canvas" \| "supervisor" | yes |  |  |
 | `ref.id` | string | yes |  | Not empty. |
 | `adapter` | string \| null |  |  |  |
 | `model` | string \| null |  |  |  |

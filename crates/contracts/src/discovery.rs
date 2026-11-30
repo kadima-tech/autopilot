@@ -12,3 +12,6 @@ pub const DISCOVERY_CHOICE_ACTION: &str = "discovery_choice";
 
 /// The most approaches one discovery offers to choose from.
 pub const DISCOVERY_OPTIONS_MAX: i64 = 6;
+
+/// The longest text an option field, or the user's own approach, may be.
+pub const DISCOVERY_OPTION_TEXT_MAX: i64 = 2000;
