@@ -1032,6 +1032,10 @@ export class WorkstreamTurnSource implements TurnSource {
     if (granted.has("discovery.record") && investigation.kind !== "investigate") {
       const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId));
       task.objective += discovery.prompt;
+      // A run told that a decision waits shows it on its workstream too.
+      if (discovery.attention) {
+        await this.store.append(String(wsId), [{ type: "discovery.recorded", payload: { ...discovery.attention } }], "system");
+      }
       if (discovery.supersededWorkstreamId) {
         await this.store.append(
           discovery.supersededWorkstreamId,

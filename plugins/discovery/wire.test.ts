@@ -257,3 +257,40 @@ test("a start with no link carrying ticket.ready to engineering is stopped and e
     await db.close();
   }
 });
+
+test("a discovery turn that failed (an unassigned harness) is not a decision: the next engineering run discovers again", async () => {
+  const db = await project();
+  try {
+    await deliverWorkflowEvent(db, {
+      projectId: "proj_1",
+      type: "ticket.ready",
+      sourceNodeId: "planning",
+      payload: { taskId: "ptask_1", actorId: "user_1", trigger: "board" },
+    });
+    const turn = await db.one<{ id: string }>(`select id from node_turns order by created_at desc limit 1`);
+    const failed = await onDiscoveryResult(db, {
+      turnId: turn!.id,
+      projectId: "proj_1",
+      agent: DISCOVERY_AGENT,
+      workstreamId: null,
+      status: "failed",
+      summary: "",
+      error: "Claude Code is not assigned to this project; choose one in its Harnesses tab.",
+      output: null,
+    });
+    assert.equal(failed?.verdict, "needs_human");
+    const waiting = await db.one<{ discovery: { status: string; failed?: boolean } }>(`select discovery from project_tasks where id = 'ptask_1'`);
+    assert.equal(waiting?.discovery.status, "needs_human");
+    assert.equal(waiting?.discovery.failed, true, "a failed turn is kept apart from a question for a person");
+
+    const prepared = await prepareDiscoveryRun(db, "ptask_1", "ws_later");
+    assert.doesNotMatch(prepared.prompt, /Discovery is open/, "no decision is waiting, so the brief must not say one is");
+    assert.match(prepared.prompt, /Discovery comes first/);
+    assert.equal(prepared.attention, null);
+    const now = await db.one<{ discovery: { status: string; workstreamId: string } }>(`select discovery from project_tasks where id = 'ptask_1'`);
+    assert.equal(now?.discovery.status, "discovering");
+    assert.equal(now?.discovery.workstreamId, "ws_later");
+  } finally {
+    await db.close();
+  }
+});

@@ -79,6 +79,8 @@ function stored(outcome: DiscoveryOutcome, bug: boolean): Omit<ProjectTaskDiscov
     decision: null,
     workstreamId: null,
     updatedAt: new Date().toISOString(),
+    // Discovery could not judge at all: a failed turn, not a question for a person.
+    failed: outcome.reasons.some((item) => item.code === TURN_FAILED),
   };
 }
 
@@ -280,8 +282,11 @@ export async function onDiscoveryResult(db: Db, result: NodeTurnResult): Promise
   return emitOutcome(db, projectId, taskId, assessed.outcome, observed.package.bug, payload);
 }
 
+/** The reason code of an outcome that is discovery failing, not discovery asking. */
+const TURN_FAILED = "turn_failed";
+
 function needsHuman(headline: string): DiscoveryOutcome {
-  const reason = { code: "turn_failed", summary: headline, unblock: null, effect: "needs_human" as const };
+  const reason = { code: TURN_FAILED, summary: headline, unblock: null, effect: "needs_human" as const };
   return {
     verdict: "needs_human",
     headline,

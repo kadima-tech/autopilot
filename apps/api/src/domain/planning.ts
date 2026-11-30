@@ -1589,7 +1589,7 @@ export class PlanningService {
       input.action.taskId=String(task.id);
     }
     if(input.action.kind==="decide_discovery") {
-      const blocked=discoveryDecisionBlock(discoveryFromRow(task!));
+      const blocked=discoveryDecisionBlock(discoveryFromRow(task!),input.action.decision);
       if(blocked) throw new Error(blocked);
       if(input.action.decision==="split" && input.action.packages.length) {
         const problem=discoverySplitProblem(input.action.packages);

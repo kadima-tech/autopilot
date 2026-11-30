@@ -254,6 +254,9 @@ pub struct TaskDiscovery {
     /// The run waits on the user and nothing may be implemented.
     #[serde(deserialize_with = "de::flag")]
     pub open: bool,
+    /// Discovery could not run (its turn failed), rather than asking a person something.
+    #[serde(deserialize_with = "de::flag")]
+    pub failed: bool,
 }
 
 /// The investigation that runs first on a repeat report: why the earlier

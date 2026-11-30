@@ -130,6 +130,12 @@ export interface ProjectTaskDiscovery {
   decision: ProjectTaskDiscoveryDecision | null;
   workstreamId: string | null;
   updatedAt: string;
+  /**
+   * The discovery step itself failed (its agent turn could not run or finish,
+   * e.g. the harness is not assigned) rather than asking a person something.
+   * Such a record is never briefed to an agent as a decision waiting on the user.
+   */
+  failed: boolean;
   /** The state in words: one wording for the board, the ticket and the conversation. */
   label: string;
   /** True while the run waits on the user and nothing may be implemented. */
@@ -191,6 +197,33 @@ export const DISCOVERY_STATE_LABELS: Record<DiscoveryStatus, string> = {
 /** Whether a recorded discovery stops the run until the user acts. */
 export function discoveryIsOpen(discovery: Pick<ProjectTaskDiscovery, "status"> | null | undefined): boolean {
   return discovery != null && DISCOVERY_OPEN_STATUSES.includes(discovery.status);
+}
+
+/**
+ * The needs-you item an open discovery puts on the workstream it reaches, or
+ * null when nothing waits on the user. One wording for the projection and the
+ * brief, so a run is never told a decision waits while the app shows none.
+ */
+export function discoveryAttention(status: DiscoveryStatus): { title: string; detail: string } | null {
+  switch (status) {
+    case "blocked":
+      return {
+        title: "Discovery blocked · Missing access",
+        detail: "The agent could not inspect what it needs. Supply the access, then start the ticket again.",
+      };
+    case "split_proposed":
+      return {
+        title: "Discovery needs a decision",
+        detail: "Discovery recommends splitting this ticket. Split it, adjust the split or accept the risk from the ticket.",
+      };
+    case "needs_human":
+      return {
+        title: "Discovery needs a person",
+        detail: "Discovery could not settle this ticket on its own. Proceed anyway from the ticket, or start it again to re-run discovery.",
+      };
+    default:
+      return null;
+  }
 }
 
 const BUG_LABEL_WORDS = new Set([BUG_REPORT_LABEL, "defect", "regression"]);
