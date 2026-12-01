@@ -31,7 +31,7 @@ export function createChatEngine(deps: {
     store,
     [
       supervisor,
-      new WorkstreamChatHandler(db, store, commands),
+      new WorkstreamChatHandler(db, store, commands, planning.threads),
       new PlanningChatHandler(db, planning, runtime, commands),
       new DesignChatHandler(db, store, commands, runtime, deps.design ?? null),
     ],

@@ -84,6 +84,7 @@ pub enum WidgetKind {
     ConfigRequest,
     PlanningMemory,
     PmReport,
+    AgentThread,
     DesignBrief,
     DesignStage,
     DesignQuestion,
@@ -94,7 +95,7 @@ pub enum WidgetKind {
 }
 
 impl WidgetKind {
-    const KNOWN: [WidgetKind; 23] = [
+    const KNOWN: [WidgetKind; 24] = [
         WidgetKind::Approval,
         WidgetKind::RunStatus,
         WidgetKind::RunProgress,
@@ -112,6 +113,7 @@ impl WidgetKind {
         WidgetKind::ConfigRequest,
         WidgetKind::PlanningMemory,
         WidgetKind::PmReport,
+        WidgetKind::AgentThread,
         WidgetKind::DesignBrief,
         WidgetKind::DesignStage,
         WidgetKind::DesignQuestion,
@@ -139,6 +141,7 @@ impl WidgetKind {
             WidgetKind::ConfigRequest => "config.request",
             WidgetKind::PlanningMemory => "planning.memory",
             WidgetKind::PmReport => "pm.report",
+            WidgetKind::AgentThread => "agent.thread",
             WidgetKind::DesignBrief => "design.brief",
             WidgetKind::DesignStage => "design.stage",
             WidgetKind::DesignQuestion => "design.question",
@@ -465,6 +468,13 @@ pub struct ChatEntry {
     /// A user message that waited behind a running turn: queued or steered.
     #[serde(deserialize_with = "de::opt", skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
+    /// The agent that wrote a user-role message (the Head of Product or a
+    /// PM), by name; absent on the user's own messages.
+    #[serde(
+        deserialize_with = "de::opt_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub author: Option<String>,
 }
 
 impl ChatEntry {

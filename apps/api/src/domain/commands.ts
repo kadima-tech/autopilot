@@ -3772,6 +3772,8 @@ export class CommandService {
     actorId: string,
     interrupt = false,
     mode = "work",
+    /** More on the stored message: an agent's question carries its author and thread (agent-threads.ts). */
+    annotation: Record<string, unknown> = {},
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -3800,7 +3802,7 @@ export class CommandService {
 
     await this.store.append(
       workstreamId,
-      [{ type: "user.message", payload: { runId: latest?.id, text, attachments } }],
+      [{ type: "user.message", payload: { ...annotation, runId: latest?.id, text, attachments } }],
       actorId,
     );
 

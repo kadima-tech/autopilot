@@ -174,6 +174,7 @@ const TOOL_URL: Record<ToolGrantId, keyof LeaseToolUrls> = {
   "planning.config": "planningUrl",
   "planning.memory": "planningUrl",
   "planning.initiative": "planningUrl",
+  "planning.ask": "planningUrl",
   "memory.propose": "memoryUrl",
 };
 

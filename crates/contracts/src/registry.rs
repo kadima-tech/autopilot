@@ -16,6 +16,8 @@ macro_rules! named {
 }
 
 named! {
+    "schema:AgentAuthorSchema" => crate::agent_threads::AgentAuthorInput,
+    "schema:AgentThreadRefSchema" => crate::agent_threads::AgentThreadRef,
     "schema:AttachmentRef" => crate::attachments::AttachmentRef,
     "schema:ImageOutput" => crate::attachments::ImageOutput,
     "schema:ConfigurationScope" => crate::configuration::ConfigurationScope,
@@ -202,6 +204,8 @@ macro_rules! constants {
 use crate::*;
 
 constants! {
+    "AGENT_REPLY_EVENT" => agent_threads::AGENT_REPLY_EVENT,
+    "AGENT_THREAD_EVENT" => agent_threads::AGENT_THREAD_EVENT,
     "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,
     "DISCOVERY_CHOICE_ACTION" => discovery::DISCOVERY_CHOICE_ACTION,
     "INVESTIGATE_APPROVAL_ACTIONS" => investigate::INVESTIGATE_APPROVAL_ACTIONS,

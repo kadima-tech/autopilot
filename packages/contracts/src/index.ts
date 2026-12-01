@@ -49,6 +49,7 @@ import {
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import { InitiativeOperationSchema } from "./initiatives";
+import { AgentAuthorSchema, AgentThreadRefSchema } from "./agent-threads";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
 import {
   ProjectMcpCredentialCommand,
@@ -875,6 +876,10 @@ export const EventPayloads = {
     runId: Id.optional(),
     text: z.string(),
     attachments: z.array(AttachmentRef).default([]),
+    /** Another agent wrote it (agent-threads.ts), not the user. */
+    from: AgentAuthorSchema.optional(),
+    /** It is that agent's question in an agent-to-agent thread; the transcript shows one line for it. */
+    agentThread: AgentThreadRefSchema.optional(),
   }),
   "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
   /** A steering message stopped the run; the worker's completion records how it ended. */
@@ -4756,6 +4761,7 @@ export * from "./credential-broker";
 export * from "./prompt-parts";
 export * from "./chat";
 export * from "./pm-reports";
+export * from "./agent-threads";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
 export * from "./command-line";
