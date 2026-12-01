@@ -1,6 +1,7 @@
-import { normalizeRuntimePublicKey, runtimeFingerprint } from "@autopilot/contracts";
+import { normalizeRuntimePublicKey, projectNoteTitle, runtimeFingerprint, type ProjectNoteView } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
+import { getProjectNoteView } from "./project-notes";
 import type { RepoManager } from "./repo-manager";
 
 /** Enough of RepoManager to create and prepare a task; nothing touches git or the disk. */
@@ -129,4 +130,31 @@ export async function decideClientDevice(db: Db, id: string, state: "approved" |
   }
   await db.rows(`update client_devices set approval_state = 'removed', approved_by = null, approved_at = null, removed_at = now() where id = $1`, [id]);
   await db.rows(`delete from credential_vault_recipients where recipient_kind = 'device' and recipient_id = $1`, [id]);
+}
+
+/*
+ * Project notes, stored as the Rust server's note commands store them
+ * (apps/server/src/domain/project_notes.rs). This API still promotes and
+ * refines notes, and the MCP endpoint and planning read them.
+ */
+
+let notes = 0;
+
+export async function storeProjectNote(
+  db: Db,
+  input: { projectId?: string; title?: string; body?: string; status?: "raw" | "shaping" | "archived"; archivedFrom?: "raw" | "shaping" } = {},
+): Promise<ProjectNoteView> {
+  const projectId = input.projectId ?? "p1";
+  const title = input.title ?? "Onboarding idea";
+  const body = input.body ?? "Make the first run feel obvious.";
+  const id = `pnote_test${String(++notes).padStart(5, "0")}`;
+  const status = input.status ?? "raw";
+  await db.rows(
+    `insert into project_notes (id, project_id, title, body, status, archived_from, archived_at)
+     values ($1, $2, $3, $4, $5, $6, case when $5 = 'archived' then now() end)`,
+    [id, projectId, projectNoteTitle(title, body), body, status, status === "archived" ? (input.archivedFrom ?? "raw") : null],
+  );
+  const note = await getProjectNoteView(db, projectId, id);
+  if (!note) throw new Error("the note was not stored");
+  return note;
 }

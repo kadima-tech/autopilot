@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-12-01 — The note lifecycle commands moved to the Rust server
+
+- **Moved, then deleted from TypeScript:** `projectNote.create`, `update`, `shape`, `archive`, `restore` and `transfer`, with `apps/api/src/domain/note-transfer.ts`. Recorded from TypeScript (`PARITY_RECORD_GROUPS=note-commands`), matched by Rust on the first run. Each write announces `{ kind: "notes", projectId }` (both projects for a move, plus `note-captures`) in its transaction; the parity test's stream check sees them, and fails when the capture-tray hint is dropped.
+- **Kept in TypeScript:** promotion, refinement and capture, and the notes read model they and the MCP endpoint use.
+- **Tests:** TypeScript tests of promotion, refinement and capture set their notes up in SQL (`storeProjectNote` in `apps/api/src/domain/testing.ts`); the tests of the moved lifecycle are covered by the recording instead.
+- **Verified:** `cargo test -p autopilot-server`, clippy; `pnpm --filter @autopilot/api test` 1127 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
+
 ### 2026-12-01 — Notes reads, client devices and usage moved to the Rust server
 
 - **Moved, then deleted from TypeScript:** `GET /api/projects/:id/notes` and `…/notes/:noteId`, the client device list and its approve/reject/remove decisions with the `device.register` command, and `GET /api/usage`. Each group was recorded from the TypeScript handlers (`PARITY_RECORD=typescript PARITY_RECORD_GROUPS=notes,client-devices,usage`), the Rust server matched every answer, and recording from Rust gave identical files. `PARITY_RECORD_GROUPS` is new: it records only the named groups, since the older groups' TypeScript handlers are gone.

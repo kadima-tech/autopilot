@@ -13,6 +13,8 @@ import {
   titleUntitledNotes,
 } from "./project-notes";
 import { getProjectTaskView } from "./project-tasks";
+import { storeProjectNote } from "./testing";
+import type { Db } from "../db";
 
 async function fixture() {
   const db = await openMemoryDb();
@@ -26,28 +28,16 @@ async function noteCommand(commands: CommandService, type: string, payload: Reco
   return commands.execute(parseCommand({ type, payload }));
 }
 
-async function createNote(
-  commands: CommandService,
-  payload: Record<string, unknown> = {},
-): Promise<ProjectNoteView> {
-  const created = await noteCommand(commands, "projectNote.create", {
-    projectId: "p1",
-    title: "Onboarding idea",
-    body: "Make the first run feel obvious.",
-    ...payload,
-  });
-  assert.equal(created.ok, true, created.error);
-  return created.result?.note as ProjectNoteView;
+async function createNote(db: Db, payload: Parameters<typeof storeProjectNote>[1] = {}): Promise<ProjectNoteView> {
+  return storeProjectNote(db, payload);
 }
 
-async function shapeNote(commands: CommandService, note: ProjectNoteView): Promise<ProjectNoteView> {
-  const shaped = await noteCommand(commands, "projectNote.shape", {
-    projectId: note.projectId,
-    noteId: note.id,
-    expectedRevision: note.revision,
-  });
-  assert.equal(shaped.ok, true, shaped.error);
-  return shaped.result?.note as ProjectNoteView;
+/** Shaped, as the Rust server's `projectNote.shape` leaves a note. */
+async function shapeNote(db: Db, note: ProjectNoteView): Promise<ProjectNoteView> {
+  await db.rows(`update project_notes set status = 'shaping', revision = revision + 1 where id = $1`, [note.id]);
+  const shaped = await getProjectNoteView(db, note.projectId, note.id);
+  assert.ok(shaped);
+  return shaped;
 }
 
 async function promoteNote(
@@ -66,126 +56,11 @@ async function promoteNote(
   });
 }
 
-test("a note is captured, edited with a revision guard, shaped, archived and restored", async (t) => {
-  const fixtureDb = await fixture();
-  t.after(fixtureDb.close);
-  const { commands, db } = fixtureDb;
-
-  const created = await createNote(commands, { title: "", body: "A raw thought" });
-  assert.equal(created.status, "raw");
-  assert.equal(created.revision, 1);
-  assert.equal(created.excerpt, "A raw thought");
-  assert.equal(created.title, "A raw thought", "an untitled note is titled from its body");
-
-  const blank = await noteCommand(commands, "projectNote.create", {
-    projectId: "p1",
-    title: "   ",
-    body: "\n\t",
-  });
-  assert.equal(blank.ok, false);
-  assert.match(blank.error ?? "", /title or some text/i);
-
-  const updated = await noteCommand(commands, "projectNote.update", {
-    projectId: "p1",
-    noteId: created.id,
-    title: "",
-    body: "A raw thought, refined",
-    expectedRevision: 1,
-  });
-  assert.equal(updated.ok, true, updated.error);
-  const afterUpdate = updated.result?.note as ProjectNoteView;
-  assert.equal(afterUpdate.revision, 2);
-  assert.equal(afterUpdate.body, "A raw thought, refined");
-  assert.equal(afterUpdate.title, "A raw thought, refined", "clearing the title generates a new one");
-
-  const stale = await noteCommand(commands, "projectNote.update", {
-    projectId: "p1",
-    noteId: created.id,
-    title: "Old window",
-    expectedRevision: 1,
-  });
-  assert.equal(stale.ok, false);
-  assert.match(stale.error ?? "", /changed in another window/i);
-  assert.equal((await getProjectNoteView(db, "p1", created.id))?.title, "A raw thought, refined");
-
-  const titled = await noteCommand(commands, "projectNote.update", {
-    projectId: "p1",
-    noteId: created.id,
-    title: "Onboarding idea",
-    expectedRevision: 2,
-  });
-  assert.equal(titled.ok, true, titled.error);
-  const shaped = await shapeNote(commands, titled.result?.note as ProjectNoteView);
-  assert.equal(shaped.status, "shaping");
-
-  const archived = await noteCommand(commands, "projectNote.archive", {
-    projectId: "p1",
-    noteId: created.id,
-    expectedRevision: shaped.revision,
-  });
-  assert.equal(archived.ok, true, archived.error);
-  const archivedNote = archived.result?.note as ProjectNoteView;
-  assert.equal(archivedNote.status, "archived");
-  assert.equal(archivedNote.archivedFrom, "shaping");
-  assert.deepEqual(await listProjectNoteViews(db, "p1"), []);
-  assert.equal((await listProjectNoteViews(db, "p1", { includeArchived: true })).length, 1);
-  assert.equal((await listProjectNoteViews(db, "p1", { status: "archived" })).length, 1);
-
-  const restored = await noteCommand(commands, "projectNote.restore", {
-    projectId: "p1",
-    noteId: created.id,
-    expectedRevision: archivedNote.revision,
-  });
-  assert.equal(restored.ok, true, restored.error);
-  const restoredNote = restored.result?.note as ProjectNoteView;
-  assert.equal(restoredNote.status, "shaping");
-  assert.equal(restoredNote.archivedFrom, null);
-});
-
-test("a note must always keep a title or a body and promoted notes are read-only", async (t) => {
-  const fixtureDb = await fixture();
-  t.after(fixtureDb.close);
-  const { commands } = fixtureDb;
-  const note = await createNote(commands);
-
-  const cleared = await noteCommand(commands, "projectNote.update", {
-    projectId: "p1",
-    noteId: note.id,
-    title: "",
-    body: "",
-    expectedRevision: note.revision,
-  });
-  assert.equal(cleared.ok, false);
-  assert.match(cleared.error ?? "", /Keep a title or some text/i);
-
-  const shaped = await shapeNote(commands, note);
-  const promoted = await promoteNote(commands, shaped);
-  assert.equal(promoted.ok, true, promoted.error);
-  const promotedNote = promoted.result?.note as ProjectNoteView;
-  assert.equal(promotedNote.status, "archived");
-  assert.equal(promotedNote.producedTickets.length, 1);
-
-  for (const [type, payload] of [
-    ["projectNote.update", { title: "Changed" }],
-    ["projectNote.shape", {}],
-    ["projectNote.archive", {}],
-  ] as const) {
-    const result = await noteCommand(commands, type, {
-      projectId: "p1",
-      noteId: note.id,
-      expectedRevision: promotedNote.revision,
-      ...payload,
-    });
-    assert.equal(result.ok, false, `${type} must reject a promoted note`);
-    assert.match(result.error ?? "", /archived|promoted|read-only/i);
-  }
-});
-
 test("promotion creates exactly one feature ticket and the origin link both ways", async (t) => {
   const fixtureDb = await fixture();
   t.after(fixtureDb.close);
   const { commands, db } = fixtureDb;
-  const note = await shapeNote(commands, await createNote(commands));
+  const note = await shapeNote(db, await createNote(db));
 
   const promoted = await promoteNote(commands, note, {
     title: "Ship onboarding",
@@ -239,7 +114,7 @@ test("deleting a promoted ticket returns its note to shaping and clears the link
   const fixtureDb = await fixture();
   t.after(fixtureDb.close);
   const { commands, db, store } = fixtureDb;
-  const note = await shapeNote(commands, await createNote(commands));
+  const note = await shapeNote(db, await createNote(db));
   const promoted = await promoteNote(commands, note);
   assert.equal(promoted.ok, true, promoted.error);
   const promotedNote = promoted.result?.note as ProjectNoteView;
@@ -267,25 +142,10 @@ test("notes and their ticket links never cross projects", async (t) => {
   const fixtureDb = await fixture();
   t.after(fixtureDb.close);
   const { commands, db } = fixtureDb;
-  const note = await shapeNote(commands, await createNote(commands));
+  const note = await shapeNote(db, await createNote(db));
 
   assert.equal(await getProjectNoteView(db, "p2", note.id), null);
   assert.deepEqual(await listProjectNoteViews(db, "p2"), []);
-  for (const [type, payload] of [
-    ["projectNote.update", { title: "Leaked" }],
-    ["projectNote.shape", {}],
-    ["projectNote.archive", {}],
-    ["projectNote.restore", {}],
-  ] as const) {
-    const result = await noteCommand(commands, type, {
-      projectId: "p2",
-      noteId: note.id,
-      expectedRevision: note.revision,
-      ...payload,
-    });
-    assert.equal(result.ok, false, `${type} must reject a note from another project`);
-    assert.match(result.error ?? "", /Unknown note/i);
-  }
   const crossPromote = await noteCommand(commands, "projectNote.promote", {
     projectId: "p2",
     noteId: note.id,
@@ -310,22 +170,13 @@ test("notes and their ticket links never cross projects", async (t) => {
 test("search matches the body inside one project and hides archived notes by default", async (t) => {
   const fixtureDb = await fixture();
   t.after(fixtureDb.close);
-  const { commands, db } = fixtureDb;
-  const visible = await createNote(commands, {
+  const { db } = fixtureDb;
+  const visible = await createNote(db, {
     title: "Alpha",
     body: "A rare phrase is hidden in this body.",
   });
-  const archived = await createNote(commands, {
-    title: "Beta",
-    body: "Archived body still searchable.",
-  });
-  const archivedResult = await noteCommand(commands, "projectNote.archive", {
-    projectId: "p1",
-    noteId: archived.id,
-    expectedRevision: archived.revision,
-  });
-  assert.equal(archivedResult.ok, true, archivedResult.error);
-  await createNote(commands, {
+  const archived = await createNote(db, { title: "Beta", body: "Archived body still searchable.", status: "archived" });
+  await createNote(db, {
     projectId: "p2",
     title: "Other project",
     body: "A rare phrase belongs to project two.",
@@ -346,7 +197,7 @@ test("boot repair returns only invalid promoted notes to shaping", async (t) => 
   t.after(fixtureDb.close);
   const { commands, db } = fixtureDb;
 
-  const valid = await shapeNote(commands, await createNote(commands, { title: "Valid" }));
+  const valid = await shapeNote(db, await createNote(db, { title: "Valid" }));
   const promoted = await promoteNote(commands, valid);
   assert.equal(promoted.ok, true, promoted.error);
 

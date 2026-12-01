@@ -1,21 +1,30 @@
-//! A project's rough notes: the collection, and one note with its moves
-//! between projects. The excerpt rule is the contracts' (`note_text`), shared
-//! with the TypeScript code that still writes notes from the PM chat, the
-//! MCP endpoint and global capture.
+//! A project's rough notes: the collection, one note with its moves between
+//! projects, and the lifecycle commands (`projectNote.create`, `update`,
+//! `shape`, `archive`, `restore`, `transfer`). The excerpt and title rules
+//! are the contracts' (`note_text`), shared with the TypeScript code that
+//! still writes notes from the PM chat, the MCP endpoint and global capture.
 
-use autopilot_contracts::domain::{NoteRoutingBasis, NoteRoutingInfo, ProjectNoteStatus, ProjectNoteTransfer, ProjectTaskStatus};
-use autopilot_contracts::note_text::project_note_excerpt;
+use autopilot_contracts::domain::{
+    NoteRoutingBasis, NoteRoutingInfo, ProjectNoteStatus, ProjectNoteTransfer, ProjectTaskStatus, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE,
+};
+use autopilot_contracts::commands::{ProjectNoteCreate, ProjectNoteTransfer as ProjectNoteTransferInput};
+use autopilot_contracts::js;
+use autopilot_contracts::note_text::{project_note_excerpt, project_note_title};
+use autopilot_contracts::stream::{hint, StreamHintKind};
 use autopilot_contracts::parse_opt;
 use autopilot_contracts::views::{
     NoteRestoreState, ProjectNoteCapturedVia, ProjectNoteSummary, ProjectNoteTicketLink, ProjectNoteView,
 };
 use chrono::{DateTime, Utc};
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 
 use crate::db::{iso, iso_opt};
+use crate::domain::ids::new_id;
+use crate::domain::projects;
+use crate::stream;
 
 /// The origin join is project-matched: a corrupted pointer that crossed
 /// projects must not render as a live origin.
@@ -246,6 +255,12 @@ async fn transfers(db: &PgPool, note_id: &str) -> sqlx::Result<Vec<ProjectNoteTr
 
 /// One note with its body and moves; an id from another project is a miss.
 pub async fn detail(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Result<Option<ProjectNoteView>> {
+    view_of(db, project_id, note_id, true).await
+}
+
+/// One note; with `with_moves` false its `transfers` are left empty, as a
+/// lifecycle command answers.
+async fn view_of(db: &PgPool, project_id: &str, note_id: &str, with_moves: bool) -> sqlx::Result<Option<ProjectNoteView>> {
     let row = sqlx::query(&format!("{NOTE_SELECT} where n.project_id = $1 and n.id = $2"))
         .bind(project_id)
         .bind(note_id)
@@ -256,6 +271,290 @@ pub async fn detail(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Resul
         .transpose()?;
     let Some(row) = row else { return Ok(None) };
     let links = ticket_links(db, project_id, std::slice::from_ref(&row.id)).await?.remove(&row.id).unwrap_or_default();
-    let moves = transfers(db, note_id).await?;
+    let moves = if with_moves { transfers(db, note_id).await? } else { Vec::new() };
     Ok(Some(view(&row, links, moves)))
+}
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle commands                                                  */
+/* ------------------------------------------------------------------ */
+
+const REVISION_CONFLICT: &str = "This note changed in another window. Reload it to see the latest version.";
+
+/// Why a note in this state cannot be edited, shaped or archived.
+fn lifecycle_refusal(status: &str) -> String {
+    match status {
+        "promoted" => "This note was promoted and is read-only. Open its ticket instead.",
+        "archived" => "This note is archived. Restore it before editing.",
+        "dismissed" => "This note was dismissed from a refinement session. Restore it before editing.",
+        _ => "This note cannot be changed in its current state.",
+    }
+    .to_string()
+}
+
+/// A note title or body over its limit, measured in UTF-16 units.
+fn too_long(title: &str, body: &str) -> Option<String> {
+    if title.encode_utf16().count() > MAX_PROJECT_NOTE_TITLE {
+        return Some(format!("A note title can be at most {MAX_PROJECT_NOTE_TITLE} characters."));
+    }
+    if body.encode_utf16().count() > MAX_PROJECT_NOTE_BODY {
+        return Some(format!("A note body can be at most {MAX_PROJECT_NOTE_BODY} characters."));
+    }
+    None
+}
+
+async fn announce(tx: &mut sqlx::PgConnection, project_id: &str) -> sqlx::Result<()> {
+    let mut fields = serde_json::Map::new();
+    fields.insert("projectId".into(), json!(project_id));
+    stream::publish(tx, &hint(StreamHintKind::Notes, fields)).await
+}
+
+/// `{ noteId, projectId, note }`, the answer every lifecycle command gives.
+async fn changed(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Result<Value> {
+    let note = view_of(db, project_id, note_id, false).await?;
+    Ok(json!({ "noteId": note_id, "projectId": project_id, "note": note }))
+}
+
+/// `projectNote.create`: a raw note, titled from its body when it has no title.
+pub async fn create(db: &PgPool, input: &ProjectNoteCreate) -> sqlx::Result<Result<Value, String>> {
+    if !projects::exists(db, &input.project_id).await? {
+        return Ok(Err("Unknown project".into()));
+    }
+    if js::trim(&input.title).is_empty() && js::trim(&input.body).is_empty() {
+        return Ok(Err("Add a title or some text before saving a note.".into()));
+    }
+    if let Some(refusal) = too_long(&input.title, &input.body) {
+        return Ok(Err(refusal));
+    }
+    let note_id = new_id("pnote");
+    let mut tx = db.begin().await?;
+    sqlx::query("insert into project_notes (id, project_id, title, body, status) values ($1, $2, $3, $4, 'raw')")
+        .bind(&note_id)
+        .bind(&input.project_id)
+        .bind(project_note_title(Some(&json!(input.title)), Some(&json!(input.body))))
+        .bind(&input.body)
+        .execute(&mut *tx)
+        .await?;
+    announce(&mut tx, &input.project_id).await?;
+    tx.commit().await?;
+    Ok(Ok(changed(db, &input.project_id, &note_id).await?))
+}
+
+/// The lifecycle steps that share one locked read-modify-write.
+pub enum Step<'a> {
+    Update { title: Option<&'a str>, body: Option<&'a str> },
+    Shape,
+    Archive,
+    Restore,
+}
+
+/// `projectNote.update`, `shape`, `archive` and `restore`. The row lock and
+/// the revision guard stop two windows from silently overwriting each other.
+pub async fn step(db: &PgPool, project_id: &str, note_id: &str, expected_revision: Option<i64>, step: Step<'_>) -> sqlx::Result<Result<Value, String>> {
+    let mut tx = db.begin().await?;
+    let Some(note) = sqlx::query(
+        "select status, revision, title, body, archived_from, dismissed_from from project_notes
+          where id = $1 and project_id = $2 for update",
+    )
+    .bind(note_id)
+    .bind(project_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(Err("Unknown note".into()));
+    };
+    let status: String = note.try_get("status")?;
+    let revision: i32 = note.try_get("revision")?;
+    if expected_revision.is_some_and(|expected| expected != i64::from(revision)) {
+        return Ok(Err(REVISION_CONFLICT.into()));
+    }
+    let editable = status == "raw" || status == "shaping";
+    let updated = match step {
+        Step::Update { title, body } => {
+            if !editable {
+                return Ok(Err(lifecycle_refusal(&status)));
+            }
+            let title = title.map_or_else(|| note.try_get::<String, _>("title"), |title| Ok(title.to_string()))?;
+            let body = body.map_or_else(|| note.try_get::<String, _>("body"), |body| Ok(body.to_string()))?;
+            if js::trim(&title).is_empty() && js::trim(&body).is_empty() {
+                return Ok(Err("Keep a title or some text in the note.".into()));
+            }
+            if let Some(refusal) = too_long(&title, &body) {
+                return Ok(Err(refusal));
+            }
+            sqlx::query(
+                "update project_notes set title = $3, body = $4, revision = revision + 1, updated_at = now()
+                  where id = $1 and project_id = $2 and status in ('raw', 'shaping') and revision = $5",
+            )
+            .bind(note_id)
+            .bind(project_id)
+            .bind(project_note_title(Some(&json!(title)), Some(&json!(body))))
+            .bind(&body)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?
+        }
+        Step::Shape => {
+            if status == "shaping" {
+                return Ok(Err("This note is already being shaped.".into()));
+            }
+            if status != "raw" {
+                return Ok(Err(lifecycle_refusal(&status)));
+            }
+            if js::trim(&note.try_get::<String, _>("title")?).is_empty() {
+                return Ok(Err("Give the note a title before shaping it.".into()));
+            }
+            sqlx::query(
+                "update project_notes set status = 'shaping', revision = revision + 1, updated_at = now()
+                  where id = $1 and project_id = $2 and status = 'raw' and revision = $3",
+            )
+            .bind(note_id)
+            .bind(project_id)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?
+        }
+        Step::Archive => {
+            if !editable {
+                return Ok(Err(lifecycle_refusal(&status)));
+            }
+            sqlx::query(
+                "update project_notes
+                    set status = 'archived', archived_from = $3, archived_at = now(),
+                        dismissed_at = null, dismissed_reason = null, dismissed_from = null,
+                        revision = revision + 1, updated_at = now()
+                  where id = $1 and project_id = $2 and status in ('raw', 'shaping') and revision = $4",
+            )
+            .bind(note_id)
+            .bind(project_id)
+            .bind(&status)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?
+        }
+        Step::Restore => {
+            if status != "archived" && status != "dismissed" {
+                return Ok(Err("Only an archived or dismissed note can be restored.".into()));
+            }
+            let archived_from: Option<String> = note.try_get("archived_from")?;
+            let dismissed_from: Option<String> = note.try_get("dismissed_from")?;
+            if status == "archived" && archived_from.is_none() {
+                return Ok(Err("This note was promoted and keeps its ticket links. Refine it to update the linked ticket.".into()));
+            }
+            let from = if status == "dismissed" { dismissed_from } else { archived_from };
+            let restored = if from.as_deref() == Some("shaping") { "shaping" } else { "raw" };
+            let done = sqlx::query(
+                "update project_notes
+                    set status = $3, archived_from = null, archived_at = null,
+                        dismissed_at = null, dismissed_reason = null, dismissed_from = null,
+                        revision = revision + 1, updated_at = now()
+                  where id = $1 and project_id = $2 and status = $4 and revision = $5",
+            )
+            .bind(note_id)
+            .bind(project_id)
+            .bind(restored)
+            .bind(&status)
+            .bind(revision)
+            .execute(&mut *tx)
+            .await?;
+            if done.rows_affected() > 0 && status == "dismissed" {
+                // The refinement session offers the note again.
+                sqlx::query(
+                    "update note_refinement_items set state = 'proposed', reason = '', updated_at = now()
+                      where note_id = $1 and state = 'dismissed'",
+                )
+                .bind(note_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            done
+        }
+    };
+    if updated.rows_affected() == 0 {
+        return Ok(Err(REVISION_CONFLICT.into()));
+    }
+    announce(&mut tx, project_id).await?;
+    tx.commit().await?;
+    Ok(Ok(changed(db, project_id, note_id).await?))
+}
+
+const MOVE_CONFLICT: &str = "This note changed in another window. Reload it before moving it.";
+
+/// `projectNote.transfer`: move one note to another project. Its body,
+/// author and capture time stay; the revision advances, the move is recorded
+/// for both histories, and a capture pointing at the note follows it. A
+/// promoted note stays: its ticket belongs to this project.
+pub async fn transfer(db: &PgPool, input: &ProjectNoteTransferInput, actor: &str) -> sqlx::Result<Result<Value, String>> {
+    if input.project_id == input.target_project_id {
+        return Ok(Err("The note is already in that project.".into()));
+    }
+    let mut tx = db.begin().await?;
+    let Some(note) = sqlx::query("select status, revision from project_notes where id = $1 and project_id = $2 for update")
+        .bind(&input.note_id)
+        .bind(&input.project_id)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Err("Unknown note".into()));
+    };
+    if note.try_get::<String, _>("status")? == "promoted" {
+        return Ok(Err("A promoted note cannot move: its ticket belongs to this project.".into()));
+    }
+    let linked: Option<String> = sqlx::query_scalar("select id from project_note_tickets where note_id = $1 limit 1")
+        .bind(&input.note_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if linked.is_some() {
+        return Ok(Err("A promoted note linked to a ticket cannot move: its ticket belongs to this project.".into()));
+    }
+    let revision: i32 = note.try_get("revision")?;
+    if input.expected_revision.is_some_and(|expected| expected != i64::from(revision)) {
+        return Ok(Err(MOVE_CONFLICT.into()));
+    }
+    let target: Option<i32> = sqlx::query_scalar("select 1 from projects where id = $1").bind(&input.target_project_id).fetch_optional(&mut *tx).await?;
+    if target.is_none() {
+        return Ok(Err("Unknown destination project".into()));
+    }
+    let next = revision + 1;
+    let moved = sqlx::query(
+        "update project_notes set project_id = $3, revision = $4, updated_by = $5, updated_at = now()
+          where id = $1 and project_id = $2 and revision = $6",
+    )
+    .bind(&input.note_id)
+    .bind(&input.project_id)
+    .bind(&input.target_project_id)
+    .bind(next)
+    .bind(actor)
+    .bind(revision)
+    .execute(&mut *tx)
+    .await?;
+    if moved.rows_affected() == 0 {
+        return Ok(Err(MOVE_CONFLICT.into()));
+    }
+    sqlx::query(
+        "insert into project_note_transfers (id, note_id, from_project_id, to_project_id, moved_by, note_revision)
+         values ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(new_id("pntr"))
+    .bind(&input.note_id)
+    .bind(&input.project_id)
+    .bind(&input.target_project_id)
+    .bind(actor)
+    .bind(next)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("update note_captures set project_id = $2, updated_at = now() where project_note_id = $1")
+        .bind(&input.note_id)
+        .bind(&input.target_project_id)
+        .execute(&mut *tx)
+        .await?;
+    announce(&mut tx, &input.project_id).await?;
+    announce(&mut tx, &input.target_project_id).await?;
+    // The capture tray points at this note too; its destination moved.
+    stream::publish_hint(&mut tx, StreamHintKind::NoteCaptures).await?;
+    tx.commit().await?;
+    let Some(view) = view_of(db, &input.target_project_id, &input.note_id, true).await? else {
+        return Ok(Err("The note moved but could not be read back.".into()));
+    };
+    Ok(Ok(json!({ "ok": true, "note": view, "fromProjectId": input.project_id, "targetProjectId": input.target_project_id })))
 }

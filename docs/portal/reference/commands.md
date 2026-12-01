@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-101 command types, 4 of them served by Rust.
+101 command types, 10 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -846,7 +846,7 @@ Rough notes are project-scoped scratch material above the planning board.
 
 Every note command carries the project id so a note can never be read or mutated through another project's route. There is deliberately no command that moves a note between projects.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -856,7 +856,7 @@ Served by the TypeScript API.
 
 ### projectNote.update
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -868,7 +868,7 @@ Served by the TypeScript API.
 
 ### projectNote.shape
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -878,7 +878,7 @@ Served by the TypeScript API.
 
 ### projectNote.archive
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -888,7 +888,7 @@ Served by the TypeScript API.
 
 ### projectNote.restore
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -954,7 +954,7 @@ Move a filed note to another project.
 
 The note keeps its body, author and capture time. The source project stops listing it and the move is recorded so both project histories stay honest. Promotion links a ticket to one project, so promoted notes cannot move.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

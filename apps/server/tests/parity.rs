@@ -30,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -240,6 +240,7 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(notes(&server, &db).await);
     failures.extend(client_devices(&server, &db).await);
     failures.extend(usage(&server, &db).await);
+    failures.extend(note_commands(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -670,7 +671,9 @@ async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
 
 /// Writes this server makes reach a client holding `/api/stream`, which the
 /// TypeScript API serves: the chat event of a correction, the planning hint
-/// beside it, and the projects hint after a workflow is saved.
+/// beside it, the projects hint after a workflow is saved, the workspace hint
+/// after a layout reset, and the notes and capture tray hints a note's
+/// creation and move send.
 async fn stream(server: &Server, db: &sqlx::PgPool) {
     let mut response = server
         .http
@@ -745,6 +748,24 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
         .await;
     assert_eq!(reset.0, 200, "{}", reset.1);
     wait_for("the workspace hint", &|message| message == &json!({ "kind": "workspace" })).await;
+
+    let created = server
+        .call(Side::Rust, "POST", "/api/commands", Some(&command("projectNote.create", json!({ "projectId": "proj_notes", "title": "Stream check" }))))
+        .await;
+    assert_eq!(created.0, 200, "{}", created.1);
+    wait_for("the notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
+    let moved = server
+        .call(
+            Side::Rust,
+            "POST",
+            "/api/commands",
+            Some(&command("projectNote.transfer", json!({ "projectId": "proj_notes", "noteId": created.1["result"]["noteId"], "targetProjectId": "proj_other" }))),
+        )
+        .await;
+    assert_eq!(moved.0, 200, "{}", moved.1);
+    wait_for("the source project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
+    wait_for("the target project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_other" })).await;
+    wait_for("the capture tray hint", &|message| message == &json!({ "kind": "note-captures" })).await;
     reader.abort();
 }
 
@@ -971,5 +992,103 @@ async fn usage(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     ] {
         check.same("GET", &format!("/api/usage{query}"), None).await;
     }
+    check.finish()
+}
+
+/// The note lifecycle commands: create, edit, shape, archive, restore and
+/// move between projects, with every refusal.
+async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "note-commands");
+    let p = "proj_notes";
+    let run = |kind: &str, payload: Value| command(kind, payload);
+    for payload in [
+        json!({ "projectId": p, "title": "  ", "body": "" }),
+        json!({ "projectId": "nope", "title": "x" }),
+        json!({ "projectId": p, "title": "x".repeat(201) }),
+        json!({ "projectId": p }),
+    ] {
+        check.same("POST", "/api/commands", Some(run("projectNote.create", payload))).await;
+    }
+    let titled = check.same("POST", "/api/commands", Some(run("projectNote.create", json!({ "projectId": p, "title": "Export", "body": "CSV and **JSON**" })))).await;
+    let note = id_of(&titled, "/result/noteId");
+    let untitled = check
+        .same("POST", "/api/commands", Some(run("projectNote.create", json!({ "projectId": p, "body": "  An idea with no title, long enough that its generated title is cut where the limit falls in the text." }))))
+        .await;
+    let bare = id_of(&untitled, "/result/noteId");
+    let step = |kind: &str, id: &str, extra: Value| {
+        let mut payload = json!({ "projectId": p, "noteId": id });
+        payload.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        run(kind, payload)
+    };
+
+    // Edits: a change, a stale revision, emptying it, the title alone.
+    for payload in [
+        step("projectNote.update", &note, json!({ "title": "Export data", "expectedRevision": 1 })),
+        step("projectNote.update", &note, json!({ "body": "stale", "expectedRevision": 1 })),
+        step("projectNote.update", &note, json!({ "title": " ", "body": "" })),
+        step("projectNote.update", &note, json!({ "body": "Only CSV for now." })),
+        step("projectNote.update", "pnote_nope0000", json!({ "title": "x" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    // Shaping: an untitled note is refused only when its title is blank.
+    sqlx::query("update project_notes set title = '' where id = $1").bind(&bare).execute(db).await.unwrap();
+    for payload in [
+        step("projectNote.shape", &bare, json!({})),
+        step("projectNote.shape", &note, json!({ "expectedRevision": 9 })),
+        step("projectNote.shape", &note, json!({})),
+        step("projectNote.shape", &note, json!({})),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    // Archiving and restoring, and what an archived note refuses.
+    for payload in [
+        step("projectNote.archive", &note, json!({})),
+        step("projectNote.update", &note, json!({ "title": "x" })),
+        step("projectNote.shape", &note, json!({})),
+        step("projectNote.archive", &note, json!({})),
+        step("projectNote.restore", &note, json!({})),
+        step("projectNote.restore", &note, json!({})),
+        step("projectNote.archive", "pnote_promoted", json!({})),
+        step("projectNote.restore", "pnote_promoted", json!({})),
+        step("projectNote.update", "pnote_legacy", json!({ "title": "x" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    // A dismissed note comes back as it was, and its refinement item is offered again.
+    for statement in [
+        "insert into planning_conversations (id, project_id, title) values ('pconv_refine', 'proj_notes', 'Refine')",
+        "insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_notes', 'pconv_refine')",
+        "insert into note_refinement_items (id, session_id, note_id, state, reason) values ('nri_1', 'nrs_1', 'pnote_dismissed', 'dismissed', 'Duplicate')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("POST", "/api/commands", Some(step("projectNote.update", "pnote_dismissed", json!({ "title": "x" })))).await;
+    check.same("POST", "/api/commands", Some(step("projectNote.restore", "pnote_dismissed", json!({})))).await;
+    let item: (String, String) = sqlx::query_as("select state, reason from note_refinement_items where id = 'nri_1'").fetch_one(db).await.unwrap();
+    check.observe("refinement item after restore", None, (200, json!([item.0, item.1])));
+
+    // Moving between projects: the refusals, then a move that a capture follows.
+    sqlx::query(
+        "insert into note_captures (id, title, body, status, project_id, project_note_id) values ('ncap_1', 'Export', 'CSV', 'filed', 'proj_notes', $1)",
+    )
+    .bind(&note)
+    .execute(db)
+    .await
+    .unwrap();
+    for payload in [
+        step("projectNote.transfer", &note, json!({ "targetProjectId": p })),
+        step("projectNote.transfer", "pnote_nope0000", json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", "pnote_legacy", json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", "pnote_promoted", json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "proj_other", "expectedRevision": 1 })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "nope" })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "proj_usage" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    let capture: Option<String> = sqlx::query_scalar("select project_id from note_captures where id = 'ncap_1'").fetch_one(db).await.unwrap();
+    check.observe("capture project after the move", None, (200, json!(capture)));
     check.finish()
 }
