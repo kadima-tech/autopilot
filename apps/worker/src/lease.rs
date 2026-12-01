@@ -953,6 +953,35 @@ mod tests {
         assert!(prompt.contains("I mean these tickets"), "{prompt}");
     }
 
+    /// #764: the Head of Product's portfolio and conversation go to a context
+    /// file. Its prompt must say where that file is and carry the user's
+    /// message, or the agent answers that it was sent no question and no context.
+    #[tokio::test]
+    async fn a_head_of_product_turn_is_told_where_its_portfolio_is_and_what_was_asked() {
+        use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions};
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = runtime(root.path());
+        let chat = lease_chat(ChatSurface::Supervisor, &LeaseChatOptions::default());
+        let question = "Tell kimmies-kitchen's PM how to integrate with Smikkel";
+        let objective = json!({ "portfolio": { "projects": [{ "id": "proj_kk", "name": "kimmies-kitchen" }] }, "transcript": [{ "type": "user.message", "text": question }] });
+        let lease: Lease = serde_json::from_value(json!({
+            "leaseId": "lease_hop", "epoch": 1, "runId": "sturn_1", "workstreamId": "head-of-product", "adapter": "scripted", "model": "default",
+            "purpose": "supervisor", "chat": chat, "resumeSessionId": null,
+            "task": { "title": "Head of Product", "objective": objective.to_string(), "risk": "low", "message": question },
+            "profile": null, "credential": null,
+            "workspace": { "path": "", "transport": "git", "branch": "", "baseRef": "", "baseBranch": "", "repoPath": "" }
+        }))
+        .unwrap();
+        let listening = Listening::default();
+        let (complete, _) = run(&mut runtime, lease, &listening).await;
+        assert_eq!(complete["status"], "completed", "{complete}");
+        let prompt = listening.prompt.lock().unwrap().clone();
+        let file = prompt.split_whitespace().find(|word| word.contains("portfolio-context.txt")).unwrap_or_else(|| panic!("the prompt never says where the portfolio is:\n{prompt}"));
+        let context = std::fs::read_to_string(file.trim_end_matches(['.', ',', ':'])).expect("the named context file exists");
+        assert!(context.contains("kimmies-kitchen"), "{context}");
+        assert!(prompt.contains(question), "the prompt does not carry the user's message:\n{prompt}");
+    }
+
     #[tokio::test]
     async fn a_stopped_turn_pushes_its_unfinished_work_and_a_shutdown_leaves_the_run_to_resume() {
         let root = tempfile::tempdir().unwrap();

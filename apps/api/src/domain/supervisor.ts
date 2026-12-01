@@ -1,8 +1,8 @@
 import {
-  SUPERVISOR_LIMITS, VOICE_CHAT_ID, PmReportSchema, projectConditions, supervisorStatusText,
+  SUPERVISOR_INITIATIVE_SUMMARY_MAX, SUPERVISOR_LIMITS, VOICE_CHAT_ID, PmReportSchema, projectConditions, supervisorStatusText,
   INTENT_ACTIVITY_TYPES, chatEntriesFromEvents, intentActivityEntries,
   type ChatProjectionStrategy, type ChatRef, type ChatTurnState, type SupervisorOverview, type SupervisorProject,
-  type SupervisorReport, type SupervisorDelegation,
+  type SupervisorReport, type SupervisorDelegation, type SupervisorInitiative,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -10,11 +10,24 @@ import { listWorkstreamViews } from "./views";
 import type { EventStore } from "./store";
 import type { PlanningService } from "./planning";
 import { ensurePmConversation } from "./pm-reports";
+import { listInitiatives, type InitiativeView } from "./initiatives";
 import { SUPERVISOR_CHAT_IDS, SupervisorAgent } from "./supervisor-agent";
 import { once } from "./voice-fast";
 import { ChatError, type ChatHandler, type ChatSendInput, type ChatEngine } from "./chat/engine";
 
 type Row = Record<string, any>;
+
+/** A project's major initiative one level up: the outcome and its standing, without items, phases or evidence. */
+export function supervisorInitiative(initiative: InitiativeView): SupervisorInitiative {
+  const summary = initiative.summary.trim();
+  return {
+    id: initiative.id, title: initiative.title, owner: initiative.owner,
+    summary: summary.length > SUPERVISOR_INITIATIVE_SUMMARY_MAX ? `${summary.slice(0, SUPERVISOR_INITIATIVE_SUMMARY_MAX - 1).trimEnd()}…` : summary,
+    status: initiative.status, statusLabel: initiative.statusLabel, tone: initiative.tone, headline: initiative.headline,
+    updatedAt: initiative.updatedAt,
+  };
+}
+
 /** Messages as text, with the agent's work folded into intent-only activity like a PM chat. */
 const SUPERVISOR_PROJECTION: ChatProjectionStrategy<null> = {
   activityTypes: INTENT_ACTIVITY_TYPES,
@@ -99,11 +112,16 @@ export class SupervisorService implements ChatHandler {
         failed: work.some(w => w.presentation.stopped || w.presentation.state === "run_failed") || reports.some(r => r.unresolved && r.report.kind === "failed"),
         needsDecision: Number(attention?.n ?? 0) > 0,
       });
+      // The PM's own record, read the same way its panel reads it, so the two accounts agree.
+      const initiatives = await listInitiatives(this.db, project.id);
+      const open = initiatives.filter(initiative => initiative.status !== "signed_off")
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
       result.push({ id: project.id, name: project.name, stage: project.stage,
         conversationId: conversation?.id ?? null, conditions, reports,
         // Work executing or about to, not everything still in play: voice says it as "running".
         activeWork: work.filter(w => w.presentation.state === "working" || w.presentation.state === "queued").length,
-        sourceAt: newestAt, coverage });
+        sourceAt: newestAt, coverage,
+        initiatives: open.map(supervisorInitiative), initiativesSignedOff: initiatives.length - open.length });
     }
     return { readAt: new Date().toISOString(), limits: SUPERVISOR_LIMITS, projects: result,
       attentionCount: result.filter(p => p.conditions.some(c => ["blocked","at_risk","needs_decision"].includes(c))).length,

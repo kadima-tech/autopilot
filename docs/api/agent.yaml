@@ -1391,10 +1391,12 @@ paths:
 
   /api/voice/tools/{key}:
     post:
-      summary: Run a voice tool
+      summary: Run a voice or Head of Product tool
       description: |
-        One tool call from a running voice turn, authorised only by that turn's
-        bearer token. `start_work`, `stop_work` and `decide` act only on a spoken
+        One tool call from a running voice or Head of Product turn, authorised
+        only by that turn's bearer token. A Head of Product turn may call only
+        `status`, `pending` and `instruct_pm`: it reads projects and directs
+        their PMs, who act within their project's autonomy and approval rules. `start_work`, `stop_work` and `decide` act only on a spoken
         confirmation: called without `confirmationKey` they perform nothing and
         answer `status: confirm` with what to ask and a key; called with the key
         in a later turn, after the user answered, they act. Only text crosses
@@ -1432,7 +1434,7 @@ paths:
                 result:
                   readAt: "2026-11-27T02:35:07.806Z"
                   attentionCount: 0
-                  projects: [{ projectId: proj_notes, name: Notes API, stage: active, conditions: [unknown], activeWork: 1, coverage: missing, unresolved: [], target: { kind: project, projectId: proj_notes } }]
+                  projects: [{ projectId: proj_notes, name: Notes API, stage: active, conditions: [unknown], activeWork: 1, coverage: missing, unresolved: [], initiatives: [], target: { kind: project, projectId: proj_notes } }]
         "400":
           description: The input is invalid, or the action failed (a ticket that could not start, a run that could not stop).
           content:
@@ -1440,13 +1442,13 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: "Invalid input: expected string, received number" }
         "401":
-          description: No token, or it is not a running voice turn's.
+          description: No token, or it is not a running voice or Head of Product turn's.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Invalid or expired voice tool token }
         "404":
-          description: The tool is unknown, or the project, ticket or workstream it names is not found.
+          description: The tool is unknown or not granted to the turn's chat, or the project, ticket or workstream it names is not found.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

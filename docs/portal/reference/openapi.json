@@ -20201,6 +20201,52 @@
         ],
         "x-generated": "typescript"
       },
+      "SupervisorInitiative": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "statusLabel": {
+            "type": "string"
+          },
+          "tone": {
+            "type": "string"
+          },
+          "headline": {
+            "type": "string",
+            "description": "One line on what is still open."
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "summary",
+          "owner",
+          "status",
+          "statusLabel",
+          "tone",
+          "headline",
+          "updatedAt"
+        ],
+        "description": "One of a project's major initiatives as the Head of Product tracks it: the outcome and where it stands, one level above the PM's view. Items, phases and evidence (the technical detail) stay with the project's PM.",
+        "x-generated": "typescript"
+      },
       "SupervisorMessage": {
         "type": "object",
         "properties": {
@@ -20311,6 +20357,17 @@
               "older",
               "partial"
             ]
+          },
+          "initiatives": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupervisorInitiative"
+            },
+            "description": "Open major initiatives, most recently changed first."
+          },
+          "initiativesSignedOff": {
+            "type": "number",
+            "description": "How many initiatives were signed off; they are not listed."
           }
         },
         "required": [
@@ -20322,7 +20379,9 @@
           "reports",
           "activeWork",
           "sourceAt",
-          "coverage"
+          "coverage",
+          "initiatives",
+          "initiativesSignedOff"
         ],
         "x-generated": "typescript"
       },
@@ -40651,7 +40710,7 @@
     "/api/supervisor": {
       "get": {
         "summary": "Read the supervisor overview",
-        "description": "The portfolio as the supervisor sees it: each project's conditions\n(blocked, needs a decision, at risk, healthy or unknown), the latest PM\nreports per workstream, how current those reports are, and how much\nwork is running or queued; how many projects need attention; and the\nnewest instructions delegated to PMs with their state.\n",
+        "description": "The portfolio as the supervisor sees it: each project's conditions\n(blocked, needs a decision, at risk, healthy or unknown), the latest PM\nreports per workstream, how current those reports are, and how much\nwork is running or queued, and its open major initiatives (outcome and\nstatus only, with how many were signed off); how many projects need\nattention; and the newest instructions delegated to PMs with their state.\n",
         "responses": {
           "200": {
             "description": "The overview.",
@@ -40675,7 +40734,21 @@
                       "reports": [],
                       "activeWork": 0,
                       "sourceAt": null,
-                      "coverage": "missing"
+                      "coverage": "missing",
+                      "initiatives": [
+                        {
+                          "id": "init_3f9a",
+                          "title": "Self-serve checkout",
+                          "summary": "Customers pay without a sales call.",
+                          "owner": "",
+                          "status": "needs_check",
+                          "statusLabel": "Needs a check",
+                          "tone": "attention",
+                          "headline": "Verification: run the staging payment flow",
+                          "updatedAt": "2026-11-27T01:10:00.000Z"
+                        }
+                      ],
+                      "initiativesSignedOff": 1
                     }
                   ],
                   "attentionCount": 0,
@@ -42351,8 +42424,8 @@
     },
     "/api/voice/tools/{key}": {
       "post": {
-        "summary": "Run a voice tool",
-        "description": "One tool call from a running voice turn, authorised only by that turn's\nbearer token. `start_work`, `stop_work` and `decide` act only on a spoken\nconfirmation: called without `confirmationKey` they perform nothing and\nanswer `status: confirm` with what to ask and a key; called with the key\nin a later turn, after the user answered, they act. Only text crosses\nthis boundary, never audio.\n",
+        "summary": "Run a voice or Head of Product tool",
+        "description": "One tool call from a running voice or Head of Product turn, authorised\nonly by that turn's bearer token. A Head of Product turn may call only\n`status`, `pending` and `instruct_pm`: it reads projects and directs\ntheir PMs, who act within their project's autonomy and approval rules. `start_work`, `stop_work` and `decide` act only on a spoken\nconfirmation: called without `confirmationKey` they perform nothing and\nanswer `status: confirm` with what to ask and a key; called with the key\nin a later turn, after the user answered, they act. Only text crosses\nthis boundary, never audio.\n",
         "security": [
           {
             "leaseToken": []
@@ -42437,6 +42510,7 @@
                         "activeWork": 1,
                         "coverage": "missing",
                         "unresolved": [],
+                        "initiatives": [],
                         "target": {
                           "kind": "project",
                           "projectId": "proj_notes"
@@ -42463,7 +42537,7 @@
             }
           },
           "401": {
-            "description": "No token, or it is not a running voice turn's.",
+            "description": "No token, or it is not a running voice or Head of Product turn's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42477,7 +42551,7 @@
             }
           },
           "404": {
-            "description": "The tool is unknown, or the project, ticket or workstream it names is not found.",
+            "description": "The tool is unknown or not granted to the turn's chat, or the project, ticket or workstream it names is not found.",
             "content": {
               "application/json": {
                 "schema": {
