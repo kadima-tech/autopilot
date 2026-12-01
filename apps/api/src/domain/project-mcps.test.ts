@@ -6,11 +6,13 @@ import type { Db } from "../db";
 import { openSealedValue, projectMcpOAuthKey, sealedBoxPublicKey } from "@autopilot/contracts";
 import { loadConfigurationValue } from "./configuration";
 import {
+  acceptedRedirect,
   bearerChallenge,
   callbackUrl,
   canonicalResource,
   finishMcpOAuth,
   mcpAccessToken,
+  oauthRedirect,
   renewMcpOAuthTokens,
   startMcpOAuth,
   wellKnownUrls,
@@ -149,8 +151,8 @@ function fakeOAuthServer(options: { registration?: boolean } = {}) {
 
 const oauthServer = { name: "Tracker", description: "", transport: "http" as const, url: "https://mcp.example/mcp", auth: "oauth" as const, access: ["claude"] };
 
-async function signIn(db: Db, mcpId: string, fake: ReturnType<typeof fakeOAuthServer>) {
-  const started = await startMcpOAuth(db, { projectId: "p1", mcpId, apiUrl: "http://127.0.0.1:3001" }, fake.fetchImpl);
+async function signIn(db: Db, mcpId: string, fake: ReturnType<typeof fakeOAuthServer>, redirectUri?: string, apiUrl = "http://127.0.0.1:3001") {
+  const started = await startMcpOAuth(db, { projectId: "p1", mcpId, apiUrl, redirectUri }, fake.fetchImpl);
   assert.ok(started.ok, JSON.stringify(started));
   const url = new URL(started.authorizationUrl);
   const finished = await finishMcpOAuth(db, { state: url.searchParams.get("state")!, code: "code_1" }, fake.fetchImpl);
@@ -279,4 +281,45 @@ test("the bearer challenge and well-known locations follow the MCP authorization
   assert.equal(canonicalResource("https://h.example/mcp#x"), "https://h.example/mcp");
   assert.equal(callbackUrl("http://127.0.0.1:3001/"), "http://127.0.0.1:3001/api/mcp-oauth/callback");
   assert.equal(callbackUrl("ftp://x"), null);
+});
+
+test("an API reached on the LAN signs in through the app's loopback, never its own http callback", async () => {
+  const db = await fixture();
+  const fake = fakeOAuthServer();
+  const saved = await saveProjectMcp(db, "p1", undefined, oauthServer);
+  assert.ok(saved.ok);
+
+  // Without the app's listener the only address is http on a LAN name, which providers refuse:
+  // refused before anything is registered or a browser opens, and the drawer says what to change.
+  const refused = await startMcpOAuth(db, { projectId: "p1", mcpId: saved.mcp.id, apiUrl: "http://studio.local:3001" }, fake.fetchImpl);
+  assert.equal(refused.ok, false);
+  assert.match((refused as { error: string }).error, /https address or to localhost.*http:\/\/studio\.local:3001.*serve the API over https/);
+  assert.equal(fake.seen.registrations.length, 0, "nothing registered with an address the provider would refuse");
+  assert.match((await listProjectMcps(db, "p1"))!.servers[0]!.oauth!.error!, /http:\/\/studio\.local:3001/);
+
+  const loopback = "http://localhost:47311/mcp-oauth/callback";
+  const url = await signIn(db, saved.mcp.id, fake, loopback, "http://studio.local:3001");
+  assert.equal(url.searchParams.get("redirect_uri"), loopback);
+  assert.deepEqual(fake.seen.registrations.at(-1).redirect_uris, [loopback]);
+  assert.equal(fake.seen.tokens[0]!.get("redirect_uri"), loopback, "the code is exchanged for the address it was returned to");
+  const server = (await listProjectMcps(db, "p1"))!.servers[0]!;
+  assert.equal(server.status, "configured");
+  assert.equal(server.oauth!.error, null);
+  await db.close();
+});
+
+test("a redirect is one providers accept: https, or http on localhost", () => {
+  for (const ok of ["https://autopilot.example.com/api/mcp-oauth/callback", "http://localhost:47311/cb", "http://app.localhost/cb", "http://127.0.0.1:3001/cb", "http://[::1]:3001/cb"]) {
+    assert.equal(acceptedRedirect(ok), true, ok);
+  }
+  for (const bad of ["http://studio.local:3001/cb", "http://192.168.1.20:3001/cb", "http://autopilot.example.com/cb", "https://u:p@x.example/cb", "https://x.example/cb#f", "ftp://x"]) {
+    assert.equal(acceptedRedirect(bad), false, bad);
+  }
+  // The three ways Autopilot is reached, without the app's listener.
+  assert.deepEqual(oauthRedirect({ apiUrl: "http://localhost:3001" }), { ok: true, redirectUri: "http://localhost:3001/api/mcp-oauth/callback" });
+  assert.deepEqual(oauthRedirect({ apiUrl: "https://autopilot.example.com" }), { ok: true, redirectUri: "https://autopilot.example.com/api/mcp-oauth/callback" });
+  assert.equal(oauthRedirect({ apiUrl: "http://studio.local:3001" }).ok, false);
+  // With it, whichever way.
+  assert.deepEqual(oauthRedirect({ apiUrl: "http://studio.local:3001", redirectUri: "http://localhost:47311/cb" }), { ok: true, redirectUri: "http://localhost:47311/cb" });
+  assert.equal(oauthRedirect({ apiUrl: "http://localhost:3001", redirectUri: "http://evil.example/cb" }).ok, false);
 });

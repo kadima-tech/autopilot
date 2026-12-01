@@ -7,6 +7,7 @@
 //! sign-in the tab opens (`project.mcp.oauth.start`).
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
+use crate::mcp_oauth_relay::{listen_problem, OAuthRelay};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -370,16 +371,36 @@ impl ApiClient {
     }
 
     /// Begin an OAuth server's browser sign-in; the answer is the URL to open.
-    /// The browser returns to this API (`api_url`), which keeps the tokens.
+    /// The browser returns to this app's loopback listener, which relays it
+    /// to the API that keeps the tokens (`mcp_oauth_relay`), so providers
+    /// accept it however the API is reached. Without a listener the API's own
+    /// callback is offered, which it refuses unless providers would accept it,
+    /// before any browser opens.
     pub fn start_mcp_oauth(&self, project_id: &str, mcp_id: &str) -> ApiResult<String> {
-        let result = self.mcp_command(
-            "project.mcp.oauth.start",
-            json!({ "projectId": project_id, "mcpId": mcp_id, "apiUrl": self.base() }),
-        )?;
-        result["authorizationUrl"]
+        let relay = OAuthRelay::open();
+        let mut payload =
+            json!({ "projectId": project_id, "mcpId": mcp_id, "apiUrl": self.base() });
+        if let Ok(relay) = &relay {
+            payload["redirectUri"] = json!(relay.redirect_uri());
+        }
+        // Without the listener the API's refusal says why; this says why there was none.
+        let result = self
+            .mcp_command("project.mcp.oauth.start", payload)
+            .map_err(|error| match (error, &relay) {
+                (ApiError::Status { status, message }, Err(listen)) => ApiError::Status {
+                    status,
+                    message: format!("{message} {}", listen_problem(listen)),
+                },
+                (error, _) => error,
+            })?;
+        let url = result["authorizationUrl"]
             .as_str()
             .map(str::to_owned)
-            .ok_or_else(|| ApiError::Decode("the sign-in gave no address to open".to_owned()))
+            .ok_or_else(|| ApiError::Decode("the sign-in gave no address to open".to_owned()))?;
+        if let Ok(relay) = relay {
+            relay.spawn(self.clone());
+        }
+        Ok(url)
     }
 
     /// Forget an OAuth server's tokens.

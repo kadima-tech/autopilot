@@ -6783,7 +6783,12 @@ export class CommandService {
    * the tokens arrive at the callback, never through a command.
    */
   private async startProjectMcpOAuth(payload: CommandPayload<"project.mcp.oauth.start">): Promise<CommandResult> {
-    const started = await startMcpOAuth(this.db, { projectId: String(payload.projectId), mcpId: String(payload.mcpId), apiUrl: payload.apiUrl });
+    const started = await startMcpOAuth(this.db, {
+      projectId: String(payload.projectId),
+      mcpId: String(payload.mcpId),
+      apiUrl: payload.apiUrl,
+      redirectUri: payload.redirectUri ?? null,
+    });
     if (!started.ok) {
       this.projectsChanged();
       return started;
