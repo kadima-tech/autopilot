@@ -658,9 +658,14 @@ mod tests {
             provides: Default::default(),
         });
         let slot = "autopilot.planning/tabs";
-        assert!(config
-            .contributed_tabs(slot, "autopilot.planning")
-            .is_empty());
+        assert_eq!(
+            config.contributed_tabs(slot, "autopilot.planning"),
+            [ContributedTab {
+                reference: "autopilot.projects/settings".into(),
+                title: "Project settings".into()
+            }],
+            "the Projects plugin's settings tab"
+        );
         config.resolved.slots.get_mut(slot).unwrap().extend([
             "acme.kanban/cards".to_owned(),
             "acme.kanban/view".to_owned(),
@@ -668,10 +673,16 @@ mod tests {
         ]);
         assert_eq!(
             config.contributed_tabs(slot, "autopilot.planning"),
-            [ContributedTab {
-                reference: "acme.kanban/cards".into(),
-                title: "Cards".into()
-            }],
+            [
+                ContributedTab {
+                    reference: "autopilot.projects/settings".into(),
+                    title: "Project settings".into()
+                },
+                ContributedTab {
+                    reference: "acme.kanban/cards".into(),
+                    title: "Cards".into()
+                }
+            ],
             "only another plugin's tab contributions"
         );
     }

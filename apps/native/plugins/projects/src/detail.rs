@@ -17,7 +17,7 @@ use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{Button, StageBadge, StatusDot, Tabs, Tag};
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, FontWeight, SharedString,
 };
 
 fn metric(value: String, label: &'static str) -> AnyElement {
@@ -118,7 +118,6 @@ impl ProjectsScreen {
     pub(super) fn render_detail(
         &mut self,
         project: &Project,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let header = self.project_header(project, cx);

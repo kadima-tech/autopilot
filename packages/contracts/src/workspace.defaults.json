@@ -332,7 +332,7 @@
         {
           "id": "settings",
           "kind": "tab",
-          "title": "Settings",
+          "title": "Project settings",
           "slot": "autopilot.planning/tabs"
         },
         {

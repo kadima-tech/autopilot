@@ -184,7 +184,7 @@ impl ProjectsScreen {
         let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
         let default_ci = cx.new(|_| autopilot_kit::project_ci::ProjectCiPanel::new(client.clone()));
-        let mut screen = Self {
+        Self {
             client,
             pm_group_open: true,
             home,
@@ -206,8 +206,6 @@ impl ProjectsScreen {
             query,
             stage: None,
             open,
-            // Settings pages belong to the Planning view; a saved state that
-            // names one opens the project's Overview.
             tab: tab.unwrap_or_default(),
             area_focus: Vec::new(),
             settings_focus: Vec::new(),
@@ -663,7 +661,7 @@ impl Render for ProjectsScreen {
                 .p(px(18.))
                 .child(empty("Loading projects…"))
                 .into_any_element(),
-            Some(Some(project)) => self.render_detail(&project, window, cx),
+            Some(Some(project)) => self.render_detail(&project, cx),
             Some(None) => self.render_missing(cx),
             None => self.render_overview(window, cx),
         };
