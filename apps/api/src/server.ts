@@ -30,6 +30,7 @@ import { StepRunManager } from "./domain/step-runs";
 import { registerVerifyRoutes } from "./verify-routes";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
+import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
 import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
@@ -295,6 +296,17 @@ async function main() {
     trackerSyncTimer.unref?.();
   }
 
+  // OAuth MCP servers' tokens are renewed before they expire, so a revoked
+  // sign-in shows as needing a new one before a run finds out (mcp-oauth.ts).
+  const mcpOAuthTimer = setInterval(() => {
+    void renewMcpOAuthTokens(db)
+      .then((changed) => {
+        if (changed) store.bus.emit("message", { kind: "projects" });
+      })
+      .catch((err) => console.warn(`[api] MCP sign-in renewal failed: ${err instanceof Error ? err.message : String(err)}`));
+  }, 60_000);
+  mcpOAuthTimer.unref?.();
+
   console.log(`[api] listening on http://${HOST}:${PORT}`);
   console.log(`[api] data dir ${DATA_DIR}`);
   console.log(`[api] auth ${auth.apiToken ? "required (operator token)" : "off (loopback only)"}`);
@@ -306,6 +318,7 @@ async function main() {
     changes.stop();
     ciWatch.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
+    clearInterval(mcpOAuthTimer);
     terminals.closeAll();
     stepRuns.closeAll();
     hub.stop();

@@ -11,8 +11,18 @@ pub enum ProjectMcpTransport {
     Http,
 }
 
+/// How a server proves who is calling: values the user enters, or a browser
+/// sign-in whose tokens the platform keeps and renews.
+#[contract(derive(Default))]
+pub enum ProjectMcpAuth {
+    #[default]
+    Credentials,
+    Oauth,
+}
+
 pub const PROJECT_MCP_TRANSPORTS: &[&str] = ProjectMcpTransport::WIRE;
-pub const PROJECT_MCP_STATUSES: &[&str] = &["configured", "missing_credentials", "unavailable"];
+pub const PROJECT_MCP_AUTHS: &[&str] = ProjectMcpAuth::WIRE;
+pub const PROJECT_MCP_STATUSES: &[&str] = &["configured", "missing_credentials", "needs_sign_in", "unavailable"];
 /// The agent key for the project manager and its breakouts.
 pub const PROJECT_MCP_PM_AGENT: &str = "pm";
 pub const PROJECT_MCP_NAME_MAX: usize = 80;
@@ -22,6 +32,7 @@ pub const PROJECT_MCP_URL_MAX: usize = 1000;
 pub const PROJECT_MCP_ARGS_MAX: usize = 40;
 pub const PROJECT_MCP_CREDENTIALS_MAX: usize = 8;
 pub const PROJECT_MCP_ACCESS_MAX: usize = 20;
+pub const PROJECT_MCP_CLIENT_ID_MAX: usize = 200;
 
 /// One credential a server reads, by variable name. Never its value.
 #[contract]
@@ -48,6 +59,12 @@ pub struct ProjectMcpFields {
     pub url: Option<String>,
     #[contract(max = PROJECT_MCP_CREDENTIALS_MAX, default)]
     pub credentials: Vec<ProjectMcpCredential>,
+    /// `oauth` signs in through the browser; HTTP servers only.
+    #[contract(default)]
+    pub auth: ProjectMcpAuth,
+    /// The client id an authorization server without dynamic registration issued.
+    #[contract(trim, max = PROJECT_MCP_CLIENT_ID_MAX)]
+    pub oauth_client_id: Option<String>,
     /// Harness ids, and `pm` for the project manager.
     #[contract(max = PROJECT_MCP_ACCESS_MAX, items(trim, min = 1, max = 80), default)]
     pub access: Vec<String>,
@@ -82,6 +99,27 @@ pub struct ProjectMcpCredentialRequest {
     pub mcp_id: String,
     #[contract(trim, min = 1, max = 64, regex("^[A-Za-z_][A-Za-z0-9_]*$", "", "Use a variable name: letters, digits and underscores"))]
     pub env_var: String,
+}
+
+/// `project.mcp.oauth.start`: begin a browser sign-in; `api_url` is the
+/// address the client reaches the API on, where the browser returns.
+#[contract]
+pub struct ProjectMcpOAuthStart {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(id)]
+    pub mcp_id: String,
+    #[contract(trim, min = 1, max = PROJECT_MCP_URL_MAX)]
+    pub api_url: String,
+}
+
+/// `project.mcp.oauth.disconnect`: forget the server's tokens.
+#[contract]
+pub struct ProjectMcpOAuthDisconnect {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(id)]
+    pub mcp_id: String,
 }
 
 /// A server variable and the sealed secret that holds its value.

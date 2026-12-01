@@ -2,7 +2,9 @@
 //! each state uses and the commands that change them (`project.mcp.*`). The
 //! server owns the configuration, the credential store and what a run is
 //! leased; this module never holds a credential value. A credential is only
-//! ever entered through the protected reply in the PM conversation.
+//! ever entered through the protected reply in the PM conversation, and an
+//! OAuth server's tokens only ever reach the server, through the browser
+//! sign-in the tab opens (`project.mcp.oauth.start`).
 
 use crate::api::{encode, ApiClient, ApiError, ApiResult};
 use serde::Deserialize;
@@ -18,6 +20,16 @@ pub struct McpCredential {
     pub stored: bool,
 }
 
+/// An OAuth server's sign-in, never a token.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McpOAuth {
+    pub connected: bool,
+    pub expires_at: Option<String>,
+    /// Why the last sign-in or renewal failed.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectMcp {
@@ -29,8 +41,13 @@ pub struct ProjectMcp {
     pub args: Vec<String>,
     pub url: Option<String>,
     pub credentials: Vec<McpCredential>,
+    /// `credentials` or `oauth`.
+    pub auth: String,
+    pub oauth_client_id: Option<String>,
+    /// Present for an `oauth` server.
+    pub oauth: Option<McpOAuth>,
     pub access: Vec<String>,
-    /// `configured`, `missing_credentials` or `unavailable`.
+    /// `configured`, `missing_credentials`, `needs_sign_in` or `unavailable`.
     pub status: String,
     pub last_error: Option<String>,
 }
@@ -76,11 +93,23 @@ impl ProjectMcp {
         self.status != "configured"
     }
 
-    /// The label on the status pill.
+    /// Whether it signs in through the browser instead of listing credentials.
+    pub fn is_oauth(&self) -> bool {
+        self.auth == "oauth"
+    }
+
+    /// Whether an OAuth server holds a sign-in.
+    pub fn signed_in(&self) -> bool {
+        self.oauth.as_ref().is_some_and(|oauth| oauth.connected)
+    }
+
+    /// The label on the status pill. A signed-in OAuth server reads as connected.
     pub fn status_label(&self) -> &'static str {
         match self.status.as_str() {
+            "configured" if self.is_oauth() => "Connected",
             "configured" => "Configured",
             "missing_credentials" => "Missing credentials",
+            "needs_sign_in" => "Sign in needed",
             _ => "Unavailable",
         }
     }
@@ -89,13 +118,16 @@ impl ProjectMcp {
     pub fn status_pill(&self) -> &'static str {
         match self.status.as_str() {
             "configured" => "running",
-            "missing_credentials" => "backlog",
+            "missing_credentials" | "needs_sign_in" => "backlog",
             _ => "needs_action",
         }
     }
 
     /// The credentials column: what the server reads and whether it is held.
     pub fn credentials_line(&self) -> String {
+        if self.is_oauth() {
+            return if self.signed_in() { "OAuth · signed in" } else { "OAuth · sign in needed" }.to_owned();
+        }
         match self.credentials.as_slice() {
             [] => "None needed".to_owned(),
             [one] => format!("{} · {}", one.label, stored_word(one.stored)),
@@ -110,6 +142,13 @@ impl ProjectMcp {
     pub fn problem(&self) -> Option<String> {
         match self.status.as_str() {
             "missing_credentials" => Some("Waiting for credentials".to_owned()),
+            "needs_sign_in" => Some(
+                self.oauth
+                    .as_ref()
+                    .and_then(|oauth| oauth.error.clone())
+                    .filter(|error| !error.trim().is_empty())
+                    .unwrap_or_else(|| "Sign in through the browser to connect it.".to_owned()),
+            ),
             "unavailable" => Some(
                 self.last_error
                     .clone()
@@ -122,6 +161,24 @@ impl ProjectMcp {
 
     pub fn can_use(&self, agent: &str) -> bool {
         self.access.iter().any(|granted| granted == agent)
+    }
+
+    /// The drawer's sign-in line for an OAuth server.
+    pub fn sign_in_line(&self) -> &'static str {
+        if self.signed_in() {
+            "Signed in. The sign-in is renewed automatically before it expires."
+        } else {
+            "Not signed in. Agents granted this server cannot use it until you sign in."
+        }
+    }
+
+    /// The sign-in button's label.
+    pub fn sign_in_label(&self) -> &'static str {
+        if self.signed_in() || self.oauth.as_ref().is_some_and(|oauth| oauth.error.is_some()) {
+            "Sign in again…"
+        } else {
+            "Sign in…"
+        }
     }
 }
 
@@ -168,6 +225,10 @@ pub struct McpForm {
     pub name: String,
     pub description: String,
     pub http: bool,
+    /// An HTTP server that signs in with OAuth in the browser.
+    pub oauth: bool,
+    /// The OAuth client id, for a server without dynamic registration.
+    pub client_id: String,
     pub command: String,
     pub url: String,
     /// Variable names, separated by commas or spaces; `NAME=Label` sets the label.
@@ -195,6 +256,15 @@ impl McpForm {
                 return Err("An HTTP MCP needs its http:// or https:// URL.".to_owned());
             }
             body["url"] = json!(url);
+            if self.oauth {
+                body["auth"] = json!("oauth");
+                body["credentials"] = json!([]);
+                let client_id = self.client_id.trim();
+                if !client_id.is_empty() {
+                    body["oauthClientId"] = json!(client_id);
+                }
+                return Ok(body);
+            }
         } else {
             let mut words = self.command.split_whitespace();
             let Some(command) = words.next() else {
@@ -246,7 +316,11 @@ pub fn access_payload(project_id: &str, server: &ProjectMcp, access: &[String]) 
             .map(|c| json!({ "envVar": c.env_var, "label": c.label }))
             .collect::<Vec<_>>(),
         "access": access,
+        "auth": if server.auth.is_empty() { "credentials" } else { server.auth.as_str() },
     });
+    if let Some(client_id) = &server.oauth_client_id {
+        body["oauthClientId"] = json!(client_id);
+    }
     if let Some(command) = &server.command {
         body["command"] = json!(command);
     }
@@ -290,6 +364,28 @@ impl ApiClient {
     pub fn remove_project_mcp(&self, project_id: &str, mcp_id: &str) -> ApiResult<()> {
         self.mcp_command(
             "project.mcp.remove",
+            json!({ "projectId": project_id, "mcpId": mcp_id }),
+        )
+        .map(|_| ())
+    }
+
+    /// Begin an OAuth server's browser sign-in; the answer is the URL to open.
+    /// The browser returns to this API (`api_url`), which keeps the tokens.
+    pub fn start_mcp_oauth(&self, project_id: &str, mcp_id: &str) -> ApiResult<String> {
+        let result = self.mcp_command(
+            "project.mcp.oauth.start",
+            json!({ "projectId": project_id, "mcpId": mcp_id, "apiUrl": self.base() }),
+        )?;
+        result["authorizationUrl"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| ApiError::Decode("the sign-in gave no address to open".to_owned()))
+    }
+
+    /// Forget an OAuth server's tokens.
+    pub fn disconnect_mcp_oauth(&self, project_id: &str, mcp_id: &str) -> ApiResult<()> {
+        self.mcp_command(
+            "project.mcp.oauth.disconnect",
             json!({ "projectId": project_id, "mcpId": mcp_id }),
         )
         .map(|_| ())
@@ -410,6 +506,47 @@ mod tests {
         assert_eq!(body["mcpId"], "mcp_1");
         assert_eq!(body["command"], "npx");
         assert_eq!(body["access"], json!(["pm"]));
+    }
+
+    #[test]
+    fn an_oauth_form_sends_no_credentials_and_its_client_id_when_given() {
+        let form = McpForm {
+            name: "Tracker".into(),
+            http: true,
+            oauth: true,
+            url: "https://mcp.example/mcp".into(),
+            credentials: "IGNORED".into(),
+            ..Default::default()
+        };
+        let body = form.payload("p").unwrap();
+        assert_eq!(body["auth"], "oauth");
+        assert_eq!(body["credentials"], json!([]));
+        assert!(body.get("oauthClientId").is_none());
+        let with_id = McpForm { client_id: " issued ".into(), ..form };
+        assert_eq!(with_id.payload("p").unwrap()["oauthClientId"], "issued");
+    }
+
+    #[test]
+    fn an_oauth_server_reads_as_signed_in_or_needing_a_sign_in() {
+        let mut server = ProjectMcp {
+            auth: "oauth".into(),
+            status: "needs_sign_in".into(),
+            oauth: Some(McpOAuth::default()),
+            ..Default::default()
+        };
+        assert_eq!(server.status_label(), "Sign in needed");
+        assert_eq!(server.credentials_line(), "OAuth · sign in needed");
+        assert_eq!(server.sign_in_label(), "Sign in…");
+        assert!(server.problem().unwrap().contains("Sign in"));
+        server.oauth = Some(McpOAuth { error: Some("Refresh token revoked.".into()), ..Default::default() });
+        assert_eq!(server.problem().as_deref(), Some("Refresh token revoked."));
+        assert_eq!(server.sign_in_label(), "Sign in again…");
+        server.status = "configured".into();
+        server.oauth = Some(McpOAuth { connected: true, ..Default::default() });
+        assert_eq!(server.status_label(), "Connected");
+        assert_eq!(server.credentials_line(), "OAuth · signed in");
+        let body = access_payload("p", &server, &[]);
+        assert_eq!(body["auth"], "oauth");
     }
 
     #[test]

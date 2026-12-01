@@ -2593,6 +2593,26 @@ export const MIGRATIONS: string[] = [
  unique (project_id, name),
  check (transport in ('stdio','http'))
 );`,
+  // An MCP server that signs in with OAuth (mcp-oauth.ts): how it proves who
+  // is calling, the client id for a server without dynamic registration, and
+  // the sign-in's state. Tokens live in the project credential store.
+  `alter table project_mcp_servers add column if not exists auth text not null default 'credentials'`,
+  `alter table project_mcp_servers add column if not exists oauth_client_id text`,
+  `alter table project_mcp_servers add column if not exists oauth_connected boolean not null default false`,
+  `alter table project_mcp_servers add column if not exists oauth_error text`,
+  `alter table project_mcp_servers add column if not exists oauth_expires_at timestamptz`,
+  // A browser sign-in in progress: the single-use state the callback names,
+  // the PKCE verifier and what the token request needs. Removed when used or expired.
+  `create table if not exists project_mcp_oauth_flows (
+ state text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ mcp_id text not null references project_mcp_servers(id) on delete cascade,
+ verifier text not null,
+ redirect_uri text not null,
+ client jsonb not null,
+ created_at timestamptz not null default now(),
+ expires_at timestamptz not null
+);`,
   // When each workstream's change request and CI were last read (repository-freshness.ts).
   `create table if not exists repository_readings (
  workstream_id text not null references workstreams(id) on delete cascade,

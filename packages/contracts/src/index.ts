@@ -50,7 +50,13 @@ import {
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
 import { InitiativeOperationSchema } from "./initiatives";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
-import { ProjectMcpCredentialCommand, ProjectMcpRemoveCommand, ProjectMcpSaveCommand } from "./project-mcps";
+import {
+  ProjectMcpCredentialCommand,
+  ProjectMcpOAuthDisconnectCommand,
+  ProjectMcpOAuthStartCommand,
+  ProjectMcpRemoveCommand,
+  ProjectMcpSaveCommand,
+} from "./project-mcps";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, LeaseGitForge, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
@@ -1816,6 +1822,15 @@ export const CommandPayloads = {
    * no value is ever returned.
    */
   "project.mcp.credential": ProjectMcpCredentialCommand,
+  /**
+   * Begin signing in to an OAuth MCP server through the browser. The answer
+   * is `{ authorizationUrl }` to open; the browser returns to
+   * `GET /api/mcp-oauth/callback`, which stores the tokens in the project
+   * credential store. No token is ever returned.
+   */
+  "project.mcp.oauth.start": ProjectMcpOAuthStartCommand,
+  /** Forget an OAuth MCP server's tokens; it then shows that it needs a sign-in. */
+  "project.mcp.oauth.disconnect": ProjectMcpOAuthDisconnectCommand,
   /** Run one integration, or every enabled integration on the project. */
   "project.integration.sync": z.object({
     projectId: Id,
