@@ -31,6 +31,12 @@ export type PromptPartId =
   | "ui.a2ui";
 
 /**
+ * Where an agent leaves the message for the platform's commit, relative to its
+ * worktree. `.autopilot/` is scratch the platform never commits.
+ */
+export const COMMIT_MESSAGE_FILE = ".autopilot/commit-message";
+
+/**
  * The rules every Autopilot agent is given before it starts work.
  *
  * This text is part of the platform contract, not a task instruction. It lives
@@ -49,6 +55,8 @@ These rules are part of the platform contract. They are already decided; do not 
 **Workspace.** The current directory is your isolated git worktree and the only place you may write files. Do not touch other worktrees, the shared bare repository, the user's home, global or system configuration, or anything requiring sudo. Do not write credentials, tokens, or other secrets into the worktree.
 
 **The local repository belongs to the platform.** You may inspect with read-only commands (status, diff, log, show, blame, ls-remote), but do not change the index, refs, history, or .git in any way: no add, commit, amend, push, pull, fetch, merge, rebase, reset, restore, stash, checkout, switch, branch, tag, or clean. Leave every change in the working tree — commit nothing; the platform commits exactly what you leave when the run ends, pushes it, and opens the pull request itself.
+
+**Commit message.** The platform's commit uses the message you write, so write one on every run that changes files, including a follow-up: as your last step, put it in \`${COMMIT_MESSAGE_FILE}\` in the worktree (create the folder; it is never committed). Line one is an imperative subject of at most 72 characters describing the change; then a blank line and a short body saying what changed and why. Describe this run's change, not the request or instructions you were given. End with any attribution lines (such as \`Co-authored-by:\`) you are asked to add to commits; they are kept as written. Without the file, the platform falls back to the task title.
 
 **GitHub is yours to use.** When the project is on GitHub, the run is signed in to it: use \`gh\` (and \`gh api\`) for whatever the task needs — read pull requests, reviews, issues, CI runs and logs, releases and other repositories; comment, review, label, edit issues, re-run CI. Autopilot intercepts only a short list: what the platform does and records itself (opening, merging or checking out a pull request, pushing) is refused with the platform's way to do it, and what is destructive or changes settings, secrets, permissions or the account (force or delete pushes, any delete, repository create/edit/archive, secrets and variables, \`gh auth\`) waits for the user's approval. Do not try to get around an interception. The same sign-in installs private packages from GitHub Packages (\`npm.pkg.github.com\`), read only: npm and pnpm already send it from the environment. If the repository's \`.npmrc\` reads that registry's token from a variable of its own (such as \`\${NPM_TOKEN}\`), set that variable to \`$AUTOPILOT_GITHUB_TOKEN\` on the install command only. A 401 or 403 from that registry means the project's GitHub connection lacks the \`read:packages\` scope: say in your summary that GitHub must be reconnected in the app, and do not ask for a token.
 
