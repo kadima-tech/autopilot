@@ -1,0 +1,1514 @@
+[
+  {
+    "step": "GET /api/projects/proj_notes/memories",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_billing · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_billing",
+          "importance": 5.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "High importance",
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.28,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "The billing API retries failed charges three times before giving up.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "billing",
+            "api"
+          ],
+          "title": "Billing retries",
+          "updatedAt": "<generated>"
+        },
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_shared · v1 · pm · 2026-12-01 · shared from proj_other",
+          "createdAt": "<generated>",
+          "id": "mem_shared",
+          "importance": 4.0,
+          "ownerProjectId": "proj_other",
+          "projectId": "proj_notes",
+          "reasons": [
+            "High importance",
+            "Recent",
+            "Shared from proj_other"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.24,
+          "shared": true,
+          "sharedFromProjectId": "proj_other",
+          "source": null,
+          "statement": "Every service logs in JSON with a request id.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "logging"
+          ],
+          "title": "Shared rule",
+          "updatedAt": "<generated>"
+        },
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_unindexed · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_unindexed",
+          "importance": 3.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.2,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "Not indexed yet.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [],
+          "title": "Fresh",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "",
+      "state": "ok",
+      "total": 3.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=billing",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_billing · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_billing",
+          "importance": 5.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Text: billing",
+            "Title match",
+            "High importance",
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.487,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "The billing API retries failed charges three times before giving up.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "billing",
+            "api"
+          ],
+          "title": "Billing retries",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "billing",
+      "state": "ok",
+      "total": 1.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=retries&tag=API",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_billing · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_billing",
+          "importance": 5.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Text: retries",
+            "Title match",
+            "Tag: api",
+            "High importance",
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.557,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "The billing API retries failed charges three times before giving up.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "billing",
+            "api"
+          ],
+          "title": "Billing retries",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "retries",
+      "state": "ok",
+      "total": 1.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?status=all",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_billing · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_billing",
+          "importance": 5.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "High importance",
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.28,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "The billing API retries failed charges three times before giving up.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "billing",
+            "api"
+          ],
+          "title": "Billing retries",
+          "updatedAt": "<generated>"
+        },
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_shared · v1 · pm · 2026-12-01 · shared from proj_other",
+          "createdAt": "<generated>",
+          "id": "mem_shared",
+          "importance": 4.0,
+          "ownerProjectId": "proj_other",
+          "projectId": "proj_notes",
+          "reasons": [
+            "High importance",
+            "Recent",
+            "Shared from proj_other"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.24,
+          "shared": true,
+          "sharedFromProjectId": "proj_other",
+          "source": null,
+          "statement": "Every service logs in JSON with a request id.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "logging"
+          ],
+          "title": "Shared rule",
+          "updatedAt": "<generated>"
+        },
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_unindexed · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_unindexed",
+          "importance": 3.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.2,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "Not indexed yet.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [],
+          "title": "Fresh",
+          "updatedAt": "<generated>"
+        },
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "rt_1",
+            "kind": "worker"
+          },
+          "citation": "mem_old · v1 · pm · 2026-11-01",
+          "createdAt": "<generated>",
+          "id": "mem_old",
+          "importance": 2.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Project memory"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.112,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": {
+            "id": "turn_1",
+            "surface": "planning"
+          },
+          "statement": "Deploys used to run from the old pipeline.",
+          "status": "superseded",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [],
+          "title": "",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "",
+      "state": "ok",
+      "total": 4.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?status=superseded",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "rt_1",
+            "kind": "worker"
+          },
+          "citation": "mem_old · v1 · pm · 2026-11-01",
+          "createdAt": "<generated>",
+          "id": "mem_old",
+          "importance": 2.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Project memory"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.112,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": {
+            "id": "turn_1",
+            "surface": "planning"
+          },
+          "statement": "Deploys used to run from the old pipeline.",
+          "status": "superseded",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [],
+          "title": "",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "",
+      "state": "ok",
+      "total": 1.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?author=rt_1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "",
+      "state": "no-match",
+      "total": 0.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?limit=1&offset=1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_shared · v1 · pm · 2026-12-01 · shared from proj_other",
+          "createdAt": "<generated>",
+          "id": "mem_shared",
+          "importance": 4.0,
+          "ownerProjectId": "proj_other",
+          "projectId": "proj_notes",
+          "reasons": [
+            "High importance",
+            "Recent",
+            "Shared from proj_other"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.24,
+          "shared": true,
+          "sharedFromProjectId": "proj_other",
+          "source": null,
+          "statement": "Every service logs in JSON with a request id.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "logging"
+          ],
+          "title": "Shared rule",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 1.0,
+      "offset": 1.0,
+      "ok": true,
+      "query": "",
+      "state": "ok",
+      "total": 3.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=nothing%20matches%20this",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "nothing matches this",
+      "state": "no-match",
+      "total": 0.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=%25_",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "%_",
+      "state": "no-match",
+      "total": 0.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?limit=abc",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected number, received NaN",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?limit=50",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Too big: expected number to be <=20",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?status=gone",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"all\"|\"active\"|\"superseded\"|\"retired\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?tag=logging",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_shared · v1 · pm · 2026-12-01 · shared from proj_other",
+          "createdAt": "<generated>",
+          "id": "mem_shared",
+          "importance": 4.0,
+          "ownerProjectId": "proj_other",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Tag: logging",
+            "High importance",
+            "Recent",
+            "Shared from proj_other"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.31,
+          "shared": true,
+          "sharedFromProjectId": "proj_other",
+          "source": null,
+          "statement": "Every service logs in JSON with a request id.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "logging"
+          ],
+          "title": "Shared rule",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "",
+      "state": "ok",
+      "total": 1.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=please%20can%20you%20check%20how%20billing%20charges%20and%20the%20old%20deploys%20work",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_billing · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_billing",
+          "importance": 5.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Text: check, billing, charges, old, deploys, work",
+            "High importance",
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.512,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "The billing API retries failed charges three times before giving up.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "billing",
+            "api"
+          ],
+          "title": "Billing retries",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "please can you check how billing charges and the old deploys work",
+      "state": "ok",
+      "total": 1.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=thanks%2C%20okay",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "thanks, okay",
+      "state": "no-match",
+      "total": 0.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=pipeline%20service",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_shared · v1 · pm · 2026-12-01 · shared from proj_other",
+          "createdAt": "<generated>",
+          "id": "mem_shared",
+          "importance": 4.0,
+          "ownerProjectId": "proj_other",
+          "projectId": "proj_notes",
+          "reasons": [
+            "Text: pipeline, service",
+            "High importance",
+            "Recent",
+            "Shared from proj_other"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.343,
+          "shared": true,
+          "sharedFromProjectId": "proj_other",
+          "source": null,
+          "statement": "Every service logs in JSON with a request id.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "logging"
+          ],
+          "title": "Shared rule",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "pipeline service",
+      "state": "ok",
+      "total": 1.0
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories?query=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Too big: expected string to have <=400 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/nope/memories",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 1.0,
+        "status": "building"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_other/memories/status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 0.0,
+        "status": "ready"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/nope/memories/status",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/worker-contexts",
+    "request": null,
+    "status": 200,
+    "response": {
+      "contexts": [
+        {
+          "createdAt": "<generated>",
+          "projectId": "proj_notes",
+          "runId": "run_bare",
+          "taskId": "task_mem",
+          "workstreamId": "ws_mem"
+        },
+        {
+          "createdAt": "<generated>",
+          "projectId": "proj_notes",
+          "runId": "run_mem",
+          "selection": {
+            "extra": 1.0,
+            "items": [],
+            "note": "kept as written"
+          },
+          "taskId": "task_mem",
+          "workstreamId": "ws_mem"
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/candidates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "candidates": [
+        {
+          "assessedAt": null,
+          "assessedBy": null,
+          "author": {
+            "id": "rt_1",
+            "kind": "worker"
+          },
+          "createdAt": "<generated>",
+          "evidence": "test output",
+          "id": "memcand_1",
+          "memoryId": null,
+          "projectId": "proj_notes",
+          "runId": null,
+          "sessionId": "run_mem",
+          "sessionKind": "run",
+          "statement": "Tests need the fixture database.",
+          "status": "pending",
+          "tags": [
+            "tests"
+          ],
+          "taskId": null
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/candidates?status=all",
+    "request": null,
+    "status": 200,
+    "response": {
+      "candidates": [
+        {
+          "assessedAt": null,
+          "assessedBy": null,
+          "author": {
+            "id": "rt_1",
+            "kind": "worker"
+          },
+          "createdAt": "<generated>",
+          "evidence": "",
+          "id": "memcand_2",
+          "memoryId": null,
+          "projectId": "proj_notes",
+          "runId": null,
+          "sessionId": "run_mem",
+          "sessionKind": "run",
+          "statement": "Rejected learning.",
+          "status": "rejected",
+          "tags": [],
+          "taskId": null
+        },
+        {
+          "assessedAt": null,
+          "assessedBy": null,
+          "author": {
+            "id": "rt_1",
+            "kind": "worker"
+          },
+          "createdAt": "<generated>",
+          "evidence": "test output",
+          "id": "memcand_1",
+          "memoryId": null,
+          "projectId": "proj_notes",
+          "runId": null,
+          "sessionId": "run_mem",
+          "sessionKind": "run",
+          "statement": "Tests need the fixture database.",
+          "status": "pending",
+          "tags": [
+            "tests"
+          ],
+          "taskId": null
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/candidates?status=rejected",
+    "request": null,
+    "status": 200,
+    "response": {
+      "candidates": [
+        {
+          "assessedAt": null,
+          "assessedBy": null,
+          "author": {
+            "id": "rt_1",
+            "kind": "worker"
+          },
+          "createdAt": "<generated>",
+          "evidence": "",
+          "id": "memcand_2",
+          "memoryId": null,
+          "projectId": "proj_notes",
+          "runId": null,
+          "sessionId": "run_mem",
+          "sessionKind": "run",
+          "statement": "Rejected learning.",
+          "status": "rejected",
+          "tags": [],
+          "taskId": null
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/mem_billing",
+    "request": null,
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_billing · v1 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_billing",
+        "importance": 5.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 1.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [],
+        "source": null,
+        "statement": "The billing API retries failed charges three times before giving up.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "api"
+        ],
+        "title": "Billing retries",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "first",
+            "createdAt": "<generated>",
+            "id": "memver_1",
+            "importance": 4.0,
+            "memoryId": "mem_billing",
+            "projectId": "proj_notes",
+            "revision": 1.0,
+            "statement": "The billing API retries twice.",
+            "status": "active",
+            "tags": [
+              "billing"
+            ],
+            "title": "Billing retries"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/mem_shared",
+    "request": null,
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_shared · v1 · pm · 2026-12-01 · shared from proj_other",
+        "createdAt": "<generated>",
+        "id": "mem_shared",
+        "importance": 4.0,
+        "ownerProjectId": "proj_other",
+        "projectId": "proj_notes",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 1.0,
+        "shared": true,
+        "sharedFromProjectId": "proj_other",
+        "shares": [
+          {
+            "createdAt": "<generated>",
+            "fromProjectId": "proj_other",
+            "id": "memshare_x",
+            "memoryId": "mem_shared",
+            "sharedBy": "local-user",
+            "toProjectId": "proj_notes"
+          }
+        ],
+        "source": null,
+        "statement": "Every service logs in JSON with a request id.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "logging"
+        ],
+        "title": "Shared rule",
+        "updatedAt": "<generated>",
+        "versions": []
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_other/memories/mem_shared",
+    "request": null,
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_shared · v1 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_shared",
+        "importance": 4.0,
+        "ownerProjectId": "proj_other",
+        "projectId": "proj_other",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 1.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [
+          {
+            "createdAt": "<generated>",
+            "fromProjectId": "proj_other",
+            "id": "memshare_x",
+            "memoryId": "mem_shared",
+            "sharedBy": "local-user",
+            "toProjectId": "proj_notes"
+          }
+        ],
+        "source": null,
+        "statement": "Every service logs in JSON with a request id.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "logging"
+        ],
+        "title": "Shared rule",
+        "updatedAt": "<generated>",
+        "versions": []
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/mem_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Memory not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_mem/memory-context",
+    "request": null,
+    "status": 200,
+    "response": {
+      "context": {
+        "createdAt": "<generated>",
+        "projectId": "proj_notes",
+        "runId": "run_bare",
+        "taskId": "task_mem",
+        "workstreamId": "ws_mem"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_missing/memory-context",
+    "request": null,
+    "status": 200,
+    "response": {
+      "context": null,
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_billing/share",
+    "request": {
+      "projectId": "proj_other"
+    },
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_billing · v1 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_billing",
+        "importance": 5.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 1.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [
+          {
+            "createdAt": "<generated>",
+            "fromProjectId": "proj_notes",
+            "id": "<generated>",
+            "memoryId": "mem_billing",
+            "sharedBy": "local-user",
+            "toProjectId": "proj_other"
+          }
+        ],
+        "source": null,
+        "statement": "The billing API retries failed charges three times before giving up.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "api"
+        ],
+        "title": "Billing retries",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "first",
+            "createdAt": "<generated>",
+            "id": "memver_1",
+            "importance": 4.0,
+            "memoryId": "mem_billing",
+            "projectId": "proj_notes",
+            "revision": 1.0,
+            "statement": "The billing API retries twice.",
+            "status": "active",
+            "tags": [
+              "billing"
+            ],
+            "title": "Billing retries"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_billing/share",
+    "request": {
+      "projectId": "proj_other"
+    },
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_billing · v1 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_billing",
+        "importance": 5.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 1.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [
+          {
+            "createdAt": "<generated>",
+            "fromProjectId": "proj_notes",
+            "id": "<generated>",
+            "memoryId": "mem_billing",
+            "sharedBy": "local-user",
+            "toProjectId": "proj_other"
+          }
+        ],
+        "source": null,
+        "statement": "The billing API retries failed charges three times before giving up.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "api"
+        ],
+        "title": "Billing retries",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "first",
+            "createdAt": "<generated>",
+            "id": "memver_1",
+            "importance": 4.0,
+            "memoryId": "mem_billing",
+            "projectId": "proj_notes",
+            "revision": 1.0,
+            "statement": "The billing API retries twice.",
+            "status": "active",
+            "tags": [
+              "billing"
+            ],
+            "title": "Billing retries"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_billing/share",
+    "request": {
+      "projectId": "proj_notes"
+    },
+    "status": 400,
+    "response": {
+      "error": "A memory is already visible to its project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_billing/share",
+    "request": {
+      "projectId": "nope"
+    },
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_billing/share",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_shared/share",
+    "request": {
+      "projectId": "proj_other"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only the project that owns a memory can share it",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/mem_missing/share",
+    "request": {
+      "projectId": "proj_other"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only the project that owns a memory can share it",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_other/memories?status=all",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "pending": 0.0,
+        "status": "ready"
+      },
+      "items": [
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_billing · v1 · pm · 2026-12-01 · shared from proj_notes",
+          "createdAt": "<generated>",
+          "id": "mem_billing",
+          "importance": 5.0,
+          "ownerProjectId": "proj_notes",
+          "projectId": "proj_other",
+          "reasons": [
+            "High importance",
+            "Recent",
+            "Shared from proj_notes"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.28,
+          "shared": true,
+          "sharedFromProjectId": "proj_notes",
+          "source": null,
+          "statement": "The billing API retries failed charges three times before giving up.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "billing",
+            "api"
+          ],
+          "title": "Billing retries",
+          "updatedAt": "<generated>"
+        },
+        {
+          "assessedAt": "<generated>",
+          "assessedBy": "pm",
+          "author": {
+            "id": "pm",
+            "kind": "pm"
+          },
+          "citation": "mem_shared · v1 · pm · 2026-12-01",
+          "createdAt": "<generated>",
+          "id": "mem_shared",
+          "importance": 4.0,
+          "ownerProjectId": "proj_other",
+          "projectId": "proj_other",
+          "reasons": [
+            "High importance",
+            "Recent"
+          ],
+          "retiredAt": null,
+          "retiredBy": null,
+          "revision": 1.0,
+          "score": 0.24,
+          "shared": false,
+          "sharedFromProjectId": null,
+          "source": null,
+          "statement": "Every service logs in JSON with a request id.",
+          "status": "active",
+          "supersededById": null,
+          "supersedesId": null,
+          "tags": [
+            "logging"
+          ],
+          "title": "Shared rule",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "limit": 10.0,
+      "offset": 0.0,
+      "ok": true,
+      "query": "",
+      "state": "ok",
+      "total": 2.0
+    }
+  }
+]

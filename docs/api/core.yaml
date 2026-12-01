@@ -292,7 +292,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  references: { type: array, items: { $ref: "#/components/schemas/Reference" } }
+                  references: { type: array, items: { $ref: "#/components/schemas/CoreReference" } }
                 required: [references]
               example:
                 references:
@@ -431,6 +431,20 @@ paths:
 
 components:
   schemas:
+    CoreReference:
+      type: object
+      description: What one reference id names (apps/server/src/domain/references.rs).
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [workstream, run, action, note] }
+        projectId: { type: string }
+        title: { type: string, description: "The workstream's or note's title; for a run, its workstream's." }
+        status: { type: string }
+        workstreamId: { type: string }
+        conversationId: { type: string }
+        number: { type: integer, description: "A run's place in its workstream, from 1." }
+        action: { description: "A planning action's input, which names what it does." }
+      required: [id, kind, projectId, title, status]
     CoreCommandRefusal:
       type: object
       description: A command that did not run, or ran and refused.

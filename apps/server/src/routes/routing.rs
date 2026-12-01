@@ -1,5 +1,4 @@
-//! The routing authoring endpoints. Port of `apps/api/src/routing-routes.ts`.
-//! Every validation and dry run goes through the shared contract engine, so
+//! The routing authoring endpoints. Every validation and dry run goes through the shared contract engine, so
 //! the native canvas, the ordered form and the control plane cannot drift.
 
 use axum::extract::{Path, Query, State};

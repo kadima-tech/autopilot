@@ -1,7 +1,6 @@
-//! MCP client and grant settings, and the endpoint's self-description. Port
-//! of `apps/api/src/mcp-routes.ts`. `POST /api/mcp`, the protocol itself, is
-//! still answered by the TypeScript API: this server forwards a method it has
-//! no handler for.
+//! MCP client and grant settings, and the endpoint's self-description.
+//! `POST /api/mcp`, the protocol itself, is still answered by the TypeScript
+//! API: this server forwards a method it has no handler for.
 
 use std::collections::HashMap;
 

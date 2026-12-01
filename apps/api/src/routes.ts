@@ -5,7 +5,7 @@ import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
 import { toIso } from "./db";
 import { countActiveRuns, type AppUpdater } from "./domain/app-update";
-import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
+import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
@@ -17,7 +17,6 @@ import {
   loadDesignReviewView,
 } from "./domain/design-review";
 import { listProjectNoteViews } from "./domain/project-notes";
-import { MAX_REFERENCE_IDS, parseReferenceIds, resolveReferences } from "./domain/references";
 import { loadUsageReport } from "./domain/usage";
 import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
@@ -47,7 +46,6 @@ import {
 } from "./domain/client-devices";
 import { trackerDriver } from "./domain/trackers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
-import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -100,36 +98,10 @@ function sseWrite(reply: FastifyReply, payload: string) {
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
   const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
   const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
-  registerRoutingRoutes(app, db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
 
   app.get("/api/version", async () => updates.snapshot());
-
-  // Served by the Rust server (apps/server/src/routes/settings.rs); kept as the
-  // reference tests/parity.rs holds it to. Saving settings is still served here.
-  app.get("/api/settings", async () => appSettingsView(db));
-
-  // PUT/POST /api/settings and the app.settings.update command are served by
-  // the Rust server (apps/server); kept as the reference tests/parity.rs holds it to.
-  const saveSettings = async (body: unknown, reply: FastifyReply) => {
-    let command;
-    try {
-      command = parseCommand({ type: "app.settings.update", payload: body ?? {} });
-    } catch (err) {
-      return reply.code(400).send({ ok: false, error: commandParseError(err) });
-    }
-    const result = await commands.execute(command, "local-user");
-    if (!result.ok) return reply.code(400).send(result);
-    return result;
-  };
-
-  app.put("/api/settings", async (req: FastifyRequest<{ Body: unknown }>, reply) =>
-    saveSettings(req.body, reply),
-  );
-  app.post("/api/settings", async (req: FastifyRequest<{ Body: unknown }>, reply) =>
-    saveSettings(req.body, reply),
-  );
 
   /**
    * The update poll doubles as the automatic-update tick. Applying here keeps
@@ -419,21 +391,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
-
-  // The names behind reference ids in chat text. The Rust server serves this;
-  // see domain/references.ts.
-  app.get(
-    "/api/references",
-    async (req: FastifyRequest<{ Querystring: { ids?: string } }>, reply) => {
-      const ids = parseReferenceIds(req.query.ids ?? "");
-      if (ids.length > MAX_REFERENCE_IDS) {
-        return reply
-          .code(400)
-          .send({ ok: false, error: `Ask for at most ${MAX_REFERENCE_IDS} references at once.` });
-      }
-      return { references: await resolveReferences(db, ids) };
-    },
-  );
 
   /**
    * The install's credential vault as ciphertext plus recipient metadata.
@@ -1867,8 +1824,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   /**
    * The Rust server (apps/server/src/routes/commands.rs) owns this route: it
    * runs the command types it has ported and forwards every other one here,
-   * unchanged. This handler is the reference for the ported ones
-   * (tests/parity.rs compares them) and still runs the rest.
+   * unchanged. Their idempotency keys share one `command_log`, so a key either
+   * side recorded replays on the other (tests/parity.rs).
    */
   app.post("/api/commands", async (req: FastifyRequest<{ Body: { type: string; payload: unknown } }>, reply) => {
     const key = (req.headers["x-idempotency-key"] as string | undefined)?.trim();

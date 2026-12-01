@@ -1,0 +1,30 @@
+[
+  {
+    "step": "GET /api/settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "autoUpdate": true,
+      "jev": {
+        "configured": false,
+        "source": null
+      }
+    }
+  },
+  {
+    "step": "GET /api/settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "autoUpdate": false,
+      "harnessFallbackOrder": [
+        "codex",
+        "claude"
+      ],
+      "jev": {
+        "configured": true,
+        "source": "install"
+      }
+    }
+  }
+]

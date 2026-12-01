@@ -1,4 +1,4 @@
-//! Shared tool management. Port of `apps/api/src/tool-routes.ts`.
+//! Shared tool management.
 //!
 //! The routes are project-editor shaped: the library is install-wide, while a
 //! read includes this project's secret availability and grants. Definitions
