@@ -46,6 +46,10 @@ pub enum PromptPartId {
     UiA2ui,
 }
 
+/// Where an agent leaves the message for the platform's commit, relative to
+/// its worktree. `.autopilot/` is scratch the platform never commits.
+pub const COMMIT_MESSAGE_FILE: &str = ".autopilot/commit-message";
+
 pub fn autopilot_rules() -> &'static str {
     constants::text("AUTOPILOT_RULES")
 }

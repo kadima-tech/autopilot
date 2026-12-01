@@ -637,6 +637,10 @@ async fn turn(
         sink: sink.clone(),
         cancel: cancel.clone(),
     };
+    // A message an earlier turn left would describe that turn's change.
+    if !ctx.read_only_checkout {
+        autopilot_worker_kit::git::clear_commit_message(&ctx.worktree).await;
+    }
     let result = harness.run(&ctx).await?;
 
     let Some(output) = chat.output.as_ref() else { return Ok((result.summary, None)) };
