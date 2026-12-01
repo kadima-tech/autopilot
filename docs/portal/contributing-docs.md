@@ -81,8 +81,9 @@ checks run as tests (`pnpm --filter @autopilot/dev-portal test`), which
 
 Written by hand, the reference could still say one thing while the API does
 another. The contract tests in `tools/dev-portal/src/contract`, one per area,
-start the real TypeScript API over a fresh data directory, send it requests,
-and fail when:
+start the control plane as the image runs it (`autopilot-server`, with the
+TypeScript API behind it for the routes not yet ported to Rust) over a fresh
+data directory, send it requests, and fail when:
 
 - an answer's status is not documented for that route, or its body does not
   match the documented schema, or carries a field the schema does not list

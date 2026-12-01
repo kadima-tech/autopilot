@@ -1907,9 +1907,12 @@ export class PlanningService {
       await this.supersedeTaskDelegates(String(task.id), SUPERSEDED_BY_NEWER);
       const actionId = newId("paction");
       await this.db.rows(
+        // The task's updated_at is read in SQL, as the other proposals do: a
+        // round trip through a JS Date drops Postgres' microseconds, and the
+        // proposal could then never be applied or dismissed.
         `insert into planning_actions
            (id,conversation_id,turn_id,request_key,action,reason,expected_updated_at,project_task_id,actor_kind,actor_id,actor_name)
-         values($1,$2,$3,$4,$5::jsonb,$6,$7,$8,'mcp',$9,$10)
+         values($1,$2,$3,$4,$5::jsonb,$6,(select updated_at from project_tasks where id=$7),$7,'mcp',$8,$9)
          on conflict (conversation_id,request_key) do nothing`,
         [
           actionId,
@@ -1918,7 +1921,6 @@ export class PlanningService {
           requestKey,
           JSON.stringify(action),
           input.reason,
-          task.updated_at,
           task.id,
           input.clientId,
           input.clientName,

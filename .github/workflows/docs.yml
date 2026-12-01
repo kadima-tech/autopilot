@@ -28,6 +28,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm docs:check
+      # The contract tests run the control plane as deployed: autopilot-server
+      # in front of the TypeScript API, so they build it. The PGlite engine is
+      # cached beside target/, as in the images workflow's server-rust job.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pglite-engine
+          cache-directories: ~/.cache/pglite-rs
       - run: pnpm --filter @autopilot/dev-portal test
 
   # Tells the portal site (apps/docs in kadima-tech/autopilot-web) to rebuild from this

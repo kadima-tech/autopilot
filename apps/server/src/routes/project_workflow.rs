@@ -1,8 +1,6 @@
 //! `GET`/`PUT /api/projects/:id/workflow`: a project's stored workflow, or
-//! the default when it never saved one. The TypeScript API answers the same
-//! way (`apps/api/src/domain/project-workflow.ts`) for a control plane that
-//! runs it alone, as the cluster image does; `tests/parity.rs` holds the two
-//! together.
+//! the default when it never saved one. New in the Rust server; there is no
+//! TypeScript handler to hold it to.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

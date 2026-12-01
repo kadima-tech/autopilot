@@ -543,7 +543,9 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 
 ## Operations
 
-- **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`.
+- **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`. `[server]` lines
+  come from the Rust server, `[api]` lines from the TypeScript API behind it,
+  and each response's `x-autopilot-served-by` header says which one answered.
 - **Update:** automatic. `autopilot-api` carries the `autodeploy=true` label, so
   within 5 minutes of a new `latest` the home-network `autodeploy` stack does a
   *Pull and redeploy* of this whole stack, worker included. To update by hand, do

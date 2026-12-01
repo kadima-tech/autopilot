@@ -1,7 +1,14 @@
 /**
  * Holding the running API to its reference, the way smikkel's
- * `crates/api/tests/openapi.rs` does: start the real TypeScript API, send it
- * requests, and fail when an answer is not documented exactly.
+ * `crates/api/tests/openapi.rs` does: start the real API, send it requests,
+ * and fail when an answer is not documented exactly.
+ *
+ * "The real API" is what the control plane image runs: `autopilot-server`,
+ * which answers the routes ported to Rust and starts the TypeScript API behind
+ * it for the rest (docs/server.md). So a route that exists only in Rust is
+ * checked here too, and a port is held to the same reference as the
+ * TypeScript it replaced. `AUTOPILOT_SERVER_BIN` names a built binary;
+ * without it the debug build is built (or found up to date) with cargo.
  *
  * - Every answer's status must be documented for that route, and its body
  *   must match the documented schema with no undocumented fields.
@@ -11,7 +18,7 @@
  *   response marked unverified that was seen must lose the mark. So the set
  *   of unverified responses only shrinks.
  *
- * The API runs in a process of its own over a fresh data directory, with a
+ * The server runs in a process of its own over a fresh data directory, with a
  * throwaway git repository as its working directory so the updater can never
  * touch this checkout. The `401` every operator route documents is checked
  * for all of them at once by `auth.test.ts`.
@@ -56,18 +63,37 @@ export interface RunningApi {
   stop(): Promise<void>;
 }
 
-/** Starts the TypeScript API on a free port over a new data directory. */
+let serverBinary: string | null = null;
+
+/** `autopilot-server`: `AUTOPILOT_SERVER_BIN`, or the debug build, brought up to date once per process. */
+function server(): string {
+  if (!serverBinary) {
+    serverBinary = process.env.AUTOPILOT_SERVER_BIN?.trim() || null;
+    if (!serverBinary) {
+      execFileSync("cargo", ["build", "--quiet", "-p", "autopilot-server"], { cwd: abs("."), stdio: ["ignore", "inherit", "inherit"] });
+      serverBinary = abs("target/debug/autopilot-server");
+    }
+  }
+  return serverBinary;
+}
+
+/** Starts the control plane (the Rust server, the TypeScript API behind it) on a free port over a new data directory. */
 export async function startApi(env: Record<string, string> = {}): Promise<RunningApi> {
+  const binary = server();
   const port = await freePort();
   const home = mkdtempSync(path.join(os.tmpdir(), "autopilot-contract-"));
   const dataDir = path.join(home, "data");
   const cwd = path.join(home, "checkout");
   execFileSync("git", ["init", "--quiet", cwd]);
   let log = "";
-  const child: ChildProcess = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), abs("apps/api/src/server.ts")], {
+  const child: ChildProcess = spawn(binary, [], {
     cwd,
     env: {
       PATH: process.env.PATH ?? "",
+      // The checkout whose TypeScript API the server starts; the working
+      // directory stays the throwaway one above.
+      AUTOPILOT_REPO_ROOT: abs("."),
+      AUTOPILOT_NODE: process.execPath,
       HOME: home,
       PORT: String(port),
       DATA_DIR: dataDir,
@@ -83,7 +109,8 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
   child.stdout!.on("data", (chunk) => (log += chunk));
   child.stderr!.on("data", (chunk) => (log += chunk));
   const base = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 60_000;
+  // The server starts its database and then the TypeScript API before it listens.
+  const deadline = Date.now() + 120_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`The API exited while starting:\n${log}`);
     try {
@@ -94,7 +121,7 @@ export async function startApi(env: Record<string, string> = {}): Promise<Runnin
     }
     if (Date.now() > deadline) {
       child.kill("SIGKILL");
-      throw new Error(`The API did not answer within a minute:\n${log}`);
+      throw new Error(`The API did not answer within two minutes:\n${log}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
