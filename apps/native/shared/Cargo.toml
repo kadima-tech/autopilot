@@ -26,3 +26,4 @@ zeroize = "1"
 # rustls with the OS trust store, so a control plane behind a private CA that
 # the keychain trusts works as well as a public one.
 ureq = { version = "2.12", default-features = false, features = ["json", "tls", "native-certs"] }
+vt100 = "0.18"

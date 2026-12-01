@@ -2348,7 +2348,10 @@ export interface RunView {
  */
 export interface TerminalView {
   id: string;
+  /** Empty for a shell in a repository's main-branch checkout. */
   workstreamId: string;
+  /** The repository whose main-branch checkout the shell works in; null for a workstream's. */
+  repositoryId: string | null;
   name: string;
   cwd: string;
   shell: string;
