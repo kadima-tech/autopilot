@@ -90,6 +90,8 @@ pub struct WorkflowScreen {
     offers: Vec<ContainerOffer>,
     canvas: WorkflowCanvas,
     loading: bool,
+    /// The project's workflow was read; until then the canvas is a stand-in and nothing is saved.
+    loaded: bool,
     saving: bool,
     /// Bumped when the project changes or an edit is saved, so a late answer is dropped.
     generation: u64,
@@ -145,6 +147,7 @@ impl WorkflowScreen {
             offers: Vec::new(),
             canvas,
             loading: false,
+            loaded: false,
             saving: false,
             generation: 0,
             viewport: Viewport::default(),
@@ -168,6 +171,7 @@ impl WorkflowScreen {
             return;
         }
         self.project_id = id;
+        self.loaded = false;
         self.fitted = false;
         self.menu = None;
         self.drag = None;
@@ -207,6 +211,7 @@ impl WorkflowScreen {
                 this.loading = false;
                 match result {
                     Ok(view) => {
+                        this.loaded = true;
                         let note = match view.source {
                             ProjectWorkflowSource::Default => DEFAULT_NOTE,
                             ProjectWorkflowSource::Saved => "Saved workflow.",
@@ -216,17 +221,24 @@ impl WorkflowScreen {
                         this.canvas.select(selection);
                         this.status = note.into();
                     }
+                    // A default shown here would be saved over the project's workflow on the next edit.
+                    Err(error) if this.loaded => this.status = format!("Could not refresh the workflow: {error}"),
                     Err(error) => {
                         this.canvas = WorkflowCanvas::showing(default_project_workflow().clone(), this.offers.clone());
-                        this.status = error.to_string();
+                        this.status = format!("Could not load this project's workflow: {error}. Nothing is saved until it loads.");
                     }
                 }
             },
         );
     }
 
+    /// Edits wait for the project's workflow: while it loads, and after a load that failed.
+    fn locked(&self) -> bool {
+        self.loading || (self.project_id.is_some() && !self.loaded)
+    }
+
     fn commit(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.locked() {
             return;
         }
         self.generation += 1;
@@ -302,7 +314,7 @@ impl WorkflowScreen {
     }
 
     fn pointer_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.locked() {
             return;
         }
         window.focus(&self.focus);
@@ -335,7 +347,7 @@ impl WorkflowScreen {
     }
 
     fn pointer_right(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.locked() {
             return;
         }
         cx.stop_propagation();
@@ -427,7 +439,7 @@ impl WorkflowScreen {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "backspace" | "delete" if !self.loading => {
+            "backspace" | "delete" if !self.locked() => {
                 cx.stop_propagation();
                 let result = self.canvas.delete_selection();
                 if let Ok(false) = result {
@@ -475,7 +487,7 @@ impl WorkflowScreen {
     }
 
     fn choose_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.locked() {
             return;
         }
         let Some(menu) = self.menu.clone() else { return };
@@ -507,7 +519,7 @@ impl WorkflowScreen {
     }
 
     fn choose_catalog(&mut self, offer_id: String, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.locked() {
             return;
         }
         let Some(menu) = self.menu.take() else { return };
@@ -1006,7 +1018,7 @@ impl WorkflowScreen {
         let picker = HarnessPicker::new(SharedString::from(format!("workflow-harness-{}", node.id)), view)
             .labels("Harness and account", "Model")
             .catalog(&catalog, cx)
-            .disabled(self.saving || self.loading)
+            .disabled(self.saving || self.locked())
             .on_instance(move |choice, _, cx| {
                 let _ = screen.update(cx, |this, cx| this.pick_harness(instance.clone(), |selection, ctx| selection.choose(choice, ctx), cx));
             })
