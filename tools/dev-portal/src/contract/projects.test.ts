@@ -17,6 +17,8 @@ test("project routes answer as documented", async (t) => {
   assert.equal((await api.call("get", "/api/projects/{id}/environments", { params: project })).status, 200);
   assert.equal((await api.call("get", "/api/projects/{id}/environments", { params: unknown })).status, 404);
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: project })).status, 200);
+  assert.equal((await api.call("get", "/api/projects/{id}/mcps", { params: project })).status, 200);
+  assert.equal((await api.call("get", "/api/projects/{id}/mcps", { params: unknown })).status, 404);
   assert.equal((await api.call("get", "/api/projects/{id}/vault", { params: unknown })).status, 404);
 
   // The workflow: read the default, save it back, and refuse what is invalid.

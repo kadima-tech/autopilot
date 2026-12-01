@@ -36576,7 +36576,18 @@
             "x-from-code": true
           },
           "404": {
-            "description": "No project has that id."
+            "description": "No project has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown project"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -38677,6 +38688,8 @@
             }
           },
           "400": {
+            "x-unverified": true,
+            "x-unverified-reason": "The seeded repository always has its default branch, so the contract run cannot make the mirror lack it.",
             "description": "The main branch is not available in the repository's mirror, or the shell could not start.",
             "content": {
               "application/json": {

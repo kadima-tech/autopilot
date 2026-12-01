@@ -849,6 +849,8 @@ paths:
                   createdAt: "2026-11-27T02:23:20.211Z"
                   updatedAt: "2026-11-27T02:23:20.211Z"
         "400":
+          x-unverified: true
+          x-unverified-reason: The seeded repository always has its default branch, so the contract run cannot make the mirror lack it.
           description: The main branch is not available in the repository's mirror, or the shell could not start.
           content:
             application/json:

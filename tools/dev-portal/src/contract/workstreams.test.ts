@@ -92,8 +92,20 @@ test("workstream routes answer as documented", async (t) => {
   const output = await api.call("get", "/api/terminals/{id}/output", { ...terminal, stream: true });
   assert.match(output.body, /"type":"snapshot"/);
   assert.equal((await api.call("get", "/api/terminals/{id}/output", { params: { id: "term_nope" } })).status, 404);
+  assert.equal((await api.call("post", "/api/terminals/{id}/resize", { ...terminal, body: { cols: 120, rows: 40 } })).status, 200);
+  assert.equal((await api.call("post", "/api/terminals/{id}/resize", { params: { id: "term_nope" }, body: { cols: 120, rows: 40 } })).status, 404);
   assert.equal((await api.call("delete", "/api/terminals/{id}", terminal)).status, 200);
   assert.equal((await api.call("delete", "/api/terminals/{id}", terminal)).status, 404);
+
+  // Planning-view terminals work in a repository's main-branch checkout.
+  const repo = { params: { id: "repo_notes" } };
+  const repoUnknown = { params: { id: "repo_nope" } };
+  assert.equal((await api.call("get", "/api/repositories/{id}/terminals", repo)).status, 200);
+  assert.equal((await api.call("get", "/api/repositories/{id}/terminals", repoUnknown)).status, 404);
+  assert.equal((await api.call("post", "/api/repositories/{id}/terminals", { ...repoUnknown, body: {} })).status, 404);
+  const mainShell = await api.call("post", "/api/repositories/{id}/terminals", { ...repo, body: { name: "Main", cols: 100, rows: 30 } });
+  assert.equal(mainShell.status, 200);
+  await api.call("delete", "/api/terminals/{id}", { params: { id: mainShell.body.terminal.id } });
 
   // Archive and restore.
   assert.equal((await ws("/archive", {}, "post")).body.result.archived, true);
