@@ -1,9 +1,7 @@
 //! What a reference id in chat text names: the workstream, run, planning
 //! action or note behind a `ws_…`, `run_…`, `paction_…` or `pnote_…` id, so
-//! the native app shows a name instead of the id. The TypeScript module of the
-//! same name (`apps/api/src/domain/references.ts`) answers the same way, for
-//! when the TypeScript API runs alone (the Docker image does). Tasks are not
-//! here: the app reads the whole board and names them from that.
+//! the native app shows a name instead of the id. Tasks are not here: the app
+//! reads the whole board and names them from that.
 
 use serde::Serialize;
 use serde_json::Value;

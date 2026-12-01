@@ -1,11 +1,18 @@
-//! The routes this server owns answer exactly as the TypeScript API does.
+//! The routes this server owns answer as recorded.
 //!
-//! Until the TypeScript API is gone, a ported route has two implementations,
-//! the way the contracts have two: the TypeScript one is the reference and
-//! this test keeps them identical. It starts the server (which starts the
-//! TypeScript API) over a fresh database, sends each request twice, once to
-//! this server and once with `x-autopilot-legacy: 1` (which the server
-//! forwards when `AUTOPILOT_PARITY=1`), and compares status and JSON.
+//! Each group's requests run in order against one side, over a fresh
+//! database, and every answer (status and JSON, with generated ids and
+//! timestamps masked) must equal the one in `tests/fixtures/parity/<group>.json`.
+//! The recordings were written from the TypeScript handlers these routes
+//! replaced, so they hold the port to what clients got before; the handlers
+//! have since been deleted, and a route is changed in Rust alone. A
+//! deliberate change is re-recorded with `PARITY_RECORD=rust` and reviewed as
+//! a fixture diff (see `docs/server.md`).
+//!
+//! Two checks still ask both languages, because both still answer: command
+//! types the server forwards, and an idempotency key replayed across them.
+//! Those send `x-autopilot-legacy: 1`, which the server forwards when
+//! `AUTOPILOT_PARITY=1`.
 //!
 //! Needs the checkout's `node_modules` (`pnpm install`); without them it is
 //! skipped with a notice, so `cargo test` works in a Rust-only checkout.
@@ -23,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -46,57 +53,132 @@ fn normalize(value: &Value, mask: bool) -> Value {
     }
 }
 
+/// Which side a run answers from, and whether it writes the recordings.
+///
+/// By default the Rust server answers and each answer must equal the
+/// recording. `PARITY_RECORD=rust` writes the Rust answers as the new
+/// recordings instead (after a deliberate change; review the fixture diff).
+/// A group is first recorded from the TypeScript handler it replaces
+/// (`PARITY_RECORD=typescript`), before that handler is deleted.
+/// `PARITY_RECORD_GROUPS=notes,usage` records only those groups and
+/// verifies the rest.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Verify,
+    Record(Side),
+}
+
+fn mode(group: &str) -> Mode {
+    let only = std::env::var("PARITY_RECORD_GROUPS").unwrap_or_default();
+    if !only.trim().is_empty() && !only.split(',').any(|name| name.trim() == group) {
+        return Mode::Verify;
+    }
+    match std::env::var("PARITY_RECORD").as_deref() {
+        Ok("rust") => Mode::Record(Side::Rust),
+        Ok("typescript") => Mode::Record(Side::TypeScript),
+        Ok(other) if !other.is_empty() => panic!("PARITY_RECORD is `rust` or `typescript`, not {other:?}"),
+        _ => Mode::Verify,
+    }
+}
+
+fn fixture(group: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/parity/{group}.json"))
+}
+
+/// A path with its generated ids masked, so it names the same step in every run.
+fn masked_path(path: &str) -> String {
+    path.split('/').map(|segment| if is_generated(segment) { "<generated>" } else { segment }).collect::<Vec<_>>().join("/")
+}
+
+/// One group's requests, in order: answered by one side and either recorded
+/// or compared with the recording, step by step.
 struct Check<'a> {
     server: &'a Server,
+    group: &'static str,
+    mode: Mode,
+    steps: Vec<Value>,
+    recorded: Vec<Value>,
     failures: Vec<String>,
 }
 
-impl Check<'_> {
-    /// A read: both sides answer the same request over the same rows.
-    async fn same(&mut self, method: &str, path: &str, body: Option<Value>) -> Value {
-        let rust = self.server.call(Side::Rust, method, path, body.as_ref()).await;
-        let ts = self.server.call(Side::TypeScript, method, path, body.as_ref()).await;
-        self.compare(method, path, rust.clone(), ts, false);
-        rust.1
+impl<'a> Check<'a> {
+    fn new(server: &'a Server, group: &'static str) -> Check<'a> {
+        let mode = mode(group);
+        let recorded = match mode {
+            Mode::Record(_) => Vec::new(),
+            Mode::Verify => {
+                let path = fixture(group);
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("{}: {err}; record it with PARITY_RECORD=rust", path.display()));
+                serde_json::from_str(&text).unwrap()
+            }
+        };
+        Check { server, group, mode, steps: Vec::new(), recorded, failures: Vec::new() }
     }
 
-    /// A write: each side performs it once; generated values are masked.
-    async fn same_write(&mut self, method: &str, rust_path: &str, ts_path: &str, body: Option<Value>) -> (Value, Value) {
-        let ts = self.server.call(Side::TypeScript, method, ts_path, body.as_ref()).await;
-        let rust = self.server.call(Side::Rust, method, rust_path, body.as_ref()).await;
-        self.compare(method, rust_path, rust.clone(), ts.clone(), true);
-        (rust.1, ts.1)
-    }
-
-    /// A write where each side acts on its own record: the TypeScript answer
-    /// has each `from` replaced by its `to` before the two are compared.
-    async fn same_each(
-        &mut self,
-        method: &str,
-        (rust_path, ts_path): (&str, &str),
-        (rust_body, ts_body): (Option<Value>, Option<Value>),
-        renames: &[(&str, &str)],
-    ) -> (Value, Value) {
-        let ts = self.server.call(Side::TypeScript, method, ts_path, ts_body.as_ref()).await;
-        let rust = self.server.call(Side::Rust, method, rust_path, rust_body.as_ref()).await;
-        let mut text = serde_json::to_string(&ts.1).unwrap();
-        for (from, to) in renames {
-            text = text.replace(from, to);
+    fn side(&self) -> Side {
+        match self.mode {
+            Mode::Record(side) => side,
+            Mode::Verify => Side::Rust,
         }
-        self.compare(method, rust_path, rust.clone(), (ts.0, serde_json::from_str(&text).unwrap()), true);
-        (rust.1, ts.1)
     }
 
-    fn compare(&mut self, method: &str, path: &str, rust: (u16, Value), ts: (u16, Value), mask: bool) {
-        let (rust_json, ts_json) = (normalize(&rust.1, mask), normalize(&ts.1, mask));
-        if rust.0 != ts.0 || rust_json != ts_json {
-            self.failures.push(format!(
-                "{method} {path}\n  rust       {} {}\n  typescript {} {}",
-                rust.0,
-                serde_json::to_string(&rust_json).unwrap(),
-                ts.0,
-                serde_json::to_string(&ts_json).unwrap()
-            ));
+    /// A request to the side under test; its answer is recorded or checked.
+    async fn same(&mut self, method: &str, path: &str, body: Option<Value>) -> Value {
+        self.call(method, path, body).await.1
+    }
+
+    async fn call(&mut self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        self.call_with(method, path, body, &[]).await
+    }
+
+    async fn call_with(&mut self, method: &str, path: &str, body: Option<Value>, headers: &[(&str, &str)]) -> (u16, Value) {
+        let answer = self.server.call_with(self.side(), method, path, body.as_ref(), headers).await;
+        self.observe(&format!("{method} {}", masked_path(path)), body, answer.clone());
+        answer
+    }
+
+    /// Something other than an HTTP answer that must stay the same, such as
+    /// the chat events a write stored.
+    fn observe(&mut self, step: &str, request: Option<Value>, (status, body): (u16, Value)) {
+        let entry = json!({
+            "step": step,
+            "request": request.map(|body| normalize(&body, true)),
+            "status": status,
+            "response": normalize(&body, true),
+        });
+        let index = self.steps.len();
+        if self.mode == Mode::Verify {
+            match self.recorded.get(index) {
+                Some(expected) if expected == &entry => {}
+                Some(expected) => self.failures.push(format!(
+                    "{} step {index}: {step}\n  recorded {}\n  rust     {}",
+                    self.group,
+                    serde_json::to_string(expected).unwrap(),
+                    serde_json::to_string(&entry).unwrap()
+                )),
+                None => self.failures.push(format!("{} step {index}: {step} is not recorded", self.group)),
+            }
+        }
+        self.steps.push(entry);
+    }
+
+    /// Writes the recording, or reports the differences.
+    fn finish(self) -> Vec<String> {
+        match self.mode {
+            Mode::Record(_) => {
+                let path = fixture(self.group);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, serde_json::to_string_pretty(&self.steps).unwrap() + "\n").unwrap();
+                Vec::new()
+            }
+            Mode::Verify => {
+                let mut failures = self.failures;
+                if self.steps.len() < self.recorded.len() {
+                    failures.push(format!("{}: {} recorded step(s) were never made", self.group, self.recorded.len() - self.steps.len()));
+                }
+                failures
+            }
         }
     }
 }
@@ -118,7 +200,7 @@ fn graph(model: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn owned_routes_answer_as_the_typescript_api_does() {
+async fn owned_routes_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
@@ -147,30 +229,39 @@ async fn owned_routes_answer_as_the_typescript_api_does() {
         .await
         .unwrap();
 
-    let mut check = Check { server: &server, failures: Vec::new() };
-    routing(&mut check).await;
-    tools(&mut check, &db).await;
-    mcp(&mut check, &db).await;
-    memory(&mut check, &db).await;
-    memory_writes(&mut check, &db).await;
-    settings(&mut check, &db).await;
-    commands(&mut check, &db).await;
+    let mut failures = Vec::new();
+    failures.extend(routing(&server).await);
+    failures.extend(tools(&server, &db).await);
+    failures.extend(mcp(&server, &db).await);
+    failures.extend(memory(&server, &db).await);
+    failures.extend(memory_writes(&server, &db).await);
+    failures.extend(settings(&server, &db).await);
+    failures.extend(commands(&server).await);
+    failures.extend(notes(&server, &db).await);
+    failures.extend(client_devices(&server, &db).await);
+    failures.extend(usage(&server, &db).await);
+    failures.extend(note_commands(&server, &db).await);
+    forwarded_commands(&server).await;
+    idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
 
-    // Auth: a request without the operator token is refused the same way.
+    // Auth: a request without the operator token is refused.
     let anonymous = server.http.get(format!("{}/api/routing/node-kinds", server.base)).send().await.unwrap();
     assert_eq!(anonymous.status(), 401);
     assert_eq!(anonymous.headers().get("x-autopilot-auth").unwrap(), "required");
 
-    let failures = std::mem::take(&mut check.failures);
-    drop(check);
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
-async fn routing(check: &mut Check<'_>) {
+fn id_of(answer: &Value, pointer: &str) -> String {
+    answer.pointer(pointer).and_then(Value::as_str).unwrap_or_else(|| panic!("no {pointer} in {answer}")).to_string()
+}
+
+async fn routing(server: &Server) -> Vec<String> {
+    let mut check = Check::new(server, "routing");
     let p = "proj_notes";
 
     check.same("GET", "/api/routing/node-kinds", None).await;
@@ -201,62 +292,44 @@ async fn routing(check: &mut Check<'_>) {
     }
     check.same("POST", "/api/routing/policies/dry-run", Some(json!({ "projectId": "nope", "policy": { "name": "" } }))).await;
 
-    // Creates: a full graph with a fixed position, a starter graph, a refusal.
+    // Creates: a full graph with a fixed position, a starter graph, refusals.
     let mut placed = valid.clone();
     placed["policy"]["position"] = json!(7);
-    let (rust_a, ts_a) = check.same_write("POST", "/api/routing/policies", "/api/routing/policies", Some(placed)).await;
-    let starter = json!({ "projectId": p, "name": "Starter", "position": 9 });
-    check.same_write("POST", "/api/routing/policies", "/api/routing/policies", Some(starter)).await;
-    check
-        .same_write("POST", "/api/routing/policies", "/api/routing/policies", Some(json!({ "projectId": p, "policy": invalid_graph() })))
-        .await;
-    check.same_write("POST", "/api/routing/policies", "/api/routing/policies", Some(json!({ "policy": {} }))).await;
-
-    let created = |side: &str, body: &Value| {
-        let id = body["policy"]["id"].as_str().map(str::to_string);
-        id.unwrap_or_else(|| panic!("{side} did not create a policy: {body}"))
-    };
-    let rust_id = created("rust", &rust_a);
-    let ts_id = created("typescript", &ts_a);
-    check.same("GET", &format!("/api/routing/policies/{rust_id}"), None).await;
+    let created = check.same("POST", "/api/routing/policies", Some(placed)).await;
+    check.same("POST", "/api/routing/policies", Some(json!({ "projectId": p, "name": "Starter", "position": 9 }))).await;
+    check.same("POST", "/api/routing/policies", Some(json!({ "projectId": p, "policy": invalid_graph() }))).await;
+    check.same("POST", "/api/routing/policies", Some(json!({ "policy": {} }))).await;
+    let id = id_of(&created, "/policy/id");
+    let policy = format!("/api/routing/policies/{id}");
+    check.same("GET", &policy, None).await;
     check.same("GET", &format!("/api/routing/policies?projectId={p}"), None).await;
 
-    // Updates: a rename that keeps the stored position, and a refusal.
-    let rename = json!({ "policy": named("Renamed", "claude/opus") });
-    check
-        .same_write("PUT", &format!("/api/routing/policies/{rust_id}"), &format!("/api/routing/policies/{ts_id}"), Some(rename))
-        .await;
-    check
-        .same_write(
-            "PUT",
-            &format!("/api/routing/policies/{rust_id}"),
-            &format!("/api/routing/policies/{ts_id}"),
-            Some(json!({ "policy": invalid_graph() })),
-        )
-        .await;
-    check.same_write("PUT", "/api/routing/policies/rpol_missing", "/api/routing/policies/rpol_missing", Some(json!({}))).await;
+    // Updates: a rename that keeps the stored position, and refusals.
+    check.same("PUT", &policy, Some(json!({ "policy": named("Renamed", "claude/opus") }))).await;
+    check.same("PUT", &policy, Some(json!({ "policy": invalid_graph() }))).await;
+    check.same("PUT", "/api/routing/policies/rpol_missing", Some(json!({}))).await;
 
-    // Selection: choosing a policy, then archiving the selected one is refused.
+    // Selection: choosing the policy, then archiving the selected one is refused.
     for body in [
-        json!({ "projectId": p, "selection": { "mode": "policy", "policyId": rust_id, "accountId": " acct " } }),
+        json!({ "projectId": p, "selection": { "mode": "policy", "policyId": id, "accountId": " acct " } }),
         json!({ "projectId": p, "selection": { "mode": "policy" } }),
         json!({ "projectId": p, "selection": { "mode": "policy", "policyId": "rpol_missing" } }),
         json!({ "selection": { "mode": "automatic" } }),
     ] {
-        check.same_write("PUT", "/api/routing/selection", "/api/routing/selection", Some(body)).await;
+        check.same("PUT", "/api/routing/selection", Some(body)).await;
     }
     check.same("GET", &format!("/api/routing/selection?projectId={p}"), None).await;
-    check.same_write("DELETE", &format!("/api/routing/policies/{rust_id}"), &format!("/api/routing/policies/{rust_id}"), None).await;
-    check
-        .same_write("PUT", "/api/routing/selection", "/api/routing/selection", Some(json!({ "projectId": p, "selection": { "mode": "automatic" } })))
-        .await;
-    // Archiving: each side archives its own policy, then a second archive is refused.
-    check.same_write("DELETE", &format!("/api/routing/policies/{rust_id}"), &format!("/api/routing/policies/{ts_id}"), None).await;
-    check.same_write("DELETE", &format!("/api/routing/policies/{rust_id}"), &format!("/api/routing/policies/{ts_id}"), None).await;
+    check.same("DELETE", &policy, None).await;
+    check.same("PUT", "/api/routing/selection", Some(json!({ "projectId": p, "selection": { "mode": "automatic" } }))).await;
+    // Archiving, then a second archive is refused.
+    check.same("DELETE", &policy, None).await;
+    check.same("DELETE", &policy, None).await;
     check.same("GET", &format!("/api/routing/policies?projectId={p}"), None).await;
+    check.finish()
 }
 
-async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
+async fn tools(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "tools");
     let p = "proj_notes";
     // A project integration whose config holds a secret a definition may name.
     sqlx::query(
@@ -280,7 +353,7 @@ async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
         check.same("GET", &path, None).await;
     }
 
-    // Creates: each side makes its own tool; refusals are the same for both.
+    // A create, then the refusals.
     let definition = |key: &str| json!({
         "key": key,
         "name": "  Parity search ",
@@ -292,12 +365,8 @@ async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
         ],
         "secretRef": "integration:linear:apiKey",
     });
-    let renames = [("parity.ts", "parity.rust"), ("tool_parity_ts", "tool_parity_rust")];
-    let (rust, ts) = check
-        .same_each("POST", ("/api/tools", "/api/tools"), (Some(definition("parity.rust")), Some(definition("parity.ts"))), &renames)
-        .await;
-    let rust_id = rust["tool"]["id"].as_str().unwrap_or_else(|| panic!("rust did not create a tool: {rust}")).to_string();
-    let ts_id = ts["tool"]["id"].as_str().unwrap_or_else(|| panic!("typescript did not create a tool: {ts}")).to_string();
+    let created = check.same("POST", "/api/tools", Some(definition("parity.search"))).await;
+    let id = id_of(&created, "/tool/id");
     for refused in [
         definition("pr.open"),
         json!({ "key": "Bad Key", "name": "x", "permission": "a" }),
@@ -306,12 +375,11 @@ async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({}),
         Value::Null,
     ] {
-        check.same_write("POST", "/api/tools", "/api/tools", Some(refused)).await;
+        check.same("POST", "/api/tools", Some(refused)).await;
     }
 
     // Updates: a new version, then the same again (no change), a key change, refusals.
-    let both = |path: &str| (path.replace("{id}", &rust_id), path.replace("{id}", &ts_id));
-    let (rust_path, ts_path) = both("/api/tools/{id}");
+    let tool = format!("/api/tools/{id}");
     for patch in [
         json!({ "name": "Renamed", "parameters": [{ "name": "query", "required": true }], "secretRef": null }),
         json!({ "name": "Renamed", "parameters": [{ "name": "query", "required": true }], "secretRef": null }),
@@ -319,12 +387,12 @@ async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "permission": "Not Valid" }),
         json!({ "parameters": [{ "name": "s", "secret": true }] }),
     ] {
-        check.same_each("PUT", (&rust_path, &ts_path), (Some(patch.clone()), Some(patch)), &renames).await;
+        check.same("PUT", &tool, Some(patch)).await;
     }
     check.same("PUT", "/api/tools/tool_missing", Some(json!({ "name": "x" }))).await;
 
-    // Grants on each side's tool, then revoking them.
-    let (rust_grants, ts_grants) = both("/api/tools/{id}/grants");
+    // Grants, then revoking them.
+    let grants = format!("{tool}/grants");
     let mut granted = Vec::new();
     for body in [
         json!({ "scopeKind": "role", "scopeId": "pm" }),
@@ -334,26 +402,26 @@ async fn tools(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "scopeKind": "role", "scopeId": "design", "version": 9 }),
         json!({ "scopeKind": "team", "scopeId": "x" }),
     ] {
-        let (rust, ts) = check.same_each("POST", (&rust_grants, &ts_grants), (Some(body.clone()), Some(body)), &renames).await;
-        if let (Some(r), Some(t)) = (rust["grant"]["id"].as_str(), ts["grant"]["id"].as_str()) {
-            granted.push((r.to_string(), t.to_string()));
+        let answer = check.same("POST", &grants, Some(body)).await;
+        if let Some(grant) = answer["grant"]["id"].as_str() {
+            granted.push(grant.to_string());
         }
     }
     check.same("POST", "/api/tools/tool_missing/grants", Some(json!({ "scopeKind": "role", "scopeId": "pm" }))).await;
     check.same("GET", &format!("/api/tools/effective?projectId={p}&role=pm"), None).await;
-    for (rust_grant, ts_grant) in &granted {
-        let paths = (format!("{rust_grants}/{rust_grant}"), format!("{ts_grants}/{ts_grant}"));
-        check.same_each("DELETE", (&paths.0, &paths.1), (None, None), &renames).await;
+    for grant in &granted {
+        check.same("DELETE", &format!("{grants}/{grant}"), None).await;
     }
-    check.same_write("DELETE", &format!("{rust_grants}/toolg_missing"), &format!("{ts_grants}/toolg_missing"), None).await;
+    check.same("DELETE", &format!("{grants}/toolg_missing"), None).await;
     let listed = check.same("GET", &format!("/api/tools?projectId={p}"), None).await;
     // The plugin tool is executable only because the plugin runtime recorded
-    // it as in effect; both sides agreeing on `false` would hide a broken record.
+    // it as in effect; a recording of `false` would hide a broken record.
     let plugin_tool = listed["tools"]
         .as_array()
         .and_then(|tools| tools.iter().find(|tool| tool["key"] == "autopilot.github.repository.search"))
         .unwrap_or_else(|| panic!("the GitHub plugin's tool is not in the library: {listed}"));
     assert_eq!(plugin_tool["executable"], json!(true), "a plugin tool in effect is executable");
+    check.finish()
 }
 
 fn named(name: &str, model: &str) -> Value {
@@ -370,21 +438,18 @@ fn invalid_graph() -> Value {
     graph
 }
 
-async fn mcp(check: &mut Check<'_>, db: &sqlx::PgPool) {
+async fn mcp(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "mcp");
     let p = "proj_notes";
     check.same("GET", "/api/mcp", None).await;
     check.same("GET", "/api/mcp/clients", None).await;
 
-    // Creates: each side makes its own client, with and without a project grant.
-    let renames = [("Parity TS", "Parity Rust")];
-    let created = |name: &str| json!({ "name": format!("  {name} "), "projectId": p, "scopes": ["note:read", "project:read"] });
-    let (rust, ts) = check
-        .same_each("POST", ("/api/mcp/clients", "/api/mcp/clients"), (Some(created("Parity Rust")), Some(created("Parity TS"))), &renames)
+    // Creates, with and without a project grant, then the refusals.
+    let created = check
+        .same("POST", "/api/mcp/clients", Some(json!({ "name": "  Parity ", "projectId": p, "scopes": ["note:read", "project:read"] })))
         .await;
-    let rust_id = rust["client"]["id"].as_str().unwrap_or_else(|| panic!("rust did not create a client: {rust}")).to_string();
-    let ts_id = ts["client"]["id"].as_str().unwrap_or_else(|| panic!("typescript did not create a client: {ts}")).to_string();
-    let bare = |name: &str| json!({ "name": name });
-    check.same_each("POST", ("/api/mcp/clients", "/api/mcp/clients"), (Some(bare("Parity Rust")), Some(bare("Parity TS"))), &renames).await;
+    let id = id_of(&created, "/client/id");
+    check.same("POST", "/api/mcp/clients", Some(json!({ "name": "Parity bare" }))).await;
     for refused in [
         json!({}),
         json!({ "name": "  " }),
@@ -392,20 +457,17 @@ async fn mcp(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "name": "x", "projectId": "nope" }),
         Value::Null,
     ] {
-        check.same_write("POST", "/api/mcp/clients", "/api/mcp/clients", Some(refused)).await;
+        check.same("POST", "/api/mcp/clients", Some(refused)).await;
     }
     check.same("GET", "/api/mcp/clients", None).await;
 
-    // Grants on each side's client.
-    let each = |path: &str| (path.replace("{id}", &rust_id), path.replace("{id}", &ts_id));
-    let grants = each(&format!("/api/mcp/clients/{{id}}/grants/{p}"));
+    // Grants on the client.
+    let client = format!("/api/mcp/clients/{id}");
+    let grants = format!("{client}/grants/{p}");
     for body in [json!({ "scopes": ["ticket:read", "project:read", "ticket:read"] }), json!({ "scopes": [] }), json!({ "scopes": "x" }), json!({})] {
-        check.same_each("PUT", (&grants.0, &grants.1), (Some(body.clone()), Some(body)), &renames).await;
+        check.same("PUT", &grants, Some(body)).await;
     }
-    let unknown_project = each("/api/mcp/clients/{id}/grants/nope");
-    check
-        .same_each("PUT", (&unknown_project.0, &unknown_project.1), (Some(json!({ "scopes": [] })), Some(json!({ "scopes": [] }))), &renames)
-        .await;
+    check.same("PUT", &format!("{client}/grants/nope"), Some(json!({ "scopes": [] }))).await;
     check.same("PUT", &format!("/api/mcp/clients/mcp_missing/grants/{p}"), Some(json!({ "scopes": [] }))).await;
 
     // The call log, read with every filter and limit shape.
@@ -421,26 +483,24 @@ async fn mcp(check: &mut Check<'_>, db: &sqlx::PgPool) {
         check.same("GET", &format!("/api/mcp/calls{query}"), None).await;
     }
 
-    // Rotating, then revoking grants and clients, and what a revoked client refuses.
-    let rotate = each("/api/mcp/clients/{id}/rotate");
-    check.same_each("POST", (&rotate.0, &rotate.1), (None, None), &renames).await;
+    // Rotating, then revoking grants and the client, and what a revoked client refuses.
+    let rotate = format!("{client}/rotate");
+    check.same("POST", &rotate, None).await;
     check.same("POST", "/api/mcp/clients/mcp_missing/rotate", None).await;
     for _ in 0..2 {
-        check.same_each("DELETE", (&grants.0, &grants.1), (None, None), &renames).await;
+        check.same("DELETE", &grants, None).await;
     }
-    let revoke = each("/api/mcp/clients/{id}/revoke");
     for _ in 0..2 {
-        check.same_each("POST", (&revoke.0, &revoke.1), (None, None), &renames).await;
+        check.same("POST", &format!("{client}/revoke"), None).await;
     }
-    check.same_each("POST", (&rotate.0, &rotate.1), (None, None), &renames).await;
-    check.same_each("PUT", (&grants.0, &grants.1), (Some(json!({ "scopes": [] })), Some(json!({ "scopes": [] }))), &renames).await;
+    check.same("POST", &rotate, None).await;
+    check.same("PUT", &grants, Some(json!({ "scopes": [] }))).await;
     check.same("GET", "/api/mcp/clients", None).await;
-
-    // The protocol endpoint is still the TypeScript API's, reached through the server.
-    check.same("POST", "/api/mcp", Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" }))).await;
+    check.finish()
 }
 
-async fn memory(check: &mut Check<'_>, db: &sqlx::PgPool) {
+async fn memory(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "memory");
     let p = "proj_notes";
     for statement in [
         "insert into projects (id, name, slug) values ('proj_other', 'Other', 'other')",
@@ -501,10 +561,10 @@ async fn memory(check: &mut Check<'_>, db: &sqlx::PgPool) {
         check.same("GET", &path, None).await;
     }
 
-    // Sharing is idempotent, so both sides can share the same memory; then the refusals.
+    // Sharing is idempotent; then the refusals.
     let share = format!("{base}/mem_billing/share");
-    check.same_write("POST", &share, &share, Some(json!({ "projectId": "proj_other" }))).await;
-    check.same_write("POST", &share, &share, Some(json!({ "projectId": "proj_other" }))).await;
+    check.same("POST", &share, Some(json!({ "projectId": "proj_other" }))).await;
+    check.same("POST", &share, Some(json!({ "projectId": "proj_other" }))).await;
     for (path, body) in [
         (share.clone(), json!({ "projectId": p })),
         (share.clone(), json!({ "projectId": "nope" })),
@@ -512,12 +572,14 @@ async fn memory(check: &mut Check<'_>, db: &sqlx::PgPool) {
         (format!("{base}/mem_shared/share"), json!({ "projectId": "proj_other" })),
         (format!("{base}/mem_missing/share"), json!({ "projectId": "proj_other" })),
     ] {
-        check.same_write("POST", &path, &path, Some(body)).await;
+        check.same("POST", &path, Some(body)).await;
     }
     check.same("GET", "/api/projects/proj_other/memories?status=all", None).await;
+    check.finish()
 }
 
-async fn settings(check: &mut Check<'_>, db: &sqlx::PgPool) {
+async fn settings(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "settings");
     check.same("GET", "/api/settings", None).await;
     sqlx::query(
         "insert into app_settings (key, value) values
@@ -530,24 +592,23 @@ async fn settings(check: &mut Check<'_>, db: &sqlx::PgPool) {
     .await
     .unwrap();
     check.same("GET", "/api/settings", None).await;
+    check.finish()
 }
 
-/// Corrections and index rebuilds: each side corrects its own copy of the
-/// same memory, so the answers and the chat events they write must match.
-async fn memory_writes(check: &mut Check<'_>, db: &sqlx::PgPool) {
+/// Corrections and index rebuilds, with the chat events the corrections write.
+async fn memory_writes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "memory-writes");
     let p = "proj_notes";
     for statement in [
         "insert into planning_conversations (id, project_id, title) values ('pconv_mem', 'proj_notes', 'Memory talk')",
         "insert into chat_turns (id, surface, chat_id, conversation_id, adapter) values ('pturn_mem', 'planning', 'pconv_mem', 'pconv_mem', 'scripted')",
         "insert into memories (id, project_id, title, statement, tags, importance, source_session_surface, source_session_id, search_vector)
-         values ('mem_fix_ts', 'proj_notes', 'Retry limit', 'Retries are bounded at three attempts.', '[\"billing\"]', 3, 'planning', 'pturn_mem', null),
-                ('mem_fix_rust', 'proj_notes', 'Retry limit', 'Retries are bounded at three attempts.', '[\"billing\"]', 3, 'planning', 'pturn_mem', null)",
+         values ('mem_fix', 'proj_notes', 'Retry limit', 'Retries are bounded at three attempts.', '[\"billing\"]', 3, 'planning', 'pturn_mem', null)",
     ] {
         sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
-    let renames = [("mem_fix_ts", "mem_fix_rust")];
     let base = format!("/api/projects/{p}/memories");
-    let paths = (format!("{base}/mem_fix_rust"), format!("{base}/mem_fix_ts"));
+    let memory = format!("{base}/mem_fix");
     for body in [
         json!({ "expectedRevision": 1, "statement": "  Retries are bounded at four attempts now. ", "tags": ["Billing", " Ops Team "], "reason": "Raised" }),
         json!({ "expectedRevision": 1, "statement": "A stale correction of the retry count." }),
@@ -558,13 +619,13 @@ async fn memory_writes(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "expectedRevision": 3, "retire": true, "reason": "No longer true" }),
         Value::Null,
     ] {
-        check.same_each("PATCH", (&paths.0, &paths.1), (Some(body.clone()), Some(body)), &renames).await;
+        check.same("PATCH", &memory, Some(body)).await;
     }
     check.same("PATCH", &format!("{base}/mem_missing"), Some(json!({ "expectedRevision": 1, "reason": "x" }))).await;
-    check.same("PATCH", "/api/projects/nope/memories/mem_fix_rust", Some(json!({ "expectedRevision": 1 }))).await;
-    check.same("GET", &format!("{base}/mem_fix_rust"), None).await;
+    check.same("PATCH", "/api/projects/nope/memories/mem_fix", Some(json!({ "expectedRevision": 1 }))).await;
+    check.same("GET", &memory, None).await;
 
-    // The chat events each side wrote: TypeScript's first, then Rust's, per correction.
+    // The chat events the corrections wrote.
     let rows: Vec<(String, String, String, Option<String>, Value)> = sqlx::query_as(
         "select type, chat_surface, chat_id, turn_id, payload from events
           where chat_id = 'pconv_mem' and type = 'memory.corrected' order by seq",
@@ -572,71 +633,47 @@ async fn memory_writes(check: &mut Check<'_>, db: &sqlx::PgPool) {
     .fetch_all(db)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 6, "three successful corrections on each side wrote a chat event each");
-    for pair in rows.chunks(2) {
-        let ts = serde_json::to_string(&json!([pair[0].0, pair[0].1, pair[0].2, pair[0].3, pair[0].4])).unwrap().replace("mem_fix_ts", "mem_fix_rust");
-        let rust = json!([pair[1].0, pair[1].1, pair[1].2, pair[1].3, pair[1].4]);
-        check.compare("event", "memory.corrected row", (200, rust), (200, serde_json::from_str(&ts).unwrap()), true);
-    }
+    assert_eq!(rows.len(), 3, "three successful corrections wrote a chat event each");
+    let events = Value::Array(rows.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4])).collect());
+    check.observe("memory.corrected events", None, (200, events));
 
-    // Rebuilds answer `building`, then finish `ready`. Each side starts from the
-    // same index state: TypeScript's rebuild is undone before Rust's.
+    // A rebuild answers `building`, then finishes `ready`.
     let rebuild = format!("{base}/rebuild-index");
-    let unindexed: Vec<String> =
-        sqlx::query_scalar("select id from memories where project_id = 'proj_notes' and search_vector is null")
-            .fetch_all(db)
+    let unindexed: i64 = sqlx::query_scalar("select count(*) from memories where project_id = 'proj_notes' and search_vector is null")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    let (status, mut answer) = server.call(check.side(), "POST", &rebuild, None).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let state: String = sqlx::query_scalar("select status from memory_index_state where project_id = 'proj_notes'")
+            .fetch_one(db)
             .await
             .unwrap();
-    let before: Option<(String, Option<chrono::DateTime<chrono::Utc>>, Option<String>)> =
-        sqlx::query_as("select status, indexed_at, error from memory_index_state where project_id = 'proj_notes'")
-            .fetch_optional(db)
-            .await
-            .unwrap();
-    let ready = async || {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let status: String = sqlx::query_scalar("select status from memory_index_state where project_id = 'proj_notes'")
-                .fetch_one(db)
-                .await
-                .unwrap();
-            if status == "ready" {
-                return;
-            }
-            assert!(Instant::now() < deadline, "the rebuild never finished (status {status})");
-            tokio::time::sleep(Duration::from_millis(200)).await;
+        if state == "ready" {
+            break;
         }
-    };
-    let ts = check.server.call(Side::TypeScript, "POST", &rebuild, None).await;
-    ready().await;
-    sqlx::query("update memories set search_vector = null where id = any($1)").bind(&unindexed).execute(db).await.unwrap();
-    if let Some((status, indexed_at, error)) = &before {
-        sqlx::query("update memory_index_state set status = $2, indexed_at = $3, error = $4 where project_id = $1")
-            .bind("proj_notes")
-            .bind(status)
-            .bind(indexed_at)
-            .bind(error)
-            .execute(db)
-            .await
-            .unwrap();
+        assert!(Instant::now() < deadline, "the rebuild never finished (status {state})");
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let mut rust = check.server.call(Side::Rust, "POST", &rebuild, None).await;
-    ready().await;
-    // TypeScript counts the unindexed memories after scheduling the rebuild,
-    // so its `pending` depends on whether the rebuild already ran. Rust answers
-    // before the rebuild starts: the count it started from, every time.
-    assert_eq!(rust.1["index"]["pending"], json!(unindexed.len()), "{}", rust.1);
-    let mut ts = ts;
-    for answer in [&mut rust.1, &mut ts.1] {
-        answer["index"].as_object_mut().map(|index| index.remove("pending"));
+    // TypeScript counted the unindexed memories after scheduling the rebuild,
+    // so its `pending` depended on whether the rebuild already ran; it is not
+    // recorded. Rust answers before the rebuild starts: the count it started from.
+    if check.side() == Side::Rust {
+        assert_eq!(answer["index"]["pending"], json!(unindexed), "{answer}");
     }
-    check.compare("POST", &rebuild, rust, ts, true);
+    answer["index"].as_object_mut().map(|index| index.remove("pending"));
+    check.observe(&format!("POST {rebuild}"), None, (status, answer));
     check.same("POST", "/api/projects/nope/memories/rebuild-index", None).await;
     check.same("GET", &format!("{base}/status"), None).await;
+    check.finish()
 }
 
 /// Writes this server makes reach a client holding `/api/stream`, which the
 /// TypeScript API serves: the chat event of a correction, the planning hint
-/// beside it, and the projects hint after a workflow is saved.
+/// beside it, the projects hint after a workflow is saved, the workspace hint
+/// after a layout reset, and the notes and capture tray hints a note's
+/// creation and move send.
 async fn stream(server: &Server, db: &sqlx::PgPool) {
     let mut response = server
         .http
@@ -677,12 +714,12 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     // Live messages start after the snapshot that closes the replay.
     wait_for("the snapshot", &|message| message["kind"] == "snapshot").await;
 
-    let revision: i32 = sqlx::query_scalar("select revision from memories where id = 'mem_fix_rust'").fetch_one(db).await.unwrap();
+    let revision: i32 = sqlx::query_scalar("select revision from memories where id = 'mem_fix'").fetch_one(db).await.unwrap();
     let corrected = server
         .call(
             Side::Rust,
             "PATCH",
-            "/api/projects/proj_notes/memories/mem_fix_rust",
+            "/api/projects/proj_notes/memories/mem_fix",
             Some(&json!({ "expectedRevision": revision, "retire": false, "reason": "Stream check" })),
         )
         .await;
@@ -711,33 +748,36 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
         .await;
     assert_eq!(reset.0, 200, "{}", reset.1);
     wait_for("the workspace hint", &|message| message == &json!({ "kind": "workspace" })).await;
+
+    let created = server
+        .call(Side::Rust, "POST", "/api/commands", Some(&command("projectNote.create", json!({ "projectId": "proj_notes", "title": "Stream check" }))))
+        .await;
+    assert_eq!(created.0, 200, "{}", created.1);
+    wait_for("the notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
+    let moved = server
+        .call(
+            Side::Rust,
+            "POST",
+            "/api/commands",
+            Some(&command("projectNote.transfer", json!({ "projectId": "proj_notes", "noteId": created.1["result"]["noteId"], "targetProjectId": "proj_other" }))),
+        )
+        .await;
+    assert_eq!(moved.0, 200, "{}", moved.1);
+    wait_for("the source project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
+    wait_for("the target project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_other" })).await;
+    wait_for("the capture tray hint", &|message| message == &json!({ "kind": "note-captures" })).await;
     reader.abort();
 }
 
-/// The workspace layout row, to put back between two sides' writes: every
-/// layout command bumps its revision, so each side must start from the same one.
-async fn layout_row(db: &sqlx::PgPool) -> Option<(Option<Value>, i32)> {
-    sqlx::query_as("select layout, revision from workspace_layouts where id = 'default'").fetch_optional(db).await.unwrap()
+fn command(kind: &str, payload: Value) -> Value {
+    json!({ "type": kind, "payload": payload })
 }
 
-async fn restore_layout(db: &sqlx::PgPool, row: &Option<(Option<Value>, i32)>) {
-    sqlx::query("delete from workspace_layouts where id = 'default'").execute(db).await.unwrap();
-    if let Some((layout, revision)) = row {
-        sqlx::query("insert into workspace_layouts (id, layout, revision) values ('default', $1, $2)")
-            .bind(layout)
-            .bind(revision)
-            .execute(db)
-            .await
-            .unwrap();
-    }
-}
-
-/// `POST /api/commands`: the types this server runs answer as TypeScript's
-/// do; every other type is forwarded and answers exactly as TypeScript does;
-/// an idempotency key recorded by either side replays on the other.
-async fn commands(check: &mut Check<'_>, db: &sqlx::PgPool) {
-    let command = |kind: &str, payload: Value| json!({ "type": kind, "payload": payload });
-    let settings = [
+/// The command types this server runs: settings and layouts, and the
+/// settings routes that run the same update.
+async fn commands(server: &Server) -> Vec<String> {
+    let mut check = Check::new(server, "commands");
+    for payload in [
         json!({ "autoUpdate": false }),
         json!({ "harnessFallbackOrder": [" codex ", "claude", "codex"] }),
         json!({ "harnessDefaults": { "allowedHarnesses": ["claude"], "harnessModels": { "claude": "sonnet" } } }),
@@ -749,17 +789,16 @@ async fn commands(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "autoUpdate": "yes" }),
         json!({ "harnessFallbackOrder": [""] }),
         json!({}),
-    ];
-    for payload in &settings {
+    ] {
         check.same("POST", "/api/commands", Some(command("app.settings.update", payload.clone()))).await;
         check.same("PUT", "/api/settings", Some(payload.clone())).await;
-        check.same("POST", "/api/settings", Some(payload.clone())).await;
+        check.same("POST", "/api/settings", Some(payload)).await;
     }
     check.same("POST", "/api/commands", Some(json!({ "type": "app.settings.update" }))).await;
     check.same("GET", "/api/settings", None).await;
 
-    // Layouts: each side saves from the same stored row.
-    let workspace = check.server.call(Side::TypeScript, "GET", "/api/workspace", None).await;
+    // Layouts, starting from the stored one (`GET /api/workspace` is still TypeScript's).
+    let workspace = server.call(Side::Rust, "GET", "/api/workspace", None).await;
     assert_eq!(workspace.0, 200, "{}", workspace.1);
     let layout = workspace.1["layout"].clone();
     let mut renamed = layout.clone();
@@ -773,19 +812,15 @@ async fn commands(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "layout": {} }),
         json!({}),
     ] {
-        let before = layout_row(db).await;
-        let ts = check.server.call(Side::TypeScript, "POST", "/api/commands", Some(&command("layout.save", payload.clone()))).await;
-        restore_layout(db, &before).await;
-        let rust = check.server.call(Side::Rust, "POST", "/api/commands", Some(&command("layout.save", payload))).await;
-        check.compare("POST", "/api/commands layout.save", rust, ts, true);
+        check.same("POST", "/api/commands", Some(command("layout.save", payload))).await;
     }
-    let before = layout_row(db).await;
-    let ts = check.server.call(Side::TypeScript, "POST", "/api/commands", Some(&command("layout.reset", json!({})))).await;
-    restore_layout(db, &before).await;
-    let rust = check.server.call(Side::Rust, "POST", "/api/commands", Some(&command("layout.reset", json!({})))).await;
-    check.compare("POST", "/api/commands layout.reset", rust, ts, true);
+    check.same("POST", "/api/commands", Some(command("layout.reset", json!({})))).await;
+    check.finish()
+}
 
-    // Types this server does not run are forwarded unchanged.
+/// Types this server does not run are forwarded unchanged: through the
+/// server or straight to the TypeScript API, the answer is the same.
+async fn forwarded_commands(server: &Server) {
     for body in [
         json!({ "type": "no.such.command", "payload": {} }),
         command("task.retry", json!({})),
@@ -793,19 +828,267 @@ async fn commands(check: &mut Check<'_>, db: &sqlx::PgPool) {
         json!({ "payload": {} }),
         json!("not a command"),
     ] {
-        check.same("POST", "/api/commands", Some(body)).await;
+        let through = server.call(Side::Rust, "POST", "/api/commands", Some(&body)).await;
+        let direct = server.call(Side::TypeScript, "POST", "/api/commands", Some(&body)).await;
+        assert_eq!(through, direct, "POST /api/commands {body}");
     }
+}
 
-    // An idempotency key recorded by one side replays on the other, and the
-    // replay does not run the command again.
+/// An idempotency key recorded by one language replays on the other (both
+/// read and write the same `command_log`), and the replay does not run the
+/// command again.
+async fn idempotency_across_languages(server: &Server, db: &sqlx::PgPool) {
     let first = command("app.settings.update", json!({ "autoUpdate": true }));
     let second = command("app.settings.update", json!({ "autoUpdate": false }));
     for (writer, reader, key) in [(Side::TypeScript, Side::Rust, "parity-key-1"), (Side::Rust, Side::TypeScript, "parity-key-2")] {
         let headers = [("x-idempotency-key", key)];
-        let written = check.server.call_with(writer, "POST", "/api/commands", Some(&first), &headers).await;
-        let replayed = check.server.call_with(reader, "POST", "/api/commands", Some(&second), &headers).await;
-        check.compare("POST", &format!("/api/commands replay of {key}"), replayed, written, false);
+        let written = server.call_with(writer, "POST", "/api/commands", Some(&first), &headers).await;
+        let replayed = server.call_with(reader, "POST", "/api/commands", Some(&second), &headers).await;
+        assert_eq!(normalize(&replayed.1, false), normalize(&written.1, false), "replay of {key}");
+        assert_eq!(replayed.0, written.0, "replay of {key}");
         let stored: Value = sqlx::query_scalar("select value from app_settings where key = 'autoUpdate'").fetch_one(db).await.unwrap();
         assert_eq!(stored, json!(true), "a replayed command does not run again ({key})");
     }
+}
+
+/// A project's notes: the collection with each filter, and single notes with
+/// their routing, produced tickets and moves between projects.
+async fn notes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "notes");
+    for statement in [
+        "insert into project_tasks (id, project_id, title, status) values ('ptask_note1', 'proj_notes', 'Ship search', 'planned'),
+                ('ptask_note2', 'proj_notes', 'Legacy ticket', 'done')",
+        "insert into project_notes (id, project_id, title, body, status, revision, updated_at) values
+           ('pnote_search', 'proj_notes', 'Search', '# Search\nFind notes **by title** and body, then [rank](http://x) them.', 'raw', 2, now() - interval '1 minute')",
+        "insert into project_notes (id, project_id, title, body, status, captured_via, route_basis, route_confidence, route_shorthand, updated_at) values
+           ('pnote_routed', 'proj_notes', 'Routed idea', 'Captured from the tray.', 'shaping', 'global-capture', 'content', 0.85, null, now() - interval '2 minutes'),
+           ('pnote_short', 'proj_notes', '', 'Body only: the title is generated from this first line of text.', 'raw', 'pm-chat', 'shorthand', 1, '#notes', now() - interval '3 minutes')",
+        "insert into project_notes (id, project_id, title, body, status, archived_at, archived_from, updated_at) values
+           ('pnote_archived', 'proj_notes', 'Old idea', 'Not now.', 'archived', now() - interval '1 day', 'raw', now() - interval '4 minutes')",
+        "insert into project_notes (id, project_id, title, body, status, dismissed_at, dismissed_reason, dismissed_from, updated_at) values
+           ('pnote_dismissed', 'proj_notes', 'Dropped', 'Duplicate of search.', 'dismissed', now() - interval '1 day', 'Duplicate', 'shaping', now() - interval '5 minutes')",
+        "insert into project_notes (id, project_id, title, body, status, promoted_task_id, promoted_at, archived_at, updated_at) values
+           ('pnote_promoted', 'proj_notes', 'Promoted', 'Became a ticket.', 'archived', 'ptask_note1', now() - interval '2 days', now() - interval '2 days', now() - interval '6 minutes'),
+           ('pnote_legacy', 'proj_notes', 'Legacy', 'Promoted before the link table.', 'promoted', 'ptask_note2', now() - interval '3 days', null, now() - interval '7 minutes')",
+        "insert into project_note_tickets (id, project_id, note_id, task_id) values ('pnt_1', 'proj_notes', 'pnote_promoted', 'ptask_note1')",
+        "insert into project_notes (id, project_id, title, body) values ('pnote_elsewhere', 'proj_other', 'Elsewhere', 'In another project.')",
+        "insert into project_note_transfers (id, note_id, from_project_id, to_project_id, moved_by, note_revision, moved_at) values
+           ('pntr_1', 'pnote_search', 'proj_other', 'proj_notes', 'local-user', 2, now() - interval '10 minutes')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let base = "/api/projects/proj_notes/notes";
+    for query in [
+        "", "?status=archived", "?status=dismissed", "?status=%20raw%20", "?status=bogus", "?includeArchived=1", "?includeDismissed=true",
+        "?includeArchived=yes", "?q=search", "?q=BY%20TITLE", "?q=%20%20", "?q=nothing", "?status=raw&includeArchived=1&q=search",
+    ] {
+        check.same("GET", &format!("{base}{query}"), None).await;
+    }
+    check.same("GET", "/api/projects/nope/notes", None).await;
+    for note in ["pnote_search", "pnote_routed", "pnote_short", "pnote_promoted", "pnote_legacy", "pnote_dismissed", "pnote_elsewhere", "pnote_missing"] {
+        check.same("GET", &format!("{base}/{note}"), None).await;
+    }
+    check.same("GET", "/api/projects/nope/notes/pnote_search", None).await;
+    check.finish()
+}
+
+/// Client devices: registering (again, with a changed decision, or refused),
+/// approving, rejecting and removing, with the audit entries and the wrapped
+/// vault key a refusal deletes.
+async fn client_devices(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "client-devices");
+    let key = "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+    let register = |name: &str, public_key: &str| {
+        command("device.register", json!({ "name": name, "host": " mac.local ", "os": "macos", "arch": "arm64", "machineId": "m1", "publicKey": public_key }))
+    };
+    check.same("GET", "/api/client-devices", None).await;
+    let registered = check.same("POST", "/api/commands", Some(register("  Studio  ", key))).await;
+    let id = id_of(&registered, "/result/device/id");
+    check.same("POST", "/api/commands", Some(register("Studio renamed", &format!("  {key}  ")))).await;
+    check.same("POST", "/api/commands", Some(register("", "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc"))).await;
+    for refused in [
+        register("Bad", "ed25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"),
+        register("Short", "x25519:AQID"),
+        command("device.register", json!({ "name": "No key" })),
+    ] {
+        check.same("POST", "/api/commands", Some(refused)).await;
+    }
+    sqlx::query("insert into credential_vaults (id, recovery_wrap) values ('vault_parity', '{}'::jsonb) on conflict do nothing")
+        .execute(db)
+        .await
+        .unwrap();
+    let wrapped = async || -> i64 {
+        sqlx::query_scalar("select count(*) from credential_vault_recipients where recipient_kind = 'device'").fetch_one(db).await.unwrap()
+    };
+    let device = format!("/api/client-devices/{id}");
+    for decision in ["approve", "reject", "remove"] {
+        sqlx::query(
+            "insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, envelope)
+             values ('vault_parity', 'device', $1, '{}'::jsonb) on conflict do nothing",
+        )
+        .bind(&id)
+        .execute(db)
+        .await
+        .unwrap();
+        check.same("POST", &format!("{device}/{decision}"), None).await;
+        let left = wrapped().await;
+        check.observe(&format!("wrapped device keys after {decision}"), None, (200, json!(left)));
+        check.same("POST", "/api/commands", Some(register("Studio", key))).await;
+    }
+    for decision in ["approve", "reject", "remove"] {
+        check.same("POST", &format!("/api/client-devices/cdev_missing/{decision}"), None).await;
+    }
+    check.same("GET", "/api/client-devices", None).await;
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where subject_kind = 'device' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("device audit entries", None, (200, audit));
+    check.finish()
+}
+
+/// What runs consumed, for one project, over each window.
+async fn usage(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "usage");
+    // Whole seconds: a duration derived from the timestamps is then exact on both sides.
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_usage', 'Usage', 'usage')",
+        "insert into workstreams (id, project_id, title, branch) values ('ws_use', 'proj_usage', 'Metered work', 'use'),
+                ('ws_use2', 'proj_usage', 'Other work', 'use2')",
+        "insert into tasks (id, workstream_id, title) values ('task_use_a', 'ws_use', 'A'), ('task_use_b', 'ws_use2', 'B')",
+        "insert into runs (id, task_id, workstream_id, adapter, model, status, input_tokens, output_tokens, cost_usd, duration_ms,
+                usage_source, usage_detail, usage_recorded_at, started_at, finished_at, created_at) values
+           ('run_use_1', 'task_use_a', 'ws_use', 'claude', 'claude/sonnet', 'completed', 1200, 300, 0.0123, 45000, 'harness', 'from the CLI',
+            date_trunc('second', now()) - interval '3 hours' + interval '45 seconds',
+            date_trunc('second', now()) - interval '3 hours', date_trunc('second', now()) - interval '3 hours' + interval '45 seconds',
+            date_trunc('second', now()) - interval '3 hours'),
+           ('run_use_2', 'task_use_a', 'ws_use', 'claude', 'claude/sonnet', 'failed', null, null, null, null, null, null, null,
+            date_trunc('second', now()) - interval '2 hours', date_trunc('second', now()) - interval '2 hours' + interval '30 seconds',
+            date_trunc('second', now()) - interval '2 hours'),
+           ('run_use_3', 'task_use_b', 'ws_use2', 'codex', 'codex/gpt-5', 'completed', 500, null, null, null, 'harness', null, null,
+            date_trunc('second', now()) - interval '40 days', date_trunc('second', now()) - interval '40 days' + interval '60 seconds',
+            date_trunc('second', now()) - interval '40 days'),
+           ('run_use_4', 'task_use_b', 'ws_use2', 'claude', null, 'queued', null, null, null, null, null, null, null, null, null,
+            date_trunc('second', now()) - interval '1 hour'),
+           ('run_use_5', 'task_use_b', 'ws_use2', 'codex', 'codex/gpt-5', 'completed', 2000, 800, 0.5, -5, 'platform', null, null,
+            date_trunc('second', now()) - interval '10 days', date_trunc('second', now()) - interval '10 days' + interval '5 seconds',
+            date_trunc('second', now()) - interval '10 days')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    for query in [
+        "?projectId=proj_usage",
+        "?projectId=%20proj_usage%20&period=week",
+        "?projectId=proj_usage&period=month",
+        "?projectId=proj_usage&period=year",
+        "?projectId=proj_usage&since=1",
+        "?projectId=proj_usage&since=9999999999999",
+        "?projectId=proj_usage&since=abc&period=week",
+        "?projectId=nope",
+    ] {
+        check.same("GET", &format!("/api/usage{query}"), None).await;
+    }
+    check.finish()
+}
+
+/// The note lifecycle commands: create, edit, shape, archive, restore and
+/// move between projects, with every refusal.
+async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "note-commands");
+    let p = "proj_notes";
+    let run = |kind: &str, payload: Value| command(kind, payload);
+    for payload in [
+        json!({ "projectId": p, "title": "  ", "body": "" }),
+        json!({ "projectId": "nope", "title": "x" }),
+        json!({ "projectId": p, "title": "x".repeat(201) }),
+        json!({ "projectId": p }),
+    ] {
+        check.same("POST", "/api/commands", Some(run("projectNote.create", payload))).await;
+    }
+    let titled = check.same("POST", "/api/commands", Some(run("projectNote.create", json!({ "projectId": p, "title": "Export", "body": "CSV and **JSON**" })))).await;
+    let note = id_of(&titled, "/result/noteId");
+    let untitled = check
+        .same("POST", "/api/commands", Some(run("projectNote.create", json!({ "projectId": p, "body": "  An idea with no title, long enough that its generated title is cut where the limit falls in the text." }))))
+        .await;
+    let bare = id_of(&untitled, "/result/noteId");
+    let step = |kind: &str, id: &str, extra: Value| {
+        let mut payload = json!({ "projectId": p, "noteId": id });
+        payload.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        run(kind, payload)
+    };
+
+    // Edits: a change, a stale revision, emptying it, the title alone.
+    for payload in [
+        step("projectNote.update", &note, json!({ "title": "Export data", "expectedRevision": 1 })),
+        step("projectNote.update", &note, json!({ "body": "stale", "expectedRevision": 1 })),
+        step("projectNote.update", &note, json!({ "title": " ", "body": "" })),
+        step("projectNote.update", &note, json!({ "body": "Only CSV for now." })),
+        step("projectNote.update", "pnote_nope0000", json!({ "title": "x" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    // Shaping: an untitled note is refused only when its title is blank.
+    sqlx::query("update project_notes set title = '' where id = $1").bind(&bare).execute(db).await.unwrap();
+    for payload in [
+        step("projectNote.shape", &bare, json!({})),
+        step("projectNote.shape", &note, json!({ "expectedRevision": 9 })),
+        step("projectNote.shape", &note, json!({})),
+        step("projectNote.shape", &note, json!({})),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    // Archiving and restoring, and what an archived note refuses.
+    for payload in [
+        step("projectNote.archive", &note, json!({})),
+        step("projectNote.update", &note, json!({ "title": "x" })),
+        step("projectNote.shape", &note, json!({})),
+        step("projectNote.archive", &note, json!({})),
+        step("projectNote.restore", &note, json!({})),
+        step("projectNote.restore", &note, json!({})),
+        step("projectNote.archive", "pnote_promoted", json!({})),
+        step("projectNote.restore", "pnote_promoted", json!({})),
+        step("projectNote.update", "pnote_legacy", json!({ "title": "x" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    // A dismissed note comes back as it was, and its refinement item is offered again.
+    for statement in [
+        "insert into planning_conversations (id, project_id, title) values ('pconv_refine', 'proj_notes', 'Refine')",
+        "insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_notes', 'pconv_refine')",
+        "insert into note_refinement_items (id, session_id, note_id, state, reason) values ('nri_1', 'nrs_1', 'pnote_dismissed', 'dismissed', 'Duplicate')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("POST", "/api/commands", Some(step("projectNote.update", "pnote_dismissed", json!({ "title": "x" })))).await;
+    check.same("POST", "/api/commands", Some(step("projectNote.restore", "pnote_dismissed", json!({})))).await;
+    let item: (String, String) = sqlx::query_as("select state, reason from note_refinement_items where id = 'nri_1'").fetch_one(db).await.unwrap();
+    check.observe("refinement item after restore", None, (200, json!([item.0, item.1])));
+
+    // Moving between projects: the refusals, then a move that a capture follows.
+    sqlx::query(
+        "insert into note_captures (id, title, body, status, project_id, project_note_id) values ('ncap_1', 'Export', 'CSV', 'filed', 'proj_notes', $1)",
+    )
+    .bind(&note)
+    .execute(db)
+    .await
+    .unwrap();
+    for payload in [
+        step("projectNote.transfer", &note, json!({ "targetProjectId": p })),
+        step("projectNote.transfer", "pnote_nope0000", json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", "pnote_legacy", json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", "pnote_promoted", json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "proj_other", "expectedRevision": 1 })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "nope" })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "proj_other" })),
+        step("projectNote.transfer", &note, json!({ "targetProjectId": "proj_usage" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    let capture: Option<String> = sqlx::query_scalar("select project_id from note_captures where id = 'ncap_1'").fetch_one(db).await.unwrap();
+    check.observe("capture project after the move", None, (200, json!(capture)));
+    check.finish()
 }

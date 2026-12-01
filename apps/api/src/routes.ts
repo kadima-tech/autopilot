@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, changeRequestNumber, parseCommand } from "@autopilot/contracts";
+import { MAX_AGENTS_PER_COMPUTER, changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
 import { toIso } from "./db";
 import { countActiveRuns, type AppUpdater } from "./domain/app-update";
-import { appSettingsView, loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
+import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
@@ -16,10 +16,6 @@ import {
   loadDesignCapabilities,
   loadDesignReviewView,
 } from "./domain/design-review";
-import { listProjectNoteViews } from "./domain/project-notes";
-import { MAX_REFERENCE_IDS, parseReferenceIds, resolveReferences } from "./domain/references";
-import { loadUsageReport } from "./domain/usage";
-import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { NoteCaptureService } from "./domain/note-capture";
@@ -40,15 +36,8 @@ import {
   saveBrokerAccount,
   saveBrokerVaultKey,
 } from "./domain/credential-broker";
-import {
-  approveClientDevice,
-  listClientDeviceViews,
-  rejectClientDevice,
-  removeClientDevice,
-} from "./domain/client-devices";
 import { trackerDriver } from "./domain/trackers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
-import { registerRoutingRoutes } from "./routing-routes";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -101,36 +90,10 @@ function sseWrite(reply: FastifyReply, payload: string) {
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
   const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
   const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
-  registerRoutingRoutes(app, db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
 
   app.get("/api/version", async () => updates.snapshot());
-
-  // Served by the Rust server (apps/server/src/routes/settings.rs); kept as the
-  // reference tests/parity.rs holds it to. Saving settings is still served here.
-  app.get("/api/settings", async () => appSettingsView(db));
-
-  // PUT/POST /api/settings and the app.settings.update command are served by
-  // the Rust server (apps/server); kept as the reference tests/parity.rs holds it to.
-  const saveSettings = async (body: unknown, reply: FastifyReply) => {
-    let command;
-    try {
-      command = parseCommand({ type: "app.settings.update", payload: body ?? {} });
-    } catch (err) {
-      return reply.code(400).send({ ok: false, error: commandParseError(err) });
-    }
-    const result = await commands.execute(command, "local-user");
-    if (!result.ok) return reply.code(400).send(result);
-    return result;
-  };
-
-  app.put("/api/settings", async (req: FastifyRequest<{ Body: unknown }>, reply) =>
-    saveSettings(req.body, reply),
-  );
-  app.post("/api/settings", async (req: FastifyRequest<{ Body: unknown }>, reply) =>
-    saveSettings(req.body, reply),
-  );
 
   /**
    * The update poll doubles as the automatic-update tick. Applying here keeps
@@ -367,60 +330,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * A project's rough notes.
-   *
-   * Search and lifecycle filters run server-side so the collection never has
-   * to ship every note body or read across projects. Archived notes are hidden
-   * by default; the Archived filter opts in explicitly.
-   */
-  app.get(
-    "/api/projects/:projectId/notes",
-    async (
-      req: FastifyRequest<{
-        Params: { projectId: string };
-        Querystring: {
-          status?: string;
-          q?: string;
-          includeArchived?: string;
-          includeDismissed?: string;
-        };
-      }>,
-      reply,
-    ) => {
-      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
-      if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
-      const requested = req.query.status?.trim();
-      if (requested && !PROJECT_NOTE_STATUSES.includes(requested as any)) {
-        return reply.code(400).send({ ok: false, error: "Unknown note status" });
-      }
-      const includeArchived =
-        req.query.includeArchived === "1" || req.query.includeArchived === "true";
-      const includeDismissed =
-        req.query.includeDismissed === "1" || req.query.includeDismissed === "true";
-      return {
-        notes: await listProjectNoteViews(db, req.params.projectId, {
-          ...(requested ? { status: requested as (typeof PROJECT_NOTE_STATUSES)[number] } : {}),
-          query: req.query.q ?? "",
-          includeArchived,
-          includeDismissed,
-        }),
-      };
-    },
-  );
-
-  /** One note with its body, scoped to the project in the route. */
-  app.get(
-    "/api/projects/:projectId/notes/:noteId",
-    async (req: FastifyRequest<{ Params: { projectId: string; noteId: string } }>, reply) => {
-      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
-      if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
-      const note = await getProjectNoteViewWithTransfers(db, req.params.projectId, req.params.noteId);
-      if (!note) return reply.code(404).send({ ok: false, error: "Unknown note" });
-      return { note };
-    },
-  );
-
-  /**
    * The global capture tray.
    *
    * This is the only note list that is not scoped to a project: it contains
@@ -443,21 +352,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
-
-  // The names behind reference ids in chat text. The Rust server serves this;
-  // see domain/references.ts.
-  app.get(
-    "/api/references",
-    async (req: FastifyRequest<{ Querystring: { ids?: string } }>, reply) => {
-      const ids = parseReferenceIds(req.query.ids ?? "");
-      if (ids.length > MAX_REFERENCE_IDS) {
-        return reply
-          .code(400)
-          .send({ ok: false, error: `Ask for at most ${MAX_REFERENCE_IDS} references at once.` });
-      }
-      return { references: await resolveReferences(db, ids) };
-    },
-  );
 
   /**
    * The install's credential vault as ciphertext plus recipient metadata.
@@ -646,38 +540,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  app.get("/api/client-devices", async () => ({ devices: await listClientDeviceViews(db) }));
-
-  app.post(
-    "/api/client-devices/:id/approve",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await approveClientDevice(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown client device" });
-      }
-      return { ok: true, devices: await listClientDeviceViews(db) };
-    },
-  );
-
-  app.post(
-    "/api/client-devices/:id/reject",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await rejectClientDevice(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown client device" });
-      }
-      return { ok: true, devices: await listClientDeviceViews(db) };
-    },
-  );
-
-  app.post(
-    "/api/client-devices/:id/remove",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await removeClientDevice(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown client device" });
-      }
-      return { ok: true, devices: await listClientDeviceViews(db) };
-    },
-  );
-
   /**
    * Approve, reject or remove one runtime.
    *
@@ -738,44 +600,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // Harnesses are detected on each runtime and overlaid onto the platform's
   // catalogue, so "not installed" is a first-class state rather than a 404.
   app.get("/api/harnesses", async () => ({ harnesses: await listHarnessViews(db) }));
-
-  /**
-   * Recorded run consumption for the status bar and its detail view.
-   *
-   * `projectId` scopes the report to one project. `since` is an epoch
-   * millisecond boundary (the app session); `period` is the coarser choice the
-   * detail view offers. A report with no matching runs is empty, not zeroed.
-   */
-  app.get(
-    "/api/usage",
-    async (
-      req: FastifyRequest<{
-        Querystring: { projectId?: string; since?: string; period?: string };
-      }>,
-      reply,
-    ) => {
-      const projectId = req.query.projectId?.trim() || undefined;
-      if (projectId) {
-        const project = await db.one<Row>(`select id from projects where id = $1`, [projectId]);
-        if (!project) return reply.code(404).send({ error: "unknown project" });
-      }
-      const now = Date.now();
-      const requestedSince = Number(req.query.since);
-      const since =
-        Number.isFinite(requestedSince) && requestedSince > 0 ? new Date(requestedSince) : undefined;
-      const period = req.query.period?.trim();
-      // `since` wins: it is the app's own session boundary. A period is only a
-      // convenience for the detail view's rolling windows.
-      const window =
-        since ??
-        (period === "week"
-          ? new Date(now - 7 * 24 * 60 * 60 * 1000)
-          : period === "month"
-            ? new Date(now - 30 * 24 * 60 * 60 * 1000)
-            : undefined);
-      return { usage: await loadUsageReport(db, { projectId, since: window }) };
-    },
-  );
 
   // Where changes can go: GitHub, GitLab, or the local mirror. Absence of
   // credentials is reported, not hidden, so the UI can explain itself.
@@ -1891,8 +1715,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   /**
    * The Rust server (apps/server/src/routes/commands.rs) owns this route: it
    * runs the command types it has ported and forwards every other one here,
-   * unchanged. This handler is the reference for the ported ones
-   * (tests/parity.rs compares them) and still runs the rest.
+   * unchanged. Their idempotency keys share one `command_log`, so a key either
+   * side recorded replays on the other (tests/parity.rs).
    */
   app.post("/api/commands", async (req: FastifyRequest<{ Body: { type: string; payload: unknown } }>, reply) => {
     const key = (req.headers["x-idempotency-key"] as string | undefined)?.trim();

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SUPERVISOR_ID, type AgentThreadView, type ChatEntry, type ChatRef } from "@autopilot/contracts";
+import { ensurePmConversation } from "./pm-reports";
 import { voiceFixture } from "./voice.fixture";
 
 const HEAD: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
@@ -158,4 +159,45 @@ test("an archived workstream, or one from another project, cannot be asked", asy
   await assert.rejects(pm.tool("ask", { requestKey: "k", workstreamId: "ws_old", question: "Why?" }), /archived/);
   await assert.rejects(pm.tool("ask", { requestKey: "k2", workstreamId: "ws_blocked", question: "Why?" }), /does not belong/);
   await pm.end("Could not ask.");
+});
+
+test("a PM asks another project's PM directly; the other PM answers in its own project and both main conversations get one line", async (t) => {
+  const f = await fixture(t);
+  const [other] = await f.db.rows<{ id: string; name: string }>(`select id,name from projects where id<>'atlas' order by id limit 1`);
+  const otherMain: ChatRef = { surface: "planning", id: String((await ensurePmConversation(f.db, other!.id)).id) };
+  const question = "Which endpoint does your checkout expose for retries?";
+  const answer = "POST /checkout/retry, idempotent by order id.";
+
+  await f.engine.send(f.pmMain, { text: "Find out how the other project does retries", requestKey: "p1" });
+  const pm = await f.pmTurn();
+  assert.ok((await pm.tool("context", {})).result.otherProjects.some((p: { id: string }) => p.id === other!.id), "the PM can see who to ask");
+  await assert.rejects(pm.tool("ask", { requestKey: "k0", projectId: "atlas", question }), /own project/);
+  await assert.rejects(pm.tool("ask", { requestKey: "k1", projectId: "nope", question }), /Project not found/);
+  await assert.rejects(pm.tool("ask", { requestKey: "k2", projectId: other!.id, workstreamId: "ws_run", question }), /not both/);
+  const asked = await pm.tool("ask", { requestKey: "retries", projectId: other!.id, question });
+  assert.equal(asked.result.status, "asked");
+  await pm.end("I asked the other PM.");
+
+  // The other PM answers in a thread conversation of its own project, as an agent's question.
+  const answering = await f.pmTurn();
+  assert.match(answering.lease.task.message ?? "", new RegExp(`"from": "Atlas PM \\(an agent, not the user\\)"`));
+  assert.equal(((await f.db.one<{ project_id: string }>(`select project_id from planning_conversations where id=$1`, [answering.lease.workstreamId])))?.project_id, other!.id);
+  // It cannot hand the question on to a third PM; it answers.
+  await assert.rejects(answering.tool("ask", { requestKey: "k3", projectId: "atlas", question: "again" }), /not another PM/);
+  await answering.end(answer);
+
+  // The reply reaches the asking PM's next turn.
+  const next = await f.pmTurn();
+  assert.match(next.lease.task.message ?? "", /"type": "agent.reply"/);
+  assert.ok((next.lease.task.message ?? "").includes(answer));
+  await next.end("The other PM says retries are POST /checkout/retry.");
+
+  // The user sees the exchange in both PMs' conversations.
+  for (const ref of [f.pmMain, otherMain]) {
+    const [line, ...more] = f.lines((await f.engine.view(ref)).entries);
+    assert.ok(line && more.length === 0, "one line per exchange");
+    assert.equal(line.status, "answered");
+    assert.deepEqual([line.asker.name, line.answerer.name], ["Atlas PM", `${other!.name} PM`]);
+    assert.deepEqual(line.messages.map((m) => [m.role, m.text]), [["question", question], ["reply", answer]]);
+  }
 });

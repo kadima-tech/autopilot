@@ -190,7 +190,7 @@ export class AgentThreads {
     // One line in each main conversation, naming the exchange and nothing it says.
     await this.line(this.askerRef(thread), thread, exchangeId);
     const main = await this.answerer(thread.answerer_kind).mainChat(thread);
-    if (main) await this.line(main, thread, exchangeId);
+    if (main) await this.line(main, thread, exchangeId, thread.answerer_kind === "pm" ? thread.answerer_id : thread.project_id);
     await this.deliver(exchangeId);
     const status = (await this.exchange(exchangeId))!.status;
     return { threadId: thread.id, exchangeId, status, duplicate: false };
@@ -421,8 +421,9 @@ export class AgentThreads {
     return { surface: thread.asker_surface, id: thread.asker_chat_id };
   }
 
-  private async line(ref: ChatRef, thread: ThreadRow, exchangeId: string) {
-    await this.store.appendChat(ref, null, AGENT_THREAD_EVENT, { threadId: thread.id, exchangeId, projectIds: [thread.project_id] });
+  /** `projectId` is the project the chat belongs to; a PM asking another project's PM crosses two. */
+  private async line(ref: ChatRef, thread: ThreadRow, exchangeId: string, projectId = thread.project_id) {
+    await this.store.appendChat(ref, null, AGENT_THREAD_EVENT, { threadId: thread.id, exchangeId, projectIds: [projectId] });
   }
 
   /** A line's state changed without a row of its own: its chat refetches. */

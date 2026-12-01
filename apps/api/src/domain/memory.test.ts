@@ -1,4 +1,4 @@
-import { MemoryContentError } from "@autopilot/contracts";
+import { MEMORY_SEARCH_VECTOR_SQL, MemoryContentError } from "@autopilot/contracts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb, seedAccounts } from "../db/testing";
@@ -57,7 +57,10 @@ test("memory persists, is searchable without a model and is project isolated", a
   assert.equal(detail.versions[0]!.correctedBy, "claude / sonnet");
 
   // Explicit sharing is the only cross-project read, and it is auditable.
-  await f.memory.share("p1", id, "p2");
+  await f.db.rows(
+    `insert into memory_shares(id, memory_id, from_project_id, to_project_id, shared_by) values('memshare_1', $1, 'p1', 'p2', 'local-user')`,
+    [id],
+  );
   const shared = await f.memory.search("p2", { query: "retry backoff" });
   assert.equal(shared.items.length, 1);
   assert.equal(shared.items[0]!.shared, true);
@@ -84,7 +87,7 @@ test("an unfiltered memory search binds only the parameters it uses", async (t) 
   assert.equal(found.items[0]!.title, "Retry policy");
 });
 
-test("correction and supersession keep history and write once per session", async (t) => {
+test("a session writes a claim once, and supersession keeps history", async (t) => {
   const f = await fixture();
   t.after(f.close);
   const first = await f.memory.assess({
@@ -96,18 +99,6 @@ test("correction and supersession keep history and write once per session", asyn
     learnings,
   });
   const id = first.memories[0]!.id;
-
-  const corrected = await f.memory.correct("p1", id, {
-    expectedRevision: 1,
-    statement: "Retry only idempotent transient failures, with exponential backoff and a bounded attempt count.",
-    reason: "Idempotency matters",
-    retire: false,
-  });
-  assert.equal(corrected.revision, 2);
-  assert.equal(corrected.versions.length, 2);
-  assert.equal(corrected.versions[0]!.revision, 2);
-  assert.equal(corrected.versions[0]!.correctionReason, "Idempotency matters");
-  assert.equal(corrected.versions[1]!.statement, learnings[0]!.statement);
 
   const second = await f.memory.assess({
     projectId: "p1",
@@ -220,35 +211,6 @@ test("bounded selection never injects the full store at realistic scale", async 
   assert.ok(pm.selection.charCount <= 2800);
 });
 
-test("the index reports building/unavailable and rebuilds from a retry", async (t) => {
-  const f = await fixture();
-  t.after(f.close);
-  await f.memory.assess({
-    projectId: "p1",
-    sessionId: "pturn_1",
-    sessionSurface: "pm",
-    assessedBy: "claude",
-    summary: "",
-    learnings,
-  });
-  await f.db.rows(`update memories set search_vector = null where project_id='p1'`);
-  const building = await f.memory.indexState("p1");
-  assert.equal(building.status, "building");
-  assert.equal(building.pending, 1);
-  assert.equal(building.embedding.status, "unavailable");
-
-  await f.db.rows(`update memory_index_state set status='unavailable', error='torn index' where project_id='p1'`);
-  const unavailable = await f.memory.indexState("p1");
-  assert.equal(unavailable.status, "unavailable");
-  assert.match(unavailable.error ?? "", /torn index/);
-
-  const ready = await f.memory.rebuildNow("p1");
-  assert.equal(ready.status, "ready");
-  assert.equal(ready.pending, 0);
-  const found = await f.memory.search("p1", { query: "retry backoff" });
-  assert.equal(found.items.length, 1);
-});
-
 test("worker candidates are proposals only, linked to a live run token", async (t) => {
   const f = await fixture();
   t.after(f.close);
@@ -314,12 +276,11 @@ test("a starting-context snapshot is immutable after a correction", async (t) =>
   });
   assert.equal(first.items[0]!.id, id);
 
-  await f.memory.correct("p1", id, {
-    expectedRevision: 1,
-    statement: "Retry idempotent transient failures with exponential backoff and jitter.",
-    reason: "Clarify idempotency",
-    retire: false,
-  });
+  // Corrected as the Rust server's memory route does it (apps/server/src/domain/memory.rs).
+  await f.db.rows(
+    `update memories set statement = $2, revision = revision + 1, updated_at = now(), search_vector = ${MEMORY_SEARCH_VECTOR_SQL} where id = $1`,
+    [id, "Retry idempotent transient failures with exponential backoff and jitter."],
+  );
   const second = await f.memory.getOrCreateInjection({
     projectId: "p1",
     subjectKind: "worker_run",
@@ -428,7 +389,10 @@ test("recall selects the claims a natural message is about, and nothing otherwis
 
   // Forgetting a claim takes effect on the next recall; its history stays.
   const releaseId = release.selection.items[0]!.id;
-  await f.memory.correct("p1", releaseId, { expectedRevision: 1, reason: "Forgotten by the user", retire: true });
+  await f.db.rows(
+    `update memories set status = 'retired', revision = revision + 1, retired_at = now(), retired_by = 'local-user' where id = $1`,
+    [releaseId],
+  );
   const after = await f.memory.selectForTask("p1", "Can we ship the billing change to production this Friday afternoon?", "pm");
   assert.equal(after.selection.items.length, 0, "a forgotten claim is not recalled");
   const retired = await f.memory.search("p1", { status: "retired" });

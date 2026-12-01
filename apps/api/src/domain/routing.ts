@@ -1,27 +1,18 @@
 import {
-  AUTOMATIC_ROUTING,
   configRecord,
   dryRunRoutingPolicy,
-  modelSupport,
-  parseQualifiedModel,
   projectHarnessPolicy,
   projectRoutingSelection,
   routingCatalogFromEntries,
   routingNodeRegistry,
-  validateRoutingPolicy,
-  withProjectRoutingSelection,
   type RoutingCatalog,
-  type RoutingDryRun,
   type RoutingEdge,
   type RoutingNode,
   type RoutingPolicy,
   type RoutingPolicyDefinition,
-  type RoutingSelection,
   type RoutingSample,
-  type RoutingValidationReport,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { newId } from "./ids";
 import { catalogsFromRuntimes } from "./model-selection";
 import { effectiveConfiguration } from "./app-settings";
 
@@ -64,16 +55,11 @@ function json(value: unknown): unknown {
 /* Node-kind registry and live catalog                                 */
 /* ------------------------------------------------------------------ */
 
-/** The node kinds every client reads; adding one means registering it once. */
-export function loadRoutingNodeKinds() {
-  return routingNodeRegistry.describe();
-}
-
 /**
  * The live model catalog, aggregated from every online runtime. This is the
  * same catalog the harness/model picker uses; no second registry exists.
  */
-export async function loadRoutingCatalog(db: Db): Promise<RoutingCatalog> {
+async function loadRoutingCatalog(db: Db): Promise<RoutingCatalog> {
   const rows = await db.rows<Row>(`select capabilities from runtimes where status = 'online' order by last_seen desc`);
   const entries = catalogsFromRuntimes(rows.map((row) => ({ capabilities: json(row.capabilities) })));
   return routingCatalogFromEntries(
@@ -100,17 +86,8 @@ async function projectRow(db: Db, projectId: string): Promise<Row | null> {
   return row ? { ...row, configuration: await effectiveConfiguration(db, row.configuration) } : null;
 }
 
-export async function routingValidationOptions(db: Db, projectId: string, scopeAccountId: string | null) {
-  const project = await projectRow(db, projectId);
-  return {
-    catalog: await loadRoutingCatalog(db),
-    allowedHarnesses: allowedHarnesses(project?.configuration),
-    scopeAccountId,
-  };
-}
-
 /* ------------------------------------------------------------------ */
-/* Reading and writing policies                                        */
+/* Reading policies                                                    */
 /* ------------------------------------------------------------------ */
 
 function nodeOf(value: unknown): RoutingNode | null {
@@ -157,7 +134,7 @@ function definitionOf(row: Row): RoutingPolicyDefinition {
   };
 }
 
-export function policyFromRow(row: Row): RoutingPolicy {
+function policyFromRow(row: Row): RoutingPolicy {
   return {
     id: String(row.id),
     projectId: String(row.project_id),
@@ -168,295 +145,12 @@ export function policyFromRow(row: Row): RoutingPolicy {
   };
 }
 
-export async function listRoutingPolicies(db: Db, projectId: string): Promise<RoutingPolicy[]> {
-  const rows = await db.rows<Row>(
-    `select * from routing_policies
-      where project_id = $1 and archived_at is null
-      order by position asc, created_at asc`,
-    [projectId],
-  );
-  return rows.map(policyFromRow);
-}
-
-export async function getRoutingPolicy(db: Db, id: string): Promise<RoutingPolicy | null> {
+async function getRoutingPolicy(db: Db, id: string): Promise<RoutingPolicy | null> {
   const row = await db.one<Row>(
     `select * from routing_policies where id = $1 and archived_at is null`,
     [id],
   );
   return row ? policyFromRow(row) : null;
-}
-
-/**
- * Coerce a client-authored policy body. The graph is data; node behaviour is
- * resolved by the registry, so an unknown node kind is caught by validation
- * rather than being trusted here.
- */
-export function parsePolicyDraft(value: unknown): RoutingPolicyDefinition {
-  const row = record(value);
-  const nodes = Array.isArray(row.nodes)
-    ? row.nodes.map(nodeOf).filter((node): node is RoutingNode => node !== null).slice(0, MAX_NODES)
-    : [];
-  const edges = Array.isArray(row.edges)
-    ? row.edges.map(edgeOf).filter((edge): edge is RoutingEdge => edge !== null).slice(0, MAX_EDGES)
-    : [];
-  return {
-    name: text(row.name, MAX_NAME),
-    description: text(row.description, MAX_DESCRIPTION),
-    scopeAccountId: optionalText(row.scopeAccountId ?? row.scope_account_id, 80),
-    position: finite(row.position, 0),
-    nodes,
-    edges,
-  };
-}
-
-/** A new policy starts as a valid graph, so "New policy" is immediately usable. */
-function starterNodes(catalog: RoutingCatalog, allowed: string[] | null): { nodes: RoutingNode[]; edges: RoutingEdge[] } {
-  const adapters = Object.values(catalog)
-    .filter((entry) => entry.status === "ok" && entry.models.length > 0)
-    .filter((entry) => allowed === null || entry.adapter === "scripted" || allowed.includes(entry.adapter));
-  const first = adapters[0];
-  const fallbackModel = first ? `${first.adapter}/${first.models[0]!.id}` : "";
-  const input = {
-    id: newId("rnode"),
-    kind: "input.context",
-    label: "Context / input",
-    config: {},
-    position: { x: 40, y: 60 },
-  } satisfies RoutingNode;
-  const fallback = {
-    id: newId("rnode"),
-    kind: "model.fallback",
-    label: "Fallback",
-    config: { model: fallbackModel },
-    position: { x: 380, y: 60 },
-  } satisfies RoutingNode;
-  return {
-    nodes: [input, fallback],
-    edges: [{ id: newId("redge"), fromNode: input.id, fromPort: "next", toNode: fallback.id, toPort: "in" }],
-  };
-}
-
-export type PolicyWriteResult =
-  | { ok: true; policy: RoutingPolicy }
-  | { ok: false; error: string; report?: RoutingValidationReport };
-
-function readableErrors(report: RoutingValidationReport): string {
-  return report.errors.map((error) => error.message).join(" ");
-}
-
-export async function createRoutingPolicy(
-  db: Db,
-  projectId: string,
-  body: unknown,
-): Promise<PolicyWriteResult> {
-  const project = await projectRow(db, projectId);
-  if (!project) return { ok: false, error: "Unknown project." };
-  const requested = parsePolicyDraft(body);
-  const catalog = await loadRoutingCatalog(db);
-  const seed =
-    requested.nodes.length > 0
-      ? requested
-      : {
-          ...requested,
-          ...starterNodes(catalog, allowedHarnesses(project.configuration)),
-        };
-  if (!seed.name) seed.name = "Routing policy";
-  if (!seed.nodes.length) {
-    return {
-      ok: false,
-      error: "No live model is available to start a routing policy. Refresh a harness and retry.",
-    };
-  }
-  const count = await db.one<Row>(
-    `select count(*)::int as n from routing_policies where project_id = $1 and archived_at is null`,
-    [projectId],
-  );
-  if (!body || record(body).position === undefined) seed.position = Number(count?.n ?? 0);
-  const report = validateRoutingPolicy(seed, routingNodeRegistry, {
-    catalog,
-    allowedHarnesses: allowedHarnesses(project.configuration),
-    scopeAccountId: seed.scopeAccountId,
-  });
-  if (!report.ok) return { ok: false, error: readableErrors(report), report };
-
-  const id = newId("rpol");
-  await db.rows(
-    `insert into routing_policies
-       (id, project_id, name, description, scope_account_id, position, version, definition)
-     values ($1,$2,$3,$4,$5,$6,1,$7::jsonb)`,
-    [
-      id,
-      projectId,
-      seed.name,
-      seed.description,
-      seed.scopeAccountId,
-      Math.trunc(seed.position),
-      JSON.stringify(seed),
-    ],
-  );
-  const policy = await getRoutingPolicy(db, id);
-  return policy ? { ok: true, policy } : { ok: false, error: "The policy could not be read back." };
-}
-
-export async function updateRoutingPolicy(db: Db, id: string, body: unknown): Promise<PolicyWriteResult> {
-  const existing = await db.one<Row>(
-    `select * from routing_policies where id = $1 and archived_at is null`,
-    [id],
-  );
-  if (!existing) return { ok: false, error: "Unknown routing policy." };
-  const project = await projectRow(db, String(existing.project_id));
-  if (!project) return { ok: false, error: "Unknown project." };
-  const draft = parsePolicyDraft(body);
-  if (!draft.name) draft.name = text(existing.name, MAX_NAME) || "Routing policy";
-  if (!draft.scopeAccountId) draft.scopeAccountId = optionalText(existing.scope_account_id, 80);
-  if (!draft.description) draft.description = text(existing.description, MAX_DESCRIPTION);
-  if (record(body).position === undefined) draft.position = finite(existing.position, 0);
-
-  const catalog = await loadRoutingCatalog(db);
-  const report = validateRoutingPolicy(draft, routingNodeRegistry, {
-    catalog,
-    allowedHarnesses: allowedHarnesses(project.configuration),
-    scopeAccountId: draft.scopeAccountId,
-  });
-  if (!report.ok) return { ok: false, error: readableErrors(report), report };
-
-  const version = Number(existing.version ?? 1) + 1;
-  await db.rows(
-    `update routing_policies
-        set name = $2, description = $3, scope_account_id = $4, position = $5,
-            version = $6, definition = $7::jsonb, updated_at = now()
-      where id = $1`,
-    [
-      id,
-      draft.name,
-      draft.description,
-      draft.scopeAccountId,
-      Math.trunc(draft.position),
-      version,
-      JSON.stringify(draft),
-    ],
-  );
-  const policy = await getRoutingPolicy(db, id);
-  return policy ? { ok: true, policy } : { ok: false, error: "The policy could not be read back." };
-}
-
-export async function archiveRoutingPolicy(db: Db, id: string): Promise<{ ok: boolean; error?: string }> {
-  const row = await db.one<Row>(
-    `select * from routing_policies where id = $1 and archived_at is null`,
-    [id],
-  );
-  if (!row) return { ok: false, error: "Unknown routing policy." };
-  const project = await projectRow(db, String(row.project_id));
-  const selection = projectRoutingSelection(project?.configuration);
-  if (selection.mode === "policy" && selection.policyId === id) {
-    return {
-      ok: false,
-      error: "This policy is the project's selected route. Select automatic routing or another policy first.",
-    };
-  }
-  await db.rows(`update routing_policies set archived_at = now(), updated_at = now() where id = $1`, [id]);
-  return { ok: true };
-}
-
-/* ------------------------------------------------------------------ */
-/* Validation and dry run for a draft                                  */
-/* ------------------------------------------------------------------ */
-
-export async function validatePolicyDraft(
-  db: Db,
-  projectId: string,
-  body: unknown,
-): Promise<RoutingValidationReport & { policy: RoutingPolicyDefinition }> {
-  const project = await projectRow(db, projectId);
-  if (!project) {
-    return {
-      ok: false,
-      errors: [{ code: "project", message: "Unknown project." }],
-      warnings: [],
-      policy: parsePolicyDraft(body),
-    };
-  }
-  const policy = parsePolicyDraft(body);
-  const report = validateRoutingPolicy(policy, routingNodeRegistry, {
-    catalog: await loadRoutingCatalog(db),
-    allowedHarnesses: allowedHarnesses(project.configuration),
-    scopeAccountId: policy.scopeAccountId,
-  });
-  return { ...report, policy };
-}
-
-export async function dryRunPolicyDraft(
-  db: Db,
-  projectId: string,
-  body: unknown,
-  sample: RoutingSample,
-): Promise<RoutingDryRun> {
-  const project = await projectRow(db, projectId);
-  const policy = parsePolicyDraft(body);
-  const persisted = record(body);
-  const draft: RoutingPolicy = {
-    id: text(persisted.id, 80) || "draft",
-    projectId,
-    version: Math.max(1, Math.trunc(finite(persisted.version, 1))),
-    ...policy,
-  };
-  if (!project) {
-    return dryRunRoutingPolicy(draft, routingNodeRegistry, sample, { catalog: {} });
-  }
-  return dryRunRoutingPolicy(draft, routingNodeRegistry, sample, {
-    catalog: await loadRoutingCatalog(db),
-    allowedHarnesses: allowedHarnesses(project.configuration),
-    scopeAccountId: policy.scopeAccountId,
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* Project selection                                                   */
-/* ------------------------------------------------------------------ */
-
-export async function loadRoutingSelection(db: Db, projectId: string): Promise<RoutingSelection> {
-  const project = await projectRow(db, projectId);
-  return project ? projectRoutingSelection(project.configuration) : AUTOMATIC_ROUTING;
-}
-
-export async function saveRoutingSelection(
-  db: Db,
-  projectId: string,
-  selection: RoutingSelection,
-): Promise<{ ok: true; selection: RoutingSelection } | { ok: false; error: string }> {
-  const project = await projectRow(db, projectId);
-  if (!project) return { ok: false, error: "Unknown project." };
-  const chosen = selection.mode === "policy" ? optionalText(selection.policyId, 80) : null;
-  if (selection.mode === "policy" && !chosen) {
-    return { ok: false, error: "Choose a policy or select automatic routing." };
-  }
-  if (chosen) {
-    const policy = await getRoutingPolicy(db, chosen);
-    if (!policy || policy.projectId !== projectId) {
-      return { ok: false, error: "That policy does not belong to this project." };
-    }
-    const report = validateRoutingPolicy(policy, routingNodeRegistry, {
-      catalog: await loadRoutingCatalog(db),
-      allowedHarnesses: allowedHarnesses(project.configuration),
-      scopeAccountId: policy.scopeAccountId,
-    });
-    if (!report.ok) {
-      return {
-        ok: false,
-        error: `This policy cannot be selected yet: ${readableErrors(report)}`,
-      };
-    }
-  }
-  const next = withProjectRoutingSelection(project.configuration, {
-    mode: selection.mode,
-    policyId: chosen,
-    ...(optionalText(selection.accountId, 80) ? { accountId: optionalText(selection.accountId, 80) } : {}),
-  });
-  await db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [
-    projectId,
-    JSON.stringify(next),
-  ]);
-  return { ok: true, selection: projectRoutingSelection(next) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -518,11 +212,4 @@ export async function resolvePolicyRoute(
     nodePath: result.path.map((step) => step.nodeId),
     reasons: result.path.map((step) => `${step.label}: ${step.detail}`),
   };
-}
-
-/** Whether a model reference in a policy is still supported by the live catalog. */
-export function policyModelSupport(catalog: RoutingCatalog, qualified: string) {
-  const parsed = parseQualifiedModel(qualified);
-  if (!parsed) return "unknown-harness" as const;
-  return modelSupport(catalog, parsed.adapter, parsed.model);
 }
