@@ -62,6 +62,10 @@ test("a started agent is leased exactly the servers granted to it", async () => 
   assert.deepEqual(await names("claude"), ["GitHub"]);
   assert.deepEqual(await names("pm"), ["GitHub"]);
   assert.deepEqual(await names("codex"), [], "an agent not granted it sees none, and the harness's own are not used");
+  // A project manager run on a granted harness passes through without a separate `pm` grant.
+  assert.ok((await saveProjectMcp(db, "p1", saved.mcp.id, { ...github, access: ["claude"] })).ok);
+  assert.deepEqual((await leaseProjectMcp(db, "p1", ["pm", "claude"], null))?.servers.map((s) => s.name), ["GitHub"]);
+  assert.ok((await saveProjectMcp(db, "p1", saved.mcp.id, github)).ok);
   // Changing the access changes what the next started agent sees.
   assert.ok((await saveProjectMcp(db, "p1", saved.mcp.id, { ...github, access: ["codex"] })).ok);
   assert.deepEqual(await names("claude"), []);

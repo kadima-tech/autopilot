@@ -310,16 +310,17 @@ async function managesMcps(db: Db, projectId: string): Promise<boolean> {
 export async function leaseProjectMcp(
   db: Db,
   projectId: string | null | undefined,
-  agent: string,
+  agent: string | readonly string[],
   runtimePublicKey: string | null,
   fetchImpl?: OAuthFetch,
 ): Promise<LeaseMcp | undefined> {
+  const agents = typeof agent === "string" ? [agent] : agent;
   if (!projectId || !(await managesMcps(db, projectId))) return undefined;
   const view = await listProjectMcps(db, projectId);
   const servers: LeaseMcpServer[] = [];
   const secrets: Record<string, string> = {};
   for (const [index, mcp] of (view?.servers ?? []).entries()) {
-    if (!mcp.access.includes(agent) || mcp.status === "missing_credentials" || mcp.status === "needs_sign_in") continue;
+    if (!agents.some((key) => mcp.access.includes(key)) || mcp.status === "missing_credentials" || mcp.status === "needs_sign_in") continue;
     if ((mcp.credentials.length > 0 || mcp.auth === "oauth") && !runtimePublicKey) continue;
     const env: LeaseMcpServer["env"] = [];
     let complete = true;
