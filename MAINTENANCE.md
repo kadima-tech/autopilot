@@ -6,7 +6,7 @@
 
 - **Moved, then deleted from TypeScript:** `projectNote.create`, `update`, `shape`, `archive`, `restore` and `transfer`, with `apps/api/src/domain/note-transfer.ts`. Recorded from TypeScript (`PARITY_RECORD_GROUPS=note-commands`), matched by Rust on the first run. Each write announces `{ kind: "notes", projectId }` (both projects for a move, plus `note-captures`) in its transaction; the parity test's stream check sees them, and fails when the capture-tray hint is dropped.
 - **Kept in TypeScript:** promotion, refinement and capture, and the notes read model they and the MCP endpoint use.
-- **Re-recorded after merging main:** `tools` (`PARITY_RECORD=rust PARITY_RECORD_GROUPS=tools`), because main added the built-in `planning.ask` tool; the fixture diff only adds that tool, executable. This is the case the "Moving an API route to Rust" pattern's **Watch** line describes.
+- **Re-recorded after merging main:** `tools` (`PARITY_RECORD=rust PARITY_RECORD_GROUPS=tools`), because main added the built-in `planning.ask` tool, and `tools` and `commands` again for the tech-debt plugin (#790: four tools, one plugin in the workspace). Each fixture diff was checked to only add those entries. This is the case the "Moving an API route to Rust" pattern's **Watch** line describes.
 - **Tests:** TypeScript tests of promotion, refinement and capture set their notes up in SQL (`storeProjectNote` in `apps/api/src/domain/testing.ts`); the tests of the moved lifecycle are covered by the recording instead.
 - **Verified:** `cargo test -p autopilot-server`, clippy; `pnpm --filter @autopilot/api test` 1127 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
 

@@ -8,6 +8,94 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_act",
+              "toolKey": "autopilot.tech-debt.act",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_act",
+          "key": "autopilot.tech-debt.act",
+          "name": "Act on a debt item the user answered",
+          "parameters": [
+            {
+              "description": "The debt item's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "yes or no, as the user answered.",
+              "name": "answer",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The ticket created for solving it.",
+              "name": "ticketId",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The workstream started for solving it.",
+              "name": "workstreamId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:act",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "name": "Act on a debt item the user answered",
+              "parameters": [
+                {
+                  "description": "The debt item's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "yes or no, as the user answered.",
+                  "name": "answer",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The ticket created for solving it.",
+                  "name": "ticketId",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The workstream started for solving it.",
+                  "name": "workstreamId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:act",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
           "executable": true,
           "grants": [
@@ -76,6 +164,94 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_ask",
+              "toolKey": "autopilot.tech-debt.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_ask",
+          "key": "autopilot.tech-debt.ask",
+          "name": "Ask the user about a debt item",
+          "parameters": [
+            {
+              "description": "The debt item's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "solve or prioritise.",
+              "name": "kind",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The question as you put it to the user.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "For prioritise: critical, high, medium or low.",
+              "name": "priority",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:ask",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+              "name": "Ask the user about a debt item",
+              "parameters": [
+                {
+                  "description": "The debt item's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "solve or prioritise.",
+                  "name": "kind",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The question as you put it to the user.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "For prioritise: critical, high, medium or low.",
+                  "name": "priority",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:ask",
               "secretRef": null,
               "version": 1.0
             }
@@ -1297,6 +1473,81 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_list",
+              "toolKey": "autopilot.tech-debt.list",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_tech_debt_list",
+              "toolKey": "autopilot.tech-debt.list",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_list",
+          "key": "autopilot.tech-debt.list",
+          "name": "Read technical debt",
+          "parameters": [
+            {
+              "description": "One item's id.",
+              "name": "id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "open, solving, done or dismissed.",
+              "name": "status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+              "name": "Read technical debt",
+              "parameters": [
+                {
+                  "description": "One item's id.",
+                  "name": "id",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "open, solving, done or dismissed.",
+                  "name": "status",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "The project's design canvas: its rooms (the app and the proposed directions), frames and links.",
           "executable": true,
           "grants": [
@@ -1818,6 +2069,58 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_scan",
+              "toolKey": "autopilot.tech-debt.scan",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_scan",
+          "key": "autopilot.tech-debt.scan",
+          "name": "Scan the codebase for technical debt",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:scan",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+              "name": "Scan the codebase for technical debt",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:scan",
               "secretRef": null,
               "version": 1.0
             }
@@ -2050,6 +2353,94 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_act",
+              "toolKey": "autopilot.tech-debt.act",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_act",
+          "key": "autopilot.tech-debt.act",
+          "name": "Act on a debt item the user answered",
+          "parameters": [
+            {
+              "description": "The debt item's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "yes or no, as the user answered.",
+              "name": "answer",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The ticket created for solving it.",
+              "name": "ticketId",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The workstream started for solving it.",
+              "name": "workstreamId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:act",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "name": "Act on a debt item the user answered",
+              "parameters": [
+                {
+                  "description": "The debt item's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "yes or no, as the user answered.",
+                  "name": "answer",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The ticket created for solving it.",
+                  "name": "ticketId",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The workstream started for solving it.",
+                  "name": "workstreamId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:act",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
           "executable": true,
           "grants": [
@@ -2118,6 +2509,94 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_ask",
+              "toolKey": "autopilot.tech-debt.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_ask",
+          "key": "autopilot.tech-debt.ask",
+          "name": "Ask the user about a debt item",
+          "parameters": [
+            {
+              "description": "The debt item's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "solve or prioritise.",
+              "name": "kind",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The question as you put it to the user.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "For prioritise: critical, high, medium or low.",
+              "name": "priority",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:ask",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+              "name": "Ask the user about a debt item",
+              "parameters": [
+                {
+                  "description": "The debt item's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "solve or prioritise.",
+                  "name": "kind",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The question as you put it to the user.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "For prioritise: critical, high, medium or low.",
+                  "name": "priority",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:ask",
               "secretRef": null,
               "version": 1.0
             }
@@ -3339,6 +3818,81 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_list",
+              "toolKey": "autopilot.tech-debt.list",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_tech_debt_list",
+              "toolKey": "autopilot.tech-debt.list",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_list",
+          "key": "autopilot.tech-debt.list",
+          "name": "Read technical debt",
+          "parameters": [
+            {
+              "description": "One item's id.",
+              "name": "id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "open, solving, done or dismissed.",
+              "name": "status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+              "name": "Read technical debt",
+              "parameters": [
+                {
+                  "description": "One item's id.",
+                  "name": "id",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "open, solving, done or dismissed.",
+                  "name": "status",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "The project's design canvas: its rooms (the app and the proposed directions), frames and links.",
           "executable": true,
           "grants": [
@@ -3860,6 +4414,58 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_scan",
+              "toolKey": "autopilot.tech-debt.scan",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_scan",
+          "key": "autopilot.tech-debt.scan",
+          "name": "Scan the codebase for technical debt",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:scan",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+              "name": "Scan the codebase for technical debt",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:scan",
               "secretRef": null,
               "version": 1.0
             }
@@ -4250,6 +4856,58 @@
           "scopeKind": "role",
           "secretRef": null,
           "toolId": "tool_autopilot_linear_write",
+          "version": 1.0
+        },
+        {
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.act",
+          "key": "autopilot.tech-debt.act",
+          "name": "Act on a debt item the user answered",
+          "permission": "debt:act",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_act",
+          "version": 1.0
+        },
+        {
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.ask",
+          "key": "autopilot.tech-debt.ask",
+          "name": "Ask the user about a debt item",
+          "permission": "debt:ask",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_ask",
+          "version": 1.0
+        },
+        {
+          "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.list",
+          "key": "autopilot.tech-debt.list",
+          "name": "Read technical debt",
+          "permission": "debt:read",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_list",
+          "version": 1.0
+        },
+        {
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.scan",
+          "key": "autopilot.tech-debt.scan",
+          "name": "Scan the codebase for technical debt",
+          "permission": "debt:scan",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_scan",
           "version": 1.0
         },
         {
@@ -4891,6 +5549,58 @@
           "version": 1.0
         },
         {
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.act",
+          "key": "autopilot.tech-debt.act",
+          "name": "Act on a debt item the user answered",
+          "permission": "debt:act",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_act",
+          "version": 1.0
+        },
+        {
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.ask",
+          "key": "autopilot.tech-debt.ask",
+          "name": "Ask the user about a debt item",
+          "permission": "debt:ask",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_ask",
+          "version": 1.0
+        },
+        {
+          "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.list",
+          "key": "autopilot.tech-debt.list",
+          "name": "Read technical debt",
+          "permission": "debt:read",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_list",
+          "version": 1.0
+        },
+        {
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+          "grantId": "<generated>",
+          "handler": "autopilot.tech-debt.scan",
+          "key": "autopilot.tech-debt.scan",
+          "name": "Scan the codebase for technical debt",
+          "permission": "debt:scan",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_autopilot_tech_debt_scan",
+          "version": 1.0
+        },
+        {
           "description": "Finds things",
           "grantId": "<generated>",
           "handler": null,
@@ -5092,6 +5802,94 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_act",
+              "toolKey": "autopilot.tech-debt.act",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_act",
+          "key": "autopilot.tech-debt.act",
+          "name": "Act on a debt item the user answered",
+          "parameters": [
+            {
+              "description": "The debt item's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "yes or no, as the user answered.",
+              "name": "answer",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The ticket created for solving it.",
+              "name": "ticketId",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "The workstream started for solving it.",
+              "name": "workstreamId",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:act",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Carry out what the user agreed to for a debt item: record the new priority, or mark the item as being solved and get the ticket brief to propose with planning.action. Refused until the user has answered in the conversation after the question. It starts no worker itself.",
+              "name": "Act on a debt item the user answered",
+              "parameters": [
+                {
+                  "description": "The debt item's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "yes or no, as the user answered.",
+                  "name": "answer",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The ticket created for solving it.",
+                  "name": "ticketId",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "The workstream started for solving it.",
+                  "name": "workstreamId",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:act",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
           "executable": true,
           "grants": [
@@ -5160,6 +5958,94 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_ask",
+              "toolKey": "autopilot.tech-debt.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_ask",
+          "key": "autopilot.tech-debt.ask",
+          "name": "Ask the user about a debt item",
+          "parameters": [
+            {
+              "description": "The debt item's id.",
+              "name": "id",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "solve or prioritise.",
+              "name": "kind",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The question as you put it to the user.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "For prioritise: critical, high, medium or low.",
+              "name": "priority",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:ask",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Record that you are asking the user whether to solve a debt item (start a workstream for it) or to prioritise it. Nothing is started or changed by this call.",
+              "name": "Ask the user about a debt item",
+              "parameters": [
+                {
+                  "description": "The debt item's id.",
+                  "name": "id",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "solve or prioritise.",
+                  "name": "kind",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The question as you put it to the user.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "For prioritise: critical, high, medium or low.",
+                  "name": "priority",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:ask",
               "secretRef": null,
               "version": 1.0
             }
@@ -6381,6 +7267,81 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_list",
+              "toolKey": "autopilot.tech-debt.list",
+              "version": 1.0
+            },
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "breakout",
+              "scopeKind": "role",
+              "scopeLabel": "Breakout",
+              "toolId": "tool_autopilot_tech_debt_list",
+              "toolKey": "autopilot.tech-debt.list",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_list",
+          "key": "autopilot.tech-debt.list",
+          "name": "Read technical debt",
+          "parameters": [
+            {
+              "description": "One item's id.",
+              "name": "id",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "description": "open, solving, done or dismissed.",
+              "name": "status",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:read",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Read the project's technical debt record: each item's description, location, why it matters, priority and source, and the latest checks (a check that found nothing is recorded too).",
+              "name": "Read technical debt",
+              "parameters": [
+                {
+                  "description": "One item's id.",
+                  "name": "id",
+                  "required": false,
+                  "type": "string"
+                },
+                {
+                  "description": "open, solving, done or dismissed.",
+                  "name": "status",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:read",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "The project's design canvas: its rooms (the app and the proposed directions), frames and links.",
           "executable": true,
           "grants": [
@@ -6988,6 +7949,58 @@
                 }
               ],
               "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_autopilot_tech_debt_scan",
+              "toolKey": "autopilot.tech-debt.scan",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_autopilot_tech_debt_scan",
+          "key": "autopilot.tech-debt.scan",
+          "name": "Scan the codebase for technical debt",
+          "parameters": [
+            {
+              "description": "An area or path to focus on.",
+              "name": "scope",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "permission": "debt:scan",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Start a scanner agent that reads the project's repositories on its own, outside any ticket run, and records the debt it finds. Needs the project's Technical debt scan node. It reads and reports; it changes nothing.",
+              "name": "Scan the codebase for technical debt",
+              "parameters": [
+                {
+                  "description": "An area or path to focus on.",
+                  "name": "scope",
+                  "required": false,
+                  "type": "string"
+                }
+              ],
+              "permission": "debt:scan",
               "secretRef": null,
               "version": 1.0
             }

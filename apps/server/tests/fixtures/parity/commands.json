@@ -2035,6 +2035,68 @@
                 },
                 "version": "1.0.0"
               }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.post_merge",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "post-merge",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.merged"
+                    ],
+                    "title": "Technical debt after merge",
+                    "workspace": "scratch"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "debt.scan_requested"
+                    ],
+                    "title": "Technical debt scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+                "id": "autopilot.tech-debt",
+                "manifestVersion": 1.0,
+                "name": "Technical debt",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
             }
           ],
           "resolved": {
@@ -3481,6 +3543,68 @@
                 "id": "autopilot.review",
                 "manifestVersion": 1.0,
                 "name": "Review",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.post_merge",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "post-merge",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.merged"
+                    ],
+                    "title": "Technical debt after merge",
+                    "workspace": "scratch"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "debt.scan_requested"
+                    ],
+                    "title": "Technical debt scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+                "id": "autopilot.tech-debt",
+                "manifestVersion": 1.0,
+                "name": "Technical debt",
                 "permissions": [],
                 "requires": [],
                 "server": {
