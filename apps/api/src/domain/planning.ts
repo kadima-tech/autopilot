@@ -1495,7 +1495,7 @@ export class PlanningService {
         const throughSeq = events.reduce((max,event)=>Math.max(max,Number(event.seq)),session.mode==="resume"?session.throughSeq:0);
         await this.db.rows(`update chat_turns set data=data||jsonb_build_object('session',$2::jsonb) where id=$1`,[t.id,JSON.stringify(startedSession(session,{chars:objective.length,throughSeq,profileId:profileId??null}))]);
         const runtimeKey=await this.db.one<Row>(`select public_key from runtimes where id=$1`,[runtimeId]);
-        const mcp=await leaseProjectMcp(this.db,String(c.project_id),projectMcpAgent(leaseSurface,t.adapter),runtimeKey?.public_key?String(runtimeKey.public_key):null);
+        const mcp=await leaseProjectMcp(this.db,String(c.project_id),[projectMcpAgent(leaseSurface,t.adapter),t.adapter],runtimeKey?.public_key?String(runtimeKey.public_key):null);
         return {type:"lease",purpose:breakout?"breakout":"planning",...(mcp?{mcp}:{}),chat:leaseChat(breakout?"breakout":"planning",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions}),runId:t.id,workstreamId:c.id,leaseId,epoch:claimed.epoch,adapter:t.adapter,model:t.model,profile,credential:billed.billing.mode==="subscription"?null:delivered.credential,
           billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId:session.mode==="resume"?session.sessionId:null,
           tools,
@@ -1589,7 +1589,9 @@ export class PlanningService {
     const ticket = await this.canvasTicket(c);
     const checkout = await this.canvasCheckout(c, runtimeId, options, ticket?.application?.repoId).catch(() => null);
     const chat = leaseChat("canvas",{tools,toolGrants:resolvedTools.grants,instructions:resolvedTools.instructions});
-    return {type:"lease",purpose:"canvas",chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
+    const runtimeKey=await this.db.one<Row>(`select public_key from runtimes where id=$1`,[runtimeId]);
+    const mcp=await leaseProjectMcp(this.db,String(c.project_id),projectMcpAgent("workstream",t.adapter),runtimeKey?.public_key?String(runtimeKey.public_key):null);
+    return {type:"lease",purpose:"canvas",...(mcp?{mcp}:{}),chat:checkout?{...chat,workspace:"git-worktree"}:chat,...(checkout?{git:checkout.git}:{}),runId:t.id,workstreamId:c.id,leaseId:lease.leaseId,epoch:lease.epoch,adapter:t.adapter,model:t.model,profile:lease.profile,credential:billed.billing.mode==="subscription"?null:lease.credential,
       billing:billed.billing,...(billed.broker?{broker:billed.broker}:{}),resumeSessionId,
       tools,
       task:{title:ticket?`Design ticket: ${ticket.title}`:`Design canvas: ${project.name}`,risk:"low",objective:canvasObjective(project,transcript,Boolean(resumeSessionId),checkout?.note,ticket),...withMessage(turnMessage(sinceLastReply(transcript))),attachments},

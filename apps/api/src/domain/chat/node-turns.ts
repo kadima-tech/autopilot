@@ -12,6 +12,8 @@ import { effectiveConfiguration } from "../app-settings";
 import { configuredAccounts } from "../accounts";
 import { billChatTurn } from "../credential-broker";
 import { credentialUnavailableReason, leaseCredentialFor } from "../harness-credentials";
+import { projectMcpAgent } from "@autopilot/contracts";
+import { leaseProjectMcp } from "../project-mcps";
 import { profilePayload } from "../harness-profiles";
 import { newId } from "../ids";
 import { StaleLeaseError } from "../lease-fence";
@@ -194,8 +196,16 @@ export class NodeTurnSource implements TurnSource {
         const workspace = turn.workstream_id && chat.session === "harness-resume"
           ? path.join(this.dataDir, "node-turns", String(turn.workstream_id), "session")
           : path.join(this.dataDir, "node-turns", String(turn.id));
+        const runtimeKey = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
+        const mcp = await leaseProjectMcp(
+          this.db,
+          turn.project_id ? String(turn.project_id) : null,
+          projectMcpAgent("workstream", String(turn.adapter)),
+          runtimeKey?.public_key ? String(runtimeKey.public_key) : null,
+        );
         return {
           type: "lease",
+          ...(mcp ? { mcp } : {}),
           chat,
           leaseId,
           epoch: Number(claimed.epoch),
