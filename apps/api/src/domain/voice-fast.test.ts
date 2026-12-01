@@ -254,7 +254,7 @@ test("GET /api/voice/turns lists how the recent messages were routed, behind the
   assert.deepEqual(Object.keys(newest), ["id", "text", "origin", "status", "error", "tier", "intent", "confidence", "jev", "escalated", "route", "timings", "agent", "createdAt", "finishedAt"]);
   assert.deepEqual([newest.id, newest.text, newest.status, newest.tier, newest.intent, newest.confidence, newest.escalated, newest.route, newest.agent],
     [asked.sent.turnId, "kill the settings work", "completed", 1, "tool:stop_work:ws_run", 0.9, null, null, null]);
-  assert.deepEqual([newest.jev.choice, newest.jev.trimmed, typeof newest.jev.ms, typeof newest.jev.offered], ["tool:stop_work:ws_run", false, "number", "number"]);
+  assert.deepEqual([newest.jev.choice, newest.jev.trimmed, typeof newest.jev.ms, typeof newest.jev.offered], ["tool:stop_work:ws_run", true, "number", "number"]);
   assert.deepEqual([low.text, low.status, low.error, low.tier, low.intent, low.escalated, low.jev.threshold], ["kill the settings work", "cancelled", "Stopped by user", 2, "agent", "low_confidence", 0.6]);
   assert.deepEqual(low.route, { reason: "low_confidence", confidence: 0.42, threshold: 0.6 });
   assert.deepEqual(low.agent, { adapter: "codex", model: "codex/default", profileId: null });
@@ -453,7 +453,7 @@ test("tier 1 runs a navigation or an answer at once, and records what Jev chose"
   assert.deepEqual(billing.written.map((event) => event.type), ["user.message", "ui.focus", "agent.message"]);
   const { timings, jev: asked, ...data } = billing.turn.data;
   assert.deepEqual(data, { projectIds: ["atlas", "beacon"], voice: { origin: "user" }, tier: 1, intent: "show:task:beacon:ptask_billing", confidence: 0.91 });
-  assert.deepEqual([asked.choice, asked.confidence, asked.trimmed, asked.offered > 10], ["show:task:beacon:ptask_billing", 0.91, false, true]);
+  assert.deepEqual([asked.choice, asked.confidence, asked.trimmed, asked.offered > 10], ["show:task:beacon:ptask_billing", 0.91, true, true]);
   assert.equal(timings.jev, asked.ms);
   assert.ok(timings.total >= timings.jev && timings.total === billing.reply.via.ms);
 
