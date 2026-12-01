@@ -19,6 +19,7 @@ import type {
 import { groupComputers, HARNESS_CATALOG, isCredentialCiphertext } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { listClientDeviceViews } from "./client-devices";
+import { configuredAccounts } from "./accounts";
 import { getVault, listCredentialViews, listRotationCredentials } from "./harness-credentials";
 import { listAccessGrantRotationSecrets } from "./access-grant-store";
 import { listRotationProjectFiles } from "./project-vault";
@@ -50,12 +51,13 @@ function wrapped(
 }
 
 export async function getVaultSettings(db: Db): Promise<VaultSettingsView> {
-  const [vault, credentials, runtimes, clientDevices, audit] = await Promise.all([
+  const [vault, credentials, runtimes, clientDevices, audit, accounts] = await Promise.all([
     getVault(db),
     listCredentialViews(db),
     listRuntimeViews(db),
     listClientDeviceViews(db),
     listAudit(db),
+    configuredAccounts(db),
   ]);
 
   const runtimeDevices: VaultDeviceView[] = runtimes.map((runtime) => ({
@@ -89,32 +91,41 @@ export async function getVaultSettings(db: Db): Promise<VaultSettingsView> {
     vault,
     credentials,
     devices,
-    computers: groupComputers(devices, runtimeHarnessSummaries(runtimes)),
+    computers: groupComputers(devices, runtimeHarnessSummaries(runtimes, new Set(accounts.keys()))),
     audit,
   };
 }
 
 /**
- * Per runtime: the harnesses it reported ready, by display name, and the
- * catalog harnesses it lacks that it can install from npm.
+ * Per runtime: the harnesses that can run there, by display name; the ones
+ * installed but signed in neither on that computer nor through an account
+ * (`withAccounts`: harness ids with a configured account, whose credential
+ * reaches every approved runtime); and the catalog harnesses it lacks that it
+ * can install (an npm package or the vendor's installer script). A harness
+ * that cannot tell whether it is signed in counts as signed in.
  */
-function runtimeHarnessSummaries(runtimes: RuntimeView[]): Record<string, RuntimeHarnessSummary> {
+export function runtimeHarnessSummaries(
+  runtimes: RuntimeView[],
+  withAccounts: ReadonlySet<string>,
+): Record<string, RuntimeHarnessSummary> {
   const out: Record<string, RuntimeHarnessSummary> = {};
   for (const runtime of runtimes) {
     const reported = Array.isArray(runtime.capabilities?.harnesses)
       ? (runtime.capabilities.harnesses as DetectedHarness[])
       : [];
-    const ready = reported.filter(
+    const installed = reported.filter(
       (harness) => harness?.installed && harness.status === "ready" && typeof harness.name === "string",
     );
+    const signedOut = (harness: DetectedHarness) => harness.signedIn === false && !withAccounts.has(harness.id);
     out[runtime.id] = {
-      ready: ready.map((harness) => harness.name),
+      ready: installed.filter((harness) => !signedOut(harness)).map((harness) => harness.name),
       // Only a runtime that reports harnesses at all can be asked to install one.
       installable: reported.length
         ? HARNESS_CATALOG.filter(
-            (spec) => spec.npmPackage && !ready.some((harness) => harness.id === spec.id),
+            (spec) => (spec.npmPackage || spec.installScript) && !installed.some((harness) => harness.id === spec.id),
           ).map((spec) => ({ harnessId: spec.id, name: spec.name }))
         : [],
+      signIn: installed.filter(signedOut).map((harness) => ({ harnessId: harness.id, name: harness.name })),
     };
   }
   return out;

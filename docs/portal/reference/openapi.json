@@ -4452,14 +4452,21 @@
             "items": {
               "type": "string"
             },
-            "description": "Harness names a worker on this computer can run right now."
+            "description": "Harness names a worker on this computer can run right now: installed, and signed in here or through an account."
           },
           "installable": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InstallableHarness"
             },
-            "description": "Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage`)."
+            "description": "Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage` or `installScript`)."
+          },
+          "signIn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallableHarness"
+            },
+            "description": "Harnesses installed here that cannot run yet: the CLI has no sign-in on this computer and no account in Settings → Accounts covers it. Never in `harnesses`."
           },
           "unavailable": {
             "type": "array",
@@ -4488,6 +4495,7 @@
           "approvalState",
           "harnesses",
           "installable",
+          "signIn",
           "unavailable",
           "keys"
         ],
@@ -8618,7 +8626,11 @@
           },
           "npmPackage": {
             "type": "string",
-            "description": "npm package that installs the CLI (`npm install -g <package>`), when the vendor publishes one. Settings offers \"Install\" on a computer only for these; the others link to `homepage`. The worker image installs the same packages (deploy/docker/Dockerfile)."
+            "description": "npm package that installs the CLI (`npm install -g <package>`), when the vendor publishes one. Settings offers \"Install\" on a computer for these and for an `installScript`; the others link to `homepage`. The worker image installs the same packages (deploy/docker/Dockerfile)."
+          },
+          "installScript": {
+            "type": "string",
+            "description": "The vendor's own installer script (an https URL), for a CLI that is not on npm. The worker downloads it, checks it is a shell script and runs it with only the user's environment and toolchain, never the runtime's credentials. `npmPackage` wins when a harness declares both."
           },
           "settings": {
             "type": "array",
@@ -9085,6 +9097,10 @@
           "terminal": {
             "type": "boolean",
             "description": "The CLI needs a terminal (it draws an interactive prompt)."
+          },
+          "verificationUrlPattern": {
+            "type": "string",
+            "description": "A device-code sign-in: a regular expression over the CLI's output that finds the page where the user approves it (the code is in the URL or printed beside it). The app opens that page and shows the code; the CLI needs no browser or terminal of its own, so it suits headless machines."
           }
         },
         "required": [
@@ -9355,6 +9371,10 @@
               }
             ],
             "description": "Live models this installation currently supports. Optional so a runtime running an older build still parses. The control plane treats a missing catalog as `unavailable`, never as an empty success."
+          },
+          "signedIn": {
+            "type": "boolean",
+            "description": "Whether the CLI has its own sign-in on this machine (a login file or an API key in the worker's environment). Absent when the harness cannot tell, which reads as signed in. A harness that is installed but not signed in still runs with an account from Settings → Accounts, since its credential travels with each run."
           }
         },
         "required": [

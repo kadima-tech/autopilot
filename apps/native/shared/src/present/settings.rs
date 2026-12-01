@@ -202,10 +202,18 @@ pub fn computer_work_line(computer: &ComputerView) -> String {
         return "Runs the Autopilot app; takes no work.".to_owned();
     }
     if computer.harnesses.is_empty() {
-        return "Takes work, but no harness is installed and ready yet.".to_owned();
+        return if computer.sign_in.is_empty() {
+            "Takes work, but no harness is installed and ready yet.".to_owned()
+        } else {
+            "Takes work, but no harness here is signed in yet.".to_owned()
+        };
     }
     format!("Takes work with {}.", computer.harnesses.join(", "))
 }
+
+/// Above the harnesses a computer has installed but cannot run yet: no sign-in
+/// there and no account covers them. One account serves every computer.
+pub const COMPUTER_SIGN_IN_HEADING: &str = "Installed, not signed in:";
 
 /// `Not available on Windows`, above the features this computer's OS lacks;
 /// `None` when it lacks nothing.
@@ -353,6 +361,7 @@ mod tests {
             approval_state: RuntimeApprovalState::from_wire(state).unwrap(),
             harnesses: harnesses.iter().map(|name| name.to_string()).collect(),
             installable: Vec::new(),
+            sign_in: Vec::new(),
             unavailable: Vec::new(),
             keys: Vec::new(),
         }
@@ -397,6 +406,16 @@ mod tests {
             "Takes work, but no harness is installed and ready yet."
         );
         assert_eq!(computer_state_label(&idle), Some("Removed"));
+        let mut unsigned = computer(&["worker"], &[], "approved");
+        unsigned.sign_in.push(crate::harness_credentials::InstallableHarness {
+            harness_id: "grok".into(),
+            name: "Grok Build".into(),
+            runtime_id: "rt_1".into(),
+        });
+        assert_eq!(
+            computer_work_line(&unsigned),
+            "Takes work, but no harness here is signed in yet."
+        );
     }
 
     fn device(kind: &str, state: &str) -> VaultDeviceView {

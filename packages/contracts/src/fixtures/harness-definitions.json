@@ -393,6 +393,7 @@
     ],
     "adapter": "grok",
     "homepage": "https://x.ai",
+    "installScript": "https://x.ai/cli/install.sh",
     "versionArgs": [
       "--version"
     ],
@@ -442,14 +443,14 @@
       {
         "id": "supergrok-subscription",
         "label": "SuperGrok sign-in",
-        "description": "Your SuperGrok plan, refreshed by the credential broker.",
+        "description": "Your SuperGrok plan: sign in once with a device code and every computer uses it, refreshed by the credential broker.",
         "billing": "subscription",
         "storage": "broker",
         "signIn": {
           "command": [
             "grok",
             "login",
-            "--oauth"
+            "--device-auth"
           ],
           "homeEnv": "HOME",
           "loginFile": ".grok/auth.json",
@@ -464,7 +465,8 @@
             "email": [
               "*.email"
             ]
-          }
+          },
+          "verificationUrlPattern": "https://[^\\s]+/device[^\\s]*"
         },
         "broker": {
           "tokenEndpoint": "https://auth.x.ai/oauth2/token",

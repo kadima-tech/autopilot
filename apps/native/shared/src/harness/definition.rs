@@ -94,6 +94,9 @@ pub struct SignInSpec {
     pub output_pattern: Option<String>,
     #[serde(default)]
     pub terminal: bool,
+    /// A device-code sign-in: where the CLI's output names the approval page.
+    #[serde(default)]
+    pub verification_url_pattern: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
