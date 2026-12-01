@@ -220,7 +220,10 @@ pub enum TerminalStatus {
 #[view]
 pub struct TerminalView {
     pub id: String,
+    /// Empty for a shell in a repository's main-branch checkout.
     pub workstream_id: String,
+    /// The repository whose main-branch checkout the shell works in.
+    pub repository_id: Option<String>,
     pub name: String,
     pub cwd: String,
     pub shell: String,

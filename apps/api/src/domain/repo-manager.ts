@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -131,6 +132,42 @@ export class RepoManager {
 
   runPath(workstreamId: string, runId: string): string {
     return path.join(this.dataDir, "worktrees", workstreamId, "runs", runId);
+  }
+
+  /**
+   * A repository's main-branch checkout, for the planning view's terminals.
+   *
+   * It lives beside, never inside, the workstream worktrees
+   * (`.data/main/<repoId>`) and is a detached worktree of the mirror, so a
+   * shell there cannot disturb a running workstream. It follows the default
+   * branch's latest known commit while it is clean; local edits are kept.
+   */
+  mainPath(repoId: string): string {
+    return path.join(this.dataDir, "main", repoId);
+  }
+
+  async ensureMainCheckout(
+    repoId: string,
+    mirrorPath: string,
+    remoteUrl: string | null,
+    defaultBranch: string,
+  ): Promise<string> {
+    const target = this.mainPath(repoId);
+    if (remoteUrl?.trim()) await this.fetchBase(mirrorPath, remoteUrl, defaultBranch).catch(() => undefined);
+    const ref = baseRefFor(remoteUrl, defaultBranch);
+    return this.withLock(mirrorPath, async () => {
+      const commit = await git(["-C", mirrorPath, "rev-parse", "--verify", `${ref}^{commit}`]).catch(() => null);
+      if (!commit) throw new Error(`The default branch ${defaultBranch} is not available in this repository's mirror.`);
+      if (existsSync(path.join(target, ".git"))) {
+        const dirty = await git(["-C", target, "status", "--porcelain"]).catch(() => "dirty");
+        if (!dirty) await git(["-C", target, "checkout", "--detach", "--quiet", commit]).catch(() => undefined);
+        return target;
+      }
+      await mkdir(path.dirname(target), { recursive: true });
+      await git(["-C", mirrorPath, "worktree", "prune"]).catch(() => undefined);
+      await git(["-C", mirrorPath, "worktree", "add", "--detach", "--force", target, commit]);
+      return target;
+    });
   }
 
   /** The workstreams that have a checkout on disk. */

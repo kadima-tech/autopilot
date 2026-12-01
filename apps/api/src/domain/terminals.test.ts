@@ -71,3 +71,36 @@ test("macOS gives script a pipe instead of Node's socketpair", (t) => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the pty helper starts the shell at the size asked for, resizes it and hangs up on close", async (t) => {
+  const { existsSync } = await import("node:fs");
+  if (process.platform === "win32" || !existsSync("/usr/bin/python3")) {
+    t.skip("needs python3");
+    return;
+  }
+  const { TerminalManager } = await import("./terminals");
+  const dir = mkdtempSync(path.join(tmpdir(), "term-"));
+  const manager = new TerminalManager({ homePath: () => dir } as never);
+  const view = await manager.create("ws_test", { cols: 90, rows: 20, shell: "/bin/sh" });
+  const seen: string[] = [];
+  const opened = manager.subscribe(view.id, (message) => {
+    if (message.type === "output") seen.push(message.data);
+  });
+  const until = async (pattern: RegExp) => {
+    for (let i = 0; i < 100; i += 1) {
+      if (pattern.test(seen.join(""))) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(`never saw ${pattern}: ${JSON.stringify(seen.join(""))}`);
+  };
+  manager.write(view.id, "stty size\n");
+  await until(/20 90/);
+  assert.equal(manager.resize(view.id, 120, 33), true);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  manager.write(view.id, "stty size\n");
+  await until(/33 120/);
+  manager.write(view.id, "echo $$\n");
+  manager.close(view.id);
+  opened?.unsubscribe();
+  rmSync(dir, { recursive: true, force: true });
+});

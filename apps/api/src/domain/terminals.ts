@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
+import type { Writable } from "node:stream";
 import type { TerminalView } from "@autopilot/contracts";
 import type { RepoManager } from "./repo-manager";
 
@@ -21,10 +22,15 @@ import type { RepoManager } from "./repo-manager";
  * lower-latency, but it would need a second upgrade route on the same server;
  * the worker hub's upgrade handler aborts requests that are not its own.
  *
- * `node-pty` is deliberately not a dependency. On macOS and Linux we ask the
- * system `script(1)` utility for a pseudo-terminal, which is enough for tools
- * such as `claude /login` that refuse to run without a TTY. Windows falls back
- * to pipes: commands work, but TTY-only prompts may refuse.
+ * `node-pty` is deliberately not a dependency. On macOS and Linux a small
+ * `python3` helper (`PTY_HELPER`) owns the pseudo-terminal: it forwards input
+ * and output and applies resizes sent on a control pipe, which `script(1)`
+ * cannot do. Without python3 we fall back to `script(1)` (no live resize), and
+ * Windows to pipes: commands work, but TTY-only prompts may refuse.
+ *
+ * A terminal belongs either to a workstream (cwd: its `home` worktree) or to a
+ * repository's main-branch checkout (`repositoryId`, used by the planning
+ * view), which is a separate directory that no workstream's worktree shares.
  */
 
 /** Recent output kept for reconnects. */
@@ -48,7 +54,10 @@ export interface CreateTerminalOptions {
 interface LiveTerminal {
   id: string;
   order: number;
+  /** The workstream the shell works in; empty for a repository's main checkout. */
   workstreamId: string;
+  /** The repository whose main-branch checkout the shell works in, if any. */
+  repositoryId: string | null;
   name: string;
   cwd: string;
   shell: string;
@@ -77,6 +86,63 @@ export function shellQuote(value: string): string {
  */
 export function terminalCommand(shell: string, cols: number, rows: number): string {
   return `stty cols ${cols} rows ${rows} 2>/dev/null; exec ${shellQuote(shell)} -l`;
+}
+
+/**
+ * The pty owner. Arguments: shell, cols, rows. Input arrives on stdin, output
+ * leaves on stdout, and fd 3 carries `R <cols> <rows>\n` resize requests. The
+ * shell runs in its own session; SIGTERM hangs it up, so closing a terminal
+ * leaves no orphan.
+ */
+export const PTY_HELPER = `
+import os, pty, sys, select, signal, fcntl, termios, struct
+shell, cols, rows = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+def size(fd, c, r):
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
+pid, master = pty.fork()
+if pid == 0:
+    size(0, cols, rows)
+    os.execvp(shell, [shell, "-l"])
+def hangup(*_):
+    try: os.killpg(pid, signal.SIGHUP)
+    except OSError: pass
+    try: os.kill(pid, signal.SIGKILL)
+    except OSError: pass
+    os._exit(0)
+signal.signal(signal.SIGTERM, hangup)
+signal.signal(signal.SIGHUP, hangup)
+size(master, cols, rows)
+pending = b""
+inputs = [0, 3, master]
+while True:
+    try: ready, _, _ = select.select(inputs, [], [])
+    except InterruptedError: continue
+    if master in ready:
+        try: data = os.read(master, 65536)
+        except OSError: data = b""
+        if not data: break
+        os.write(1, data)
+    if 0 in ready:
+        data = os.read(0, 65536)
+        if not data: hangup()
+        os.write(master, data)
+    if 3 in ready:
+        data = os.read(3, 4096)
+        if not data: inputs.remove(3)
+        pending += data
+        while b"\\n" in pending:
+            line, pending = pending.split(b"\\n", 1)
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == b"R":
+                try: size(master, int(parts[1]), int(parts[2]))
+                except (ValueError, OSError): pass
+try: _, status = os.waitpid(pid, 0)
+except OSError: status = 0
+sys.exit(os.waitstatus_to_exitcode(status))
+`;
+
+function findExecutable(candidates: string[]): string | null {
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
 export interface SpawnPlan {
@@ -140,6 +206,7 @@ function view(terminal: LiveTerminal): TerminalView {
   return {
     id: terminal.id,
     workstreamId: terminal.workstreamId,
+    repositoryId: terminal.repositoryId,
     name: terminal.name,
     cwd: terminal.cwd,
     shell: terminal.shell,
@@ -166,18 +233,48 @@ export class TerminalManager {
   }
 
   async create(workstreamId: string, options: CreateTerminalOptions = {}): Promise<TerminalView> {
-    const cwd = this.repos.homePath(workstreamId);
+    return this.open({ workstreamId, repositoryId: null, cwd: this.repos.homePath(workstreamId) }, options);
+  }
+
+  /**
+   * A shell in a repository's main-branch checkout, for the planning view. The
+   * checkout is the caller's to prepare (`RepoManager.ensureMainCheckout`); it
+   * is never a workstream's worktree.
+   */
+  async createForRepository(
+    repositoryId: string,
+    cwd: string,
+    options: CreateTerminalOptions = {},
+  ): Promise<TerminalView> {
+    return this.open({ workstreamId: "", repositoryId, cwd }, options);
+  }
+
+  listForRepository(repositoryId: string): TerminalView[] {
+    return [...this.terminals.values()]
+      .filter((terminal) => terminal.repositoryId === repositoryId)
+      .sort((left, right) => left.order - right.order)
+      .map(view);
+  }
+
+  private async open(
+    scope: { workstreamId: string; repositoryId: string | null; cwd: string },
+    options: CreateTerminalOptions,
+  ): Promise<TerminalView> {
+    const { workstreamId, repositoryId, cwd } = scope;
     const info = await stat(cwd).catch(() => null);
     if (!info?.isDirectory()) {
       throw new Error(
-        "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first.",
+        repositoryId
+          ? "This repository has no main-branch checkout on this machine."
+          : "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first.",
       );
     }
 
     const cols = dimension(options.cols, DEFAULT_COLS, 20, 400);
     const rows = dimension(options.rows, DEFAULT_ROWS, 6, 200);
     const shell = options.shell?.trim() || defaultShell();
-    const used = new Set(this.list(workstreamId).map((terminal) => terminal.name));
+    const siblings = repositoryId ? this.listForRepository(repositoryId) : this.list(workstreamId);
+    const used = new Set(siblings.map((terminal) => terminal.name));
     let index = used.size + 1;
     while (used.has(`Terminal ${index}`)) index += 1;
     const name = (options.name?.trim() || `Terminal ${index}`).slice(0, 80);
@@ -186,6 +283,7 @@ export class TerminalManager {
       id: `term_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
       order: (this.sequence += 1),
       workstreamId,
+      repositoryId,
       name,
       cwd,
       shell,
@@ -204,7 +302,7 @@ export class TerminalManager {
     terminal.child = child;
 
     // A pty chunk can split a multibyte character; decode across chunks so the
-    // browser never sees a replacement character in the middle of UTF-8.
+    // client never sees a replacement character in the middle of UTF-8.
     const stdout = new StringDecoder("utf8");
     const stderr = new StringDecoder("utf8");
     child.stdout?.on("data", (chunk: Buffer) => this.receive(terminal, stdout.write(chunk)));
@@ -212,6 +310,10 @@ export class TerminalManager {
     // The shell can close its end of stdin before the process exits; an
     // unhandled EPIPE here would take down the control plane.
     child.stdin?.on("error", () => undefined);
+    (child.stdio[3] as { on?: (event: string, fn: () => void) => void } | null | undefined)?.on?.(
+      "error",
+      () => undefined,
+    );
     child.on("error", (error) => {
       this.receive(terminal, `\r\n[terminal error: ${error.message}]\r\n`);
       this.finish(terminal, null);
@@ -223,6 +325,18 @@ export class TerminalManager {
 
     this.terminals.set(terminal.id, terminal);
     return view(terminal);
+  }
+
+  /** Tell a running shell its viewport changed. False: gone, exited or not resizable. */
+  resize(id: string, cols: unknown, rows: unknown): boolean {
+    const terminal = this.terminals.get(id);
+    if (!terminal || terminal.status !== "running") return false;
+    terminal.cols = dimension(cols, terminal.cols, 20, 400);
+    terminal.rows = dimension(rows, terminal.rows, 6, 200);
+    const control = terminal.child?.stdio[3] as Writable | null | undefined;
+    if (!control || !control.writable || control.destroyed) return false;
+    control.write(`R ${terminal.cols} ${terminal.rows}\n`);
+    return true;
   }
 
   /** Write input to a running shell. False means the terminal is gone or exited. */
@@ -312,10 +426,8 @@ export class TerminalManager {
 }
 
 /**
- * Spawn the shell behind a pty when the platform has `script(1)`.
- *
- * macOS and util-linux `script` take different flags and stdin handling, so
- * the command lines come from `ptySpawnPlan` rather than being guessed here.
+ * Spawn the shell behind a pty: the python helper when there is one (it can
+ * resize), else `script(1)`, else plain pipes.
  */
 export function spawnShell(terminal: Pick<LiveTerminal, "shell" | "cwd" | "cols" | "rows">): ChildProcess {
   const env = {
@@ -331,8 +443,16 @@ export function spawnShell(terminal: Pick<LiveTerminal, "shell" | "cwd" | "cols"
     return spawn(terminal.shell, [], { cwd: terminal.cwd, env, windowsHide: true });
   }
 
-  const script = existsSync("/usr/bin/script") ? "/usr/bin/script" : existsSync("/bin/script") ? "/bin/script" : null;
+  const python = findExecutable(["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"]);
+  if (python) {
+    return spawn(python, ["-I", "-c", PTY_HELPER, terminal.shell, String(terminal.cols), String(terminal.rows)], {
+      cwd: terminal.cwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe", "pipe"],
+    });
+  }
 
+  const script = findExecutable(["/usr/bin/script", "/bin/script"]);
   if (!script) {
     // Keep the pane usable on a minimal image; a TTY-only program will report
     // that itself instead of the platform inventing a PTY.

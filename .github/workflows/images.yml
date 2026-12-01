@@ -34,6 +34,10 @@ env:
 # Every job runs on the repository variable CI_RUNNER (the Blacksmith runner,
 # e.g. blacksmith-2vcpu-ubuntu-2404), as in our other repositories. Unset falls
 # back to GitHub's ubuntu-latest, so deleting the variable is the way back.
+#
+# The Rust caches are saved by main only: a pull request restores main's and
+# skips the upload, which was the slowest step of a job on a far-away runner
+# and is never read by anything but that branch.
 jobs:
   # Typecheck plus the small suites; the API suite runs beside it in shards.
   check:
@@ -62,6 +66,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test -p autopilot-contracts
       - run: cargo clippy -p autopilot-contracts -p autopilot-contracts-derive --all-targets -- -D warnings
 
@@ -79,6 +85,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test -p 'autopilot-worker*' -p autopilot-platform
       - run: cargo clippy -p 'autopilot-worker*' -p autopilot-platform --all-targets -- -D warnings
 
@@ -99,6 +107,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: windows-msvc
       - uses: actions/cache@v4
         with:
@@ -138,19 +147,21 @@ jobs:
       # neither. The key keeps entries saved without it from being restored.
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           key: pglite-engine
           cache-directories: ~/.cache/pglite-rs
       - run: cargo test -p autopilot-server
       - run: cargo clippy -p autopilot-server --all-targets -- -D warnings
 
   # The API suite is most of the test time; Node's own sharding splits its
-  # files across runners.
+  # files across runners. Four shards: each runner's install is about 30 s, the
+  # suite about 550 s of work in total.
   api-tests:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/2", "2/2"]
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     name: api-tests (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@v4
@@ -177,30 +188,20 @@ jobs:
       # The same daily value as publish, so both reuse the harness-CLI layer.
       - id: day
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-      - name: Build api (amd64)
-        uses: docker/build-push-action@v6
+      # Both images in one invocation (deploy/docker/docker-bake.hcl): they
+      # build in parallel and share the one Rust compile.
+      - name: Build api and worker (amd64)
+        uses: docker/bake-action@v6
+        env:
+          AUTOPILOT_COMMIT: ${{ github.sha }}
+          HARNESS_CLI_REFRESH: ${{ steps.day.outputs.date }}
         with:
-          context: .
-          file: deploy/docker/Dockerfile
-          target: api
-          platforms: linux/amd64
+          files: deploy/docker/docker-bake.hcl
+          targets: smoke
           load: true
-          tags: autopilot-api:smoke
-          build-args: AUTOPILOT_COMMIT=${{ github.sha }}
-          cache-from: ${{ env.CACHE_API }}
-      - name: Build worker (amd64)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/docker/Dockerfile
-          target: worker
-          platforms: linux/amd64
-          load: true
-          tags: autopilot-worker:smoke
-          build-args: |
-            AUTOPILOT_COMMIT=${{ github.sha }}
-            HARNESS_CLI_REFRESH=${{ steps.day.outputs.date }}
-          cache-from: ${{ env.CACHE_WORKER }}
+          set: |
+            api.cache-from=${{ env.CACHE_API }}
+            worker.cache-from=${{ env.CACHE_WORKER }}
       - run: deploy/docker/smoke-test.sh autopilot-api:smoke autopilot-worker:smoke
 
   publish:

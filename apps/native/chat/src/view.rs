@@ -351,6 +351,16 @@ impl<S: ChatSource> ChatView<S> {
             .collect();
         let entries = answers.iter().map(|(key, text)| a2ui::Entry { key, text });
         self.a2ui.sync(entries, cx);
+        let replies: Vec<String> = self
+            .source
+            .read(cx)
+            .view()
+            .entries
+            .iter()
+            .filter(|entry| entry.role == ChatRole::User && entry.text().contains("```a2ui"))
+            .map(|entry| entry.text().to_owned())
+            .collect();
+        self.a2ui.sync_answers(replies.iter().map(String::as_str), cx);
         self.flush_a2ui(cx);
     }
 

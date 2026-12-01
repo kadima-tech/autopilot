@@ -8,8 +8,18 @@
 - **Changed:** every response carries `x-autopilot-served-by: rust` (a route the server owns) or `typescript` (forwarded, including WebSocket upgrades). The smoke test now requires both servers' `listening` lines, health answered by Rust, and an unported route (`/api/snapshot`) answered by TypeScript. The TypeScript workflow route, its test and its parity section are removed; the Rust route and `tests/project_workflow.rs` stay.
 - **Contract tests run the deployed shape:** the developer portal's contract tests (`tools/dev-portal/src/contract`) start `autopilot-server`, with the TypeScript API behind it, instead of the TypeScript API alone, so a Rust-only route is held to `docs/api` like any other. The Docs workflow now installs Rust to build it.
 - **Fixed, found by that switch:** a proposal made through MCP `propose_work` could never be applied or dismissed on Postgres ("This task changed after the proposal"). It stored the task's `updated_at` through a JS `Date`, which drops Postgres' microseconds; the WASM PGlite the tests used to run on has a millisecond clock, so it never showed. It now reads the timestamp in SQL, as the other proposals do.
-- **Fixed on main's behalf:** `GET /api/projects/{id}/mcps` (#747) was documented but never exercised, which failed the Docs check on main; its 404 body is now documented and both answers are exercised.
 - **Verified:** both images built locally (arm64) and passed the smoke test; server tests and clippy; `pnpm typecheck`; `pnpm docs:check`; `pnpm --filter @autopilot/dev-portal test` 34/34; the API's planning and MCP tests.
+### 2026-12-01 — CI timing breakdown and a second round of speed-ups (#366)
+
+- **Measured** (Images workflow, job and step durations from `gh api …/actions/runs/<id>/jobs`):
+  - Self-hosted runners (runs 46410406371, 46411121709, 46412475162, 46417641489, 46428798566, 46430516120, 46437647474): wall-clock 9.5–23 min, of which 2–10 min was queueing for a runner. Jobs ran 90–560 s; `worker-windows` (350–560 s), `server-rust` (about 300–385 s) and `worker-rust` (about 260–390 s) were slowest, and the `Swatinem/rust-cache` restore alone took about 200 s in each of those three (slow cache fetch from the home network).
+  - Blacksmith 2 vCPU (run 46545576588, the `CI_RUNNER` variable): no queueing; `smoke` 370 s (api image build 244 s, then worker 79 s, one after the other), `api-tests` shards 256 s and 304 s, `worker-rust` 270 s (210 s of it compiling for `cargo test`), `check` 150 s (typecheck 87 s), `worker-windows` 167 s.
+- **Changes** (`.github/workflows/images.yml`, `deploy/docker/docker-bake.hcl`):
+  - `smoke` builds both images with one `docker buildx bake` (`docker/bake-action`): they build in parallel and the shared `rust-build` stage compiles once, instead of the worker image waiting for the api build.
+  - The API suite runs in four shards instead of two.
+  - Rust caches are saved by main only (`save-if`); pull requests restore main's and skip the upload.
+- **Unchanged on purpose:** every job and step still runs, and `publish` still needs all of them. The commands are the same as `package.json` and the developer docs.
+- **Watch:** compare the `smoke` and `api-tests` durations of the first main run after this lands with the numbers above; if shards finish unevenly, raise the count or split by file.
 
 ### 2026-11-30 — The API image runs the Rust server on Debian 13; new default tabs reach saved layouts
 

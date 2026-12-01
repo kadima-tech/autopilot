@@ -40,6 +40,9 @@ struct Inner {
     views: HashMap<String, Entity<SurfaceView>>,
     /// Asks the chat to send what the renderer owes the agent.
     flush: Option<Flush>,
+    /// Surfaces the user already answered, with what they did. Read from the
+    /// transcript, so a reloaded chat shows them answered too.
+    answered: HashMap<String, String>,
 }
 
 /// The A2UI state of one chat.
@@ -56,6 +59,32 @@ impl A2uiStore {
             changed.iter().filter_map(|id| inner.views.get(id).cloned()).collect()
         };
         for view in views {
+            view.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Mark the surfaces the user's messages answered with an action, so
+    /// they stop taking input.
+    pub fn sync_answers<'a>(&self, texts: impl IntoIterator<Item = &'a str>, cx: &mut App) {
+        let mut found = Vec::new();
+        for text in texts {
+            found.extend(transport::answered_surfaces(text));
+        }
+        for (surface, label) in found {
+            self.mark_answered(&surface, label, cx);
+        }
+    }
+
+    fn mark_answered(&self, surface: &str, label: String, cx: &mut App) {
+        let view = {
+            let mut inner = self.0.borrow_mut();
+            if inner.answered.get(surface) == Some(&label) {
+                return;
+            }
+            inner.answered.insert(surface.to_owned(), label);
+            inner.views.get(surface).cloned()
+        };
+        if let Some(view) = view {
             view.update(cx, |_, cx| cx.notify());
         }
     }
@@ -177,6 +206,9 @@ impl SurfaceView {
             self.store.request_flush(cx);
         }
         if let Some(message) = activation.message {
+            if let Some(action) = message.get("action") {
+                self.store.mark_answered(&self.id, transport::action_label(action), cx);
+            }
             let metadata = self.store.data_model_metadata();
             (self.reply)(transport::outbound("", &[message], metadata.as_ref()), window, cx);
         }
@@ -1058,6 +1090,30 @@ impl Render for SurfaceView {
         };
         let body = self.draw(framed(&root), window, cx);
         let base = theme().base;
+        let answered = self.store.0.borrow().answered.get(&self.id).cloned();
+        // Once answered, the controls are shown as they were but cannot be
+        // pressed, and a line says what the user did.
+        let body = match &answered {
+            Some(label) => div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .relative()
+                        .opacity(0.6)
+                        .child(body)
+                        .child(div().absolute().top_0().left_0().size_full().occlude()),
+                )
+                .child(
+                    div()
+                        .text_size(text::small())
+                        .text_color(color(base.faint))
+                        .child(format!("✓ {label}")),
+                )
+                .into_any_element(),
+            None => body,
+        };
         div()
             .w_full()
             .min_w_0()
@@ -1125,6 +1181,12 @@ mod tests {
         let action = block.items[0].as_ref().unwrap();
         assert_eq!(action["action"]["context"], json!({"name": "Ada"}));
         assert_eq!(action["action"]["sourceComponentId"], "b");
+        // The surface now shows the answer instead of taking input...
+        assert_eq!(store.0.borrow().answered.get("s1").map(String::as_str), Some("Sent the name"));
+        // ...and a store rebuilt from the transcript (a reload) agrees.
+        let reloaded = A2uiStore::default();
+        cx.update(|_, cx| reloaded.sync_answers([sent[0].as_str()], cx));
+        assert_eq!(reloaded.0.borrow().answered.get("s1").map(String::as_str), Some("Sent the name"));
     }
 
     /// Media, icons and an open date picker draw, and the picker opens on

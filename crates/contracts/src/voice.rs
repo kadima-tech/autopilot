@@ -389,7 +389,7 @@ mod tests {
         assert_eq!((planning.title.as_str(), planning.placement), ("Planning", ViewPlacement::Main));
         assert_eq!(planning.description, "The PM, the board, notes and memory.");
         let tabs: Vec<&str> = planning.tabs.iter().map(|tab| tab.id.as_str()).collect();
-        assert_eq!(tabs, ["conversation", "breakouts", "board", "notes", "memory", "mcps"]);
+        assert_eq!(tabs, ["conversation", "breakouts", "board", "notes", "memory", "mcps", "terminal"]);
         assert_eq!(screens[4].tabs.iter().map(|tab| tab.title.as_str()).next_back(), Some("Plugins"), "a tab another plugin adds to the view's slot counts");
 
         assert_eq!(voice_screen_problem(&screens, Some("planning"), Some("board")), None);

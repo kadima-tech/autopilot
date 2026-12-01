@@ -621,6 +621,7 @@ paths:
                 terminal:
                   id: term_29ef349fb6f04fd1
                   workstreamId: ws_e828fe22a1
+                  repositoryId: null
                   name: Tests
                   cwd: /Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home
                   shell: /bin/zsh
@@ -669,7 +670,7 @@ paths:
                   `{ "type": "output", "data": string }` or
                   `{ "type": "exit", "code": number | null }`.
               example: |
-                data: {"type":"snapshot","terminal":{"id":"term_29ef349fb6f04fd1","workstreamId":"ws_e828fe22a1","name":"Tests","cwd":"/Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home","shell":"/bin/zsh","status":"running","exitCode":null,"cols":120,"rows":32,"createdAt":"2026-11-27T02:23:20.211Z","updatedAt":"2026-11-27T02:23:20.226Z"},"data":"$ "}
+                data: {"type":"snapshot","terminal":{"id":"term_29ef349fb6f04fd1","workstreamId":"ws_e828fe22a1","repositoryId":null,"name":"Tests","cwd":"/Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home","shell":"/bin/zsh","status":"running","exitCode":null,"cols":120,"rows":32,"createdAt":"2026-11-27T02:23:20.211Z","updatedAt":"2026-11-27T02:23:20.226Z"},"data":"$ "}
 
                 data: {"type":"output","data":"echo hi\r\nhi\r\n"}
         "404":
@@ -731,6 +732,132 @@ paths:
               schema: { $ref: "#/components/schemas/Ok" }
         "404":
           description: No terminal has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/terminals/{id}/resize:
+    post:
+      summary: Resize a terminal
+      description: |
+        Tells a running shell its viewport changed, so full-screen programs
+        redraw to the new size. Sizes are clamped like the ones given when the
+        terminal is opened.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsTerminalId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols: { type: number, description: Columns, clamped to 20 to 400. }
+                rows: { type: number, description: Rows, clamped to 6 to 200. }
+            example: { cols: 132, rows: 40 }
+      responses:
+        "200":
+          description: Resized.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "404":
+          description: No terminal has that id, or its shell has exited or cannot be resized.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/repositories/{id}/terminals:
+    get:
+      summary: List a repository's terminals
+      description: |
+        The terminals open in the repository's main-branch checkout (the
+        Planning view's), in the order they were opened. They are separate from
+        every workstream's terminals.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The repository id.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The terminals.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminals: { type: array, items: { $ref: "#/components/schemas/TerminalView" } }
+                required: [terminals]
+        "404":
+          description: No repository has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+    post:
+      summary: Open a terminal on a repository's main branch
+      description: |
+        Starts a login shell in the repository's main-branch checkout
+        (`<data dir>/main/<repository id>`, a detached worktree of its mirror
+        that follows the default branch while it is clean), so a session never
+        touches a running workstream's worktree. Several can be open at once,
+        one or more per repository. Follow and type as for a workstream's
+        terminal.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The repository id.
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 80, description: "The tab's name; trimmed, cut to 80 characters. Default `Terminal <n>`." }
+                cols: { type: number, description: Columns, clamped to 20 to 400. Default 100. }
+                rows: { type: number, description: Rows, clamped to 6 to 200. Default 30. }
+            example: { cols: 120, rows: 32 }
+      responses:
+        "200":
+          description: The terminal, running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminal: { $ref: "#/components/schemas/TerminalView" }
+                required: [terminal]
+              example:
+                terminal:
+                  id: term_5c1e0a7b93d24f68
+                  workstreamId: ""
+                  repositoryId: repo_9a1c3e5f70
+                  name: Terminal 1
+                  cwd: /Users/me/.autopilot/data/main/repo_9a1c3e5f70
+                  shell: /bin/zsh
+                  status: running
+                  exitCode: null
+                  cols: 120
+                  rows: 32
+                  createdAt: "2026-11-27T02:23:20.211Z"
+                  updatedAt: "2026-11-27T02:23:20.211Z"
+        "400":
+          x-unverified: true
+          x-unverified-reason: The seeded repository always has its default branch, so the contract run cannot make the mirror lack it.
+          description: The main branch is not available in the repository's mirror, or the shell could not start.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "The default branch main is not available in this repository's mirror." }
+        "404":
+          description: No repository has that id.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

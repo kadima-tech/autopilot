@@ -150,6 +150,13 @@
           "handles": []
         },
         {
+          "id": "terminal",
+          "kind": "tab",
+          "title": "Terminal",
+          "slot": "autopilot.engineering/detail",
+          "handles": []
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",
@@ -312,6 +319,13 @@
           "id": "mcps",
           "kind": "tab",
           "title": "MCPs",
+          "slot": "autopilot.planning/tabs",
+          "handles": []
+        },
+        {
+          "id": "terminal",
+          "kind": "tab",
+          "title": "Terminal",
           "slot": "autopilot.planning/tabs",
           "handles": []
         }
@@ -683,7 +697,8 @@
         "autopilot.engineering/stages",
         "autopilot.engineering/changes",
         "autopilot.engineering/memory",
-        "autopilot.engineering/ci"
+        "autopilot.engineering/ci",
+        "autopilot.engineering/terminal"
       ],
       "autopilot.design/tabs": [
         "autopilot.design/conversation",
@@ -699,7 +714,8 @@
         "autopilot.planning/board",
         "autopilot.planning/notes",
         "autopilot.planning/memory",
-        "autopilot.planning/mcps"
+        "autopilot.planning/mcps",
+        "autopilot.planning/terminal"
       ],
       "autopilot.projects/detail": [
         "autopilot.projects/overview",
