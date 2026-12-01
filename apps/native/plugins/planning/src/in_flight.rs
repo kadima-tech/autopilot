@@ -6,7 +6,7 @@
 //! "Ask PM" puts the outcome in the composer and "Sign off" is the one
 //! `initiative.edit` a person sends.
 
-use autopilot_kit::cards::{dim, hint, title};
+use autopilot_kit::cards::{dim, hint, title, tone_badge};
 use autopilot_shared::initiatives::{
     self as model, Initiative, InitiativeEvidence, InitiativeItem, ALL_IN_FLIGHT,
     IN_FLIGHT_EMPTY, IN_FLIGHT_EMPTY_HINT, IN_FLIGHT_ERROR, IN_FLIGHT_HEADING, IN_FLIGHT_HINT,
@@ -17,7 +17,7 @@ use autopilot_ui::theme::{color, text, theme};
 use autopilot_shared::panel_sizes::{panels, Edge};
 use autopilot_ui::{Banner, Button, Resizable};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, EventEmitter, FontWeight,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, EventEmitter,
     KeyDownEvent, SharedString, Window,
 };
 use std::rc::Rc;
@@ -178,7 +178,7 @@ impl InFlightPanel {
                     .items_center()
                     .gap(px(8.))
                     .child(subheading(initiative.title.clone()).flex_1().min_w_0().truncate())
-                    .child(badge(&initiative.status_label, &initiative.tone)),
+                    .child(tone_badge(&initiative.status_label, &initiative.tone)),
             )
             .child(
                 div()
@@ -255,7 +255,7 @@ impl InFlightPanel {
                     .child(name)
                     .child(hint(item.caption())),
             )
-            .child(badge(&item.state_label, &item.tone))
+            .child(tone_badge(&item.state_label, &item.tone))
             .into_any_element()
     }
 
@@ -284,7 +284,7 @@ impl InFlightPanel {
                     .items_center()
                     .gap(px(8.))
                     .child(heading(initiative.title.clone()))
-                    .child(badge(&initiative.status_label, &initiative.tone)),
+                    .child(tone_badge(&initiative.status_label, &initiative.tone)),
             );
         if initiative.is_signed_off() {
             body = body
@@ -381,7 +381,7 @@ impl Render for InFlightPanel {
                     .gap(px(8.))
                     .child(heading(IN_FLIGHT_HEADING).flex_1())
                     .when(self.load == Load::Ready && open_count > 0, |el| {
-                        el.child(badge(&model::open_label(&self.initiatives), "info"))
+                        el.child(tone_badge(&model::open_label(&self.initiatives), "info"))
                     }),
             )
             .when(self.load == Load::Ready && open_count > 0, |el| el.child(dim(IN_FLIGHT_HINT)));
@@ -443,27 +443,6 @@ fn heading(text_: impl Into<SharedString>) -> gpui::Div {
 
 fn subheading(text_: impl Into<SharedString>) -> gpui::Div {
     title(text_).text_size(text::body())
-}
-
-/// A status in its tone: `attention` waits on someone, `good` is settled.
-fn badge(label: &str, tone: &str) -> AnyElement {
-    let base = theme().base;
-    let fg = match tone {
-        "attention" => base.amber,
-        "good" => base.green,
-        _ => base.accent,
-    };
-    div()
-        .flex_none()
-        .px(px(8.))
-        .py(px(2.))
-        .rounded(px(4.))
-        .bg(color(base.panel_3))
-        .text_size(text::small())
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(color(fg))
-        .child(label.to_owned())
-        .into_any_element()
 }
 
 fn link(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {

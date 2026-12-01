@@ -627,8 +627,9 @@ paths:
         The portfolio as the supervisor sees it: each project's conditions
         (blocked, needs a decision, at risk, healthy or unknown), the latest PM
         reports per workstream, how current those reports are, and how much
-        work is running or queued; how many projects need attention; and the
-        newest instructions delegated to PMs with their state.
+        work is running or queued, and its open major initiatives (outcome and
+        status only, with how many were signed off); how many projects need
+        attention; and the newest instructions delegated to PMs with their state.
       responses:
         "200":
           description: The overview.
@@ -639,7 +640,7 @@ paths:
                 readAt: "2026-11-27T02:23:29.606Z"
                 limits: I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.
                 projects:
-                  - { id: proj_notes, name: Notes API, stage: active, conversationId: pconv_970ee36e53, conditions: [unknown], reports: [], activeWork: 0, sourceAt: null, coverage: missing }
+                  - { id: proj_notes, name: Notes API, stage: active, conversationId: pconv_970ee36e53, conditions: [unknown], reports: [], activeWork: 0, sourceAt: null, coverage: missing, initiatives: [{ id: init_3f9a, title: Self-serve checkout, summary: Customers pay without a sales call., owner: "", status: needs_check, statusLabel: Needs a check, tone: attention, headline: "Verification: run the staging payment flow", updatedAt: "2026-11-27T01:10:00.000Z" }], initiativesSignedOff: 1 }
                 attentionCount: 0
                 delegations: []
 

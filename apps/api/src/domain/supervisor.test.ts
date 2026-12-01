@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
-import { SUPERVISOR_ID, type SupervisorOverview } from "@autopilot/contracts";
+import { InitiativeOperationSchema, SUPERVISOR_ID, SUPERVISOR_INITIATIVE_SUMMARY_MAX, type SupervisorOverview } from "@autopilot/contracts";
+import { applyInitiativeOperation } from "./initiatives";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { registerSupervisorRoutes } from "../supervisor-routes";
 import { registerChatRoutes } from "../chat-routes";
@@ -273,4 +274,22 @@ test("a receipt failure after enqueue returns an uncertain delivery response, no
   assert.match(first.json().error,/could not be confirmed/);
   assert.equal((await app.inject({method:'POST',url:'/api/supervisor/messages',payload})).statusCode,200);
   assert.equal((await f.db.one<any>(`select count(*)::int as n from chat_turns where surface='planning'`))!.n,1);
+});
+
+test("the overview tracks each project's open initiatives one level up: outcome and status, not items", async t => {
+  const f = await fixture(t);
+  const user = { kind: "user" as const, id: null, name: "Sjaak" };
+  await applyInitiativeOperation(f.db, "one", InitiativeOperationSchema.parse({
+    operation: "create", title: "Self-serve checkout", summary: "x".repeat(300),
+    items: [{ kind: "check", title: "Run the staging payment flow" }],
+  }), user);
+  await applyInitiativeOperation(f.db, "one", InitiativeOperationSchema.parse({ operation: "create", title: "Faster search" }), user);
+  const atlas = (await f.supervisor.overview()).projects.find(p => p.id === "one")!;
+  assert.deepEqual(atlas.initiatives.map(i => i.title).sort(), ["Faster search", "Self-serve checkout"]);
+  const checkout = atlas.initiatives.find(i => i.title === "Self-serve checkout")!;
+  assert.equal(checkout.statusLabel, "In progress");
+  assert.ok(checkout.summary.length <= SUPERVISOR_INITIATIVE_SUMMARY_MAX && checkout.summary.endsWith("…"));
+  assert.equal("items" in checkout || "phases" in checkout, false, "technical detail stays with the PM");
+  assert.equal(atlas.initiativesSignedOff, 0);
+  assert.deepEqual((await f.supervisor.overview()).projects.find(p => p.id === "two")!.initiatives, []);
 });

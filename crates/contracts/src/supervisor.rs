@@ -56,6 +56,26 @@ pub enum SupervisorCoverage {
     Partial,
 }
 
+/// One of a project's major initiatives as the Head of Product tracks it: the
+/// outcome and where it stands, one level above the PM's view. Items, phases
+/// and evidence stay with the project's PM.
+#[view]
+pub struct SupervisorInitiative {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub owner: String,
+    pub status: String,
+    pub status_label: String,
+    pub tone: String,
+    /// One line on what is still open.
+    pub headline: String,
+    pub updated_at: String,
+}
+
+/// How long an initiative's summary is in the portfolio; the PM holds the whole text.
+pub const SUPERVISOR_INITIATIVE_SUMMARY_MAX: usize = 280;
+
 #[view]
 pub struct SupervisorProject {
     pub id: String,
@@ -67,6 +87,10 @@ pub struct SupervisorProject {
     pub active_work: i64,
     pub source_at: Option<String>,
     pub coverage: SupervisorCoverage,
+    /// Open major initiatives, most recently changed first.
+    pub initiatives: Vec<SupervisorInitiative>,
+    /// How many initiatives were signed off; they are not listed.
+    pub initiatives_signed_off: i64,
 }
 
 #[contract]
@@ -144,8 +168,16 @@ pub fn supervisor_status_text(overview: &SupervisorOverview) -> String {
                 .collect::<Vec<_>>()
                 .join("\n");
             let conditions = project.conditions.iter().map(|condition| condition.as_str()).collect::<Vec<_>>().join(", ").replace('_', " ");
+            let initiatives: String = project
+                .initiatives
+                .iter()
+                .map(|initiative| {
+                    let headline = if initiative.headline.is_empty() { String::new() } else { format!(" ({})", initiative.headline) };
+                    format!("\n  Initiative: {} — {}{headline}", initiative.title, initiative.status_label)
+                })
+                .collect();
             format!(
-                "{} — {conditions} · stage {} · {} active · {} source coverage\n{}",
+                "{} — {conditions} · stage {} · {} active · {} source coverage\n{}{initiatives}",
                 project.name,
                 project.stage,
                 project.active_work,
@@ -160,4 +192,22 @@ pub fn supervisor_status_text(overview: &SupervisorOverview) -> String {
         overview.read_at,
         lines.join("\n\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_portfolio_report_names_each_projects_major_initiatives() {
+        let project: SupervisorProject = serde_json::from_value(serde_json::json!({
+            "id": "one", "name": "One", "stage": "active", "conversationId": null, "conditions": ["unknown"], "reports": [],
+            "activeWork": 0, "sourceAt": null, "coverage": "missing", "initiativesSignedOff": 1,
+            "initiatives": [{ "id": "init_1", "title": "Self-serve checkout", "summary": "", "owner": "", "status": "needs_check",
+                "statusLabel": "Needs a check", "tone": "attention", "headline": "Waiting on the staging check", "updatedAt": "now" }],
+        }))
+        .unwrap();
+        let overview = SupervisorOverview { read_at: "now".into(), limits: SUPERVISOR_LIMITS.into(), projects: vec![project], attention_count: 0, delegations: vec![] };
+        assert!(supervisor_status_text(&overview).contains("Initiative: Self-serve checkout — Needs a check (Waiting on the staging check)"));
+    }
 }
