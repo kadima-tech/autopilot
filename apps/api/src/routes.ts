@@ -956,6 +956,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return { ok: true };
   });
 
+  app.post(
+    "/api/terminals/:id/resize",
+    async (req: FastifyRequest<{ Params: { id: string }; Body: { cols?: number; rows?: number } }>, reply) => {
+      const body = req.body as { cols?: number; rows?: number } | undefined;
+      if (!terminals.resize(req.params.id, body?.cols, body?.rows)) return reply.code(404).send({ error: "not found" });
+      return { ok: true };
+    },
+  );
+
+  /**
+   * Planning-view shells: one or more per repository (application), working in
+   * that repository's main-branch checkout rather than any workstream's.
+   */
+  app.get("/api/repositories/:id/terminals", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    if (!(await db.one(`select id from repos where id = $1`, [req.params.id]))) return reply.code(404).send({ error: "not found" });
+    return { terminals: terminals.listForRepository(req.params.id) };
+  });
+
+  app.post(
+    "/api/repositories/:id/terminals",
+    async (
+      req: FastifyRequest<{ Params: { id: string }; Body: { name?: string; cols?: number; rows?: number } }>,
+      reply,
+    ) => {
+      const repo = await db.one<Row>(`select id, mirror_path, remote_url, default_branch from repos where id = $1`, [req.params.id]);
+      if (!repo) return reply.code(404).send({ error: "not found" });
+      const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
+      try {
+        const cwd = await repos.ensureMainCheckout(
+          String(repo.id),
+          String(repo.mirror_path),
+          repo.remote_url ? String(repo.remote_url) : null,
+          String(repo.default_branch || "main"),
+        );
+        const terminal = await terminals.createForRepository(String(repo.id), cwd, {
+          name: typeof body?.name === "string" ? body.name : undefined,
+          cols: typeof body?.cols === "number" ? body.cols : undefined,
+          rows: typeof body?.rows === "number" ? body.rows : undefined,
+        });
+        return { terminal };
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
   const setArchived = async (id: string, archived: boolean, reply: FastifyReply) => {
     const result = await commands.execute(
       { type: archived ? "workstream.archive" : "workstream.unarchive", payload: { workstreamId: id } },

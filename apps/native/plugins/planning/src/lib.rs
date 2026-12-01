@@ -28,6 +28,7 @@ use autopilot_chat::{
     ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
 };
 use autopilot_kit::screen::{self, ScreenEvent};
+use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
@@ -41,6 +42,7 @@ use autopilot_shared::planning::{
     PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::terminal::TerminalScope;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
@@ -164,6 +166,8 @@ pub struct PlanningScreen {
     project_record: Option<Project>,
     /// Run the tests, run the app and take a screenshot from a ticket.
     verify: Entity<VerifyPanel>,
+    /// The Terminal tab: shells in each repository's main-branch checkout.
+    terminal: Entity<TerminalPanel>,
     /// The initiatives beside the PM conversation.
     in_flight: Entity<InFlightPanel>,
 }
@@ -241,6 +245,7 @@ impl PlanningScreen {
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
         let verify = cx.new(|_| VerifyPanel::new(client.clone()));
+        let terminal = cx.new(|cx| TerminalPanel::new(client.clone(), cx));
         let in_flight = cx.new(|_| InFlightPanel::new());
         let screen = cx.entity().downgrade();
         in_flight.update(cx, |panel, _| {
@@ -258,6 +263,7 @@ impl PlanningScreen {
             in_flight,
             project_record: None,
             verify,
+            terminal,
             client,
             links,
             registry,
@@ -787,6 +793,24 @@ impl PlanningScreen {
             .unwrap_or_default()
     }
 
+    /// The Terminal tab: a shell in the main branch of each of the project's
+    /// repositories (its applications), never in a workstream's worktree.
+    fn render_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scopes = self
+            .project_record
+            .iter()
+            .flat_map(|project| &project.repositories)
+            .map(|repository| {
+                (
+                    TerminalScope::Repository(repository.id.clone()),
+                    repository.name.clone(),
+                )
+            })
+            .collect();
+        self.terminal.update(cx, |panel, cx| panel.show(scopes, cx));
+        self.terminal.clone().into_any_element()
+    }
+
     fn render_main(&self, cx: &mut Context<Self>) -> AnyElement {
         let chat = self.shown().map(|(_, chat)| chat.clone());
         let other = self.others.element();
@@ -804,6 +828,7 @@ impl PlanningScreen {
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
             PlanningTab::Mcps => Some(self.render_mcps(cx)),
+            PlanningTab::Terminal => Some(self.render_terminal(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };

@@ -525,6 +525,7 @@ mod tests {
                 ("Notes", true),
                 ("Memory", true),
                 ("MCPs", true),
+                ("Terminal", true),
                 ("Cards", false),
             ]
         );
@@ -559,6 +560,7 @@ mod tests {
                 "autopilot.planning/breakouts",
                 "autopilot.planning/memory",
                 "autopilot.planning/mcps",
+                "autopilot.planning/terminal",
                 "acme.kanban/cards",
             ],
             "one place earlier is applied; a move past the end is ignored"
@@ -614,6 +616,7 @@ mod tests {
                 "Notes",
                 "Memory",
                 "MCPs",
+                "Terminal",
                 "Cards"
             ]
         );

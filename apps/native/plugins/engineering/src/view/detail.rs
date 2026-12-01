@@ -14,6 +14,7 @@ use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::usage::{workstream_usage, workstream_usage_line, workstream_usage_measured};
 use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_shared::terminal::TerminalScope;
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -2173,6 +2174,12 @@ impl EngineeringScreen {
             (None, Tab::Ci) => {
                 self.ci.update(cx, |ci, cx| ci.visit(cx));
                 self.ci.clone().into_any_element()
+            }
+            (None, Tab::Terminal) => {
+                let scope = TerminalScope::Workstream(ws.id.clone());
+                self.terminal
+                    .update(cx, |panel, cx| panel.show(vec![(scope, "Workstream".to_owned())], cx));
+                self.terminal.clone().into_any_element()
             }
             (None, Tab::Verify) => {
                 let project = self.app.project(&ws.project_id).cloned();

@@ -41,9 +41,12 @@ fn rebind_keys(config: &WorkspaceConfig, plugins: &[KeyBinding], cx: &mut App) {
 
     cx.clear_key_bindings();
     autopilot_ui::init(cx);
-    // Plain keys navigate only while the composer is not focused.
-    let list = format!("{KEY_CONTEXT} && !TextInput");
+    // Plain keys navigate only while neither the composer nor a terminal is
+    // focused: a shell types them.
+    let terminal = autopilot_kit::terminal_panel::CONTEXT;
+    let list = format!("{KEY_CONTEXT} && !TextInput && !{terminal}");
     cx.bind_keys(autopilot_ui::list::bindings(&list));
+    cx.bind_keys(autopilot_kit::terminal_panel::bindings());
     cx.bind_keys(plugins.iter().cloned());
     cx.bind_keys(super::overlay_bindings());
     cx.bind_keys(palette::bindings());

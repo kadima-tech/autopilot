@@ -19,6 +19,7 @@ use autopilot_chat::WidgetRegistry;
 use autopilot_kit::ci_panel::{CiEvent, CiPanel};
 use autopilot_kit::stages_panel::{StagesEvent, StagesPanel};
 use autopilot_kit::verify_inspector::VerifyInspector;
+use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
@@ -53,10 +54,12 @@ enum Tab {
     Verify,
     /// The runs and logs of the branch the work builds against.
     Ci,
+    /// Shells in the work's checkout.
+    Terminal,
 }
 
 impl Tab {
-    const ALL: [Tab; 7] = [
+    const ALL: [Tab; 8] = [
         Tab::Activity,
         Tab::Task,
         Tab::Stages,
@@ -64,6 +67,7 @@ impl Tab {
         Tab::Memory,
         Tab::Verify,
         Tab::Ci,
+        Tab::Terminal,
     ];
 
     fn key(self) -> &'static str {
@@ -75,6 +79,7 @@ impl Tab {
             Tab::Memory => "memory",
             Tab::Verify => "verify",
             Tab::Ci => "ci",
+            Tab::Terminal => "terminal",
         }
     }
 
@@ -87,6 +92,7 @@ impl Tab {
             Tab::Memory => "Memory",
             Tab::Verify => "Check",
             Tab::Ci => "CI",
+            Tab::Terminal => "Terminal",
         }
     }
 
@@ -135,6 +141,8 @@ pub struct EngineeringScreen {
     /// The CI tab: the selected work's branch runs and their logs.
     ci: Entity<CiPanel>,
     _ci: Subscription,
+    /// The Terminal tab: shells in the selected work's checkout.
+    terminal: Entity<TerminalPanel>,
     /// The Stages tab: Discovery, the implementation and Review.
     stages: Entity<StagesPanel>,
     _stages: Subscription,
@@ -159,6 +167,7 @@ impl EngineeringScreen {
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
         let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
+        let terminal = cx.new(|cx| TerminalPanel::new(context.client.clone(), cx));
         let host = context.host.clone();
         let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, cx| {
             match event {
@@ -176,6 +185,7 @@ impl EngineeringScreen {
             verify,
             ci,
             _ci: ci_events,
+            terminal,
             stages,
             _stages: stage_events,
             inspector,
