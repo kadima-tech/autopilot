@@ -11,6 +11,7 @@ mod detail;
 mod discovery;
 mod drag;
 mod investigation;
+mod references;
 mod new_task;
 mod toolbar;
 
@@ -20,6 +21,7 @@ use autopilot_shared::api::command_outcome;
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::harness::HarnessSelection;
 use autopilot_shared::present::now_seconds;
+use autopilot_shared::planning::task_detail::FollowUpKind;
 use autopilot_shared::planning::board::{
     board_view, overlay_moves, BoardFilters, DropPosition, TaskMove,
 };
@@ -29,7 +31,7 @@ use column::board_columns;
 use discovery::DiscoveryForm;
 use new_task::{NewTaskDialog, NewTaskEvent};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription,
+    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Entity, KeyDownEvent, SharedString, Subscription,
     Window,
 };
 use std::cell::RefCell;
@@ -73,11 +75,24 @@ pub struct BoardState {
     drop_target: Option<(String, &'static str, DropPosition)>,
     error: Option<String>,
     notice: Option<String>,
+    /// The tickets selected as references for the composer, in the order
+    /// they were picked, and whether plain clicks select.
+    selected: Vec<String>,
+    selecting: bool,
     /// The card a task reference opened.
     focused: Option<String>,
     /// The task whose details page is open.
     open: Option<String>,
     runs_expanded: bool,
+    /// The first screenshot the open ticket's gallery shows, and the
+    /// full-size viewer over it with the focus it takes and gives back.
+    gallery_first: usize,
+    viewer: Option<(Vec<autopilot_shared::images::AttachmentRef>, usize)>,
+    viewer_focus: gpui::FocusHandle,
+    focus_viewer: bool,
+    return_focus: Option<gpui::FocusHandle>,
+    /// The window's width, read at render, to size the gallery.
+    pub(crate) viewport_width: f32,
     /// The Skip design form on the open task: shown, its reason, and its write.
     skip_open: bool,
     skip_busy: bool,
@@ -89,6 +104,16 @@ pub struct BoardState {
     worker: Option<(String, HarnessSelection)>,
     worker_busy: bool,
     worker_error: Option<String>,
+    /// The open ticket's brief, read with the ticket (the board's summary
+    /// leaves it out), and whether a long one is unfolded.
+    brief: crate::Loaded<Option<String>>,
+    brief_expanded: bool,
+    /// The follow-up review sheet: the item and what it is for, its editable
+    /// note, its error, and the follow-ups already sent to the project manager.
+    follow_up: Option<(String, FollowUpKind)>,
+    follow_up_note: Entity<TextInput>,
+    follow_up_error: Option<String>,
+    follow_ups_sent: Vec<(String, String, FollowUpKind)>,
     /// The New task dialog, while it is open.
     new_task: Option<(Entity<NewTaskDialog>, Subscription)>,
     /// Each column's virtualized card list, by status.
@@ -148,9 +173,17 @@ impl BoardState {
             drop_target: None,
             error: None,
             notice: None,
+            selected: Vec::new(),
+            selecting: false,
             focused: None,
             open: None,
             runs_expanded: false,
+            gallery_first: 0,
+            viewer: None,
+            viewer_focus: cx.focus_handle(),
+            focus_viewer: false,
+            return_focus: None,
+            viewport_width: 900.,
             skip_open: false,
             skip_busy: false,
             skip_error: None,
@@ -159,6 +192,12 @@ impl BoardState {
             worker: None,
             worker_busy: false,
             worker_error: None,
+            brief: crate::Loaded::default(),
+            brief_expanded: false,
+            follow_up: None,
+            follow_up_note: cx.new(|cx| TextInput::new("The note the project manager receives", cx).multiline(8).min_rows(3)),
+            follow_up_error: None,
+            follow_ups_sent: Vec::new(),
             new_task: None,
             lists: RefCell::default(),
         }
@@ -388,6 +427,11 @@ impl PlanningScreen {
             .min_w_0()
             .flex()
             .flex_col()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && this.board.selecting {
+                    this.set_selecting(false, cx);
+                }
+            }))
             .child(self.render_board_head(&view, &filters, cx))
             .child(self.render_scope_bar(&view, &filters, cx))
             .when(self.board.identity_open, |el| {
@@ -404,6 +448,7 @@ impl PlanningScreen {
                 el.child(self.render_empty(&view, &filters, cx))
             })
             .child(board_columns(columns))
+            .child(self.render_references(tasks, cx))
             .children(self.board.new_task.as_ref().map(|(dialog, _)| dialog.clone()))
             .into_any_element()
     }

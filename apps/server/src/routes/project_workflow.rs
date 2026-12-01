@@ -1,6 +1,5 @@
 //! `GET`/`PUT /api/projects/:id/workflow`: a project's stored workflow, or
-//! the default when it never saved one. New in the Rust server; there is no
-//! TypeScript handler to hold it to.
+//! the default when it never saved one. New in the Rust server.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

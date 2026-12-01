@@ -4,6 +4,7 @@
 use super::images::{attachment_row, mention_chip};
 use super::tone_line;
 use crate::registry::{kinds, ChatWidget, WidgetCx};
+use autopilot_shared::chat::a2ui::{self, Piece};
 use autopilot_shared::chat::{latest_thinking_line, ChatEntry};
 use autopilot_shared::images::{attachment_refs, prompt_layout, Inline, PromptBlock};
 use autopilot_shared::present::Tone;
@@ -29,7 +30,9 @@ impl ChatWidget for Prompt {
     ) -> AnyElement {
         let base = theme().base;
         let images = attachment_refs(&entry.attachments);
-        let layout = prompt_layout(entry.text(), &images);
+        // An A2UI reply reads as what the user did, not as protocol JSON.
+        let shown = a2ui::transport::visible_user_text(entry.text());
+        let layout = prompt_layout(shown.as_deref().unwrap_or(entry.text()), &images);
         let id = entry.markdown_id();
         let mut blocks: Vec<AnyElement> = Vec::new();
         for (block_ix, block) in layout.blocks.iter().enumerate() {
@@ -124,7 +127,39 @@ impl ChatWidget for Answer {
         kinds::ANSWER
     }
 
-    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(&self, entry: &ChatEntry, ctx: &WidgetCx, _: &mut Window, cx: &mut App) -> AnyElement {
+        // An answer without an A2UI block is one Markdown piece, rendered
+        // exactly as before; a surface its message created is drawn where the
+        // block was, between the prose.
+        let pieces = a2ui::layout(entry.text());
+        let id = entry.markdown_id();
+        let mut parts: Vec<AnyElement> = Vec::new();
+        for (ix, piece) in pieces.iter().enumerate() {
+            let markdown_id = if ix == 0 { id.clone() } else { format!("{id}-{ix}") };
+            match piece {
+                Piece::Markdown(text) => parts.extend(markdown::render_message(
+                    text,
+                    &markdown_id,
+                    &entry.key,
+                    ctx.links,
+                    ctx.selection,
+                )),
+                // A block this renderer could not read stays visible as code.
+                Piece::Unrendered(body) => parts.extend(markdown::render_message(
+                    &format!("```json\n{body}```\n"),
+                    &markdown_id,
+                    &entry.key,
+                    ctx.links,
+                    ctx.selection,
+                )),
+                Piece::Surface(surface) => parts.push(
+                    ctx.actions
+                        .a2ui
+                        .view(surface, &ctx.actions.reply, ctx.links, cx)
+                        .into_any_element(),
+                ),
+            }
+        }
         let prose = div()
             .w_full()
             .min_w_0()
@@ -132,13 +167,7 @@ impl ChatWidget for Answer {
             .flex_col()
             .gap(px(8.))
             .line_height(px(19.))
-            .children(markdown::render_message(
-                entry.text(),
-                &entry.markdown_id(),
-                &entry.key,
-                ctx.links,
-                ctx.selection,
-            ));
+            .children(parts);
         labelled(entry, ctx).child(prose).into_any_element()
     }
 }
@@ -225,6 +254,8 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                reply: Rc::new(|_, _, _| {}),
+                a2ui: Default::default(),
                 chat: None,
             };
             let clocks = HashMap::new();
@@ -292,6 +323,8 @@ mod tests {
                 answer: Rc::new(|_, _, _| {}),
                 open_images: Rc::new(|_, _, _, _| {}),
                 begin_config: Rc::new(|_, _, _| {}),
+                reply: Rc::new(|_, _, _| {}),
+                a2ui: Default::default(),
                 chat: None,
             };
             let clocks = HashMap::new();
@@ -486,6 +519,8 @@ mod tests {
                     answer: Rc::new(|_, _, _| {}),
                     open_images: Rc::new(|_, _, _, _| {}),
                     begin_config: Rc::new(|_, _, _| {}),
+                    reply: Rc::new(|_, _, _| {}),
+                    a2ui: Default::default(),
                     chat: None,
                 },
                 clocks: HashMap::new(),

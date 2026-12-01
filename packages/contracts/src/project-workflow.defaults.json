@@ -42,10 +42,10 @@
     }
   ],
   "links": [
-    { "from": "planning", "to": "engineering", "label": "Engineering tickets", "trigger": "ticket.ready" },
+    { "from": "planning", "to": "engineering", "label": "Engineering tickets", "trigger": "ticket.ready", "response": "work.reported" },
     { "from": "planning", "to": "design", "label": "Design tickets", "trigger": "design.requested" },
     { "from": "planning", "to": "canvas", "label": "Product directions", "trigger": "direction.proposed" },
     { "from": "design", "to": "engineering", "label": "Approved designs", "trigger": "design.approved" },
-    { "from": "engineering", "to": "planning", "label": "Worker reports", "trigger": "work.reported" }
+    { "from": "canvas", "to": "engineering", "label": "Approved designs", "trigger": "design.approved" }
   ]
 }

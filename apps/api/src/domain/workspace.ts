@@ -5,6 +5,7 @@ import {
   PluginManifest,
   manifestProblem,
   resolveLayout,
+  withNewDefaults,
   type InstalledPlugin,
   type WorkspaceConfig,
 } from "@autopilot/contracts";
@@ -61,7 +62,7 @@ export async function loadWorkspace(db: Db): Promise<WorkspaceConfig> {
   const plugins = await listPlugins(db);
   const row = await db.one<Row>(`select layout, revision from workspace_layouts where id = $1`, [LAYOUT_ID]);
   const saved = Layout.safeParse(parseJson(row?.layout));
-  const layout = saved.success ? saved.data : DEFAULT_LAYOUT;
+  const layout = saved.success ? withNewDefaults(saved.data) : DEFAULT_LAYOUT;
   return { plugins, layout, resolved: resolveLayout(layout, plugins), revision: Number(row?.revision ?? 0) };
 }
 

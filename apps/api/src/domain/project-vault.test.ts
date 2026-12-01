@@ -28,7 +28,7 @@ import { PROJECT_VAULT_WAIT, WorkstreamTurnSource } from "./chat/sources/workstr
 import type { ClaimOptions } from "./chat/turn-source";
 import { registerRoutes } from "../routes";
 import { registerAuth } from "./auth";
-import { approveClientDevice, registerClientDevice } from "./client-devices";
+import { decideClientDevice, storeClientDevice } from "./testing";
 import { CommandService } from "./commands";
 import { rotateVault, saveVault } from "./harness-credentials";
 import { getProjectVault, isLocalPath, listRotationProjectFiles } from "./project-vault";
@@ -491,16 +491,13 @@ test("the checkout's path is offered as a seed only to a worker on the same comp
 test("a private repository is created for a checkout and its push credential is sealed to the asking device", async (t) => {
   const f = await fixture(t);
   const deviceSecret = randomBytes(32).toString("base64url");
-  const registered = await registerClientDevice(f.db, { name: "MacBook", machineId: MAC, publicKey: await sealedBoxPublicKey(deviceSecret) });
-  assert.equal(registered.ok, true);
-  if (!registered.ok) return;
-  const deviceId = registered.device.id;
+  const deviceId = await storeClientDevice(f.db, { name: "MacBook", machineId: MAC, publicKey: await sealedBoxPublicKey(deviceSecret) });
 
   const pending = await f.run("forge.repository.create", { forge: "fake-forge", name: "home-network", deviceId });
   assert.equal(pending.ok, true, pending.error);
   assert.equal(pending.result?.access, null, "a device that is not approved is handed no credential");
 
-  await approveClientDevice(f.db, deviceId);
+  await decideClientDevice(f.db, deviceId, "approved");
   const created = await f.run("forge.repository.create", { forge: "fake-forge", owner: "acme", name: "home-network", deviceId });
   assert.equal(created.ok, true, created.error);
   const repository = created.result?.repository as Row;

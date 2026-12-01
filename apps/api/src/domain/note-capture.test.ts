@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseCommand } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import { CommandService } from "./commands";
 import { NoteCaptureService, routeNote, type RouteProject } from "./note-capture";
-import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
-import { transferProjectNote } from "./note-transfer";
+import { getProjectNoteView } from "./project-notes";
 import { EventStore } from "./store";
 
 async function fixture(
@@ -208,93 +206,4 @@ test("a failed route is readable, recoverable and resumes after a restart", asyn
   assert.equal(await restarted.recover(), 1);
   const resumed = await waitForCapture(restarted, "ncap_restart", ["filed", "needs_project", "failed"]);
   assert.equal(resumed.status, "filed");
-});
-
-test("transfer moves the note, preserves content/author/capture time and records both histories", async (t) => {
-  const fixtureDb = await fixture();
-  t.after(fixtureDb.close);
-  const { captures, db, commands } = fixtureDb;
-
-  const accepted = await captures.capture(
-    { title: "Cross-project idea", body: "This belongs with onboarding." },
-    "author-a",
-  );
-  assert.equal(accepted.ok, true);
-  if (!accepted.ok) return;
-  const filed = await waitForCapture(captures, accepted.capture.id, ["filed", "needs_project", "failed"]);
-  assert.equal(filed.status, "filed");
-  assert.equal(filed.projectId, "p1");
-
-  const before = await getProjectNoteView(db, "p1", filed.projectNoteId!);
-  assert.ok(before);
-
-  const result = await transferProjectNote(db, {
-    noteId: before.id,
-    fromProjectId: "p1",
-    targetProjectId: "p2",
-    expectedRevision: before.revision,
-    actorId: "local-user",
-  });
-  assert.equal(result.ok, true, result.ok ? undefined : result.error);
-  if (!result.ok) return;
-
-  assert.equal(result.note.projectId, "p2");
-  assert.equal(result.note.body, before.body);
-  assert.equal(result.note.title, before.title);
-  assert.equal(result.note.createdBy, "author-a");
-  assert.equal(result.note.createdAt, before.createdAt);
-  assert.equal(result.note.revision, before.revision + 1);
-  assert.equal(result.note.transfers?.length, 1);
-  assert.equal(result.note.transfers?.[0]?.fromProjectId, "p1");
-  assert.equal(result.note.transfers?.[0]?.fromProjectName, "Onboarding");
-  assert.equal(result.note.transfers?.[0]?.toProjectId, "p2");
-  assert.equal(result.note.transfers?.[0]?.toProjectName, "Billing");
-
-  // The source no longer lists it; the destination does.
-  assert.equal((await listProjectNoteViews(db, "p1", { includeArchived: true })).length, 0);
-  assert.equal((await listProjectNoteViews(db, "p2", { includeArchived: true })).length, 1);
-  assert.equal(await getProjectNoteView(db, "p1", before.id), null);
-
-  // The capture tray follows the note to its new project.
-  const movedCapture = await captures.get(filed.id);
-  assert.equal(movedCapture?.projectId, "p2");
-
-  // The command path emits note invalidations for both projects.
-  const messages: any[] = [];
-  fixtureDb.store.bus.on("message", (message) => messages.push(message));
-  const second = await commands.execute(
-    parseCommand({
-      type: "projectNote.transfer",
-      payload: { projectId: "p2", noteId: before.id, targetProjectId: "p1" },
-    }),
-  );
-  assert.equal(second.ok, true, second.error);
-  assert.ok(messages.some((message) => message.kind === "notes" && message.projectId === "p1"));
-  assert.ok(messages.some((message) => message.kind === "notes" && message.projectId === "p2"));
-
-  const promoted = await commands.execute(
-    parseCommand({
-      type: "projectNote.create",
-      payload: { projectId: "p1", title: "Promotable", body: "Shape me" },
-    }),
-  );
-  assert.equal(promoted.ok, true);
-  const noteId = String(promoted.result?.noteId);
-  await commands.execute(
-    parseCommand({ type: "projectNote.shape", payload: { projectId: "p1", noteId } }),
-  );
-  await commands.execute(
-    parseCommand({
-      type: "projectNote.promote",
-      payload: { projectId: "p1", noteId, title: "Ticket" },
-    }),
-  );
-  const rejected = await commands.execute(
-    parseCommand({
-      type: "projectNote.transfer",
-      payload: { projectId: "p1", noteId, targetProjectId: "p2" },
-    }),
-  );
-  assert.equal(rejected.ok, false);
-  assert.match(rejected.error ?? "", /promoted.*cannot move/i);
 });

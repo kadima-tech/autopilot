@@ -10,7 +10,9 @@ use crate::chat::{
     ChatEntry, ChatEntryKind, ChatRole, ChatWidgetData, ComposerPlaceholder, ComposerSpec,
     WidgetKind,
 };
+use crate::chat::choice::ChoiceOption;
 use crate::de;
+use crate::harness::RequestFields;
 use crate::images::AttachmentRef;
 use crate::present::{plural, Tone};
 use crate::visual_evidence::{self, RunVisuals, VisualEvidenceView};
@@ -98,6 +100,21 @@ pub struct ProjectTask {
     /// The worker harness/account/model this ticket starts on.
     #[serde(deserialize_with = "de::opt")]
     pub worker: Option<TaskWorkerChoice>,
+    /// The approved design spec pinned to this ticket, without its body.
+    #[serde(deserialize_with = "de::opt")]
+    pub design_spec_summary: Option<TaskDesignSpecSummary>,
+}
+
+/// A pinned design spec as the board carries it (`ProjectTaskDesignSpecSummary`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TaskDesignSpecSummary {
+    #[serde(deserialize_with = "de::string")]
+    pub review_id: String,
+    #[serde(deserialize_with = "de::string")]
+    pub title: String,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub version: Option<i64>,
 }
 
 /// The worker harness/account/model a ticket starts on (`ProjectTaskWorkerChoice`).
@@ -213,7 +230,8 @@ pub struct DiscoveryDecision {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskDiscovery {
-    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted` or `split_recorded`.
+    /// `discovering`, `blocked`, `proceed`, `split_proposed`, `risk_accepted`,
+    /// `split_recorded`, `needs_human`, `options_proposed` or `option_chosen`.
     #[serde(deserialize_with = "de::string")]
     pub status: String,
     #[serde(deserialize_with = "de::vec")]
@@ -233,11 +251,24 @@ pub struct TaskDiscovery {
     pub packages: Vec<DiscoveryPackage>,
     #[serde(deserialize_with = "de::opt")]
     pub decision: Option<DiscoveryDecision>,
+    /// The approaches to choose among, each in the words the workstream's
+    /// choice card shows (`optionCards`).
+    #[serde(deserialize_with = "de::vec")]
+    pub option_cards: Vec<ChoiceOption>,
+    /// The constraints the user stated, verbatim.
+    #[serde(deserialize_with = "de::vec")]
+    pub constraints: Vec<String>,
+    /// The approach the user chose, in one line; `None` until they choose.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub choice_line: Option<String>,
     #[serde(deserialize_with = "de::string")]
     pub label: String,
     /// The run waits on the user and nothing may be implemented.
     #[serde(deserialize_with = "de::flag")]
     pub open: bool,
+    /// Discovery could not run (its turn failed), rather than asking a person something.
+    #[serde(deserialize_with = "de::flag")]
+    pub failed: bool,
 }
 
 /// The investigation that runs first on a repeat report: why the earlier
@@ -295,7 +326,7 @@ pub struct TaskStats {
     pub deletions: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TaskWorkstream {
     #[serde(deserialize_with = "de::string")]
@@ -317,6 +348,23 @@ pub struct TaskWorkstream {
     /// The newest run on this workstream, for the harness/model it used.
     #[serde(deserialize_with = "de::opt")]
     pub latest_run: Option<TaskRun>,
+    /// The pull request this workstream opened, when it has one.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub pr_url: Option<String>,
+    #[serde(deserialize_with = "de::opt_number")]
+    pub pr_number: Option<i64>,
+    /// The forge's reading of that pull request (merged, draft).
+    #[serde(deserialize_with = "de::opt")]
+    pub change_request: Option<crate::api::ChangeRequest>,
+    /// The branch's CI as the control plane last observed it.
+    #[serde(deserialize_with = "de::opt")]
+    pub ci: Option<crate::ci::CiObservation>,
+    /// Recommendations the engineer left at sign-off; never blockers.
+    #[serde(deserialize_with = "de::vec")]
+    pub result_follow_ups: Vec<String>,
+    /// The last completed run's summary of what it delivered.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub result_summary: Option<String>,
 }
 
 /// The newest run's harness/model, as the task page reads it.
@@ -1580,14 +1628,19 @@ impl NextStep {
     }
 }
 
-/// The `/api/commands` call a next step makes, as `(type, payload)`.
-pub fn step_command(review: &DesignReview, target: &str) -> Option<(&'static str, Value)> {
+/// The `/api/commands` call a next step makes, as `(type, payload)`. The
+/// harness the composer has selected runs the stage this step starts, as it
+/// does for a reply.
+pub fn step_command(
+    review: &DesignReview,
+    target: &str,
+    harness: &RequestFields,
+) -> Option<(&'static str, Value)> {
     if target == "stage" {
         let stage = review.next_stage.as_deref().unwrap_or("brief");
-        return Some((
-            "design.stage.run",
-            json!({ "reviewId": review.id, "stage": stage, "notes": "" }),
-        ));
+        let mut payload = json!({ "reviewId": review.id, "stage": stage, "notes": "" });
+        apply_harness(&mut payload, harness);
+        return Some(("design.stage.run", payload));
     }
     let mut parts = target.strip_prefix("gate:")?.splitn(2, ':');
     let gate = parts.next()?;
@@ -1596,36 +1649,42 @@ pub fn step_command(review: &DesignReview, target: &str) -> Option<(&'static str
         "g1" => "Brief approved so discovery can continue to the designs.",
         _ => "Approved in the workspace.",
     };
-    Some((
-        "design.gate.decide",
-        json!({
-            "reviewId": review.id, "gate": gate, "decision": "approved",
-            "versionId": version, "note": note,
-        }),
-    ))
+    let mut payload = json!({
+        "reviewId": review.id, "gate": gate, "decision": "approved",
+        "versionId": version, "note": note,
+    });
+    apply_harness(&mut payload, harness);
+    Some(("design.gate.decide", payload))
 }
 
-/// `design.message.send`'s payload; a chosen harness carries the default
-/// model sentinel, as the web's `picks()` does.
-pub fn message_payload(
-    review_id: &str,
-    text: &str,
-    harness: Option<&str>,
-    profile_id: Option<&str>,
-    model: Option<&str>,
-) -> Value {
-    let mut payload = json!({ "reviewId": review_id, "text": text.trim() });
-    let harness = harness.map(str::trim).filter(|h| !h.is_empty());
-    let model = model.map(str::trim).filter(|m| !m.is_empty());
+/// Adds the chosen harness, account and model to a design command's payload;
+/// a chosen harness carries the default model sentinel, as the web's
+/// `picks()` does. Nothing chosen leaves the payload to routing.
+fn apply_harness(payload: &mut Value, fields: &RequestFields) {
+    let harness = fields.adapter.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    let model = fields.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
     if let Some(harness) = harness {
         payload["harness"] = json!(harness);
-        if let Some(profile) = profile_id.map(str::trim).filter(|p| !p.is_empty()) {
+        let profile = fields.profile_id.as_deref().map(str::trim);
+        if let Some(profile) = profile.filter(|p| !p.is_empty()) {
             payload["profileId"] = json!(profile);
         }
     }
     if harness.is_some() || model.is_some() {
         payload["model"] = json!(model.unwrap_or(HARNESS_DEFAULT_MODEL));
     }
+}
+
+/// `design.message.send`'s payload.
+pub fn message_payload(review_id: &str, text: &str, harness: &RequestFields) -> Value {
+    let mut payload = json!({ "reviewId": review_id, "text": text.trim() });
+    apply_harness(&mut payload, harness);
+    payload
+}
+
+/// A design command's payload with what the composer has selected (see [`apply_harness`]).
+pub fn with_selected_harness(mut payload: Value, fields: &RequestFields) -> Value {
+    apply_harness(&mut payload, fields);
     payload
 }
 
@@ -1639,6 +1698,23 @@ impl ApiClient {
         }
         self.get_json::<Body>("/api/project-tasks")
             .map(|body| body.tasks)
+    }
+
+    /// One ticket's brief: the objective the board's summary leaves out.
+    pub fn project_task_brief(&self, id: &str) -> ApiResult<String> {
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Task {
+            #[serde(deserialize_with = "de::string")]
+            objective: String,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct Body {
+            task: Task,
+        }
+        self.get_json::<Body>(&format!("/api/project-tasks/{}", encode(id)))
+            .map(|body| body.task.objective)
     }
 
     pub fn design_review(&self, id: &str) -> ApiResult<DesignReview> {
@@ -1790,10 +1866,44 @@ mod tests {
     }
 
     #[test]
+    fn a_next_step_runs_on_the_selected_harness() {
+        let harness = RequestFields {
+            adapter: Some("claude".into()),
+            profile_id: Some("prof_work".into()),
+            model: Some("opus".into()),
+        };
+        let (_, stage) = step_command(&review(None), "stage", &harness).unwrap();
+        assert_eq!(stage["harness"], "claude");
+        assert_eq!(stage["profileId"], "prof_work");
+        assert_eq!(stage["model"], "opus");
+        let (_, gate) = step_command(&review(Some("g1")), "gate:g1:v1", &harness).unwrap();
+        assert_eq!(gate["harness"], "claude");
+        let (_, plain) = step_command(&review(None), "stage", &RequestFields::default()).unwrap();
+        assert!(plain.get("harness").is_none() && plain.get("model").is_none());
+    }
+
+    #[test]
+    fn a_prototype_runs_on_the_selected_harness() {
+        let chosen = RequestFields {
+            adapter: Some("codex".into()),
+            profile_id: Some("prof_work".into()),
+            model: None,
+        };
+        let payload = with_selected_harness(prototype_payload("r1", "d1"), &chosen);
+        assert_eq!(payload["harness"], "codex");
+        assert_eq!(payload["profileId"], "prof_work");
+        assert_eq!(payload["model"], json!(HARNESS_DEFAULT_MODEL));
+        assert_eq!(
+            with_selected_harness(prototype_payload("r1", "d1"), &RequestFields::default()),
+            prototype_payload("r1", "d1")
+        );
+    }
+
+    #[test]
     fn the_next_step_follows_the_pending_gate() {
         let g1 = next_step(&review(Some("g1"))).unwrap();
         assert_eq!(g1.target, "gate:g1:b2");
-        let (kind, payload) = step_command(&review(Some("g1")), &g1.target).unwrap();
+        let (kind, payload) = step_command(&review(Some("g1")), &g1.target, &RequestFields::default()).unwrap();
         assert_eq!(kind, "design.gate.decide");
         assert_eq!(payload["versionId"], "b2");
         assert_eq!(payload["gate"], "g1");
@@ -1810,7 +1920,7 @@ mod tests {
         let mut fresh = review(None);
         fresh.versions.clear();
         let start = next_step(&fresh).unwrap();
-        let (kind, payload) = step_command(&fresh, &start.target).unwrap();
+        let (kind, payload) = step_command(&fresh, &start.target, &RequestFields::default()).unwrap();
         assert_eq!(
             (kind, payload["stage"].as_str()),
             ("design.stage.run", Some("brief"))
@@ -1825,7 +1935,7 @@ mod tests {
         let mut done = review(Some("g3"));
         done.status = "handed_off".into();
         assert_eq!(next_step(&done), None);
-        assert_eq!(step_command(&done, "gate:g1:"), None);
+        assert_eq!(step_command(&done, "gate:g1:", &RequestFields::default()), None);
     }
 
     #[test]
@@ -1879,23 +1989,43 @@ mod tests {
     #[test]
     fn a_message_carries_the_chosen_harness_with_the_default_model() {
         assert_eq!(
-            message_payload("r1", " hi ", None, None, None),
+            message_payload(
+                "r1",
+                " hi ",
+                &RequestFields::default(),
+            ),
             json!({ "reviewId": "r1", "text": "hi" })
         );
         assert_eq!(
-            message_payload("r1", "hi", Some("claude"), None, None),
+            message_payload(
+                "r1",
+                "hi",
+                &RequestFields { adapter: Some("claude".into()), ..Default::default() },
+            ),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "model": "default" })
         );
         assert_eq!(
-            message_payload("r1", "hi", Some("claude"), None, Some("opus")),
+            message_payload(
+                "r1",
+                "hi",
+                &RequestFields { adapter: Some("claude".into()), model: Some("opus".into()), ..Default::default() },
+            ),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "model": "opus" })
         );
         assert_eq!(
-            message_payload("r1", "hi", None, None, Some("opus")),
+            message_payload(
+                "r1",
+                "hi",
+                &RequestFields { model: Some("opus".into()), ..Default::default() },
+            ),
             json!({ "reviewId": "r1", "text": "hi", "model": "opus" })
         );
         assert_eq!(
-            message_payload("r1", "hi", Some("claude"), Some("prof_work"), Some("opus")),
+            message_payload(
+                "r1",
+                "hi",
+                &RequestFields { adapter: Some("claude".into()), profile_id: Some("prof_work".into()), model: Some("opus".into()), ..Default::default() },
+            ),
             json!({ "reviewId": "r1", "text": "hi", "harness": "claude", "profileId": "prof_work", "model": "opus" })
         );
     }

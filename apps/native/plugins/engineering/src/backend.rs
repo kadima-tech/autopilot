@@ -7,6 +7,7 @@ use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_kit::widgets::{ATTENTION, DISCARD_UNPUSHED, PUSH_UNPUSHED, RETRY};
 use autopilot_shared::actions::{self, Command};
 use autopilot_shared::api::{ApiClient, ApiResult, Attention, Workstream};
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::chat::{
     workstream_composer, ChatEntry, ChatEntryKind, ChatRef, ChatRole, ChatSurface, ChatView,
     ChatWidgetData, ComposerSpec, WidgetKind,
@@ -98,7 +99,13 @@ impl ChatBackend for WorkstreamBackend {
         Command::stop(&self.chat()).run(client).map(|_| None)
     }
 
-    fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+    fn decide(
+        &self,
+        client: &ApiClient,
+        target: &str,
+        decision: &str,
+        _: &RequestFields,
+    ) -> Outcome {
         let command = match (approval_command(target, decision), decision) {
             (Some(command), _) => command,
             (None, RETRY) => Command::retry(target),

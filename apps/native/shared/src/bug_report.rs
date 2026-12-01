@@ -381,25 +381,40 @@ impl Here {
     }
 }
 
+impl Here {
+    /// Whether `runtime` reports this computer's machine id.
+    pub fn same_machine(&self, runtime: &Runtime) -> bool {
+        self.machine_id
+            .as_deref()
+            .is_some_and(|id| runtime.machine_id.as_deref() == Some(id))
+    }
+
+    /// Whether `runtime`, a worker that predates machine ids, is on this host.
+    pub fn same_host(&self, runtime: &Runtime) -> bool {
+        let Some(host) = self.host.as_deref().filter(|host| !host.is_empty()) else {
+            return false;
+        };
+        runtime.machine_id.is_none()
+            && runtime
+                .host
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// Whether `runtime` runs on this computer, by machine id or else host.
+    pub fn runs(&self, runtime: &Runtime) -> bool {
+        self.same_machine(runtime) || self.same_host(runtime)
+    }
+}
+
 /// The computer the user is on, with the runtime registered for it: the one
 /// reporting the same machine id, else (for a worker that predates machine
 /// ids) the one on the same host.
 pub fn computer(here: &Here, runtimes: &[Runtime]) -> Computer {
-    let by_machine = here.machine_id.as_deref().and_then(|id| {
-        runtimes
-            .iter()
-            .find(|r| r.machine_id.as_deref() == Some(id))
-    });
-    let by_host = || {
-        let host = here.host.as_deref().filter(|host| !host.is_empty())?;
-        runtimes.iter().find(|r| {
-            r.machine_id.is_none()
-                && r.host
-                    .as_deref()
-                    .is_some_and(|h| h.eq_ignore_ascii_case(host))
-        })
-    };
-    let runtime = by_machine.or_else(by_host);
+    let runtime = runtimes
+        .iter()
+        .find(|r| here.same_machine(r))
+        .or_else(|| runtimes.iter().find(|r| here.same_host(r)));
     let name = runtime
         .map(|r| r.name_or_id().to_owned())
         .filter(|name| !name.is_empty())

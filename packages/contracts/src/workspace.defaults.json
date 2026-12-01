@@ -40,6 +40,12 @@
           "slot": "autopilot.engineering/detail"
         },
         {
+          "id": "stages",
+          "kind": "tab",
+          "title": "Stages",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
           "id": "changes",
           "kind": "tab",
           "title": "Changes",
@@ -61,6 +67,12 @@
           "id": "ci",
           "kind": "tab",
           "title": "CI",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
+          "id": "terminal",
+          "kind": "tab",
+          "title": "Terminal",
           "slot": "autopilot.engineering/detail"
         },
         {
@@ -155,7 +167,8 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open"
+            "board.open",
+            "project.settings.open"
           ]
         },
         {
@@ -167,7 +180,8 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open"
+            "board.open",
+            "project.settings.open"
           ]
         },
         {
@@ -205,6 +219,18 @@
           "kind": "tab",
           "title": "Memory",
           "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "mcps",
+          "kind": "tab",
+          "title": "MCPs",
+          "slot": "autopilot.planning/tabs"
+        },
+        {
+          "id": "terminal",
+          "kind": "tab",
+          "title": "Terminal",
+          "slot": "autopilot.planning/tabs"
         }
       ]
     },
@@ -225,7 +251,6 @@
           "handles": [
             "project.open",
             "project.close",
-            "project.settings.open",
             "project.import",
             "supervisor.open"
           ]
@@ -303,6 +328,12 @@
           "kind": "tab",
           "title": "Skills",
           "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "settings",
+          "kind": "tab",
+          "title": "Project settings",
+          "slot": "autopilot.planning/tabs"
         },
         {
           "id": "portfolio",
@@ -438,9 +469,11 @@
       "autopilot.engineering/detail": [
         "autopilot.engineering/activity",
         "autopilot.engineering/task",
+        "autopilot.engineering/stages",
         "autopilot.engineering/changes",
         "autopilot.engineering/memory",
-        "autopilot.engineering/ci"
+        "autopilot.engineering/ci",
+        "autopilot.engineering/terminal"
       ],
       "autopilot.design/tabs": [
         "autopilot.design/conversation",
@@ -455,7 +488,10 @@
         "autopilot.planning/breakouts",
         "autopilot.planning/board",
         "autopilot.planning/notes",
-        "autopilot.planning/memory"
+        "autopilot.planning/memory",
+        "autopilot.planning/mcps",
+        "autopilot.planning/terminal",
+        "autopilot.projects/settings"
       ],
       "autopilot.projects/detail": [
         "autopilot.projects/overview",
@@ -496,7 +532,7 @@
       "supervisor.open": "projects",
       "project.open": "projects",
       "project.close": "projects",
-      "project.settings.open": "projects",
+      "project.settings.open": "planning",
       "project.import": "projects"
     }
   }

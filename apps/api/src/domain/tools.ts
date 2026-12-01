@@ -1,41 +1,15 @@
 import {
-  CORE_TOOL_HANDLERS,
-  TOOL_ENV_SECRET_NAMES,
-  TOOL_INTEGRATION_SECRET_FIELDS,
-  TOOL_ROLE_LABELS,
   ToolDefinitionInputSchema,
-  isToolSecretRef,
-  parseToolSecretRef,
   type EffectiveToolGrant,
   type LeaseToolGrant,
-  type ToolDefinitionInput,
-  type ToolDefinitionUpdate,
-  type ToolDefinitionView,
-  type ToolGrantInput,
-  type ToolGrantView,
   type ToolParameter,
   type ToolRole,
   type ToolScopeKind,
-  type ToolSecretRefView,
-  type ToolVersionView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { toIso } from "../db";
 import { newId } from "./ids";
 
 type Row = Record<string, any>;
-
-/**
- * Runtime handlers the library can map a definition onto.
- *
- * A definition whose key has a handler becomes available to a worker whose
- * lease has an endpoint for it. The control plane's own tools are
- * `CORE_TOOL_HANDLERS` (in the contracts, so the Rust server reads the same
- * list); a plugin's tools join while the plugin is in effect. A definition
- * without a handler is still a first-class library entry (it can be
- * versioned, granted and revoked); it is simply not advertised.
- */
-const CORE_HANDLERS: ReadonlySet<string> = new Set(CORE_TOOL_HANDLERS);
 
 /** A plugin's tool as the library and the lease need it. */
 export interface PluginToolEntry {
@@ -47,6 +21,8 @@ export interface PluginToolEntry {
   permission: string;
   parameters: ToolParameter[];
   roles: ToolRole[];
+  /** Whether a project can use the tool now; a lease in a project where it is false does not carry it. */
+  available?: (projectId: string) => Promise<boolean>;
 }
 
 let pluginTools = new Map<string, PluginToolEntry>();
@@ -217,6 +193,34 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["pm", "breakout"],
   },
   {
+    key: "planning.initiative",
+    name: "Keep an initiative's account",
+    description:
+      "Create and update the project's initiatives: one outcome with its tickets, follow-ups, checks, watched metrics, flags and cleanup items. A phase or item is only completed with linked evidence the control plane verifies (a completed run, a merged PR, passing CI, a worker's completed report or a Done ticket); an unsupported done claim is refused. Ticket status is never written. Only a person signs off.",
+    permission: "planning:write",
+    parameters: [
+      param("operation", "string", "create, update, add_item, update_item, remove_item, complete, reopen.", true),
+      param("initiativeId", "string", "The initiative to change (from context.initiatives)."),
+      param("itemId", "string", "The item to change, complete or reopen."),
+      param("phase", "string", "implementation, verification, observation or cleanup, to complete or reopen a phase."),
+      param("evidence", "array", "For complete: [{kind: run|pr|check|brief|ticket, ref, note}]."),
+    ],
+    roles: ["pm"],
+  },
+  {
+    key: "planning.ask",
+    name: "Ask a worker a question",
+    description:
+      "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+    permission: "planning:write",
+    parameters: [
+      param("requestKey", "string", "A stable key; a retry with it returns the same question.", true),
+      param("workstreamId", "string", "The workstream to ask (from context.workstreams).", true),
+      param("question", "string", "One question the worker can answer from its work.", true),
+    ],
+    roles: ["pm"],
+  },
+  {
     key: "memory.propose",
     name: "Propose project learning",
     description:
@@ -233,7 +237,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     key: "discovery.record",
     name: "Record discovery",
     description:
-      "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split or blocked on missing access). The agent never splits a ticket or decides a split itself.",
+      "Record what discovery found on the ticket: what was inspected and what could not be, the risks and the recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket, decides a split or chooses among options itself.",
     permission: "ticket:discover",
     parameters: [
       param("recommendation", "string", "proceed, split or blocked.", true),
@@ -287,6 +291,23 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["engineering"],
   },
   {
+    key: "desktop",
+    name: "Drive a virtual desktop",
+    description:
+      "Start a throwaway virtual desktop on the run's computer (the project picks a Linux container, a Linux micro virtual machine or a macOS virtual machine), open the app under test in it, take screenshots, click, type and run commands there, so the agent tests GUI and macOS apps without touching the user's own screen, input or apps. Offered only in projects that turned the virtual desktop on; the worker deletes the desktop when the run ends.",
+    permission: "computer:virtual-desktop",
+    parameters: [
+      param("operation", "string", "start, status, screenshot, click, type, key, exec, open or stop.", true),
+      param("x", "number", "For click: the x coordinate in the screenshot's pixels."),
+      param("y", "number", "For click: the y coordinate in the screenshot's pixels."),
+      param("text", "string", "For type: the text to type."),
+      param("key", "string", "For key: a key with optional modifiers, such as cmd+q, ctrl+q or return."),
+      param("command", "string", "For exec: the shell command to run inside the desktop."),
+      param("path", "string", "For open: the app or executable to open, as a path in the run's checkout."),
+    ],
+    roles: ["engineering"],
+  },
+  {
     key: "workstream.status",
     name: "Read this work's state",
     description:
@@ -298,13 +319,20 @@ const BUILTIN_TOOLS: BuildinTool[] = [
 ];
 
 /**
- * Bump when a built-in tool's role list grows.
+ * Bump when a built-in tool is added or its role list grows: an existing
+ * install re-runs the seed only when this rises. `builtinToolSeed` is pinned to
+ * it in tools.test.ts, so a change without a bump fails there.
  *
  * The seed is additive: it inserts a grant only when that tool/scope has no row
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-const SEED_VERSION = 10;
+export const SEED_VERSION = 13;
+
+/** Each built-in tool as `key:role,role`, sorted: what a seed version installs. */
+export function builtinToolSeed(): string[] {
+  return BUILTIN_TOOLS.map((tool) => `${tool.key}:${[...tool.roles].sort().join(",")}`).sort();
+}
 const SEED_KEY = "toolCatalogSeedVersion";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -342,39 +370,6 @@ function asParameters(value: unknown): ToolParameter[] {
 function parseSeedVersion(value: unknown): number {
   const parsed = typeof value === "string" ? Number(value) : Number(asRecord(value).version ?? value);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function grantLabel(row: Row, projects: Map<string, string>): string {
-  if (String(row.scope_kind) === "role") {
-    return TOOL_ROLE_LABELS[String(row.scope_id) as ToolRole] ?? String(row.scope_id);
-  }
-  return projects.get(String(row.scope_id)) ?? String(row.scope_id);
-}
-
-function mapGrant(row: Row, projects: Map<string, string>): ToolGrantView {
-  return {
-    id: String(row.id),
-    toolId: String(row.tool_id),
-    toolKey: String(row.key ?? ""),
-    version: Number(row.version),
-    scopeKind: row.scope_kind as ToolScopeKind,
-    scopeId: String(row.scope_id),
-    scopeLabel: grantLabel(row, projects),
-    grantedAt: toIso(row.created_at) ?? new Date(0).toISOString(),
-    revokedAt: toIso(row.revoked_at),
-  };
-}
-
-function mapVersion(row: Row): ToolVersionView {
-  return {
-    version: Number(row.version),
-    name: String(row.name),
-    description: String(row.description ?? ""),
-    permission: String(row.permission),
-    parameters: asParameters(row.parameters),
-    secretRef: row.secret_ref ? String(row.secret_ref) : null,
-    createdAt: toIso(row.created_at) ?? new Date(0).toISOString(),
-  };
 }
 
 /**
@@ -426,267 +421,8 @@ function definitionIdForKey(key: string): string {
   return `tool_${key.replace(/[^a-z0-9]+/g, "_")}`;
 }
 
-/**
- * A definition may name a secret, never contain one. Parameters are a call
- * contract (names, types, descriptions); values live in the secret store.
- */
-function validateSecretShape(input: { secretRef?: string | null; parameters: ToolParameter[] }): void {
-  if (input.secretRef && !isToolSecretRef(input.secretRef)) {
-    throw new Error("Secret references must use env:NAME or integration:provider:field.");
-  }
-  if (input.parameters.some((entry) => entry.secret) && !input.secretRef) {
-    throw new Error("A parameter marked secret needs a secret reference.");
-  }
-}
-
-export async function loadToolDefinitionRow(db: Db, id: string): Promise<Row | null> {
-  return db.one<Row>(`select * from tool_definitions where id = $1`, [id]);
-}
-
 export async function loadToolDefinitionByKey(db: Db, key: string): Promise<Row | null> {
   return db.one<Row>(`select * from tool_definitions where key = $1`, [key]);
-}
-
-/** One view with all versions and grants; the caller supplies redacted secret availability. */
-export async function mapToolDefinitionView(
-  db: Db,
-  row: Row,
-  options: { projectId?: string | null; projects?: Map<string, string> } = {},
-): Promise<ToolDefinitionView> {
-  const [versionRows, grantRows] = await Promise.all([
-    db.rows<Row>(`select * from tool_versions where tool_id = $1 order by version desc`, [row.id]),
-    db.rows<Row>(
-      `select g.*, d.key from tool_grants g join tool_definitions d on d.id = g.tool_id
-        where g.tool_id = $1 order by g.created_at asc`,
-      [row.id],
-    ),
-  ]);
-  const projects = options.projects ?? (await projectNames(db));
-  const secretRef = row.secret_ref ? String(row.secret_ref) : null;
-  return {
-    id: String(row.id),
-    key: String(row.key),
-    name: String(row.name),
-    description: String(row.description ?? ""),
-    permission: String(row.permission),
-    parameters: asParameters(row.parameters),
-    secretRef,
-    currentVersion: Number(row.current_version),
-    executable: runtimeHandlerFor(String(row.key)) !== null,
-    createdAt: toIso(row.created_at) ?? new Date(0).toISOString(),
-    updatedAt: toIso(row.updated_at) ?? new Date(0).toISOString(),
-    versions: versionRows.map(mapVersion),
-    grants: grantRows.map((grant) => mapGrant(grant, projects)),
-    secretAvailable: secretRef
-      ? (await resolveToolSecret(db, options.projectId ?? null, secretRef)).available
-      : false,
-  };
-}
-
-export async function projectNames(db: Db): Promise<Map<string, string>> {
-  const rows = await db.rows<Row>(`select id, name from projects`);
-  return new Map(rows.map((row) => [String(row.id), String(row.name)]));
-}
-
-export async function listToolDefinitions(
-  db: Db,
-  options: { projectId?: string | null } = {},
-): Promise<ToolDefinitionView[]> {
-  const rows = await db.rows<Row>(`select * from tool_definitions where archived_at is null order by name asc, key asc`);
-  const projects = await projectNames(db);
-  return Promise.all(
-    rows.map((row) => mapToolDefinitionView(db, row, { projectId: options.projectId, projects })),
-  );
-}
-
-export async function createToolDefinition(
-  db: Db,
-  input: ToolDefinitionInput,
-): Promise<ToolDefinitionView> {
-  const parsed = ToolDefinitionInputSchema.safeParse(input);
-  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid tool definition");
-  const value = parsed.data;
-  validateSecretShape(value);
-  if (await loadToolDefinitionByKey(db, value.key)) {
-    throw new Error(`A tool with the key "${value.key}" already exists.`);
-  }
-  const id = definitionIdForKey(value.key);
-  await db.tx(async (tx) => {
-    await tx.rows(
-      `insert into tool_definitions (id, key, name, description, permission, parameters, secret_ref, handler, current_version)
-       values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,1)`,
-      [
-        id,
-        value.key,
-        value.name,
-        value.description,
-        value.permission,
-        JSON.stringify(value.parameters),
-        value.secretRef ?? null,
-        runtimeHandlerFor(value.key),
-      ],
-    );
-    await tx.rows(
-      `insert into tool_versions (id, tool_id, version, name, description, permission, parameters, secret_ref)
-       values ($1,$2,1,$3,$4,$5,$6::jsonb,$7)`,
-      [
-        newId("toolv"),
-        id,
-        value.name,
-        value.description,
-        value.permission,
-        JSON.stringify(value.parameters),
-        value.secretRef ?? null,
-      ],
-    );
-  });
-  const row = await loadToolDefinitionRow(db, id);
-  if (!row) throw new Error("The tool was saved but could not be read back.");
-  return mapToolDefinitionView(db, row);
-}
-
-export interface UpdateToolResult {
-  tool: ToolDefinitionView;
-  previousVersion: number;
-  currentVersion: number;
-  /** Live grants still pinned to an older version. */
-  affectedGrants: number;
-}
-
-/**
- * Append a version. Existing grants keep the version they were pinned to, so a
- * running worker is not silently changed; callers can explicitly move a grant
- * to the new version.
- */
-export async function updateToolDefinition(
-  db: Db,
-  id: string,
-  patch: ToolDefinitionUpdate,
-): Promise<UpdateToolResult> {
-  const existing = await loadToolDefinitionRow(db, id);
-  if (!existing) throw new Error("Unknown tool definition.");
-  if (patch.key !== undefined && patch.key !== existing.key) {
-    throw new Error("A tool key cannot change once the tool exists; create a new tool instead.");
-  }
-  const merged = {
-    key: String(existing.key),
-    name: patch.name ?? String(existing.name),
-    description: patch.description ?? String(existing.description ?? ""),
-    permission: patch.permission ?? String(existing.permission),
-    parameters: patch.parameters ?? asParameters(existing.parameters),
-    secretRef: patch.secretRef !== undefined ? patch.secretRef : existing.secret_ref ? String(existing.secret_ref) : null,
-  };
-  const parsed = ToolDefinitionInputSchema.safeParse(merged);
-  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid tool definition");
-  const value = parsed.data;
-  validateSecretShape({ secretRef: value.secretRef ?? null, parameters: value.parameters ?? [] });
-  const changed =
-    value.name !== existing.name ||
-    (value.description ?? "") !== String(existing.description ?? "") ||
-    value.permission !== existing.permission ||
-    JSON.stringify(value.parameters ?? []) !== JSON.stringify(asParameters(existing.parameters)) ||
-    (value.secretRef ?? null) !== (existing.secret_ref ? String(existing.secret_ref) : null);
-  if (!changed) throw new Error("No changes to save.");
-  const previousVersion = Number(existing.current_version);
-  const currentVersion = previousVersion + 1;
-  await db.tx(async (tx) => {
-    await tx.rows(
-      `insert into tool_versions (id, tool_id, version, name, description, permission, parameters, secret_ref)
-       values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
-      [
-        newId("toolv"),
-        id,
-        currentVersion,
-        value.name,
-        value.description ?? "",
-        value.permission,
-        JSON.stringify(value.parameters ?? []),
-        value.secretRef ?? null,
-      ],
-    );
-    await tx.rows(
-      `update tool_definitions
-          set name = $2, description = $3, permission = $4, parameters = $5::jsonb,
-              secret_ref = $6, current_version = $7, updated_at = now()
-        where id = $1`,
-      [
-        id,
-        value.name,
-        value.description ?? "",
-        value.permission,
-        JSON.stringify(value.parameters ?? []),
-        value.secretRef ?? null,
-        currentVersion,
-      ],
-    );
-  });
-  const affected = await db.one<Row>(
-    `select count(*)::int as n from tool_grants where tool_id = $1 and revoked_at is null and version < $2`,
-    [id, currentVersion],
-  );
-  const row = await loadToolDefinitionRow(db, id);
-  if (!row) throw new Error("The tool was saved but could not be read back.");
-  return {
-    tool: await mapToolDefinitionView(db, row),
-    previousVersion,
-    currentVersion,
-    affectedGrants: Number(affected?.n ?? 0),
-  };
-}
-
-function validRole(value: string): value is ToolRole {
-  return Object.prototype.hasOwnProperty.call(TOOL_ROLE_LABELS, value);
-}
-
-export async function setToolGrant(db: Db, toolId: string, input: ToolGrantInput): Promise<ToolGrantView> {
-  const tool = await loadToolDefinitionRow(db, toolId);
-  if (!tool) throw new Error("Unknown tool definition.");
-  if (input.scopeKind === "role" && !validRole(input.scopeId)) {
-    throw new Error(`Unknown agent role "${input.scopeId}".`);
-  }
-  if (input.scopeKind === "project") {
-    const project = await db.one(`select id from projects where id = $1`, [input.scopeId]);
-    if (!project) throw new Error("Unknown project.");
-  }
-  const version = input.version ?? Number(tool.current_version);
-  const versionRow = await db.one(`select version from tool_versions where tool_id = $1 and version = $2`, [
-    toolId,
-    version,
-  ]);
-  if (!versionRow) throw new Error(`Version ${version} does not exist for this tool.`);
-  await db.rows(
-    `insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
-     values ($1,$2,$3,$4,$5,'local-user')
-     on conflict (tool_id, scope_kind, scope_id) do update
-       set version = excluded.version, revoked_at = null, revoked_by = null, updated_at = now()`,
-    [newId("toolg"), toolId, version, input.scopeKind, input.scopeId],
-  );
-  const row = await db.one<Row>(
-    `select g.*, d.key from tool_grants g join tool_definitions d on d.id = g.tool_id
-      where g.tool_id = $1 and g.scope_kind = $2 and g.scope_id = $3`,
-    [toolId, input.scopeKind, input.scopeId],
-  );
-  if (!row) throw new Error("The grant was saved but could not be read back.");
-  return mapGrant(row, await projectNames(db));
-}
-
-export async function revokeToolGrant(db: Db, grantId: string): Promise<ToolGrantView> {
-  const row = await db.one<Row>(
-    `select g.*, d.key from tool_grants g join tool_definitions d on d.id = g.tool_id where g.id = $1`,
-    [grantId],
-  );
-  if (!row) throw new Error("Unknown tool grant.");
-  await db.rows(
-    `update tool_grants set revoked_at = coalesce(revoked_at, now()), revoked_by = coalesce(revoked_by, 'local-user'),
-        updated_at = now()
-      where id = $1`,
-    [grantId],
-  );
-  const updated = await db.one<Row>(
-    `select g.*, d.key from tool_grants g join tool_definitions d on d.id = g.tool_id where g.id = $1`,
-    [grantId],
-  );
-  return mapGrant(updated ?? row, await projectNames(db));
 }
 
 /**
@@ -769,6 +505,9 @@ export async function resolveLeaseToolGrants(
     // library row outlives a disabled plugin, the live entry does not.
     const plugin = pluginTools.get(grant.handler);
     if (plugin && input.apiBaseUrl) {
+      // A tool that works through a connection the project does not have
+      // (Linear in a project without it) would only fail when called.
+      if (plugin.available && !(await plugin.available(input.projectId).catch(() => false))) continue;
       grants.push({
         id: grant.key,
         url: `${input.apiBaseUrl}${PLUGIN_TOOL_PATH}/${encodeURIComponent(grant.key)}`,
@@ -939,70 +678,4 @@ export async function checkToolAccess(
 export async function leaseHasPinnedTools(db: Db, leaseId: string): Promise<boolean> {
   const row = await db.one<Row>(`select count(*)::int as n from tool_leases where lease_id = $1`, [leaseId]);
   return Number(row?.n ?? 0) > 0;
-}
-
-/**
- * The names of secrets a definition may reference, never their values.
- *
- * Integration refs are read from the existing project integration config, so
- * the tool library does not introduce a second credential store.
- */
-export async function toolSecretRefs(db: Db, projectId: string | null): Promise<ToolSecretRefView[]> {
-  const refs: ToolSecretRefView[] = TOOL_ENV_SECRET_NAMES.map((name) => ({
-    ref: `env:${name}`,
-    label: `${name} (environment)`,
-    source: "environment" as const,
-    available: Boolean(process.env[name]?.trim()),
-  }));
-  if (!projectId) return refs;
-  const rows = await db.rows<Row>(
-    `select provider, name, config from project_integrations
-      where project_id = $1 and provider not in ('jev','config') order by created_at asc`,
-    [projectId],
-  );
-  for (const row of rows) {
-    const config = asRecord(row.config);
-    for (const field of TOOL_INTEGRATION_SECRET_FIELDS) {
-      const value = config[field];
-      if (typeof value !== "string" || !value.trim()) continue;
-      refs.push({
-        ref: `integration:${String(row.provider)}:${field}`,
-        label: `${String(row.name || row.provider)} — ${field}`,
-        source: "integration",
-        available: true,
-      });
-    }
-  }
-  return refs;
-}
-
-/**
- * Resolve a secret reference for availability checks only. Callers must not
- * return `value` from an HTTP route; the public views carry just the ref and a
- * boolean.
- */
-export async function resolveToolSecret(
-  db: Db,
-  projectId: string | null,
-  ref: string,
-): Promise<{ available: boolean; value: string | null }> {
-  const parsed = parseToolSecretRef(ref);
-  if (!parsed) return { available: false, value: null };
-  if (parsed.kind === "env") {
-    const value = process.env[parsed.name]?.trim() ?? "";
-    return { available: Boolean(value), value: value || null };
-  }
-  if (!projectId) return { available: false, value: null };
-  const row = await db.one<Row>(
-    `select config from project_integrations where project_id = $1 and provider = $2
-      order by created_at asc limit 1`,
-    [projectId, parsed.provider],
-  );
-  const value = asRecord(row?.config)[parsed.field];
-  return typeof value === "string" && value.trim() ? { available: true, value: value.trim() } : { available: false, value: null };
-}
-
-/** The runtime id a tool's handler maps to; exposed for lease construction and tests. */
-export function runtimeHandlerFor(key: string): string | null {
-  return CORE_HANDLERS.has(key) || pluginTools.has(key) ? key : null;
 }

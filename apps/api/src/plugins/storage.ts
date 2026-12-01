@@ -3,7 +3,9 @@ import type { Db } from "../db";
 
 type Row = Record<string, unknown>;
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+/** What a collection or key may be named. */
+export const STORAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
+const NAME = STORAGE_NAME;
 const MAX_VALUE_BYTES = 256 * 1024;
 const MAX_LIST = 1000;
 

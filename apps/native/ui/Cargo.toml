@@ -10,6 +10,11 @@ publish.workspace = true
 autopilot-shared = { path = "../shared" }
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-segmentation = "1"
+# The HTTP client GPUI loads remote images with (`web_client`): gpui's own
+# client interface, served by the ureq the app already uses for its API.
+gpui_http_client = "=0.2.2"
+futures = "0.3"
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }
 # runtime_shaders compiles the Metal shaders at launch, so a build does not
 # need Xcode's separately-downloaded Metal toolchain.
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
@@ -27,8 +32,8 @@ raw-window-handle = "0.6"
 # Design previews host the system WebKit (WKWebView), not Tauri or wry.
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSCalendar", "NSDate", "NSDateFormatter", "NSFormatter", "NSGeometry", "NSLocale", "NSNumberFormatter", "NSObject", "NSString", "NSTimeZone", "NSURL", "NSURLRequest"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSEvent", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
 # objc 0.2's msg_send! expands to a cfg on a `cargo-clippy` feature.

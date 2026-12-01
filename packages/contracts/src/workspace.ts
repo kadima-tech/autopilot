@@ -42,8 +42,11 @@ const Kind = z
  */
 
 export const PluginContribution = z.looseObject({
+  /** Unique within the plugin; the contribution is referred to as `<plugin id>/<id>`. */
   id: LocalId,
+  /** What it is: one of the kinds below, or a later one this build keeps and ignores. */
   kind: Kind,
+  /** Its name in navigation, tabs and the palette. */
   title: z.string().trim().min(1).max(80),
   /** The slot a tab, panel or widget set fills, as `<plugin>/<slot>`. */
   slot: ContributionRef.optional(),
@@ -133,18 +136,27 @@ export const PluginManifest = z
   .looseObject({
     /** The manifest format; absent means 1. */
     manifestVersion: z.number().int().min(1).default(1),
+    /** The plugin's id, such as `acme.kanban`. It namespaces everything the plugin contributes. */
     id: PluginId,
+    /** The name people see in Settings → Plugins. */
     name: z.string().trim().min(1).max(80),
+    /** The plugin's own version, free-form. */
     version: z.string().trim().min(1).max(40),
+    /** One or two sentences on what the plugin does. */
     description: z.string().trim().max(400).default(""),
+    /** Where the code comes from: `builtin`, `git` (a url and revision) or `path` (a folder on the control plane). */
     source: PluginSource,
     /** What the plugin asks to be allowed to do, as `<area>:<action>` names. */
     permissions: z.array(z.string().trim().min(1).max(80)).max(64).default([]),
     /** Other plugins this one needs enabled, such as the owner of a slot it fills. */
     requires: z.array(PluginId).max(64).default([]),
+    /** The native half: a Rust crate built into the app on each computer that approves it. */
     client: PluginClient.optional(),
+    /** The control-plane half: the module whose default export has `setup(host)`. */
     server: PluginServer.optional(),
+    /** The worker half: code loaded into the worker process. Needs the `worker:execute` permission. */
     worker: PluginWorker.optional(),
+    /** What the plugin provides; each entry is named `<plugin id>/<contribution id>`. */
     contributes: z.array(PluginContribution).max(200).default([]),
   })
   .superRefine((manifest, ctx) => {
@@ -284,6 +296,35 @@ export function enabledContributions(plugins: readonly InstalledPlugin[]): Map<s
     }
   }
   return available;
+}
+
+/** Every default slot entry a saved layout has been offered, so one the user removed stays removed. */
+export const OFFERED_DEFAULTS_KEY = "offeredDefaults";
+
+/**
+ * A saved layout with the default slot entries it has not been offered yet,
+ * each placed after its nearest predecessor in the default order (a new tab
+ * appears for users whose layout predates it). A slot the saved layout does
+ * not list is left alone: it already shows every tab. A layout saved before
+ * the record existed is offered every default it lacks, once.
+ */
+export function withNewDefaults(layout: Layout): Layout {
+  const recorded = (layout as Record<string, unknown>)[OFFERED_DEFAULTS_KEY];
+  const offered = new Set(Array.isArray(recorded) ? recorded.filter((entry): entry is string => typeof entry === "string") : []);
+  const slots: Record<string, string[]> = { ...layout.slots };
+  for (const [slot, defaults] of Object.entries(DEFAULT_LAYOUT.slots)) {
+    const saved = slots[slot];
+    if (!saved) continue;
+    const entries = [...saved];
+    defaults.forEach((entry, index) => {
+      if (entries.includes(entry) || offered.has(entry) || entries.length >= 64) return;
+      const before = defaults.slice(0, index).reverse().find((earlier) => entries.includes(earlier));
+      entries.splice(before === undefined ? 0 : entries.indexOf(before) + 1, 0, entry);
+    });
+    slots[slot] = entries;
+  }
+  const all = Object.values(DEFAULT_LAYOUT.slots).flat();
+  return { ...layout, slots, [OFFERED_DEFAULTS_KEY]: [...new Set([...offered, ...all])].sort() };
 }
 
 /**

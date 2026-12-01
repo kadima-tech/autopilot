@@ -136,6 +136,7 @@ impl RenderOnce for Dialog {
                         .children(self.footer),
                 )
             });
+        let enter = child_id("enter");
         // Not deferred: GPUI cannot nest deferred draws, and a Select inside
         // the dialog defers its menu. Render the dialog last in its screen.
         anchored().position(point(px(0.), px(0.))).child(
@@ -150,7 +151,7 @@ impl RenderOnce for Dialog {
                 .items_start()
                 .pt(viewport.height * 0.1)
                 .child(crate::web_preview::cover())
-                .child(modal),
+                .child(crate::motion::fade_in(modal, enter)),
         )
     }
 }

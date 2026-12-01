@@ -47,12 +47,15 @@ pub const CORE_TOOL_HANDLERS: &[&str] = &[
     "planning.note",
     "planning.config",
     "planning.memory",
+    "planning.initiative",
+    "planning.ask",
     "memory.propose",
     "discovery.record",
     "playbook.record",
     "repo.switch",
     "investigate",
     "workstream.status",
+    "desktop",
 ];
 
 /// Environment variables a tool definition may reference as `env:NAME`.

@@ -575,6 +575,7 @@ dependencies = [
 name = "autopilot-kit"
 version = "0.1.0"
 dependencies = [
+ "async-channel 2.5.0",
  "autopilot-chat",
  "autopilot-plugin",
  "autopilot-shared",
@@ -654,6 +655,7 @@ dependencies = [
  "autopilot-shared",
  "autopilot-ui",
  "gpui",
+ "serde_json",
 ]
 
 [[package]]
@@ -779,6 +781,7 @@ dependencies = [
  "sha2 0.10.9",
  "unicode-segmentation",
  "ureq",
+ "vt100",
  "zeroize",
 ]
 
@@ -789,7 +792,9 @@ dependencies = [
  "autopilot-shared",
  "block2",
  "core-graphics 0.24.0",
+ "futures",
  "gpui",
+ "gpui_http_client",
  "image",
  "metal",
  "objc",
@@ -800,6 +805,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "unicode-segmentation",
+ "ureq",
 ]
 
 [[package]]
@@ -832,11 +838,13 @@ dependencies = [
  "autopilot-worker-kit",
  "base64 0.22.1",
  "crypto_box",
+ "des",
  "futures",
  "getrandom 0.2.17",
  "hkdf",
  "indexmap",
  "libc",
+ "png 0.17.16",
  "regex",
  "reqwest",
  "serde",
@@ -2153,6 +2161,15 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "des"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffdd80ce8ce993de27e9f063a444a4d53ce8e8db4c1f00cc03af5ad5a9867a1e"
+dependencies = [
+ "cipher 0.4.4",
 ]
 
 [[package]]
@@ -7965,6 +7982,27 @@ checksum = "fb067e4cbd1ff067d1df46c9194b5de0e98efd2810bbc95c5d5e5f25a3231150"
 dependencies = [
  "cc",
  "libc",
+]
+
+[[package]]
+name = "vt100"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
+dependencies = [
+ "itoa",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "vte"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+dependencies = [
+ "arrayvec",
+ "memchr",
 ]
 
 [[package]]

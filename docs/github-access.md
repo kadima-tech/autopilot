@@ -91,7 +91,11 @@ and the agent needs to do nothing.
 
 - The connection asks GitHub for `read:packages` (with `repo` and
   `workflow`). It is read only. A connection made before this scope was
-  requested gets a 401 from the registry until GitHub is reconnected in the app.
+  requested gets a 401 from the registry until GitHub is reconnected in the app:
+  a token refresh keeps the scopes the connection was first granted. The
+  connection's `oauthMissingScopes` (and `missingScopes` on the shared
+  account's status) lists the requested scopes it lacks, and the GitHub panel
+  shows a warning with the reconnect action.
   The run rules tell the agent to report that and not to ask for a token.
 - The repository still names the registry for its scope, usually in a
   tracked `.npmrc` (`@acme:registry=https://npm.pkg.github.com`). A project

@@ -6,6 +6,7 @@ import {
   profileBillingMode,
   projectBillingMode,
   projectHarnessPolicy,
+  projectVirtualDesktop,
 } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { attachmentMetadata, attachmentPayloads, runInputAttachmentIds } from "../../attachments";
@@ -37,7 +38,7 @@ import { configuredAccounts } from "../../accounts";
 import { checkHarnessAccess, queuedWithoutAccount, OPENSHELL_UNAVAILABLE, openShellAvailable } from "../harness-resolver";
 import { resumeSessionId as resumeHarnessSession } from "../harness-session";
 import { HARNESS_SPECS } from "../specs";
-import { captureRunTaskSnapshot } from "../../run-task-snapshot";
+import { captureRunTaskSnapshot, ticketBriefPrompt } from "../../run-task-snapshot";
 import { captureRunContextSnapshot } from "../../run-context-snapshot";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 import { effectiveConfiguration } from "../../app-settings";
@@ -46,6 +47,9 @@ import { prepareDiscoveryRun } from "../../discovery";
 import { prepareInvestigationRun } from "../../repeat-report";
 import { projectRepos, repoSwitchOffered, repoSwitchPrompt } from "../../repo-switch";
 import { investigatePrompt } from "../../investigate";
+import { leaseProjectMcp, mcpReportsFrom, recordProjectMcpReport } from "../../project-mcps";
+import { projectMcpAgent } from "@autopilot/contracts";
+import { desktopPrompt } from "../../virtual-desktop";
 import {
   MAX_RUN_RECOVERIES,
   markRunResumed,
@@ -256,6 +260,13 @@ export class WorkstreamTurnSource implements TurnSource {
         await this.db.rows(`update runs set base_sha = $2 where id = $1 and status in ('leased','running')`, [msg.runId, baseSha]);
       }
     }
+    const mcpReports = reported.type === "run.progress" ? mcpReportsFrom(reported.payload) : null;
+    if (mcpReports) {
+      const ws = await this.db.one<Row>(`select project_id from workstreams where id = $1`, [lease.workstreamId]);
+      if (ws?.project_id && (await recordProjectMcpReport(this.db, String(ws.project_id), mcpReports))) {
+        this.store.bus.emit("message", { kind: "projects" });
+      }
+    }
     const [stored] = await this.store.append(lease.workstreamId, [event as EventInput], "worker");
     await observeCheckpointEvent(this.db, msg.runId, event as { type: string; payload: Record<string, unknown> }, stored?.seq);
     if (reported.type === "session.started") {
@@ -305,8 +316,6 @@ export class WorkstreamTurnSource implements TurnSource {
     try {
       const reported = msg.headSha?.trim();
       if (!reported || reported === git.headSha) return null;
-      // A plain cancel drops unfinished work, as in a shared worktree; a steering interrupt keeps it.
-      if (msg.status === "cancelled" && !this.commands.isInterrupted?.(msg.runId)) return null;
       const pushed = await this.repos.revParse(mirror, git.pushRef).catch(() => null);
       if (pushed !== reported) {
         return `The worker reported commit ${reported.slice(0, 12)}, but ${git.pushRef} is at ${pushed ? pushed.slice(0, 12) : "nothing"}; the run's work was not integrated.`;
@@ -618,8 +627,9 @@ export class WorkstreamTurnSource implements TurnSource {
 
   /**
    * The title of the workstream's previous attempt when it ended without
-   * finishing on its own terms — stalled (restart, expired lease) or failed —
-   * so its leftovers are worth keeping; null otherwise. A conflict fix is
+   * finishing on its own terms — stalled (restart, expired lease), failed or
+   * stopped by the user — so its leftovers are worth keeping; null otherwise.
+   * Stopping an agent never throws its uncommitted or untracked work away. A conflict fix is
    * excluded: its leftovers may be a half-resolved merge.
    */
   private async interruptedAttempt(workstreamId: string, runId: string): Promise<string | null> {
@@ -628,12 +638,16 @@ export class WorkstreamTurnSource implements TurnSource {
          from runs r
          join tasks t on t.id = r.task_id
         where r.workstream_id = $1 and r.id <> $2 and r.status not in ('queued','leased','running')
+          -- A run that ended before any worker leased it (cancelled in the
+          -- queue) touched no checkout, so it must not hide the leftovers of
+          -- the attempt that did.
+          and (r.started_at is not null or r.runtime_id is not null or r.status = 'stalled')
         order by r.created_at desc
         limit 1`,
       [workstreamId, runId],
     );
     if (!previous || previous.mode === "conflict_fix") return null;
-    if (previous.status !== "stalled" && previous.status !== "failed") return null;
+    if (previous.status !== "stalled" && previous.status !== "failed" && previous.status !== "cancelled") return null;
     return String(previous.title ?? "previous attempt");
   }
 
@@ -787,7 +801,7 @@ export class WorkstreamTurnSource implements TurnSource {
         // (platform restart, lost worker, harness failure) keeps what it wrote:
         // its uncommitted work is committed onto the branch first, so a retry
         // or a resumed session continues from it rather than finding it gone.
-        // A deliberately cancelled attempt is still discarded.
+        // A stopped attempt keeps its work the same way.
         const interrupted = await this.interruptedAttempt(wsId, String(run.id));
         keep = recovered
           ? `Interrupted: ${String(run.task_title ?? "previous attempt")}`.slice(0, 120)
@@ -862,6 +876,13 @@ export class WorkstreamTurnSource implements TurnSource {
         : null;
     // Only a worker with its own checkout restores them and guards its push; `claimNext` checked it can open the vault.
     const projectFiles = gitLease && repoRow ? await leaseProjectFiles(this.db, String(repoRow.id)) : [];
+    const mcpRuntime = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
+    const mcp = await leaseProjectMcp(
+      this.db,
+      project?.project_id ? String(project.project_id) : null,
+      projectMcpAgent("workstream", String(run.adapter)),
+      mcpRuntime?.public_key ? String(mcpRuntime.public_key) : null,
+    );
 
     // A run-scoped tool token authorises exactly this lease. The image tool is
     // always available — a local repository can still produce a screenshot —
@@ -880,6 +901,13 @@ export class WorkstreamTurnSource implements TurnSource {
       approvalUrl: `${this.apiBaseUrl}${TOOL_APPROVAL_PATH}`,
       token: toolToken,
     };
+    // The project's settings decide which tools apply (the virtual desktop) and how the run is billed.
+    const projectConfigRow = await this.db.one<Row>(
+      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+      [wsId],
+    );
+    const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
+    const virtualDesktop = projectVirtualDesktop(projectConfiguration);
     // A project with another repository lets the agent move there when this
     // checkout turns out to be the wrong one; a conflict-fix run repairs this
     // branch and never moves.
@@ -901,6 +929,8 @@ export class WorkstreamTurnSource implements TurnSource {
         "repo.switch": switchable ? `${this.apiBaseUrl}/api/agent/tools/repo-switch` : null,
         investigate: `${this.apiBaseUrl}/api/agent/tools/investigate`,
         "workstream.status": `${this.apiBaseUrl}/api/agent/tools/status`,
+        // Opt-in per project: without it the run has no desktop tool and tests as before.
+        desktop: virtualDesktop.enabled ? `${this.apiBaseUrl}/api/agent/tools/desktop` : null,
       },
     });
     // The prompt is built from the advertised URLs, so a revoked tool must not
@@ -926,11 +956,6 @@ export class WorkstreamTurnSource implements TurnSource {
     // run states whether it draws on the subscription or API credits. A
     // subscription choice with no healthy broker account fails here; it never
     // falls back to credits.
-    const projectConfigRow = await this.db.one<Row>(
-      `select p.configuration from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
-      [wsId],
-    );
-    const projectConfiguration = await effectiveConfiguration(this.db, projectConfigRow?.configuration);
     const resolvedBilling = await resolveBilling(this.db, {
       adapter: run.adapter,
       profileId: run.profile_id ? String(run.profile_id) : null,
@@ -985,7 +1010,7 @@ export class WorkstreamTurnSource implements TurnSource {
 
     // Captured before the design handoff, so a run stopped for a missing
     // design still records the ticket it was given.
-    await captureRunTaskSnapshot(this.db, {
+    const ticket = await captureRunTaskSnapshot(this.db, {
       runId: String(run.id),
       projectTaskId: run.ws_project_task_id ?? null,
       attachments: attachmentSnapshot,
@@ -1006,6 +1031,9 @@ export class WorkstreamTurnSource implements TurnSource {
       },
       { includeBody: Boolean(gitLease) },
     );
+    // The ticket itself, as captured for this run: the objective may only say
+    // to deliver it, or be a continued workstream's transcript.
+    task.objective += ticketBriefPrompt(ticket, task.objective);
     // The project's own instructions (toolchains, how to run, test and
     // screenshot it, and its rules) reach every engineering run.
     const playbook = projectPlaybook(projectConfiguration);
@@ -1016,6 +1044,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (granted.has("playbook.record")) task.objective += playbookRecordPrompt(playbook);
     if (granted.has("repo.switch")) task.objective += repoSwitchPrompt(projectRepoList, project?.repo_id);
     if (granted.has("investigate")) task.objective += investigatePrompt();
+    if (granted.has("desktop")) task.objective += desktopPrompt(virtualDesktop.kind);
     // A second report of the same failure starts with an investigation run,
     // which needs the investigate tool; the run after it is briefed with the
     // note. Without the tool the ticket runs as any other.
@@ -1028,8 +1057,13 @@ export class WorkstreamTurnSource implements TurnSource {
     // revoked is not offered, and the ticket then gets no discovery step.
     // The investigation run has none: it changes nothing.
     if (granted.has("discovery.record") && investigation.kind !== "investigate") {
-      const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId));
+      // The brief carries the user's constraints, which discovery's options are marked against.
+      const discovery = await prepareDiscoveryRun(this.db, run.ws_project_task_id ?? null, String(wsId), String(task.objective ?? ""));
       task.objective += discovery.prompt;
+      // A run told that a decision waits shows it on its workstream too.
+      if (discovery.attention) {
+        await this.store.append(String(wsId), [{ type: "discovery.recorded", payload: { ...discovery.attention } }], "system");
+      }
       if (discovery.supersededWorkstreamId) {
         await this.store.append(
           discovery.supersededWorkstreamId,
@@ -1226,6 +1260,7 @@ export class WorkstreamTurnSource implements TurnSource {
       ...(brokerCapability ? { broker: brokerCapability } : {}),
       ...(gitLease ? { git: gitLease } : {}),
       ...(projectFiles.length ? { projectFiles } : {}),
+      ...(mcp ? { mcp } : {}),
       workspace: {
         path: worktreePath ?? "",
         ...(options.transport === "git" ? { transport: "git" as const } : {}),

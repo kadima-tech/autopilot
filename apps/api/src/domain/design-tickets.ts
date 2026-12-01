@@ -198,6 +198,8 @@ export interface EnsureDesignTicketInput {
   packId?: string | null;
   /** Breadth of the first directions iteration; four when omitted. */
   count?: number;
+  /** The breadth to use when neither `count` nor an existing review sets one: the design node's option. */
+  defaultCount?: number;
   context?: Partial<DesignContext> | null;
 }
 
@@ -253,7 +255,7 @@ export async function ensureDesignTicket(
     : normalizeDesignContext(existingReview?.context);
   const count = normalizeDesignCount(
     input.count ?? existingReview?.design_count,
-    DESIGN_DEFAULT_COUNT,
+    input.defaultCount ?? DESIGN_DEFAULT_COUNT,
   );
   const brief =
     input.brief?.trim() ||
@@ -675,25 +677,40 @@ export async function skipDesignGate(
   return { ok: true };
 }
 
-const DESIGN_AGENT = builtinNodeContainers().find((container) => container.surface === "design")?.id ?? "autopilot.design/agent";
+/**
+ * The built-in containers that turn `design.requested` into a design ticket:
+ * Design, which runs the design stages, and Canvas, whose view lists open
+ * design tickets to pick up. Both create the same one ticket per feature, so
+ * a workflow may route the request to either, or to both.
+ */
+const DESIGN_REQUEST_SURFACES = new Set(["design", "canvas"]);
 
-registerWorkflowHandler({
-  agent: DESIGN_AGENT,
-  capability: "design",
-  event: "design.requested",
-  handle: (ctx) => {
-    const { inTransaction, ...input } = ctx.payload;
-    return ensureDesignTicket(ctx.db, input as unknown as EnsureDesignTicketInput, { inTransaction: inTransaction === true });
-  },
-});
+for (const container of builtinNodeContainers()) {
+  if (!DESIGN_REQUEST_SURFACES.has(container.surface ?? "") || !container.subscribes.includes("design.requested")) continue;
+  registerWorkflowHandler({
+    agent: container.id,
+    capability: container.capability,
+    event: "design.requested",
+    handle: (ctx) => {
+      const { inTransaction, ...input } = ctx.payload;
+      const directions = ctx.delivery.config.directions;
+      return ensureDesignTicket(
+        ctx.db,
+        { ...(input as unknown as EnsureDesignTicketInput), ...(typeof directions === "number" ? { defaultCount: directions } : {}) },
+        { inTransaction: inTransaction === true },
+      );
+    },
+  });
+}
 
 /**
  * Ask the project's workflow for a design ticket.
  *
  * The default workflow sends it to Design. A saved workflow creates the
  * ticket when a link, or the entry when nothing is linked, delivers
- * `design.requested` to the design container. Another container with the
- * same capability can register its own handler; this one does not run for it.
+ * `design.requested` to the design or the canvas container. Another
+ * container with the same capability can register its own handler; this one
+ * does not run for it.
  */
 export async function requestDesignTicket(
   db: Db,

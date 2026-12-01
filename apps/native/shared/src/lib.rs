@@ -58,6 +58,7 @@
 //!   and testable without a window.
 
 pub mod access_inventory;
+pub mod agent_thread;
 pub mod investigate;
 pub mod actions;
 pub mod api;
@@ -78,11 +79,14 @@ pub mod frame_meter;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
+pub mod initiatives;
 pub mod jev_key;
 pub mod layout;
 pub mod layout_edit;
 pub mod navigation;
 pub mod local_plugins;
+pub mod local_runtime;
+pub mod locale;
 pub use autopilot_platform::machine;
 pub mod markdown;
 pub mod panel_sizes;
@@ -90,6 +94,8 @@ pub mod memory;
 pub mod planning;
 pub mod pm_report;
 pub mod present;
+pub mod mcp_oauth_relay;
+pub mod project_mcps;
 pub mod projects;
 pub mod read_cache;
 pub mod refinement;
@@ -97,9 +103,11 @@ pub mod refs;
 pub mod routing;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
+pub mod stages;
 pub mod stream;
 pub mod surface;
 pub mod task_snapshot;
+pub mod terminal;
 pub mod text;
 pub mod theme;
 pub mod usage;

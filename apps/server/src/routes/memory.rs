@@ -1,6 +1,5 @@
 //! Project memory: search, detail, index state, the candidate inbox, a run's
-//! memory context, sharing, corrections and index rebuilds. Port of the
-//! matching handlers in `apps/api/src/memory-routes.ts`. The agent tool
+//! memory context, sharing, corrections and index rebuilds. The agent tool
 //! endpoints are still the TypeScript API's; this server forwards them.
 
 use std::collections::HashMap;

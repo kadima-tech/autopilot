@@ -28,6 +28,21 @@ const HOP_BY_HOP: [&str; 8] = [
     "transfer-encoding",
 ];
 
+/// Every response says which side answered it: `rust` for a route this server
+/// owns, `typescript` for one it forwarded. On a deployed control plane that is
+/// how a broken port is told from a broken fallback.
+pub const SERVED_BY: &str = "x-autopilot-served-by";
+
+fn served_by(mut response: Response, side: &'static str) -> Response {
+    response.headers_mut().insert(SERVED_BY, http::HeaderValue::from_static(side));
+    response
+}
+
+/// Marks the responses of the routes this server owns.
+pub async fn served_by_rust(request: Request, next: Next) -> Response {
+    served_by(next.run(request).await, "rust")
+}
+
 /// Requests carrying this header are answered by the TypeScript API even on
 /// routes this server owns, when `AUTOPILOT_PARITY=1`, so a test can compare
 /// the two answers to one request.
@@ -85,7 +100,7 @@ pub async fn forward(State(state): State<AppState>, request: Request) -> Respons
         Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_by_hop(&mut parts.headers, false);
-            Response::from_parts(parts, Body::new(body))
+            served_by(Response::from_parts(parts, Body::new(body)), "typescript")
         }
         Err(err) => unavailable(err),
     }
@@ -124,7 +139,7 @@ async fn forward_upgrade(state: AppState, mut request: Request) -> Response {
     };
     if response.status() != StatusCode::SWITCHING_PROTOCOLS {
         let (parts, body) = response.into_parts();
-        return Response::from_parts(parts, Body::new(body));
+        return served_by(Response::from_parts(parts, Body::new(body)), "typescript");
     }
     let backend_upgrade = hyper::upgrade::on(&mut response);
     tokio::spawn(async move {
@@ -138,7 +153,7 @@ async fn forward_upgrade(state: AppState, mut request: Request) -> Response {
         }
     });
     let (parts, _) = response.into_parts();
-    Response::from_parts(parts, Body::empty())
+    served_by(Response::from_parts(parts, Body::empty()), "typescript")
 }
 
 /// With `AUTOPILOT_PARITY=1`, a request carrying [`PARITY_HEADER`] skips this

@@ -98,7 +98,7 @@ migration step.
 | `autopilot-plugin-engineering` | `plugins/engineering/` | yes | The Engineering view (`view.rs`: the `EngineeringScreen` struct, constructor and `Render`; its sidebar in `view/chrome.rs`; the workstream detail, its header actions, the read-only Run context inspector and the Changes and Memory tabs with their writes in `view/detail.rs`; its workstream list, selection and what the stream says about them in `view/data.rs`), its chat backend (`backend.rs`) and the "Continue in a new workstream" dialog (`fork.rs`) |
 | `autopilot-plugin-planning` | `plugins/planning/` | yes | The Planning view: the screen's state, loads and `Render` in `lib.rs`, the chat backend in `backend.rs`, conversation picking, breakouts and autonomy in `conversations.rs`, the header in `header.rs`, the Memory tab in `memory.rs`, the other tabs in `tabs.rs`, and the Board in `board.rs` with `board/{toolbar,column,card,drag}.rs` |
 | `autopilot-plugin-design` | `plugins/design/` | yes | The Design view: the canvas tabs in `canvas.rs`, the live previews, gallery and full-screen viewer in `preview.rs`, and the inline answer form for a turn's questions in `questions.rs` (its wording and reply in `shared/src/design/questions.rs`) |
-| `autopilot-plugin-canvas` | `plugins/canvas/` | yes | The Canvas view: the design canvas the user and the design agent edit with the same operations. The read model, link routing and operation payloads in `model.rs` (tested), the infinite canvas and its input in `board.rs`, frame sheets in `sheet.rs`, the inspector (Inspect, Patterns) in `inspector.rs`, the Agent tab and the composer docked at the bottom of both tabs in `agent.rs`, Full screen, Play, History and Compare in `overlays.rs`. A design frame's element tree (`design/`: the lenient model, tokens and node operations in `mod.rs`, Figma-style auto-layout in `layout.rs`, the interface rules in `rules.rs`, all tested) is drawn natively by `artboard.rs` and edited element by element in `elements.rs` (layers, properties, insert, order, rule issues). The artboard turns a layout into a list of marks once (cached with the layout) and paints each screen as one element at the zoom's scale; a click is found in the layout (`layout::hit`), text too small to read is drawn as bars, and the board builds only the frames, rooms and links on screen. `bench.rs` measures it: `AUTOPILOT_CANVAS_METER=1` prints each zoom's or pan's frame times, `AUTOPILOT_CANVAS_BENCH=1` runs a scripted zoom and pan sweep (`node scripts/canvas-bench.mjs <api> <project>`, after seeding with `scripts/canvas-seed.mjs`), and `AUTOPILOT_CANVAS_ZOOM=<factor>` opens the first Fit zoomed, for captures. Its server half is `plugins/canvas` (`design.ts` is the element schema and `DESIGN_TOKENS`) |
+| `autopilot-plugin-canvas` | `plugins/canvas/` | yes | The Canvas view: the design canvas the user and the design agent edit with the same operations. The read model, link routing and operation payloads in `model.rs` (tested), the infinite canvas and its input in `board.rs`, frame sheets in `sheet.rs`, the inspector (Inspect, Patterns) in `inspector.rs`, the Agent tab and the composer docked at the bottom of both tabs in `agent.rs`, Full screen, Play, History and Compare in `overlays.rs`. Design tickets are picked up from the canvas (`ticket.rs`, wording and rules in `tickets.rs`, tested): open tickets are listed in the inspector, the app views they are about glow amber, and opening one shows its isolated canvas (rounds of proposals as columns, newest at the right) paired with the ticket's own design sub-agent, which is grounded in the application canvas (its canvas read returns whole the app screens the ticket affects: the view it was picked up for, then the screens its design context names, plus every other app screen to read on request); the application canvas is unchanged until a proposal is approved through the design gate. A proposal is chosen ("Use this"), then approved ("Approve this design"): approving checks that the project's workflow carries `design.approved` from the Canvas node to engineering, then pins the proposal as the design ticket's approved spec on its feature ticket (the G3 pin path the studio uses) and closes the ticket; when it cannot, the reason stays over the canvas with Try again and the choice is kept. A design frame's element tree (`design/`: the lenient model, tokens and node operations in `mod.rs`, Figma-style auto-layout in `layout.rs`, the interface rules in `rules.rs`, all tested) is drawn natively by `artboard.rs` and edited element by element in `elements.rs` (layers, properties, insert, order, rule issues). The artboard turns a layout into a list of marks once (cached with the layout) and paints each screen as one element at the zoom's scale; a click is found in the layout (`layout::hit`), text too small to read is drawn as bars, and the board builds only the frames, rooms and links on screen. `bench.rs` measures it: `AUTOPILOT_CANVAS_METER=1` prints each zoom's or pan's frame times, `AUTOPILOT_CANVAS_BENCH=1` runs a scripted zoom and pan sweep (`node scripts/canvas-bench.mjs <api> <project>`, after seeding with `scripts/canvas-seed.mjs`), and `AUTOPILOT_CANVAS_ZOOM=<factor>` opens the first Fit zoomed, for captures. Its server half is `plugins/canvas` (`design.ts` is the element schema and `DESIGN_TOKENS`) |
 | `autopilot-plugin-projects` | `plugins/projects/` | yes | The Projects view: the Head of Product in `supervisor/`, the portfolio in `overview.rs`, a project's page (header, area strip, Overview) in `detail.rs` and its grouped Settings in `settings.rs`, laid out by `shared/src/projects/sections.rs`; the shared tools' editor and grant dialogs in `tools/{editor,grant}.rs`. Its Integrations tab shows the panels the tracker plugins contribute |
 | `autopilot-plugin-linear`, `autopilot-plugin-github` | `plugins/linear/`, `plugins/github/` | yes | The client halves of the Linear and GitHub plugins: each tracker's connection panel in a project's Integrations tab |
 | `autopilot-plugin-settings` | `plugins/settings/` | yes | The Settings view, which the layout places in the Preferences window |
@@ -523,7 +523,11 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
     default when the choice changes, the default is sent as
     `{adapter}/default`, and Continue is blocked while the model is
     unsupported. On success the snapshot is re-read and the new workstream
-    selected.
+    selected. The server writes the source's transcript into the new
+    workstream's objective, naming the source workstream and its pull
+    request, and carries the images the source was given. The new workstream
+    keeps the ticket link, so its runs are briefed with the ticket's
+    description like every ticket run (`ticketBriefPrompt`).
 
   One write runs at a time in the header and one in the chat. Its button shows a pending label,
   a refusal shows the server's `error` inline, and success shows the web's
@@ -559,8 +563,8 @@ detail panel.
   last open in that project.
   - Conversation is the chat (see the chat module); Breakouts lists the PM
     threads (+ New conversation) and the project's breakouts, and opens a new
-    breakout from the PM thread (`POST …/:id/breakouts`, then switches to
-    it); Board is the web's `ProjectTaskBoard` for the project
+    breakout from the PM thread (`POST …/:id/breakouts`, then opens it);
+    Board is the web's `ProjectTaskBoard` for the project
     (`planning/board.rs` and `planning/board/`, rules in
     `autopilot_shared::planning::board`); Notes lists the project's open notes
     (writing and refining stay in web); Memory is the project-memory page
@@ -575,8 +579,10 @@ detail panel.
     that selected one of the three restores Conversation instead of a blank
     pane. The current plan body and the History event lines have no other
     native surface; their records are untouched.
-  - Breakout cards, the Breakouts tab and the header's "+ Breakout" switch
-    conversations in place; a breakout's header has "← PM thread". With no
+  - An open breakout is a subview of the Breakouts tab: its conversation and
+    composer replace the list there, and its header has "← All breakouts".
+    Every other tab, Conversation included, keeps the PM thread's header and
+    composer. Breakout cards and "+ Breakout" open a breakout on that tab. With no
     conversation yet, "Start a PM conversation" creates one. An MCP
     conversation is locked with the web's sentence.
   - Board: the six columns from `/api/project-tasks`, filtered like the

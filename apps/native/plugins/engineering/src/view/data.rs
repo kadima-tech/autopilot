@@ -100,6 +100,10 @@ impl EngineeringScreen {
             workstreams::upsert(&mut self.workstreams, workstream, self.selected.as_deref());
         if selected {
             self.refresh_steps(before, cx);
+            // A run or a review moved the work on: the Stages tab reads again.
+            if self.current_tab() == Tab::Stages {
+                self.stages.update(cx, |stages, cx| stages.refresh(cx));
+            }
         }
         if selected && review_changed {
             self.load_change(cx);
@@ -167,7 +171,8 @@ impl EngineeringScreen {
             Tab::Changes => self.load_diff(cx),
             Tab::Memory => self.load_memory_context(cx),
             Tab::Task => self.load_task(cx),
-            Tab::Activity | Tab::Verify | Tab::Ci => {}
+            // The Stages tab reads when it is drawn for the new work.
+            Tab::Activity | Tab::Stages | Tab::Verify | Tab::Ci | Tab::Terminal => {}
         }
         self.load_change(cx);
         self.host.changed();
@@ -184,6 +189,9 @@ impl EngineeringScreen {
         }
         if tab == Tab::Task && event.kind.starts_with("run.") {
             self.load_task(cx);
+        }
+        if tab == Tab::Stages && event.kind.starts_with("run.") {
+            self.stages.update(cx, |stages, cx| stages.refresh(cx));
         }
         let Some(detail) = self.detail.as_mut() else {
             return;

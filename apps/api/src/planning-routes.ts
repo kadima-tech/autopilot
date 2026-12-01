@@ -11,15 +11,15 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
       return reply.code(err instanceof ChatError?err.status:/not found/i.test(error)?404:/token/i.test(error)?401:400).send({ok:false,error});
     }
   };
-  app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId),breakouts:await planning.listBreakouts(req.params.projectId)})));
+  app.get<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>({conversations:await planning.list(req.params.projectId),settings:await planning.settings(req.params.projectId),plan:await planning.plan(req.params.projectId),breakouts:await planning.listBreakouts(req.params.projectId),initiatives:await planning.initiatives(req.params.projectId)})));
   app.post<{Params:{projectId:string}}>("/api/projects/:projectId/planning",(req,reply)=>respond(reply,async()=>{
     const body=z.object({title:z.string().trim().min(1).max(160).default("Project manager")}).parse(req.body??{});
     return {ok:true,conversation:await planning.create(req.params.projectId,body.title)};
   }));
-  /** The design canvas's agent conversation: one per project, opened the first time and returned after. */
+  /** The design canvas's agent conversation: one per project (or, with designTaskId, one per design ticket), opened the first time and returned after; `fresh` replaces a ticket's with a new one. */
   app.post<{Params:{projectId:string}}>("/api/projects/:projectId/planning/canvas",(req,reply)=>respond(reply,async()=>{
-    const body=z.object({title:z.string().trim().min(1).max(160).default("Design canvas")}).parse(req.body??{});
-    return {ok:true,conversation:await planning.openCanvas(req.params.projectId,body.title)};
+    const body=z.object({title:z.string().trim().min(1).max(160).default("Design canvas"),designTaskId:z.string().trim().min(1).max(64).optional(),fresh:z.boolean().optional()}).parse(req.body??{});
+    return {ok:true,conversation:await planning.openCanvas(req.params.projectId,body.title,body.designTaskId,body.fresh)};
   }));
   app.put<{Params:{projectId:string}}>("/api/projects/:projectId/planning/settings",(req,reply)=>respond(reply,async()=>({ok:true,settings:await planning.saveSettings(req.params.projectId,req.body)})));
   app.get<{Params:{id:string};Querystring:{before?:string}}>("/api/planning/conversations/:id",(req,reply)=>respond(reply,()=>planning.detail(req.params.id,req.query.before?z.coerce.number().int().positive().parse(req.query.before):undefined)));

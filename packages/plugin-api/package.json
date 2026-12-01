@@ -1,6 +1,7 @@
 {
   "name": "@autopilot/plugin-api",
   "version": "0.0.0",
+  "description": "What a server plugin is written against: PluginHost and its extension points (tools, trackers, harnesses, agents, workflow events, node turns)",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",

@@ -49,6 +49,8 @@ export interface ToolCallContext {
   /** The agent role the grant was resolved for (`engineering`, `pm`, `breakout`, …). */
   role: string;
   workstreamId: string | null;
+  /** The planning conversation (PM, breakout or canvas agent) whose turn calls; null or absent for a run. */
+  conversationId?: string | null;
   storage: PluginStorage;
   log(message: string): void;
 }
@@ -66,6 +68,13 @@ export interface PluginTool {
   parameters?: ToolParameter[];
   /** The agent roles granted the tool when it is first registered. A grant revoked later stays revoked. */
   roles: ToolRole[];
+  /**
+   * Whether a project can use the tool now, such as whether it has the
+   * connection the tool works through. A run or turn in a project where it
+   * answers false is not offered the tool. Omitted means always. Only a
+   * built-in plugin's answer is asked; an installed plugin's tool is always offered.
+   */
+  available?(context: { projectId: string }): Promise<boolean>;
   handler(input: unknown, context: ToolCallContext): Promise<unknown>;
 }
 
@@ -151,6 +160,12 @@ export interface NodeTurnRequest {
   projectId: string;
   /** When set, the turn resumes the harness session of this workstream. */
   workstreamId?: string | null;
+  /**
+   * The ticket this turn is about, when it runs before any workstream exists
+   * (Discovery). The workstream later started on that ticket shows the turn
+   * as one of its stages.
+   */
+  projectTaskId?: string | null;
   adapter: string;
   model?: string;
   profileId?: string | null;

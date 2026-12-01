@@ -18,6 +18,8 @@ pub mod pm_report;
 pub mod project_ci;
 pub mod screen;
 pub mod sidebar;
+pub mod stages_panel;
+pub mod terminal_panel;
 pub mod tracker_panel;
 pub mod verify_inspector;
 pub mod verify_panel;

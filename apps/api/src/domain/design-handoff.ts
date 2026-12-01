@@ -2,9 +2,10 @@ import { execFile } from "node:child_process";
 import { appendFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { DesignArtifactFormat, DesignHandoffReference, DesignOutputMode } from "@autopilot/contracts";
+import type { DesignArtifactFormat, DesignHandoffReference, DesignOutputMode, NodeContainer, ProjectWorkflow } from "@autopilot/contracts";
 import { nodeContainer, projectWorkflow, routeWorkflowEvent } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { workflowContainers } from "./workflow-dispatch";
 import { designSkipFromRow, findDesignTicketForFeature } from "./project-task-start";
 
 const run = promisify(execFile);
@@ -403,21 +404,53 @@ async function writeSnapshot(file: string, contents: string): Promise<void> {
 }
 
 /**
- * A pinned spec reaches an engineering run when a link, or the entry when
- * nothing is linked, delivers `design.approved` to a node whose capability
- * is engineering. The default workflow does. The check names a capability,
- * not a plugin, so another engineering container can be the target.
+ * Whether an approved design reaches an engineering node in `workflow`.
+ *
+ * It does when a link from `sourceNodeId`, or the entry when nothing is linked,
+ * delivers `design.approved` to a node whose capability is engineering. It also
+ * does when that delivery goes to a discovery node first and a link carries that
+ * node's `ticket.ready` on to engineering. Discovery judges the work with the
+ * design before it is built, and engineering still receives the pinned spec.
+ * The check names capabilities, not plugins, so any container can provide them.
  */
+export function approvedDesignReachesEngineering(
+  workflow: ProjectWorkflow,
+  sourceNodeId: string | null | undefined,
+  containers: readonly NodeContainer[],
+): boolean {
+  return routeWorkflowEvent(workflow, { type: "design.approved", sourceNodeId }, containers).some(
+    (delivery) =>
+      delivery.capability === "engineering" ||
+      (delivery.capability === "discovery" &&
+        routeWorkflowEvent(workflow, { type: "ticket.ready", sourceNodeId: delivery.to.id }, containers).some(
+          (next) => next.capability === "engineering",
+        )),
+  );
+}
+
+/**
+ * Whether some node that sends approved designs (Design, or Canvas) reaches
+ * engineering in `workflow`. A workflow with no such node is checked from the
+ * entry, where an unlinked event goes.
+ */
+export function workflowHandsApprovedDesignsToEngineering(
+  workflow: ProjectWorkflow,
+  containers: readonly NodeContainer[],
+): boolean {
+  const sources = workflow.nodes.filter((node) => nodeContainer(node, containers)?.emits.includes("design.approved"));
+  const from = sources.length > 0 ? sources.map((node) => node.id) : [undefined];
+  return from.some((source) => approvedDesignReachesEngineering(workflow, source, containers));
+}
+
+/** Refuses the kick-off when the project's workflow does not carry the approved design to engineering. */
 async function assertApprovedDesignReachesEngineering(db: Db, projectTaskId: string): Promise<void> {
   const task = await db.one<Row>(`select project_id from project_tasks where id = $1`, [projectTaskId]);
   if (!task) return;
   const project = await db.one<Row>(`select configuration from projects where id = $1`, [String(task.project_id)]);
   const view = projectWorkflow(project?.configuration);
-  const source = view.workflow.nodes.find((node) => nodeContainer(node)?.capability === "design");
-  const deliveries = routeWorkflowEvent(view.workflow, { type: "design.approved", sourceNodeId: source?.id });
-  if (deliveries.some((delivery) => delivery.capability === "engineering")) return;
+  if (workflowHandsApprovedDesignsToEngineering(view.workflow, await workflowContainers(db))) return;
   throw new Error(
-    "This project's workflow does not deliver approved designs to an engineering node, so this run does not receive the pinned spec.",
+    "This project's workflow does not deliver approved designs to an engineering node, directly or through discovery, so this run does not receive the pinned spec.",
   );
 }
 

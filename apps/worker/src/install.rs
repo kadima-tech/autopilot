@@ -1,6 +1,7 @@
 //! Installing on this machine at the control plane's request: a harness CLI
-//! from npm, or NVIDIA OpenShell through its official installer. Never a side
-//! effect of a run or a probe; someone pressed a button.
+//! from npm or its vendor's installer script, or NVIDIA OpenShell through its
+//! official installer. Never a side effect of a run or a probe; someone
+//! pressed a button.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -31,14 +32,18 @@ fn outcome(ok: bool, detail: impl Into<String>) -> Outcome {
     Outcome { ok, detail: detail.into() }
 }
 
-/// Install one harness CLI with the npm on this machine's PATH; a harness
-/// without an npm package is refused with its install page.
+/// Install one harness CLI: with the npm on this machine's PATH when it has
+/// an npm package, else with its vendor's installer script; a harness with
+/// neither is refused with its install page.
 pub async fn install_harness(harness_id: &str) -> Outcome {
     let Some(spec) = harness_catalog().into_iter().find(|spec| spec.id == harness_id) else {
         return outcome(false, format!("Unknown harness \"{harness_id}\"."));
     };
     let Some(package) = spec.npm_package.clone().filter(|p| !p.is_empty()) else {
-        return outcome(false, format!("{} can't be installed from here; install it from {}.", spec.name, spec.homepage));
+        return match spec.install_script.clone().filter(|url| !url.is_empty()) {
+            Some(url) => install_harness_script(&spec, &url).await,
+            None => outcome(false, format!("{} can't be installed from here; install it from {}.", spec.name, spec.homepage)),
+        };
     };
     let npm = which_all("npm", &[]).into_iter().next().map(|path| path.display().to_string()).unwrap_or_else(|| "npm".into());
     let out = command::output(
@@ -120,8 +125,11 @@ fn tail(text: &str) -> String {
 
 /// Run the installer in its own process group, so a timeout does not leave
 /// `brew` or `apt` running behind it.
-async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>) -> std::io::Result<(i32, String, bool)> {
-    let mut command = tokio::process::Command::new("sh");
+async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>, limit: Duration) -> std::io::Result<(i32, String, bool)> {
+    // A `#!/bin/bash` installer uses bash features; anything else runs in sh.
+    let first_line = std::fs::read_to_string(script).ok().and_then(|text| text.lines().next().map(str::to_owned)).unwrap_or_default();
+    let shell = if first_line.contains("bash") { "bash" } else { "sh" };
+    let mut command = tokio::process::Command::new(shell);
     command.arg(script).current_dir(script.parent().unwrap_or(script)).env_clear().envs(env).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
@@ -134,7 +142,7 @@ async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>) -> std:
         text.push_str(&String::from_utf8_lossy(&err));
         text
     };
-    match tokio::time::timeout(OPENSHELL_INSTALL_TIMEOUT, async { (collect.await, child.wait().await) }).await {
+    match tokio::time::timeout(limit, async { (collect.await, child.wait().await) }).await {
         Ok((output, status)) => {
             let output = if output.len() > MAX_OUTPUT { output[output.len() - MAX_OUTPUT..].to_owned() } else { output };
             Ok((status?.code().unwrap_or(1), output, false))
@@ -153,6 +161,72 @@ async fn run_installer(script: &PathBuf, env: &BTreeMap<String, String>) -> std:
     }
 }
 
+/// Download a vendor's installer script with curl (which honours the proxy
+/// environment), write it to a private file so a truncated download is
+/// rejected before a shell sees it, and run it with the user's environment
+/// only. `Err` carries the failure as the result to report.
+async fn run_install_script(name: &str, url: &str, limit: Duration) -> Result<(), Outcome> {
+    let env = sanitize_install_env(std::env::vars());
+    // -q: ignore ~/.curlrc so a local config cannot change what is fetched.
+    let download = command::output(
+        "curl",
+        &["-q", "-fLsS", "--retry", "2", "--max-time", "60", url],
+        CommandOptions { full_env: Some(&env), timeout: Some(Duration::from_secs(90)), ..Default::default() },
+    )
+    .await;
+    if !download.ok() {
+        let detail = if download.stderr.trim().is_empty() { format!("curl exited with {}", download.code) } else { download.stderr.trim().to_owned() };
+        return Err(outcome(false, format!("Could not download the {name} installer from {url}: {detail}")));
+    }
+    if !download.stdout.starts_with("#!") {
+        return Err(outcome(false, format!("The {name} installer at {url} did not look like a shell script.")));
+    }
+    let mut suffix = [0u8; 6];
+    let _ = getrandom::getrandom(&mut suffix);
+    let dir = std::env::temp_dir().join(format!("autopilot-install-{}", suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    let result = async {
+        tokio::fs::create_dir_all(&dir).await?;
+        let script = dir.join("install.sh");
+        tokio::fs::write(&script, &download.stdout).await?;
+        run_installer(&script, &env, limit).await
+    }
+    .await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    let (code, output, timed_out) = result.map_err(|err| outcome(false, err.to_string()))?;
+    if timed_out {
+        let detail = tail(&output);
+        return Err(outcome(
+            false,
+            format!(
+                "The {name} installer did not finish within {} minutes. {}",
+                limit.as_secs() / 60,
+                if detail.is_empty() { "It was stopped; rerun the install to try again.".into() } else { detail }
+            ),
+        ));
+    }
+    if code != 0 {
+        let detail = tail(&output);
+        return Err(outcome(false, format!("The {name} installer exited with code {code}. {}", if detail.is_empty() { "It produced no output.".into() } else { detail })));
+    }
+    Ok(())
+}
+
+/// Install a harness CLI with its vendor's installer script, then check that
+/// detection finds it where the harness declares it (`extraPaths` or PATH).
+async fn install_harness_script(spec: &autopilot_contracts::harnesses::HarnessSpec, url: &str) -> Outcome {
+    if let Err(failed) = run_install_script(&spec.name, url, HARNESS_INSTALL_TIMEOUT).await {
+        return failed;
+    }
+    let detected = crate::detect::detect_harnesses(true).await.into_iter().find(|harness| harness.id == spec.id);
+    match detected {
+        Some(harness) if harness.installed && harness.status == HarnessStatus::Ready => {
+            outcome(true, format!("Installed {}{}.", spec.name, harness.version.map(|v| format!(" v{v}")).unwrap_or_default()))
+        }
+        Some(harness) if harness.installed => outcome(false, format!("The {} installer finished, but it does not start: {}", spec.name, harness.detail)),
+        _ => outcome(false, format!("The {} installer finished, but {} is not where the worker looks for it.", spec.name, spec.binaries.join(", "))),
+    }
+}
+
 /// Install OpenShell with its official installer: downloaded with curl
 /// (which honours the proxy environment), written to a file and run
 /// separately so a truncated download is rejected before `sh` sees it.
@@ -166,50 +240,8 @@ pub async fn install_openshell() -> Outcome {
     if current.status == HarnessStatus::Ready {
         return outcome(true, format!("OpenShell {}is already installed and its gateway is reachable.", version(&current.version)));
     }
-    let env = sanitize_install_env(std::env::vars());
-    // -q: ignore ~/.curlrc so a local config cannot change what is fetched.
-    let download = command::output(
-        "curl",
-        &["-q", "-fLsS", "--retry", "2", "--max-time", "60", OPENSHELL_INSTALL_SCRIPT_URL],
-        CommandOptions { full_env: Some(&env), timeout: Some(Duration::from_secs(90)), ..Default::default() },
-    )
-    .await;
-    if !download.ok() {
-        let detail = if download.stderr.trim().is_empty() { format!("curl exited with {}", download.code) } else { download.stderr.trim().to_owned() };
-        return outcome(false, format!("Could not download the OpenShell installer from {OPENSHELL_INSTALL_SCRIPT_URL}: {detail}"));
-    }
-    if !download.stdout.starts_with("#!") {
-        return outcome(false, format!("The OpenShell installer at {OPENSHELL_INSTALL_SCRIPT_URL} did not look like a shell script."));
-    }
-    let mut suffix = [0u8; 6];
-    let _ = getrandom::getrandom(&mut suffix);
-    let dir = std::env::temp_dir().join(format!("autopilot-openshell-install-{}", suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()));
-    let result = async {
-        tokio::fs::create_dir_all(&dir).await?;
-        let script = dir.join("install.sh");
-        tokio::fs::write(&script, &download.stdout).await?;
-        run_installer(&script, &env).await
-    }
-    .await;
-    let _ = tokio::fs::remove_dir_all(&dir).await;
-    let (code, output, timed_out) = match result {
-        Ok(result) => result,
-        Err(err) => return outcome(false, err.to_string()),
-    };
-    if timed_out {
-        let detail = tail(&output);
-        return outcome(
-            false,
-            format!(
-                "The OpenShell installer did not finish within {} minutes. {}",
-                OPENSHELL_INSTALL_TIMEOUT.as_secs() / 60,
-                if detail.is_empty() { "It was stopped; rerun the install to try again.".into() } else { detail }
-            ),
-        );
-    }
-    if code != 0 {
-        let detail = tail(&output);
-        return outcome(false, format!("The OpenShell installer exited with code {code}. {}", if detail.is_empty() { "It produced no output.".into() } else { detail }));
+    if let Err(failed) = run_install_script("OpenShell", OPENSHELL_INSTALL_SCRIPT_URL, OPENSHELL_INSTALL_TIMEOUT).await {
+        return failed;
     }
     let detected = detect_openshell(true).await;
     if detected.status == HarnessStatus::Ready {

@@ -137,6 +137,8 @@ pub struct CreateTaskAction {
     pub objective: String,
     #[contract(default = InitialTaskStatus::Backlog)]
     pub status: InitialTaskStatus,
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
     pub design_decision: Option<DesignDecision>,
     #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
     pub design_reason: Option<String>,
@@ -151,6 +153,8 @@ pub struct UpdateTaskAction {
     #[contract(max = 30000)]
     pub objective: Option<String>,
     pub status: Option<ProjectTaskStatus>,
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<Option<String>>,
     pub design_decision: Option<DesignDecision>,
     #[contract(trim, min = 1, max = DESIGN_DECISION_MAX_REASON)]
     pub design_reason: Option<String>,
@@ -162,6 +166,10 @@ pub struct DelegateAction {
     pub task_id: String,
     #[contract(trim, min = 1, max = 30000)]
     pub objective: String,
+    /// Constraints the user stated, each quoted exactly; carried verbatim
+    /// into the worker's brief, and discovery marks an approach that breaks one.
+    #[contract(max = 10, items(trim, min = 1, max = 1000), default)]
+    pub constraints: Vec<String>,
     pub repo_id: Option<String>,
     #[contract(default = Risk::Low)]
     pub risk: Risk,
@@ -229,6 +237,24 @@ pub struct AddRepositoryAction {
     #[contract(trim, min = 1, max = 200)]
     pub default_branch: Option<String>,
     pub visibility: Option<RepositoryVisibility>,
+}
+
+/// Add, rename, relink or remove one of the project's applications. Linking a
+/// repository or removing an application always waits for approval;
+/// `application_name` and `repo_name` are filled when it is proposed.
+#[contract]
+pub struct SaveApplicationAction {
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
+    #[contract(trim, min = 1, max = crate::applications::APPLICATION_NAME_MAX)]
+    pub name: Option<String>,
+    #[contract(trim, min = 1, max = 64)]
+    pub repo_id: Option<Option<String>>,
+    pub remove: Option<bool>,
+    #[contract(max = crate::applications::APPLICATION_NAME_MAX)]
+    pub application_name: Option<String>,
+    #[contract(max = 200)]
+    pub repo_name: Option<String>,
 }
 
 /// Create a new repository on the connected forge account, then link it.
@@ -313,6 +339,8 @@ pub enum PlanningActionInput {
     AddRepository(AddRepositoryAction),
     #[contract(rename = "create_repository")]
     CreateRepository(CreateRepositoryAction),
+    #[contract(rename = "save_application")]
+    SaveApplication(SaveApplicationAction),
     #[contract(rename = "archive_workstream")]
     ArchiveWorkstream(WorkstreamTargetAction),
     #[contract(rename = "unarchive_workstream")]
@@ -331,6 +359,29 @@ pub enum PlanningActionInput {
     DecideDiscovery(DecideDiscoveryAction),
     #[contract(rename = "refine_note")]
     RefineNote(RefineNoteAction),
+    #[contract(rename = "save_mcp")]
+    SaveMcp(SaveMcpAction),
+    #[contract(rename = "remove_mcp")]
+    RemoveMcp(RemoveMcpAction),
+}
+
+/// Add (no `mcp_id`) or change one of the project's MCP servers: the same
+/// configuration the MCPs tab saves. Credentials are never part of it.
+#[contract]
+pub struct SaveMcpAction {
+    #[contract(min = 1)]
+    pub mcp_id: Option<String>,
+    #[contract(flatten)]
+    pub fields: crate::project_mcps::ProjectMcpFields,
+}
+
+/// Remove one of the project's MCP servers; `mcp_name` is filled when it is proposed.
+#[contract]
+pub struct RemoveMcpAction {
+    #[contract(min = 1)]
+    pub mcp_id: String,
+    #[contract(max = crate::project_mcps::PROJECT_MCP_NAME_MAX)]
+    pub mcp_name: Option<String>,
 }
 
 /// The note fields a PM proposes as one high-level ticket.
@@ -390,6 +441,8 @@ pub enum PlanningConversationKind {
     Breakout,
     /// The design canvas's own agent: a project conversation outside the PM's threads.
     Canvas,
+    /// Where the PM answers another agent's questions (`agent_threads`); never listed.
+    Agent,
 }
 
 #[view]

@@ -13,7 +13,10 @@
  * - the inbox: notes still waiting to be shaped;
  * - what the PM can use: ready harnesses with their default model and only the
  *   account limits that matter;
- * - recent worker reports.
+ * - recent worker reports;
+ * - the initiatives in flight, each with its phases, items and evidence;
+ * - each open workstream's repository as the forge last reported it (change
+ *   request, CI) and how fresh those readings are (`repositorySync`).
  *
  * Settled history is reduced to counts. Nothing is cut mid-collection by
  * recency: an item is either relevant and kept whole, or settled and counted.
@@ -40,7 +43,7 @@ const USAGE_WARNING_PERCENT = 80;
 const RECENT_REPORTS = 5;
 
 export const TURN_BRIEF_HINT =
-  "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out.";
+  "This is the turn brief: what needs a decision, what is open or moving, the note inbox and the usable harnesses. Settled history (closed tickets, finished workstreams, processed notes) is only counted. Read the complete live project with `autopilot planning context`, one ticket with `autopilot planning context --input '{\"taskId\":\"…\"}'`, or one workstream's conversation and its worker's full reply with `autopilot planning context --input '{\"workstreamId\":\"…\"}'`, when you need something the brief leaves out. The board index is not every ticket: find any ticket, open or settled, by its id, tracker identifier (such as COR-123), title, body or labels with `autopilot planning context --input '{\"query\":\"…\"}'`, and search before saying a ticket the user names does not exist or creating one that may already be there. A workstream's `repository` is its change request and CI as the forge last reported them, and the status can lag them (a change request closed without merging keeps a ready status); `repository.freshness` and `repositorySync` say when each reading was last confirmed, so say how old the information is when it is stale or failing instead of presenting it as current.";
 
 const list = (value: unknown): Row[] => (Array.isArray(value) ? value : []);
 
@@ -72,6 +75,7 @@ function decisionWorkstream(workstream: Row): Row {
     projectTaskId: workstream.projectTaskId,
     title: workstream.title,
     status: workstream.status,
+    repository: workstream.repository,
     attentions: list(workstream.attentions).map((attention) => compact({ kind: attention.kind, severity: attention.severity, title: attention.title, detail: attention.detail })),
     latestRun: compact({ status: run.status, summary: run.summary, reply: run.reply, error: run.error }),
   });
@@ -110,6 +114,8 @@ export function turnBrief(context: Row): Row {
     instructions,
     settings,
     plan: context.plan,
+    // The living account of each outcome; the PM's summary must agree with it.
+    initiatives: context.initiatives,
     needsDecision: compact({
       proposals: list(context.pendingActions).map(proposal),
       workstreams: decisions.map(decisionWorkstream),
@@ -119,7 +125,10 @@ export function turnBrief(context: Row): Row {
       counts: context.counts?.tasks ?? countBy(tasks, "status"),
       open: tasks.filter((task) => !CLOSED_TASK_STATUSES.has(task.status)).map(compact),
     },
-    activeWork: active.map((workstream) => compact({ id: workstream.id, projectTaskId: workstream.projectTaskId, title: workstream.title, status: workstream.status })),
+    activeWork: active.map((workstream) => compact({ id: workstream.id, projectTaskId: workstream.projectTaskId, title: workstream.title, status: workstream.status, repository: workstream.repository })),
+    // How fresh the repository readings above are; a stale or failing one is
+    // the last thing the forge said, not necessarily what is true now.
+    repositorySync: context.repositorySync,
     workstreamCounts: context.counts?.workstreams ?? countBy(workstreams, "status"),
     notes: {
       counts: context.counts?.notes ?? countBy(notes, "status"),

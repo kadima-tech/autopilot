@@ -1,13 +1,48 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CommandInput } from "@autopilot/contracts";
+import { MCP_DEFAULT_SCOPES, type CommandInput } from "@autopilot/contracts";
+import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { CommandService } from "./commands";
 import { EventStore } from "./store";
 import { PlanningService } from "./planning";
-import { createMcpClient, revokeMcpClient, revokeMcpGrant, McpRefusal } from "./mcp-access";
+import { hashMcpToken, McpRefusal } from "./mcp-access";
 import { McpService } from "./mcp";
 import { handleMcpRequest } from "../mcp-protocol";
+
+/**
+ * A client granted the default scopes on one project, stored as the Rust
+ * server's `POST /api/mcp/clients` stores one (apps/server/src/domain/mcp.rs);
+ * this API only authenticates it.
+ */
+async function addMcpClient(db: Db, name: string, projectId: string) {
+  const id = "mcp_0000000001";
+  const token = "apmcp_test-token-for-the-mcp-protocol-tests";
+  await db.rows(
+    `insert into mcp_clients (id, name, token_hash, token_prefix, created_by) values ($1, $2, $3, $4, 'local-user')`,
+    [id, name, hashMcpToken(token), token.slice(0, 12)],
+  );
+  await db.rows(
+    `insert into mcp_grants (id, client_id, project_id, scopes, created_by) values ('mcpgrant_0000000001', $1, $2, $3::jsonb, 'local-user')`,
+    [id, projectId, JSON.stringify(MCP_DEFAULT_SCOPES)],
+  );
+  return { token, client: { id } };
+}
+
+/** Revoking a grant or a client, as the Rust server's routes do. */
+async function revokeMcpGrant(db: Db, clientId: string, projectId: string): Promise<boolean> {
+  const row = await db.one(
+    `update mcp_grants set revoked_at = now(), updated_at = now() where client_id = $1 and project_id = $2 and revoked_at is null returning id`,
+    [clientId, projectId],
+  );
+  return Boolean(row);
+}
+
+async function revokeMcpClient(db: Db, clientId: string): Promise<boolean> {
+  const row = await db.one(`update mcp_clients set revoked_at = now() where id = $1 and revoked_at is null returning id`, [clientId]);
+  if (row) await db.rows(`update mcp_grants set revoked_at = now(), updated_at = now() where client_id = $1 and revoked_at is null`, [clientId]);
+  return Boolean(row);
+}
 
 async function fixture() {
   const db = await openMemoryDb();
@@ -50,7 +85,7 @@ async function fixture() {
   } as unknown as CommandService;
   const planning = new PlanningService(db, store, commands, "/tmp/autopilot-mcp-tests", "http://localhost");
   await planning.saveSettings("p1", { autonomy: "review", maxWorkers: 2 });
-  const created = await createMcpClient(db, { name: "Claude Code", projectId: "p1" });
+  const created = await addMcpClient(db, "Claude Code", "p1");
   const mcp = new McpService(db, store, planning, commands);
   return {
     db,
@@ -581,7 +616,7 @@ test("MCP create_project is refused without the project:create permission", asyn
   );
 
   // A client created with the default scopes does not have it.
-  assert.equal(f.client.grants[0]!.scopes.includes("project:create"), false);
+  assert.equal((MCP_DEFAULT_SCOPES as readonly string[]).includes("project:create"), false);
   const refused = await tool(f.mcp, f.token, "create_project", { name: "Grok Ideas" });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0]!.text, /project:create permission/);

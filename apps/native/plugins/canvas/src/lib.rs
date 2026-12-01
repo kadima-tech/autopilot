@@ -6,8 +6,10 @@
 //! the design agent through a composer that stays at the bottom of both tabs
 //! (`agent`), and plays
 //! a room's flow, shows a room full screen and compares versions in
-//! overlays (`overlays`). The rules and payloads are in `model`; the
-//! document lives in the plugin's server half (`plugins/canvas`).
+//! overlays (`overlays`). Design tickets are picked up from the canvas and
+//! open on an isolated canvas of their own, paired with their design
+//! sub-agent (`ticket`, rules in `tickets`). The rules and payloads are in
+//! `model`; the document lives in the plugin's server half (`plugins/canvas`).
 
 mod agent;
 mod artboard;
@@ -22,6 +24,8 @@ mod model;
 mod overlays;
 mod plugin;
 mod sheet;
+mod ticket;
+mod tickets;
 
 pub use plugin::CanvasPlugin;
 
@@ -144,6 +148,8 @@ enum Overlay {
 struct AgentChat {
     conversation_id: String,
     chat: Entity<ChatView<ApiChatSource>>,
+    /// Repaints the canvas as the conversation moves, for its progress.
+    _observe: Subscription,
 }
 
 /// The inspector's fields; each applies on Enter.
@@ -162,6 +168,9 @@ pub struct CanvasScreen {
     focus: FocusHandle,
     project: Option<String>,
     project_name: String,
+    /// The project's applications, project-wide, and the one the canvas shows.
+    applications: Vec<autopilot_shared::api::ProjectApplication>,
+    application: Option<String>,
     page: Option<CanvasPage>,
     reads: Coalesced,
     error: Option<String>,
@@ -205,6 +214,10 @@ pub struct CanvasScreen {
     starting_agent: bool,
     /// A request to send once the agent's conversation is open.
     agent_request: Option<String>,
+    /// The design ticket open on its isolated canvas, over the application canvas.
+    ticket: Option<ticket::OpenTicket>,
+    /// The ticket the window had open, reopened once the canvas lists it.
+    reopen: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -248,6 +261,8 @@ impl CanvasScreen {
             focus: cx.focus_handle(),
             project: None,
             project_name: String::new(),
+            applications: Vec::new(),
+            application: None,
             page: None,
             reads: Coalesced::default(),
             error: None,
@@ -279,6 +294,8 @@ impl CanvasScreen {
             agent: None,
             starting_agent: false,
             agent_request: None,
+            ticket: None,
+            reopen: None,
             _subscriptions: subscriptions,
         }
     }
@@ -310,6 +327,46 @@ impl CanvasScreen {
 
     fn canvas(&self) -> Option<&Canvas> {
         self.page.as_ref().map(|page| &page.canvas)
+    }
+
+    /// The document on the board: the open ticket's isolated canvas (once
+    /// read) in place of the application canvas.
+    fn board_canvas(&self) -> Option<&Canvas> {
+        match &self.ticket {
+            Some(open) => open.page.as_ref().map(|page| &page.canvas),
+            None => self.canvas(),
+        }
+    }
+
+    /// The document on the board, to move a frame on while it is dragged.
+    fn board_canvas_mut(&mut self) -> Option<&mut Canvas> {
+        match &mut self.ticket {
+            Some(open) => open.page.as_mut().map(|page| &mut page.canvas),
+            None => self.page.as_mut().map(|page| &mut page.canvas),
+        }
+    }
+
+    /// Mid-drag, where the pointer has the dragged frame on the board, so a
+    /// read of the document that lands meanwhile keeps it there.
+    fn dragged_at(&self) -> Option<(String, f64, f64)> {
+        let Some(Drag::Frame { id, .. }) = &self.drag else {
+            return None;
+        };
+        let frame = self.board_canvas()?.frame(id)?;
+        Some((frame.id.clone(), frame.x, frame.y))
+    }
+
+    /// Put the dragged frame back where the pointer has it after a read.
+    fn keep_dragged(&mut self, dragged: Option<(String, f64, f64)>) {
+        let Some((id, x, y)) = dragged else {
+            return;
+        };
+        if let Some(frame) = self
+            .board_canvas_mut()
+            .and_then(|canvas| canvas.frames.iter_mut().find(|frame| frame.id == id))
+        {
+            (frame.x, frame.y) = (x, y);
+        }
     }
 
     fn selected_frame(&self) -> Option<&model::Frame> {
@@ -349,6 +406,52 @@ impl CanvasScreen {
 
     /* Loading -------------------------------------------------------------- */
 
+    /// The project's applications; the canvas keeps the chosen one while it
+    /// still exists, else shows the first.
+    pub fn set_applications(
+        &mut self,
+        applications: Vec<autopilot_shared::api::ProjectApplication>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.applications == applications {
+            return;
+        }
+        self.applications = applications;
+        let kept = self.application.as_ref().is_some_and(|id| self.applications.iter().any(|app| &app.id == id));
+        if !kept {
+            self.application = self.applications.first().map(|app| app.id.clone());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn select_application(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.application.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.application = Some(id);
+        self.selected = None;
+        self.node = None;
+        self.picked.clear();
+        self.fitted = false;
+        cx.notify();
+    }
+
+    /// Whether the board draws this room: every room on a ticket's isolated
+    /// canvas or in a project without applications, else those of the
+    /// application chosen in the dropdown.
+    pub(crate) fn shows_room(&self, canvas: &model::Canvas, room: &str) -> bool {
+        if self.ticket.is_some() {
+            return true;
+        }
+        match &self.application {
+            None => true,
+            Some(selected) => {
+                let ids: Vec<String> = self.applications.iter().map(|app| app.id.clone()).collect();
+                canvas.room_in_application(room, selected, &ids)
+            }
+        }
+    }
+
     pub fn set_project(&mut self, project: Option<String>, name: String, cx: &mut Context<Self>) {
         self.project_name = name;
         if self.project == project {
@@ -365,18 +468,25 @@ impl CanvasScreen {
         self.overlay = None;
         self.versions.clear();
         self.agent = None;
+        self.ticket = None;
         self.fitted = false;
         self.error = None;
         self.load(cx);
     }
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
-        if let Some(agent) = &self.agent {
-            let source = agent.chat.read(cx).source().clone();
+        let chats = self.agent.iter().chain(
+            self.ticket
+                .as_ref()
+                .and_then(|ticket| ticket.agent.as_ref()),
+        );
+        for chat in chats {
+            let source = chat.chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
         }
         if matches!(message, StreamMessage::Other(kind) if kind == "canvas") {
             self.load(cx);
+            self.load_ticket(cx);
         }
     }
 
@@ -404,14 +514,7 @@ impl CanvasScreen {
     }
 
     fn show(&mut self, page: CanvasPage, cx: &mut Context<Self>) {
-        // Mid-drag, the dragged frame keeps where the pointer has it.
-        let dragged = match &self.drag {
-            Some(Drag::Frame { id, .. }) => self
-                .selected_frame()
-                .filter(|frame| frame.id == *id)
-                .map(|frame| (frame.id.clone(), frame.x, frame.y)),
-            _ => None,
-        };
+        let dragged = self.dragged_at();
         let conversation = page.links.conversation_id.clone();
         if *self.tokens != page.tokens {
             self.tokens = Rc::new(page.tokens.clone());
@@ -428,11 +531,7 @@ impl CanvasScreen {
                 }
             }
         }
-        if let (Some((id, x, y)), Some(page)) = (dragged, self.page.as_mut()) {
-            if let Some(frame) = page.canvas.frames.iter_mut().find(|frame| frame.id == id) {
-                (frame.x, frame.y) = (x, y);
-            }
-        }
+        self.keep_dragged(dragged);
         if self.selected_frame().is_none() {
             self.selected = None;
         }
@@ -450,13 +549,21 @@ impl CanvasScreen {
         if let Some(id) = conversation {
             self.open_agent(id, cx);
         }
+        self.reopen_listed(cx);
     }
 
     /// Image frames' and design images' pictures, read once per source.
-    fn load_images(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_images(&mut self, cx: &mut Context<Self>) {
+        let ticket = self
+            .ticket
+            .as_ref()
+            .and_then(|ticket| ticket.page.as_ref())
+            .map(|page| &page.canvas);
         let wanted: Vec<String> = self
             .canvas()
-            .map(|canvas| {
+            .into_iter()
+            .chain(ticket)
+            .flat_map(|canvas| {
                 canvas
                     .frames
                     .iter()
@@ -470,9 +577,9 @@ impl CanvasScreen {
                             .unwrap_or_default();
                         own.into_iter().chain(designed)
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             })
-            .unwrap_or_default();
+            .collect();
         for url in wanted {
             if self.images.contains_key(&url) {
                 continue;
@@ -898,9 +1005,15 @@ impl CanvasScreen {
         self.tab = tab;
         self.show_transcript(cx);
         if tab == CanvasTab::Agent {
-            match &self.agent {
-                Some(agent) => agent.chat.read(cx).focus_composer(window, cx),
-                None => self.ensure_agent(cx),
+            // An open design ticket's tab is its sub-agent's conversation.
+            match (&self.ticket, &self.agent) {
+                (Some(ticket), _) => {
+                    if let Some(agent) = &ticket.agent {
+                        agent.chat.read(cx).focus_composer(window, cx);
+                    }
+                }
+                (None, Some(agent)) => agent.chat.read(cx).focus_composer(window, cx),
+                (None, None) => self.ensure_agent(cx),
             }
         }
         cx.emit(ScreenEvent::Changed);
@@ -908,18 +1021,19 @@ impl CanvasScreen {
     }
 
     /// The Agent tab shows the whole conversation; the Canvas tab just its
-    /// composer, under the canvas.
+    /// composer, under the canvas. The same holds for an open design
+    /// ticket's sub-agent.
     fn show_transcript(&self, cx: &mut Context<Self>) {
-        let Some(agent) = &self.agent else {
-            return;
-        };
-        let transcript = match self.tab {
-            CanvasTab::Agent => Transcript::Full,
-            CanvasTab::Canvas => Transcript::Hidden,
-        };
-        agent
-            .chat
-            .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+        let ticket = self.ticket.as_ref().and_then(|ticket| ticket.agent.as_ref());
+        for agent in self.agent.iter().chain(ticket) {
+            let transcript = match self.tab {
+                CanvasTab::Agent => Transcript::Full,
+                CanvasTab::Canvas => Transcript::Hidden,
+            };
+            agent
+                .chat
+                .update(cx, |chat, cx| chat.set_transcript(transcript, cx));
+        }
     }
 
     fn set_inspector(&mut self, tab: InspectorTab, cx: &mut Context<Self>) {
@@ -951,9 +1065,15 @@ impl CanvasScreen {
     fn fit(&mut self, cx: &mut Context<Self>) {
         let (w, h) = self.view_size();
         let content = self
-            .canvas()
+            .board_canvas()
             .and_then(Canvas::bounds)
             .unwrap_or(Rect::new(0., 0., w, h));
+        self.fit_to(content, cx);
+    }
+
+    /// Show `content` (world points) whole on the board.
+    fn fit_to(&mut self, content: Rect, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
         self.viewport = Viewport::fit(content, w, h - 30., 18., ZoomRange { max: 1.28, ..ZOOM });
         self.viewport.pan.1 -= 4.;
         cx.notify();
@@ -1016,30 +1136,48 @@ impl CanvasScreen {
         {
             return;
         }
-        let Some(project) = self.project.clone() else {
+        let Some(agent) = self.agent_chat(conversation_id, "Design canvas", None, cx) else {
             return;
         };
+        if let Some(text) = self.agent_request.take() {
+            agent.chat.update(cx, |chat, cx| chat.send_text(text, cx));
+        }
+        self.agent = Some(agent);
+        self.show_transcript(cx);
+        cx.notify();
+    }
+
+    /// A design agent's chat over its canvas-kind conversation: the
+    /// project's canvas agent, or a design ticket's sub-agent.
+    fn agent_chat(
+        &self,
+        conversation_id: String,
+        title: &str,
+        placeholder: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AgentChat> {
+        let project = self.project.clone()?;
         let conversation = PlanningConversation {
             id: conversation_id.clone(),
             project_id: project,
-            title: "Design canvas".to_owned(),
+            title: title.to_owned(),
             kind: "canvas".to_owned(),
             ..Default::default()
         };
-        let backend =
-            Arc::new(PlanningBackend::new(conversation).working("Design agent is working…"));
+        let mut backend = PlanningBackend::new(conversation).working(tickets::WORKING);
+        if let Some(text) = placeholder {
+            backend = backend.placeholder(text);
+        }
+        let backend = Arc::new(backend);
         let client = self.client.clone();
         let source = cx.new(|cx| ApiChatSource::new(client, backend, cx));
+        let observe = cx.observe(&source, |_, _, cx| cx.notify());
         let chat = chat_view(source, self.registry.clone(), self.links.clone(), cx);
-        if let Some(text) = self.agent_request.take() {
-            chat.update(cx, |chat, cx| chat.send_text(text, cx));
-        }
-        self.agent = Some(AgentChat {
+        Some(AgentChat {
             conversation_id,
             chat,
-        });
-        self.show_transcript(cx);
-        cx.notify();
+            _observe: observe,
+        })
     }
 
     /// The first pass: ask the design agent to map the app as it is into the app room.

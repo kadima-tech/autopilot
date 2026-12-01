@@ -7,6 +7,7 @@ use autopilot_chat::widgets::approval_command;
 use autopilot_chat::{ChatBackend, Extras, Outcome, SendRequest};
 use autopilot_shared::api::{run_command, ApiClient, ApiResult};
 use autopilot_shared::chat::DeliveryMode;
+use autopilot_shared::harness::RequestFields;
 use autopilot_shared::chat::{
     approval_ids, open_approvals, revoke_payload, save_payload, ChatRef, ChatView as ChatPage, ComposerSpec, ConfigurationScope,
 };
@@ -19,6 +20,8 @@ pub struct PlanningBackend {
     conversation: PlanningConversation,
     /// What the composer says while the agent works, when the host names it.
     working: Option<&'static str>,
+    /// What the idle composer asks for, when the host names it.
+    placeholder: Option<&'static str>,
 }
 
 impl PlanningBackend {
@@ -26,7 +29,14 @@ impl PlanningBackend {
         Self {
             conversation,
             working: None,
+            placeholder: None,
         }
+    }
+
+    /// Say what the idle composer asks for ("Feedback for the next round…").
+    pub fn placeholder(mut self, text: &'static str) -> Self {
+        self.placeholder = Some(text);
+        self
     }
 
     /// Say what the agent is called while it works ("Design agent is working…").
@@ -49,7 +59,11 @@ impl ChatBackend for PlanningBackend {
     }
 
     fn composer(&self) -> ComposerSpec {
-        self.conversation.composer()
+        let mut spec = self.conversation.composer();
+        if let Some(text) = self.placeholder {
+            spec.placeholder.idle = text.to_owned();
+        }
+        spec
     }
 
     fn working(&self) -> &'static str {
@@ -106,7 +120,13 @@ impl ChatBackend for PlanningBackend {
             .map_err(|error| error.message())
     }
 
-    fn decide(&self, client: &ApiClient, target: &str, decision: &str) -> Outcome {
+    fn decide(
+        &self,
+        client: &ApiClient,
+        target: &str,
+        decision: &str,
+        _: &RequestFields,
+    ) -> Outcome {
         // A PM's fetch or a canvas agent's command waits on an approval card, decided like a workstream's.
         if target.starts_with("apv_") {
             if let Some(command) = approval_command(target, decision) {

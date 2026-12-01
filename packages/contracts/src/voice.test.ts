@@ -41,7 +41,7 @@ test("a view target names a screen the layout has, and a tab of it", () => {
   assert.deepEqual(screens.map((screen) => screen.id), ["engineering", "design", "planning", "projects", "settings"]);
   const planning = screens[2]!;
   assert.deepEqual([planning.title, planning.placement, planning.description], ["Planning", "main", "The PM, the board, notes and memory."]);
-  assert.deepEqual(planning.tabs.map((tab) => tab.id), ["conversation", "breakouts", "board", "notes", "memory"]);
+  assert.deepEqual(planning.tabs.map((tab) => tab.id), ["conversation", "breakouts", "board", "notes", "memory", "mcps", "terminal", "settings"]);
   assert.equal(screens[4]!.tabs.at(-1)!.title, "Plugins", "a tab another plugin adds to the view's slot counts");
 
   assert.equal(voiceScreenProblem(screens, { screen: "planning", tab: "board" }), null);
@@ -75,8 +75,8 @@ test("the voice lease swaps the supervisor's role for the voice role and lists i
   assert.deepEqual(chat.promptParts, ["role.voice"]);
   assert.equal(chat.contextFile, undefined, "the context is inline in the objective");
   assert.equal(leaseChat("supervisor", {}).contextFile?.file, "portfolio-context.txt");
-  assert.deepEqual(leaseChat("supervisor", {}).promptParts, ["role.supervisor"]);
-  assert.deepEqual(leaseChat("planning", { voice: true }).promptParts, ["role.pm", "tool.planning.pm"]);
+  assert.deepEqual(leaseChat("supervisor", {}).promptParts, ["role.supervisor", "ui.a2ui"]);
+  assert.deepEqual(leaseChat("planning", { voice: true }).promptParts, ["role.pm", "tool.planning.pm", "ui.a2ui"]);
   const prompt = composePrompt(chat.promptParts, { task: { title: "Voice", objective: "Answer" }, pluginTools: grants });
   assert.match(prompt.system, /^You are the voice of Autopilot/);
   assert.doesNotMatch(prompt.system, /Head of Product|Voice is out of scope/);

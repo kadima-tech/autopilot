@@ -12,12 +12,14 @@
 //! autopilot image unavailable … image.add: say why a screenshot could not be captured
 //! autopilot memory propose …    memory.propose: surface a candidate learning
 //! autopilot discovery record …  discovery.record: record what discovery found on an engineering ticket
-//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request
+//! autopilot discovery wait <id> discovery.record: keep waiting for the user's answer to an access request or choice
 //! autopilot playbook set …      playbook.record: record how to run, test or screenshot the project
 //! autopilot repo switch …       repo.switch: move the ticket to another repository of the project
 //! autopilot status [--json]     workstream.status: read the work's state as the platform recorded it
 //! autopilot planning <tool> …   planning.<tool>: PM and breakout project tools
-//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules
+//! autopilot investigate …       investigate: look at a computer, an app on it or a live system, under the user's permission rules,
+//!                               and propose an agent identity for an environment the run has no access to yet
+//! autopilot desktop …           desktop: drive the run's virtual desktop (projects that turned it on)
 //! autopilot tool <key> …        a tool a plugin provides (files it returns are written to .autopilot/tool-files)
 //! autopilot approval hook       Claude Code's PreToolUse hook
 //! ```
@@ -40,6 +42,7 @@ use crate::env::Env;
 use crate::homes::run_dir;
 use crate::process::APPROVAL_WAIT_MS;
 
+mod desktop;
 mod investigate;
 
 /// The file beside the wrapper holding the run's grants and token.
@@ -157,6 +160,7 @@ pub async fn agent_tool_env(ctx: &AdapterContext) -> anyhow::Result<Env> {
         .map(|(_, path)| path.clone())
         .unwrap_or_else(|| toolchain_path(&std::env::var("PATH").unwrap_or_default(), &crate::paths::home_dir()));
     let mut env = Env::new();
+    env.insert(crate::env::INSIDE_RUN_ENV.to_owned(), "1".to_owned());
     if let Some((home, _)) = toolchain.as_ref() {
         env.insert(TOOLCHAIN_HOME_ENV.to_owned(), home.display().to_string());
     }
@@ -211,10 +215,10 @@ async fn set_mode(path: &Path, mode: u32) {
 /* The command itself                                                  */
 /* ------------------------------------------------------------------ */
 
-const PLANNING_TOOLS: [&str; 8] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory"];
+const PLANNING_TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note", "config", "memory", "initiative", "ask"];
 
 const USAGE: &str = "usage:
-  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--draft]
+  autopilot pr open --title \"...\" [--body \"...\"] [--body-file FILE] [--reproduced \"...\" | --reproduced-file FILE] [--follow-up \"...\"]... [--draft]
   autopilot image add <file> [--caption \"...\"]
   autopilot image unavailable --reason \"...\"
   autopilot screenshot <file> [--caption \"...\"]
@@ -223,18 +227,26 @@ const USAGE: &str = "usage:
   autopilot playbook set <toolchains|run|runFake|runReal|build|test|capture> --command \"...\" [--note \"...\"]
   autopilot repo switch <repository> [--reason \"...\"]
   autopilot status [--json]
-  autopilot planning context|focus|action|plan|refine|note|config|memory [--input JSON | --input-file FILE]
+  autopilot planning context|focus|action|plan|refine|note|config|memory|initiative|ask [--input JSON | --input-file FILE]
   autopilot investigate targets
   autopilot investigate request --target \"<name>\" [--computer <id|name>] --scope \"<what and why>\" [--kind app|computer] [--log PATH]... [--data-dir PATH] [--process NAME] [--port N] [--cwd PATH]
   autopilot investigate request --kind system --target \"<name>\" --grant <grant id|environment> [--env VAR] --scope \"<what and why>\"
   autopilot investigate request --kind control-plane --scope \"<why>\"   (then read runtimes|checkouts|tool-errors)
   autopilot investigate request --kind login --login <gcloud|aws|…> [--computer <c>] --scope \"<why>\"
+  autopilot investigate propose --environment \"<name>\" --kind \"<what it is>\" --identity \"<agent identity>\" --setup manual|pull_request|both [--step \"<owner>: <step>\"]... [--found \"...\"]
   autopilot investigate read --target <name> [--computer <c>] [--lines N] <path|url>
   autopilot investigate run --target <name> [--computer <c>] -- <command>
   autopilot investigate watch --target <name> [--computer <c>] [--label \"...\"] [--for SECONDS] (--log PATH | -- <command>)
   autopilot investigate output <watchId> [--since N]
   autopilot investigate stop <watchId>
   autopilot investigate note (--why \"<why the earlier fixes didn't hold>\" [--evidence \"...\"]... | --missing-access \"<access>\")
+  autopilot desktop start|status|stop
+  autopilot desktop screenshot [--out FILE]
+  autopilot desktop click <x> <y> [--right|--middle] [--double]
+  autopilot desktop type <text>
+  autopilot desktop key <key, e.g. return or cmd+q>
+  autopilot desktop exec [--timeout SECONDS] -- <command>
+  autopilot desktop open <path in this checkout> [-- <app arguments>]
   autopilot tool <key> [JSON | --input-file FILE]";
 
 /// How the command ended: what to print and the exit code.
@@ -319,11 +331,12 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         }
         ["planning", rest @ ..] => {
             let Some(tool) = rest.first().filter(|tool| PLANNING_TOOLS.contains(tool)) else {
-                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config and memory");
+                return ToolOutcome::usage("planning supports context, focus, action, plan, refine, note, config, memory, initiative and ask");
             };
             (format!("planning.{tool}"), rest, Verb::Planning)
         }
         ["investigate", rest @ ..] => ("investigate".into(), rest, Verb::Investigate),
+        ["desktop", rest @ ..] => ("desktop".into(), rest, Verb::Desktop),
         ["status", rest @ ..] => ("workstream.status".into(), rest, Verb::Status),
         ["tool", rest @ ..] => {
             let Some(key) = rest.first() else { return ToolOutcome::usage("tool needs the tool's key") };
@@ -340,6 +353,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
             Verb::Planning => format!("planning {} is not available on this run", rest[0]),
             Verb::Plugin => format!("the tool {} is not available on this run", rest[0]),
             Verb::Investigate => "investigate is not available on this run".to_owned(),
+            Verb::Desktop => "desktop is not available on this run: the project has not turned the virtual desktop on".to_owned(),
             Verb::Status => "status is not available on this run".to_owned(),
             _ => "this command is not available on this run".to_owned(),
         };
@@ -362,6 +376,7 @@ pub async fn run_tool_command(args: Vec<String>, wrapper_dir: Option<&Path>, std
         Verb::Planning => planning_tool(&rest, url, &auth).await,
         Verb::Plugin => plugin_tool(&rest[1..], url, &auth).await,
         Verb::Investigate => investigate::run(&rest, url, &auth, &config).await,
+        Verb::Desktop => desktop::run(&rest, url, &auth).await,
         Verb::Status => workstream_status(&rest, url, &auth).await,
     }
 }
@@ -378,6 +393,7 @@ enum Verb {
     Planning,
     Plugin,
     Investigate,
+    Desktop,
     Status,
 }
 
@@ -418,11 +434,13 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
     let (mut title, mut body, mut body_file, mut draft, mut as_json) = (None::<String>, String::new(), None::<String>, false, false);
     // When discovery reproduced the failure: the same reproduction's output now.
     let (mut reproduced, mut reproduced_file) = (None::<String>, None::<String>);
+    // Optional recommendations beyond this change; the task shows them, nothing blocks on them.
+    let mut follow_ups: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
         match arg {
-            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" | "--reproduced" | "--reproduced-file" => {
+            "--title" | "-t" | "--body" | "-b" | "--description" | "-d" | "--body-file" | "-F" | "--reproduced" | "--reproduced-file" | "--follow-up" => {
                 let value = match take_value(args, i, arg) {
                     Ok(value) => value,
                     Err(outcome) => return outcome,
@@ -432,6 +450,7 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
                     "--body-file" | "-F" => body_file = Some(value),
                     "--reproduced" => reproduced = Some(value),
                     "--reproduced-file" => reproduced_file = Some(value),
+                    "--follow-up" => follow_ups.push(value),
                     _ => body = value,
                 }
                 i += 1;
@@ -461,6 +480,9 @@ async fn open_pull_request(args: &[String], url: &str, auth: &Auth, stdin: &mut 
     let mut payload = json!({ "title": title, "body": body, "draft": draft });
     if let Some(reproduced) = reproduced {
         payload["reproduced"] = Value::String(reproduced);
+    }
+    if !follow_ups.is_empty() {
+        payload["followUps"] = json!(follow_ups);
     }
     match post(url, auth, &payload).await {
         Err(message) => ToolOutcome::fail(message),
@@ -640,8 +662,9 @@ async fn workstream_status(args: &[String], url: &str, auth: &Auth) -> ToolOutco
 }
 
 /// `autopilot discovery record`: what discovery found, written to the ticket.
-/// A block asks the user for the access it names; the command then waits for
-/// their answer, so the run stays open and the agent continues with it.
+/// A block asks the user for the access it names, and options ask them to
+/// choose an approach; the command then waits for their answer, so the run
+/// stays open and the agent continues with it.
 async fn discovery_record(args: &[String], url: &str, auth: &Auth, config: &ToolConfig) -> ToolOutcome {
     let input = match json_input(args) {
         Ok(input) => input,
@@ -936,6 +959,13 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn every_run_is_marked_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = agent_tool_env(&crate::testing::context(dir.path())).await.unwrap();
+        assert_eq!(env.get(crate::env::INSIDE_RUN_ENV).map(String::as_str), Some("1"));
+    }
+
+    #[tokio::test]
     async fn ungranted_verbs_are_refused_before_anything_is_sent() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CONFIG_FILE), r#"{"grants":{"pr.open":"http://127.0.0.1:9/x"},"token":"t"}"#).unwrap();
@@ -1145,6 +1175,35 @@ mod tests {
         let request = server.join().unwrap();
         assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
         assert!(request.contains(r#""reproduced":"capture ok: 1 frame""#), "{request}");
+    }
+
+    #[tokio::test]
+    async fn pr_open_sends_each_follow_up_and_omits_the_field_when_there_are_none() {
+        use std::io::{Read as _, Write as _};
+        async fn send(extra: &[&str]) -> String {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/api/agent/tools/pr", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let read = stream.read(&mut buf).unwrap();
+                let request = String::from_utf8_lossy(&buf[..read]).to_string();
+                let body = json!({ "ok": true, "result": { "message": "recorded" } }).to_string();
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                request
+            });
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(CONFIG_FILE), json!({ "grants": { "pr.open": url }, "token": "t" }).to_string()).unwrap();
+            let mut args: Vec<String> = ["pr", "open", "--title", "Add limits"].map(String::from).to_vec();
+            args.extend(extra.iter().map(|a| a.to_string()));
+            let outcome = run_tool_command(args, Some(dir.path()), &mut std::io::empty()).await;
+            assert_eq!(outcome.code, 0, "{:?}", outcome.stderr);
+            server.join().unwrap()
+        }
+        let with = send(&["--follow-up", "Move counters to shared storage", "--follow-up", "Document 429s"]).await;
+        assert!(with.contains(r#""followUps":["Move counters to shared storage","Document 429s"]"#), "{with}");
+        let without = send(&[]).await;
+        assert!(!without.contains("followUps"), "{without}");
     }
 
     #[tokio::test]

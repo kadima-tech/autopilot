@@ -57,6 +57,7 @@ const INLINE_STRING_MAX = 256;
 const REGEX_SAMPLES: Record<string, string> = {
   "/^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/": "data:image/png;base64,iVBORw0KGgo=",
   "/^[A-Za-z_][A-Za-z0-9_-]*$/": "param_name",
+  "/^[A-Za-z_][A-Za-z0-9_]*$/": "API_TOKEN",
   "/^(env:[A-Za-z_][A-Za-z0-9_]*|integration:[a-z0-9][a-z0-9_-]*:[A-Za-z_][A-Za-z0-9_]*)$/": "env:API_TOKEN",
   "/^[a-z0-9][a-z0-9._-]{0,79}$/": "deploy.preview",
   "/^[a-z0-9][a-z0-9._:-]{0,119}$/": "change_request:write",

@@ -1,6 +1,7 @@
 //! The transcript: entries oldest first, each with its local time, a "Load
 //! older" control while history remains, and stick-to-bottom scrolling.
 
+use crate::arrivals::Arrivals;
 use crate::clock::{Clock, Face};
 use crate::registry::WidgetCx;
 use crate::source::ChatViewModel;
@@ -8,6 +9,7 @@ use autopilot_shared::chat::{
     transcript_items, ChatEntry, StatusFacts, StatusKind, StatusLine, TranscriptItem,
 };
 use autopilot_shared::present::{self, now_seconds};
+use autopilot_ui::motion::fade_in;
 use autopilot_ui::theme::{color, text, theme, MONO_FONT};
 use autopilot_ui::{Button, Collapsible, CountTone, DotTone, Ring, StatusDot};
 use gpui::{
@@ -128,6 +130,7 @@ pub fn render(
     ctx: &WidgetCx,
     scroll: &ScrollHandle,
     status: Option<&Entity<StatusClock>>,
+    arrivals: &Arrivals,
     reads: Reads,
     window: &mut Window,
     cx: &mut App,
@@ -159,16 +162,24 @@ pub fn render(
             transcript_items(&model.entries)
                 .into_iter()
                 .map(|item| match item {
-                    TranscriptItem::Entry(entry) => row(
-                        &present::clock(&entry.created_at),
-                        ctx.render(entry, window, cx),
+                    TranscriptItem::Entry(entry) => arriving(
+                        arrivals,
+                        &entry.key,
+                        row(
+                            &present::clock(&entry.created_at),
+                            ctx.render(entry, window, cx),
+                        ),
                     ),
                     TranscriptItem::Decisions(entries) => {
                         let clock = entries
                             .first()
                             .map(|entry| present::clock(&entry.created_at))
                             .unwrap_or_default();
-                        row(&clock, decision_stack(&entries, ctx, window, cx))
+                        let body = row(&clock, decision_stack(&entries, ctx, window, cx));
+                        match entries.first() {
+                            Some(first) => arriving(arrivals, &first.key, body),
+                            None => body,
+                        }
                     }
                 }),
         )
@@ -263,6 +274,17 @@ fn decision_stack(
     .on_toggle(move |_, window, cx| toggle(&click_key, window, cx));
     stack.extend([body.into_any_element()]);
     div().flex_1().min_w_0().child(stack).into_any_element()
+}
+
+/// `row` fading in when its entry arrived after the conversation was shown.
+fn arriving(arrivals: &Arrivals, key: &str, row: AnyElement) -> AnyElement {
+    if !arrivals.is_fresh(key) {
+        return row;
+    }
+    fade_in(
+        div().w_full().flex_none().child(row),
+        ElementId::NamedChild(Box::new("chat-arrival".into()), key.to_owned().into()),
+    )
 }
 
 fn row(clock: &str, body: AnyElement) -> AnyElement {

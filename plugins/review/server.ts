@@ -1,6 +1,8 @@
-import { projectHarnessPolicy, projectWorkflow } from "@autopilot/contracts";
+import { projectWorkflow } from "@autopilot/contracts";
 import { parseRepoSlug } from "../../apps/api/src/domain/providers/types";
 import { providerForRemote } from "../../apps/api/src/domain/providers/index";
+import { readChangeDiff } from "../../apps/api/src/domain/change-diff";
+import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
 import { deliverWorkflowEvent } from "../../apps/api/src/domain/workflow-dispatch";
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
 import type { ChangeForge, ChangeRef } from "./act";
@@ -43,7 +45,10 @@ export default defineTrustedPlugin({
             forge,
             enqueue: async (turn) => {
               if (!host.turns) throw new Error("This host cannot queue a review turn.");
-              const harness = await reviewAdapter(db, ctx.projectId);
+              // The node's own harness, else the project worker default. One
+              // that cannot run is the reason a person gets the review.
+              const harness = await nodeTurnHarness(db, ctx.projectId, ctx.delivery?.to, "Review");
+              if ("error" in harness) throw new Error(harness.error);
               const queued = await host.turns.enqueue({
                 agent: REVIEW_AGENT,
                 projectId: ctx.projectId,
@@ -69,33 +74,13 @@ export default defineTrustedPlugin({
   },
 });
 
-async function reviewAdapter(
-  db: Parameters<typeof deliverWorkflowEvent>[0],
-  projectId: string,
-): Promise<{ adapter: string; model?: string; profileId?: string }> {
-  const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [projectId]);
-  const policy = projectHarnessPolicy(row?.configuration);
-  const allowed = (id: string) => policy.allowedHarnesses === null || policy.allowedHarnesses.includes(id);
-  const chosen = policy.defaultHarness && allowed(policy.defaultHarness)
-    ? policy.defaultHarness
-    : policy.allowedHarnesses?.find((id) => id && id !== "scripted") ?? policy.allowedHarnesses?.[0] ?? "scripted";
-  const model = policy.harnessModels[chosen] ?? (chosen === "scripted" ? "scripted/deterministic" : undefined);
-  const profileId = policy.harnessAccounts[chosen];
-  return { adapter: chosen, ...(model ? { model } : {}), ...(profileId ? { profileId } : {}) };
-}
-
 function projectForge(db: Parameters<typeof deliverWorkflowEvent>[0]): ChangeForge {
   return {
     async read({ projectId, payload }) {
       const number = numberOf(payload.number ?? payload.pullRequest);
       const remoteUrl = text(payload.remoteUrl) ?? (await projectRemote(db, projectId));
       if (!remoteUrl || number == null) throw new Error("The review needs the pull request number and repository.");
-      const provider = await providerForRemote(remoteUrl);
-      const base = text(payload.base) ?? "main";
-      const head = text(payload.head) ?? "";
-      const diff = provider.changeRequestDiff
-        ? await provider.changeRequestDiff(remoteUrl, number)
-        : await provider.compare(remoteUrl, base, head);
+      const diff = await readChangeDiff({ remoteUrl, number, base: text(payload.base), head: text(payload.head) });
       const change: ChangeRef = {
         slug: parseRepoSlug(remoteUrl) ?? remoteUrl,
         remoteUrl,

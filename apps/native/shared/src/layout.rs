@@ -43,6 +43,13 @@ pub struct PluginContribution {
     /// Event types a node container subscribes to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subscribes: Vec<String>,
+    /// Settings a node container declares (`NodeOption`), as written.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub options: serde_json::Value,
+    /// A node container that runs agent turns on a harness chosen per node
+    /// on the workflow screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub harness_choice: bool,
     /// A command's type column in the palette.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -587,7 +594,7 @@ mod tests {
             config
                 .resolved
                 .slot_ids("autopilot.engineering/detail", "autopilot.engineering"),
-            ["activity", "task", "changes", "memory", "ci"]
+            ["activity", "task", "stages", "changes", "memory", "ci", "terminal"]
         );
         assert!(config
             .resolved
@@ -599,10 +606,15 @@ mod tests {
     fn a_views_tabs_follow_the_layout_and_never_come_out_empty() {
         let mut layout = WorkspaceConfig::default().resolved;
         // The Check tab is contributed but left out of the default layout.
-        let all = ["activity", "task", "changes", "memory", "verify", "ci"];
+        let all = [
+            "activity", "task", "stages", "changes", "memory", "verify", "ci", "terminal",
+        ];
         let tabs =
             |layout: &Layout| layout.slot_tabs("autopilot.engineering", "detail", &all, |tab| tab);
-        assert_eq!(tabs(&layout), ["activity", "task", "changes", "memory", "ci"]);
+        assert_eq!(
+            tabs(&layout),
+            ["activity", "task", "stages", "changes", "memory", "ci", "terminal"]
+        );
         layout.slots.insert(
             "autopilot.engineering/detail".into(),
             vec![
@@ -646,9 +658,14 @@ mod tests {
             provides: Default::default(),
         });
         let slot = "autopilot.planning/tabs";
-        assert!(config
-            .contributed_tabs(slot, "autopilot.planning")
-            .is_empty());
+        assert_eq!(
+            config.contributed_tabs(slot, "autopilot.planning"),
+            [ContributedTab {
+                reference: "autopilot.projects/settings".into(),
+                title: "Project settings".into()
+            }],
+            "the Projects plugin's settings tab"
+        );
         config.resolved.slots.get_mut(slot).unwrap().extend([
             "acme.kanban/cards".to_owned(),
             "acme.kanban/view".to_owned(),
@@ -656,10 +673,16 @@ mod tests {
         ]);
         assert_eq!(
             config.contributed_tabs(slot, "autopilot.planning"),
-            [ContributedTab {
-                reference: "acme.kanban/cards".into(),
-                title: "Cards".into()
-            }],
+            [
+                ContributedTab {
+                    reference: "autopilot.projects/settings".into(),
+                    title: "Project settings".into()
+                },
+                ContributedTab {
+                    reference: "acme.kanban/cards".into(),
+                    title: "Cards".into()
+                }
+            ],
             "only another plugin's tab contributions"
         );
     }

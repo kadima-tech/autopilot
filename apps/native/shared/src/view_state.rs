@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase", default)]
 pub struct EngineeringState {
     pub workstream_id: Option<String>,
-    /// The detail tab, by key (`activity`, `task`, `changes`, `memory`, `verify`).
+    /// The detail tab, by key (`activity`, `task`, `stages`, `changes`, `memory`, `verify`, `ci`, `terminal`).
     pub tab: Option<String>,
     /// Sidebar groups the user opened or closed, by key (`ready`,
     /// `archived`…). Missing keys use the default.
@@ -25,6 +25,8 @@ pub struct PlanningState {
     /// The PM or breakout conversation last open, per project id.
     pub conversations: BTreeMap<String, String>,
     pub tab: Option<String>,
+    /// The MCP whose access drawer is open on the MCPs tab.
+    pub mcp: Option<String>,
     /// The board's search, reveal toggles, scope and "who you are".
     pub board: BoardFilters,
 }
@@ -89,6 +91,7 @@ pub fn parse(text: &str) -> Option<ViewState> {
         serde_json::to_value(PlanningState {
             conversations: legacy.planning_conversations,
             tab: legacy.planning_tab,
+            mcp: None,
             board: legacy.planning_board,
         })
         .ok()?,

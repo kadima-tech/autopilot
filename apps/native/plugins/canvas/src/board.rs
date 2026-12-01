@@ -1,11 +1,15 @@
 //! The infinite canvas: room outlines with their legends, frames with their
 //! tags and sheets, the links between actions and frames, the navigation
 //! HUD, and the pointer and keyboard input that pan, zoom, select and move.
+//! It draws the application canvas, or an open design ticket's isolated
+//! canvas with the same navigation (pan, zoom, Fit, the HUD and keys) and
+//! each proposal's choice under it instead of the editing.
 
-use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
 use super::bench::{Probe, Step};
-use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
 use super::design;
+use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
+use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
+use super::tickets::{self, Ticket};
 use super::{CanvasScreen, Drag, Overlay};
 use autopilot_shared::viewport::{wheel_zoom, Rect};
 use autopilot_ui::theme::{color, text, theme, translucent};
@@ -91,6 +95,15 @@ fn f(value: Pixels) -> f64 {
     f32::from(value) as f64
 }
 
+/// Which document the board draws.
+#[derive(Clone, Copy)]
+enum Board<'a> {
+    /// The application canvas, its views glowing with the tickets waiting there.
+    App { tickets: &'a [Ticket] },
+    /// A design ticket's isolated canvas: its rounds of proposals, each to choose.
+    Isolated { ticket: &'a Ticket },
+}
+
 impl CanvasScreen {
     fn local(&self, position: Point<Pixels>) -> (f64, f64) {
         let origin = self.bounds.get().map(|b| b.origin).unwrap_or_default();
@@ -122,7 +135,7 @@ impl CanvasScreen {
         }
         cx.stop_propagation();
         self.focus.focus(window);
-        let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) else {
+        let Some(frame) = self.board_canvas().and_then(|canvas| canvas.frame(&id)) else {
             return;
         };
         let origin = (frame.x, frame.y);
@@ -132,7 +145,10 @@ impl CanvasScreen {
             origin,
             moved: false,
         });
-        self.select(id, None, false, cx);
+        // A proposal is moved, not selected: selection is the application canvas's.
+        if self.ticket.is_none() {
+            self.select(id, None, false, cx);
+        }
     }
 
     /// Start carrying the element just clicked on the selected design frame.
@@ -171,14 +187,21 @@ impl CanvasScreen {
         let delta = ((f(to.x) - from.0) / fit, (f(to.y) - from.1) / fit);
         let ops = match design::layout::plan_move(&design.root, &laid, node, delta) {
             Some(design::layout::Moved::Offset { x, y }) => {
-                vec![design::update_many(&frame.id, node, serde_json::json!({ "x": x, "y": y }))]
+                vec![design::update_many(
+                    &frame.id,
+                    node,
+                    serde_json::json!({ "x": x, "y": y }),
+                )]
             }
             Some(design::layout::Moved::Reorder { parent, index }) => {
                 vec![design::move_to(&frame.id, node, &parent, index)]
             }
             None => return,
         };
-        let label = design.root.find(node).map_or_else(String::new, |n| n.label());
+        let label = design
+            .root
+            .find(node)
+            .map_or_else(String::new, |n| n.label());
         let title = format!("Moved {label} on {}", frame.name);
         self.edit(ops, Some(title), cx);
     }
@@ -207,9 +230,8 @@ impl CanvasScreen {
             Drag::Node { .. } => {}
             Drag::Frame { id, origin, .. } => {
                 if let Some(frame) = self
-                    .page
-                    .as_mut()
-                    .and_then(|page| page.canvas.frames.iter_mut().find(|frame| frame.id == id))
+                    .board_canvas_mut()
+                    .and_then(|canvas| canvas.frames.iter_mut().find(|frame| frame.id == id))
                 {
                     frame.x = (origin.0 + delta.0 / zoom).round();
                     frame.y = (origin.1 + delta.1 / zoom).round();
@@ -227,10 +249,14 @@ impl CanvasScreen {
             Drag::Frame {
                 id, moved: true, ..
             } => {
-                if let Some(frame) = self.canvas().and_then(|canvas| canvas.frame(&id)) {
+                if let Some(frame) = self.board_canvas().and_then(|canvas| canvas.frame(&id)) {
                     let ops = vec![model::move_to(&frame.id, frame.x, frame.y)];
                     let title = format!("Moved {}", frame.name);
-                    self.edit(ops, Some(title), cx);
+                    if self.ticket.is_some() {
+                        self.move_on_ticket(ops, title, cx);
+                    } else {
+                        self.edit(ops, Some(title), cx);
+                    }
                 }
             }
             Drag::Node {
@@ -280,14 +306,15 @@ impl CanvasScreen {
         if let Some(probe) = &self.probe {
             probe.start();
         }
-        if !self.fitted && self.page.is_some() && self.bounds.get().is_some() {
+        let loaded = self.board_canvas().is_some();
+        if !self.fitted && loaded && self.bounds.get().is_some() {
             self.fitted = true;
             self.fit(cx);
             if let Some(factor) = self.initial_zoom.take() {
                 self.zoom_by(factor, None, cx);
             }
         }
-        let shown = self.fitted && self.page.is_some();
+        let shown = self.fitted && loaded;
         if let Some(probe) = self.probe.clone() {
             probe.drive(window, cx);
             for step in probe.moves(shown).unwrap_or_default() {
@@ -300,10 +327,36 @@ impl CanvasScreen {
         }
         // The document is lent to the frame, not copied every frame: its
         // HTML screens can be large.
-        let page = self.page.take();
         let empty = Canvas::default();
+        if let Some(open) = self.ticket.as_mut() {
+            let page = open.page.take();
+            let ticket = page
+                .as_ref()
+                .map(|page| page.ticket.clone())
+                .unwrap_or_default();
+            let canvas_doc = page.as_ref().map_or(&empty, |page| &page.canvas);
+            let board = self.render_document(
+                canvas_doc,
+                Board::Isolated { ticket: &ticket },
+                page.is_some(),
+                window,
+                cx,
+            );
+            if let Some(open) = self.ticket.as_mut() {
+                open.page = page;
+            }
+            return board;
+        }
+        let page = self.page.take();
         let canvas_doc = page.as_ref().map_or(&empty, |page| &page.canvas);
-        let board = self.render_document(canvas_doc, page.is_some(), window, cx);
+        let tickets = page.as_ref().map_or(&[][..], |page| &page.tickets[..]);
+        let board = self.render_document(
+            canvas_doc,
+            Board::App { tickets },
+            page.is_some(),
+            window,
+            cx,
+        );
         self.page = page;
         board
     }
@@ -311,11 +364,14 @@ impl CanvasScreen {
     fn render_document(
         &mut self,
         canvas_doc: &Canvas,
+        doc: Board<'_>,
         loaded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let base = theme().base;
+        let isolated = matches!(doc, Board::Isolated { .. });
+        let approving = self.approving();
         let view = self.viewport;
         let zoom = view.zoom as f32;
         // Only what the canvas shows is built: zoomed in on a few screens,
@@ -354,7 +410,7 @@ impl CanvasScreen {
         .inset_0();
 
         // Links, over the room outlines and under the frames.
-        let routes: Vec<_> = connectors(canvas_doc)
+        let routes: Vec<_> = connectors(canvas_doc, |frame| self.shows_room(canvas_doc, &frame.room))
             .into_iter()
             .filter(|(route, _, _)| route_bounds(route).intersects(&shown))
             .collect();
@@ -444,8 +500,12 @@ impl CanvasScreen {
                 self.panning() || matches!(self.drag, Some(Drag::Pan { moved: true, .. })),
                 |el| el.cursor_grab(),
             )
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
+            // Undo, redo and removing elements edit the application canvas.
+            .when(!isolated, |el| {
+                el.on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+                    .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
+                    .on_action(cx.listener(|this, _: &RemoveElement, _, cx| this.remove_node(cx)))
+            })
             .on_action(cx.listener(|this, _: &Fit, _, cx| this.fit(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(ZOOM_IN, None, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_by(ZOOM_OUT, None, cx)))
@@ -461,7 +521,6 @@ impl CanvasScreen {
             .on_action(cx.listener(|this, _: &PanRight, _, cx| this.pan_key(-PAN_STEP, 0., cx)))
             .on_action(cx.listener(|this, _: &PanUp, _, cx| this.pan_key(0., PAN_STEP, cx)))
             .on_action(cx.listener(|this, _: &PanDown, _, cx| this.pan_key(0., -PAN_STEP, cx)))
-            .on_action(cx.listener(|this, _: &RemoveElement, _, cx| this.remove_node(cx)))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
                 this.overlay = None;
                 cx.notify()
@@ -476,7 +535,11 @@ impl CanvasScreen {
             .child(ground);
 
         // Room outlines and their legends.
-        for room in &canvas_doc.rooms {
+        for room in canvas_doc
+            .rooms
+            .iter()
+            .filter(|room| self.shows_room(canvas_doc, &room.id))
+        {
             let Some(rect) = canvas_doc
                 .room_rect(&room.id)
                 .filter(|rect| rect.intersects(&shown))
@@ -522,7 +585,8 @@ impl CanvasScreen {
                         .text_color(color(base.dim))
                         .child(room.state()),
                 )
-                .when(zoom >= 0.35, |el| {
+                // Full screen shows the application canvas's rooms.
+                .when(zoom >= 0.35 && !isolated, |el| {
                     el.child(
                         div()
                             .id(SharedString::from(format!("canvas-focus-{}", room.id)))
@@ -563,10 +627,12 @@ impl CanvasScreen {
 
         // Frames: the tag to select and drag, the sheet, the note pin.
         let selected = self.selected.clone();
-        for frame in canvas_doc.frames.iter().filter(|frame| frame.rect().intersects(&shown)) {
+        for frame in canvas_doc.frames.iter().filter(|frame| {
+            self.shows_room(canvas_doc, &frame.room) && frame.rect().intersects(&shown)
+        }) {
             let (left, top) = view.to_screen(frame.x, frame.y);
-            let is_selected = selected.as_deref() == Some(frame.id.as_str());
-            let picked = self.picked.contains(&frame.id);
+            let is_selected = !isolated && selected.as_deref() == Some(frame.id.as_str());
+            let picked = !isolated && self.picked.contains(&frame.id);
             let alternative = canvas_doc
                 .room(&frame.room)
                 .is_some_and(|room| !room.is_app() && room.stamp != "A");
@@ -575,7 +641,7 @@ impl CanvasScreen {
             let note_id = frame.id.clone();
             let pin_zoom = zoom.min(1.5);
             let pin = (!frame.note.is_empty()).then(|| {
-                div()
+                let pin = div()
                     .id(SharedString::from(format!("canvas-pin-{}", frame.id)))
                     .ml_auto()
                     .size(px(18. * pin_zoom))
@@ -588,13 +654,17 @@ impl CanvasScreen {
                     .text_color(color(0x281d08))
                     .text_size(px(10. * pin_zoom))
                     .font_weight(FontWeight::EXTRA_BOLD)
-                    .cursor_pointer()
+                    .child("1");
+                // The note is edited in the application canvas's inspector.
+                if isolated {
+                    return pin.into_any_element();
+                }
+                pin.cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.select(note_id.clone(), None, false, cx);
                         this.fields.note.read(cx).focus_handle(cx).focus(window);
                     }))
-                    .child("1")
                     .into_any_element()
             });
             let tag = div()
@@ -606,6 +676,8 @@ impl CanvasScreen {
                 .text_size(px(13. * zoom))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(if is_selected { base.accent } else { base.text }))
+                // The tag moves the frame, a proposal too, so frames that
+                // landed on each other can be pulled apart.
                 .cursor_move()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -613,11 +685,13 @@ impl CanvasScreen {
                         this.begin_move(id.clone(), event, window, cx)
                     }),
                 )
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if event.modifiers().shift {
-                        this.select(click_id.clone(), None, true, cx);
-                    }
-                }))
+                .when(!isolated, |el| {
+                    el.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.modifiers().shift {
+                            this.select(click_id.clone(), None, true, cx);
+                        }
+                    }))
+                })
                 .child(frame.name.clone())
                 .when(picked, |el| {
                     el.child(
@@ -679,14 +753,54 @@ impl CanvasScreen {
                     }),
                     key: &format!("canvas-{}", frame.id),
                 },
-                Some(on_element),
+                (!isolated).then_some(on_element),
             );
+            // A view with design tickets waiting glows, with what waits under
+            // it; on an isolated canvas the chosen (or approved) proposal is
+            // outlined, with its place and its next step under it.
+            let (highlighted, chosen, under) = match doc {
+                Board::App { tickets } => {
+                    let waiting = tickets::on_view(tickets, &frame.id);
+                    let highlighted = !is_selected && !waiting.is_empty();
+                    (
+                        highlighted,
+                        false,
+                        Self::render_view_label(&waiting, &frame.id, zoom, cx),
+                    )
+                }
+                Board::Isolated { ticket } => {
+                    // The choice attaches to the whole proposal: its first
+                    // frame carries the button, every frame shows the outline.
+                    let slot = tickets::slot_of(canvas_doc, &frame.id);
+                    let key = slot
+                        .as_ref()
+                        .map_or_else(|| frame.id.clone(), |slot| slot.key.clone());
+                    let choice = tickets::choice(ticket, &key);
+                    let under =
+                        Self::render_proposal_choice(&key, slot, choice, approving, zoom, cx);
+                    (false, choice.primary, Some(under))
+                }
+            };
             let screen = div()
                 .relative()
                 .when(is_selected, |el| {
                     el.border_2()
                         .border_color(color(palette::SELECTED))
                         .m(px(-2.))
+                })
+                .when(chosen, |el| {
+                    el.border_2().border_color(color(base.accent)).m(px(-2.))
+                })
+                .when(highlighted, |el| {
+                    el.border_2()
+                        .border_color(color(base.amber))
+                        .m(px(-2.))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::rgba((base.amber << 8) | 0x40).into(),
+                            offset: gpui::point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(4. * zoom.min(1.5)),
+                        }])
                 })
                 .child(sheet);
             board = board.child(
@@ -696,7 +810,8 @@ impl CanvasScreen {
                     .top(px(top as f32))
                     .w(px(width))
                     .child(tag)
-                    .child(screen),
+                    .child(screen)
+                    .children(under),
             );
         }
 
@@ -729,11 +844,15 @@ impl CanvasScreen {
             }
         }
 
-        if canvas_doc.rooms.is_empty() && loaded {
-            board = board.child(self.render_empty(cx));
+        if canvas_doc.rooms.is_empty() {
+            board = match doc {
+                Board::App { .. } if loaded => board.child(self.render_empty(cx)),
+                Board::App { .. } => board,
+                Board::Isolated { .. } => board.child(render_isolated_empty(loaded)),
+            };
         }
 
-        let has_rooms = !canvas_doc.rooms.is_empty();
+        let has_rooms = !canvas_doc.rooms.is_empty() && !isolated;
         board
             .child(
                 div()
@@ -753,7 +872,10 @@ impl CanvasScreen {
                             .bg(color(0x14171c))
                             .text_size(text::control())
                             .text_color(color(0xc9d0db))
-                            .child(where_label(canvas_doc)),
+                            .child(match doc {
+                                Board::App { .. } => where_label(canvas_doc),
+                                Board::Isolated { .. } => tickets::isolated_where(canvas_doc),
+                            }),
                     )
                     // Temporary, until discovery's quality is right: redo it from scratch.
                     .when(has_rooms, |el| {
@@ -898,6 +1020,23 @@ impl CanvasScreen {
     }
 }
 
+/// An isolated canvas with no rounds yet: it is opening, or the design
+/// agent has not drafted round 1.
+fn render_isolated_empty(loaded: bool) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().w(px(420.)).child(EmptyNote::new(if loaded {
+            tickets::NO_ROUNDS
+        } else {
+            tickets::OPENING_CANVAS
+        })))
+        .into_any_element()
+}
+
 /// The world rectangle a link's path (with its curves' handles) stays inside.
 fn route_bounds(route: &model::Connector) -> Rect {
     let point = |(x, y): (f64, f64)| Rect::new(x, y, x, y);
@@ -905,9 +1044,10 @@ fn route_bounds(route: &model::Connector) -> Rect {
     for segment in &route.segments {
         rect = match *segment {
             Segment::Line(to) => rect.union(point(to)),
-            Segment::Cubic { ctrl_a, ctrl_b, to } => {
-                rect.union(point(ctrl_a)).union(point(ctrl_b)).union(point(to))
-            }
+            Segment::Cubic { ctrl_a, ctrl_b, to } => rect
+                .union(point(ctrl_a))
+                .union(point(ctrl_b))
+                .union(point(to)),
         };
     }
     // An arrowhead or the start dot reaches a little past the path.

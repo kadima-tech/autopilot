@@ -1,6 +1,7 @@
 // Package a dev build of the native app for macOS: a release build carrying
-// its version, build number and commit, wrapped in the app bundle, zipped and
-// checksummed, with the release notes the in-app updater reads.
+// its version, build number and commit, wrapped in the app bundle with the
+// worker it starts as this computer's runtime, zipped and checksummed, with
+// the release notes the in-app updater reads.
 // `.github/workflows/native-dev.yml` runs it on the Mac Studio runner for
 // every main commit; it runs the same on any Mac.
 //
@@ -12,7 +13,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { BUNDLE_EXECUTABLE, bundleApp } from "./native-bundle.mjs";
+import { BUNDLE_EXECUTABLE, BUNDLE_WORKER, bundleApp } from "./native-bundle.mjs";
 
 const DEV_BUILD_MARKER = "<!-- autopilot:dev-build ";
 const root = path.resolve(import.meta.dirname, "..");
@@ -41,7 +42,7 @@ const identity = { version, build, commit };
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
-run("cargo", ["build", "--release", "-p", "autopilot-engineering"], {
+run("cargo", ["build", "--release", "-p", "autopilot-engineering", "-p", BUNDLE_WORKER], {
   ...process.env,
   AUTOPILOT_APP_VERSION: version,
   AUTOPILOT_APP_BUILD: build,
@@ -52,6 +53,7 @@ const targetDir = path.resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const app = bundleApp(path.join(targetDir, "release", BUNDLE_EXECUTABLE), {
   identity,
   app: path.join(out, "Autopilot.app"),
+  worker: path.join(targetDir, "release", BUNDLE_WORKER),
 });
 run("codesign", ["--verify", "--deep", "--strict", app]);
 

@@ -13,6 +13,7 @@ import {
 } from "./github";
 import type { GithubFetchLike } from "./github";
 import { loadGithubAccount } from "./github-account";
+import { missingGithubOAuthScopes } from "./github-oauth-settings";
 import { listProjectIntegrationViews } from "../../apps/api/src/domain/project-integrations";
 import { githubIntegrationDriver } from "./github";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
@@ -455,7 +456,12 @@ test("authorizing GitHub in one project lets another project list repositories w
   assert.equal(complete.state, "complete");
 
   // The second project has no connection row at all, yet the account is known.
-  assert.deepEqual(await service.account(), { login: "octocat", scopes: ["repo"] });
+  // A connection made before Autopilot asked for more scopes says what it lacks.
+  assert.deepEqual(await service.account(), {
+    login: "octocat",
+    scopes: ["repo"],
+    missingScopes: ["workflow", "read:packages"],
+  });
   const list = await service.listRepositories("proj_2");
   assert.deepEqual(list.repositories.map((repo) => repo.fullName), ["acme/web"]);
   assert.equal(requests.at(-1)?.authorization, "Bearer gho_shared");
@@ -620,4 +626,18 @@ test("reconnecting the shared account clears needs-reauthorization on every proj
     "needs_reauth",
     "a project with its own token keeps its own state",
   );
+});
+
+test("missingGithubOAuthScopes names requested scopes a connection was not granted", () => {
+  const env = {};
+  assert.deepEqual(missingGithubOAuthScopes(["repo", "workflow"], env), ["read:packages"]);
+  assert.deepEqual(missingGithubOAuthScopes(["repo", "workflow", "read:packages"], env), []);
+  // A broader scope covers the narrower one.
+  assert.deepEqual(missingGithubOAuthScopes(["repo", "workflow", "write:packages"], env), []);
+  // Unknown grants (a pasted token) are not flagged.
+  assert.deepEqual(missingGithubOAuthScopes([], env), []);
+  // An install that requests fewer scopes is not nagged about the default ones.
+  assert.deepEqual(missingGithubOAuthScopes(["repo"], { GITHUB_OAUTH_SCOPE: "repo" }), []);
+  assert.deepEqual(missingGithubOAuthScopes(["public_repo"], { GITHUB_OAUTH_SCOPE: "repo,read:org" }), ["repo", "read:org"]);
+  assert.deepEqual(missingGithubOAuthScopes(["admin:org"], { GITHUB_OAUTH_SCOPE: "read:org" }), []);
 });

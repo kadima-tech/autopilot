@@ -4,6 +4,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::agent_threads::{AgentAuthorInput, AgentThreadRef};
 use crate::attachments::{AttachmentRef, ImageOutput};
 use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
@@ -217,6 +218,9 @@ pub struct ApprovalResolved {
     pub note: Option<String>,
     /// The "always allow" rule stored with this decision.
     pub rule: Option<String>,
+    /// The approach chosen on a discovery choice (1-based).
+    #[contract(min = 1)]
+    pub option: Option<i64>,
 }
 
 #[contract]
@@ -412,6 +416,8 @@ pub struct RunCompleted {
     pub images: Vec<ImageOutput>,
     /// Absent for runs without a repository diff.
     pub visual_evidence: Option<VisualEvidence>,
+    /// Optional recommendations the engineer left at sign-off; not blockers.
+    pub follow_ups: Option<Vec<String>>,
 }
 
 #[contract]
@@ -520,6 +526,10 @@ pub struct UserMessage {
     pub text: String,
     #[contract(default)]
     pub attachments: Vec<AttachmentRef>,
+    /// Another agent wrote it (`agent_threads`), not the user.
+    pub from: Option<AgentAuthorInput>,
+    /// It is that agent's question in an agent-to-agent thread; the transcript shows one line for it.
+    pub agent_thread: Option<AgentThreadRef>,
 }
 
 #[contract]
@@ -669,6 +679,8 @@ pub struct ChangeRequested {
     pub body: String,
     #[contract(default)]
     pub draft: bool,
+    /// Optional recommendations beyond this change; shown on the task.
+    pub follow_ups: Option<Vec<String>>,
 }
 
 #[contract]

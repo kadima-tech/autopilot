@@ -116,6 +116,8 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
             checkout_on_demand: Some(true),
             investigate: Some(true),
             investigate_live: Some(true),
+            desktop: Some(true),
+            desktop_kinds: Some(crate::desktop::SUPPORTED_KINDS.iter().map(|kind| kind.as_str().to_owned()).collect()),
             commit: autopilot_worker_kit::env::raw_var(crate::self_update::COMMIT_ENV).filter(|commit| !commit.trim().is_empty()),
             update_note: autopilot_worker_kit::env::raw_var(crate::self_update::NOTE_ENV).filter(|note| !note.trim().is_empty()),
         },
@@ -211,12 +213,11 @@ async fn answer_workspace_probe(shared: Arc<Shared>, session: Arc<Session>, prob
 
 async fn handle_lease(shared: Arc<Shared>, lease: Lease) {
     let cancel = CancellationToken::new();
-    let keep_work = Arc::new(AtomicBool::new(false));
     let run_id = lease.run_id.clone();
-    let run = ActiveRun { cancel: cancel.clone(), keep_work: keep_work.clone(), workstream_id: lease.workstream_id.clone() };
+    let run = ActiveRun { cancel: cancel.clone(), workstream_id: lease.workstream_id.clone() };
     shared.active.lock().unwrap_or_else(|p| p.into_inner()).insert(run_id.clone(), run);
     shared.sleep.update(shared.active_count());
-    crate::lease::run_chat_lease(shared.clone(), lease, cancel, keep_work).await;
+    crate::lease::run_chat_lease(shared.clone(), lease, cancel).await;
     shared.active.lock().unwrap_or_else(|p| p.into_inner()).remove(&run_id);
     shared.sleep.update(shared.active_count());
 }
@@ -385,6 +386,15 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "desktop.exec" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::DesktopExec>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let result = crate::desktop::handle(&request).await;
+                    send(&shared, WorkerToControl::WorkspaceExecResult(result));
+                });
+            }
+        }
         "investigate.stop" => {
             if let Some(request) = parse::<autopilot_contracts::worker::InvestigateStop>(shared, &kind, message) {
                 crate::investigate::stop(&request.request_id);
@@ -426,10 +436,7 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
             let run_id = text_field(&message, "runId");
             if let Some(run) = shared.active.lock().unwrap_or_else(|p| p.into_inner()).get(&run_id) {
                 shared.log(&format!("cancel requested for {run_id}"));
-                // A steering interrupt keeps the turn's unfinished work.
-                if message.get("keepWork") == Some(&Value::Bool(true)) {
-                    run.keep_work.store(true, Ordering::SeqCst);
-                }
+                // `keepWork` is not read: a stopped turn always keeps its work.
                 run.cancel.cancel();
             }
         }

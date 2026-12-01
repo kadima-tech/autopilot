@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 pub const BUTTON: &str = "Continue in new workstream";
 pub const BUTTON_TITLE: &str = "Start a new workstream seeded with this workstream's transcript — use it when the harness session can no longer be resumed.";
 pub const TITLE: &str = "Continue in a new workstream";
-pub const NOTE: &str = "This workstream is closed and a new one opens with its transcript as the starting brief. Pick a different harness or model if that is what failed.";
+pub const NOTE: &str = "This workstream is closed and a new one carries on from its branch, with its work, its pull request and its transcript as the starting brief. Pick a different harness or model if that is what failed.";
 pub const STOPPED_TITLE: &str = "This run stopped.";
 pub const STOPPED_BODY: &str = "If the harness session cannot be resumed, continue in a new workstream seeded with this one's transcript.";
 pub const FALLBACK_ERROR: &str = "Could not start a new workstream from this transcript.";

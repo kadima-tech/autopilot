@@ -164,6 +164,15 @@ impl HarnessCatalog {
         .detach();
     }
 
+    /// Show these harnesses and runtimes, as a capture's fixture does instead
+    /// of reading a control plane.
+    pub fn show(&mut self, harnesses: Vec<Harness>, runtimes: Vec<Runtime>, cx: &mut Context<Self>) {
+        self.harnesses = harnesses;
+        self.runtimes = runtimes;
+        self.loaded = true;
+        cx.notify();
+    }
+
     /// Re-read `/api/harnesses` and `/api/runtimes`. A call while a read is
     /// in flight runs once more after it.
     pub fn reload(&mut self, cx: &mut Context<Self>) {

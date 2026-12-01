@@ -1,0 +1,353 @@
+# Tool library: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Tool library
+  description: |
+    The install-wide library of tools agents may call, and the grants that
+    give them to an agent role or a project. Every grant pins the version it
+    was made against, so a running worker keeps the definition it started
+    with while the library moves on; revoking a grant takes effect on the next
+    resolution. A definition may name a secret (`secretRef`) but never holds
+    one, and no route returns a secret's value.
+
+paths:
+  /api/tools:
+    get:
+      summary: List tool definitions
+      description: |
+        Every unarchived definition in the library, by name, each with all its
+        versions (newest first) and every grant ever made of it, revoked ones
+        included. Built-in tools and the tools of plugins in effect are listed
+        beside the ones made here. `executable` says whether a runtime handler
+        exists for the key; a definition without one can still be versioned and
+        granted, but is not offered to a run.
+      parameters:
+        - name: projectId
+          in: query
+          description: |
+            Makes `secretAvailable` reflect this project's integrations for a
+            definition whose `secretRef` names one. Without it, only `env:`
+            refs can be available.
+          schema: { type: string }
+          example: proj_notes
+      responses:
+        "200":
+          description: The definitions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tools: { type: array, items: { $ref: "#/components/schemas/ToolDefinitionView" } }
+                required: [tools]
+              example:
+                tools:
+                  - id: tool_notes_search
+                    key: notes.search
+                    name: Notes search
+                    description: Finds notes by text.
+                    permission: notes:read
+                    parameters: [{ name: query, type: string, description: What to find, required: true }]
+                    secretRef: null
+                    currentVersion: 1
+                    executable: false
+                    createdAt: "2026-11-27T10:00:00.000Z"
+                    updatedAt: "2026-11-27T10:00:00.000Z"
+                    versions:
+                      - version: 1
+                        name: Notes search
+                        description: Finds notes by text.
+                        permission: notes:read
+                        parameters: [{ name: query, type: string, description: What to find, required: true }]
+                        secretRef: null
+                        createdAt: "2026-11-27T10:00:00.000Z"
+                    grants:
+                      - id: toolg_3f1c9a2b7d
+                        toolId: tool_notes_search
+                        toolKey: notes.search
+                        version: 1
+                        scopeKind: role
+                        scopeId: pm
+                        scopeLabel: PM
+                        grantedAt: "2026-11-27T10:01:00.000Z"
+                        revokedAt: null
+                    secretAvailable: false
+    post:
+      summary: Create a tool definition
+      description: |
+        Adds a definition to the library at version 1. The key is permanent and
+        must be new. A parameter marked `secret` needs a `secretRef`, which
+        names an `env:NAME` or `integration:provider:field` entry of an existing
+        secret store. The new tool is granted to no one yet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolDefinitionInput" }
+            example:
+              key: notes.search
+              name: Notes search
+              description: Finds notes by text.
+              permission: notes:read
+              parameters: [{ name: query, type: string, description: What to find, required: true }]
+      responses:
+        "200":
+          description: The definition as saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  tool: { $ref: "#/components/schemas/ToolDefinitionView" }
+                required: [ok, tool]
+        "400":
+          description: |
+            The body is invalid (the first problem is named), a key like it
+            already exists, `secretRef` is not a secret reference, or a secret
+            parameter has no `secretRef`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: A tool with the key "notes.search" already exists. }
+
+  /api/tools/{id}:
+    put:
+      summary: Edit a tool definition
+      description: |
+        Appends a new version with the fields given; an omitted field keeps
+        what is stored, and `secretRef: null` removes the reference. The key
+        cannot change. Existing grants stay pinned to the version they were
+        made against, so `affectedGrants` counts the live grants now behind;
+        grant the tool again to move one to the new version.
+      parameters:
+        - $ref: "#/components/parameters/ToolsToolId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolDefinitionUpdate" }
+            example: { name: Notes search, description: Finds notes and tasks by text. }
+      responses:
+        "200":
+          description: The definition at its new version.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  tool: { $ref: "#/components/schemas/ToolDefinitionView" }
+                  previousVersion: { type: integer, description: The version that was current before this edit. }
+                  currentVersion: { type: integer, description: The version this edit created. }
+                  affectedGrants: { type: integer, description: Live grants still pinned to an older version. }
+                required: [ok, tool, previousVersion, currentVersion, affectedGrants]
+        "400":
+          description: |
+            The body is invalid, it tries to change the key, the result would be
+            an invalid definition, or nothing changed. The body is checked
+            before the id, so an invalid body for an unknown tool is a 400 too.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: No changes to save. }
+        "404":
+          description: No definition has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown tool definition. }
+
+  /api/tools/{id}/grants:
+    post:
+      summary: Grant a tool
+      description: |
+        Grants the tool to an agent role (`scopeKind: role`, `scopeId` one of
+        `GET /api/tools/roles`) or to a project (`scopeKind: project`), pinned
+        to `version` or, without it, the current version. A scope holds one
+        grant per tool: granting again replaces its version and restores it if
+        it was revoked.
+      parameters:
+        - $ref: "#/components/parameters/ToolsToolId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ToolGrantInput" }
+            example: { scopeKind: role, scopeId: pm }
+      responses:
+        "200":
+          description: The grant as saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  grant: { $ref: "#/components/schemas/ToolGrantView" }
+                required: [ok, grant]
+              example:
+                ok: true
+                grant:
+                  id: toolg_3f1c9a2b7d
+                  toolId: tool_notes_search
+                  toolKey: notes.search
+                  version: 1
+                  scopeKind: role
+                  scopeId: pm
+                  scopeLabel: PM
+                  grantedAt: "2026-11-27T10:01:00.000Z"
+                  revokedAt: null
+        "400":
+          description: |
+            The body is invalid, the role or project is unknown, or the tool has
+            no such version. The body is checked before the id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Version 9 does not exist for this tool. }
+        "404":
+          description: No definition has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown tool definition. }
+
+  /api/tools/{id}/grants/{grantId}:
+    delete:
+      summary: Revoke a tool grant
+      description: |
+        Revokes the grant, so the tool drops out of that role's or project's
+        effective set on the next resolution. The grant is kept, with
+        `revokedAt`, for the audit trail; revoking it again changes nothing.
+      parameters:
+        - $ref: "#/components/parameters/ToolsToolId"
+        - name: grantId
+          in: path
+          required: true
+          description: The grant's id (`toolg_…`).
+          schema: { type: string }
+          example: toolg_3f1c9a2b7d
+      responses:
+        "200":
+          description: The grant, now revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  grant: { $ref: "#/components/schemas/ToolGrantView" }
+                required: [ok, grant]
+        "404":
+          description: The tool has no grant with that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown tool grant. }
+
+  /api/tools/effective:
+    get:
+      summary: Resolve the tools an agent gets
+      description: |
+        The live grants that apply to an agent `role` working in a project, one
+        per tool, ordered by key. Each carries the name, permission and secret
+        ref of the version it pinned, not the definition's current one. A
+        project grant wins over a role grant for the same tool.
+      parameters:
+        - name: projectId
+          in: query
+          required: true
+          description: The project the agent works in.
+          schema: { type: string }
+          example: proj_notes
+        - name: role
+          in: query
+          required: true
+          description: The agent role.
+          schema: { $ref: "#/components/schemas/ToolRole" }
+          example: pm
+      responses:
+        "200":
+          description: The effective grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  grants: { type: array, items: { $ref: "#/components/schemas/EffectiveToolGrant" } }
+                required: [grants]
+              example:
+                grants:
+                  - toolId: tool_notes_search
+                    key: notes.search
+                    name: Notes search
+                    description: Finds notes by text.
+                    permission: notes:read
+                    secretRef: null
+                    handler: null
+                    version: 1
+                    scopeKind: project
+                    scopeId: proj_notes
+                    grantId: toolg_8a7b6c5d4e
+        "400":
+          description: "`projectId` is missing or `role` is not an agent role."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: projectId is required }
+
+  /api/tools/roles:
+    get:
+      summary: List agent roles
+      description: The agent roles a tool can be granted to, the values `scopeId` takes in a role grant.
+      responses:
+        "200":
+          description: The roles.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roles: { type: array, items: { $ref: "#/components/schemas/ToolRole" } }
+                required: [roles]
+              example: { roles: [pm, breakout, engineering, design, integration, canvas] }
+
+  /api/tools/secrets:
+    get:
+      summary: List secret refs
+      description: |
+        The secret references a definition may name: one `env:NAME` per
+        environment variable the library allows, and, with `projectId`, one
+        `integration:provider:field` per secret field set on that project's
+        integrations. `available` says whether the secret is set. Values are
+        never returned.
+      parameters:
+        - name: projectId
+          in: query
+          description: Adds this project's integration secrets. Surrounding spaces are ignored.
+          schema: { type: string }
+          example: proj_notes
+      responses:
+        "200":
+          description: The secret refs.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  refs: { type: array, items: { $ref: "#/components/schemas/ToolSecretRefView" } }
+                required: [refs]
+              example:
+                refs:
+                  - { ref: "env:GITHUB_TOKEN", label: GITHUB_TOKEN (environment), source: environment, available: false }
+                  - { ref: "integration:linear:apiKey", label: Linear — apiKey, source: integration, available: true }
+
+components:
+  parameters:
+    ToolsToolId:
+      name: id
+      in: path
+      required: true
+      description: The definition's id (`tool_…`, derived from its key).
+      schema: { type: string }
+      example: tool_notes_search

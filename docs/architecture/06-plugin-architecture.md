@@ -84,7 +84,7 @@ part every side reads; the schema is `PluginManifest` in
 | Kind | What it is | Where it goes |
 |---|---|---|
 | `view` | A top-level view. `handles` lists the intents it receives. | A layout view. |
-| `node` | An agent container a project can opt into. It does not appear in a workflow until the project lists it. `view` is the view it opens. The chat it runs, the events it subscribes to and emits, and the capability it provides are the workflow event contract (`packages/contracts/src/workflow-events.ts`). Two plugins may provide the same capability. | A project's workflow, when that project lists the container. |
+| `node` | An agent container a project can opt into. It does not appear in a workflow until the project lists it. `view` is the view it opens. The chat it runs, the events it subscribes to and emits, and the capability it provides are the workflow event contract (`packages/contracts/src/workflow-events.ts`). Two plugins may provide the same capability. `subscribes` is the actions it accepts as input: the workflow canvas only links a node with an action it accepts. `options` declares its settings (`toggle`, `number` or `choice`, each with a default); a project's values are stored on the workflow node as `config` and reach the container's workflow handlers as `delivery.config`. | A project's workflow, when that project lists the container. |
 | `tab` | A tab or section inside a view. | A view's tab slot, such as `autopilot.planning/tabs` or `autopilot.settings/sections`. A view's own tabs are listed first, then other plugins'. |
 | `command` | A palette entry. `group` is its type column. | The host's `autopilot/palette` slot. |
 | `widgets` | Chat widgets, added to a chat's own set; a widget of the same kind replaces the built-in one. | A chat slot: `autopilot.engineering/chat`, `autopilot.planning/chat`, `autopilot.design/chat`. |
@@ -370,7 +370,7 @@ installed and where its code is.
    whose code this build lacks; `pnpm native:plugins approve <id>` does the
    same from a terminal. The approval is for that plugin from that source at
    that revision (`autopilot_shared::local_plugins`), kept in
-   `plugins/approved.json` in the app's support folder, so a plugin that
+   `<support folder>/plugins/approved.json` (the app's support folder), so a plugin that
    moves to other code is asked about again.
 3. **The build.** `scripts/plugins.mjs sync` reads the control plane's plugin
    list, fetches each approved plugin's source (a `git` source into the

@@ -10,6 +10,8 @@ mod board;
 mod breakouts;
 mod conversations;
 mod header;
+mod in_flight;
+mod mcps;
 mod memory;
 mod note;
 mod plugin;
@@ -20,11 +22,13 @@ mod widgets;
 pub use plugin::PlanningPlugin;
 
 pub use widgets::breakout_card;
+pub use in_flight::{AskPm, InFlightEvent, InFlightPanel};
 
 use autopilot_chat::{
     ApiChatSource, ChatSource, ChatView, PolicyControl, Transcript, WidgetRegistry,
 };
 use autopilot_kit::screen::{self, ScreenEvent};
+use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::ChatSlot;
@@ -38,6 +42,7 @@ use autopilot_shared::planning::{
     PlanningTab, ProjectNote, ProjectNoteBody, AUTONOMY, AUTONOMY_HINT,
 };
 use autopilot_shared::stream::StreamMessage;
+use autopilot_shared::terminal::TerminalScope;
 use autopilot_ui::markdown::LinkHandler;
 use autopilot_ui::{Banner, InputEvent, TextInput};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, EventEmitter, Subscription, Window};
@@ -91,9 +96,15 @@ pub struct PlanningScreen {
     remembered: BTreeMap<String, String>,
     /// A conversation to open once the overview has it (a new breakout).
     want: Option<String>,
+    /// The project manager's conversation (or the external agents' one):
+    /// what every tab's header and composer speak to. Never a breakout.
     chat: Option<(PlanningConversation, Chat)>,
+    _chat_subs: Vec<Subscription>,
+    /// The breakout open as a thread inside `chat`. Only the Conversation
+    /// tab shows it; every other tab keeps the PM thread.
+    thread: Option<(PlanningConversation, Chat)>,
+    _thread_subs: Vec<Subscription>,
     creating: bool,
-    _intents: Option<Subscription>,
     tab: PlanningTab,
     /// One focus handle per primary tab, so the strip is keyboard-navigable.
     /// The tab row, as the layout orders it.
@@ -127,6 +138,7 @@ pub struct PlanningScreen {
     note_editor: Entity<TextInput>,
     note_busy: bool,
     note_error: Option<String>,
+    mcps: mcps::McpTab,
     memory: Loaded<MemorySearchResponse>,
     memory_query: Entity<TextInput>,
     memory_status: usize,
@@ -154,6 +166,10 @@ pub struct PlanningScreen {
     project_record: Option<Project>,
     /// Run the tests, run the app and take a screenshot from a ticket.
     verify: Entity<VerifyPanel>,
+    /// The Terminal tab: shells in each repository's main-branch checkout.
+    terminal: Entity<TerminalPanel>,
+    /// The initiatives beside the PM conversation.
+    in_flight: Entity<InFlightPanel>,
 }
 
 impl EventEmitter<ScreenEvent> for PlanningScreen {}
@@ -161,8 +177,18 @@ impl EventEmitter<ScreenEvent> for PlanningScreen {}
 impl PlanningScreen {
     /// The open conversation's last turn, for the status bar.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
-        let (_, chat) = self.chat.as_ref()?;
+        let (_, chat) = self.shown()?;
         chat.read(cx).source().read(cx).view().turn.clone()
+    }
+
+    /// The conversation the open tab shows and its composer sends to: the
+    /// open breakout on the Breakouts tab, where it is a subview in place of
+    /// the list, and the PM thread everywhere else.
+    fn shown(&self) -> Option<&(PlanningConversation, Chat)> {
+        match self.tab {
+            PlanningTab::Breakouts => self.thread.as_ref().or(self.chat.as_ref()),
+            _ => self.chat.as_ref(),
+        }
     }
 
     pub fn new(
@@ -219,9 +245,25 @@ impl PlanningScreen {
         let tab_focus = tabs.iter().map(|_| cx.focus_handle()).collect();
         let tabs_scroll = gpui::ScrollHandle::new();
         let verify = cx.new(|_| VerifyPanel::new(client.clone()));
+        let terminal = cx.new(|cx| TerminalPanel::new(client.clone(), cx));
+        let in_flight = cx.new(|_| InFlightPanel::new());
+        let screen = cx.entity().downgrade();
+        in_flight.update(cx, |panel, _| {
+            panel.on_ask(Rc::new(move |draft, window, cx| {
+                let _ = screen.update(cx, |screen, cx| screen.ask_pm(draft, window, cx));
+            }))
+        });
+        cx.subscribe(&in_flight, |this, _, event: &InFlightEvent, cx| match event {
+            InFlightEvent::SignOff(id) => this.sign_off_initiative(id.clone(), cx),
+            InFlightEvent::OpenTask(id) => this.focus_task(id.clone(), cx),
+            InFlightEvent::Retry => this.load(cx),
+        })
+        .detach();
         Self {
+            in_flight,
             project_record: None,
             verify,
+            terminal,
             client,
             links,
             registry,
@@ -233,8 +275,10 @@ impl PlanningScreen {
             remembered,
             want: None,
             chat: None,
+            _chat_subs: Vec::new(),
+            thread: None,
+            _thread_subs: Vec::new(),
             creating: false,
-            _intents: None,
             tab,
             tabs,
             tab_focus,
@@ -257,6 +301,7 @@ impl PlanningScreen {
             note_editor,
             note_busy: false,
             note_error: None,
+            mcps: mcps::McpTab::new(cx),
             memory: Loaded::default(),
             memory_query,
             memory_status: 0,
@@ -335,8 +380,10 @@ impl PlanningScreen {
         if project != self.project {
             self.project = project;
             self.overview = None;
+            self.in_flight.update(cx, |panel, cx| panel.set_loading(cx));
             self.chat = None;
-            self._intents = None;
+            self._chat_subs.clear();
+            self.close_thread();
             self.error = None;
             self.write_error = None;
             self.history = Loaded::default();
@@ -344,6 +391,7 @@ impl PlanningScreen {
             self.note_open = Loaded::default();
             self.note_draft = false;
             self.notes_selected.clear();
+            self.mcps.reset();
             self.memory = Loaded::default();
             self.memory_detail = Loaded::default();
             self.memory_contexts.clear();
@@ -367,7 +415,7 @@ impl PlanningScreen {
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         self.others.on_stream(message, cx);
-        if let Some((_, chat)) = &self.chat {
+        for (_, chat) in self.chat.iter().chain(&self.thread) {
             let source = chat.read(cx).source().clone();
             source.update(cx, |source, cx| source.on_stream(message, cx));
         }
@@ -384,6 +432,12 @@ impl PlanningScreen {
             StreamMessage::Other(kind) if kind == "board" || kind == "projects" => {
                 if self.tasks.value.is_some() || self.tab == PlanningTab::Board {
                     self.load_tasks(cx);
+                }
+                // A ticket's status is what its initiative items show.
+                self.load(cx);
+                // A run's report of a server it could not reach, or a PM save.
+                if self.tab == PlanningTab::Mcps {
+                    self.load_mcps(cx);
                 }
             }
             StreamMessage::Other(kind) if kind == "notes" && self.tab == PlanningTab::Notes => {
@@ -425,9 +479,16 @@ impl PlanningScreen {
                 match result {
                     Ok(overview) => {
                         this.error = None;
+                        let initiatives = overview.initiatives.clone();
+                        this.in_flight
+                            .update(cx, |panel, cx| panel.set_initiatives(initiatives, cx));
                         this.overview = Some(overview);
                         this.sync_transcript(cx);
-                        let open = this.chat.as_ref().map(|(c, _)| c.id.clone());
+                        let open = this
+                            .thread
+                            .as_ref()
+                            .or(this.chat.as_ref())
+                            .map(|(c, _)| c.id.clone());
                         let wanted = this
                             .want
                             .clone()
@@ -441,11 +502,44 @@ impl PlanningScreen {
                         }
                         match wanted {
                             Some(id) => this.select(id, cx),
-                            None => this.chat = None,
+                            None => {
+                                this.chat = None;
+                                this.close_thread();
+                            }
                         }
                     }
-                    Err(error) => this.error = Some(error.to_string()),
+                    Err(error) => {
+                        this.in_flight.update(cx, |panel, cx| panel.set_failed(cx));
+                        this.error = Some(error.to_string());
+                    }
                 }
+            },
+        );
+    }
+
+    /// "Ask PM": the outcome goes into the PM composer, in the conversation.
+    fn ask_pm(&mut self, draft: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != PlanningTab::Conversation {
+            self.set_tab(PlanningTab::Conversation, cx);
+        }
+        if let Some((_, chat)) = &self.chat {
+            chat.update(cx, |chat, cx| chat.set_draft(draft, window, cx));
+        }
+    }
+
+    /// A person signs an initiative off; a refusal says what is still open.
+    fn sign_off_initiative(&mut self, initiative: String, cx: &mut Context<Self>) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.sign_off_initiative(&project, &initiative),
+            |this, result, cx| {
+                let refusal = result.err().map(|error| error.to_string());
+                this.in_flight.update(cx, |panel, cx| panel.signed(refusal, cx));
+                this.load(cx);
             },
         );
     }
@@ -469,6 +563,12 @@ impl PlanningScreen {
                     || self.notes.value.is_none() =>
             {
                 self.load_notes(cx);
+            }
+            PlanningTab::Mcps
+                if self.project.as_deref() != Some(self.mcps.list.key.as_str())
+                    || self.mcps.list.value.is_none() =>
+            {
+                self.load_mcps(cx);
             }
             PlanningTab::Memory
                 if self.project.as_deref() != Some(self.memory.key.as_str())
@@ -504,6 +604,7 @@ impl PlanningScreen {
                     Ok(tasks) => {
                         this.tasks.value = Some(this.board.reconcile(&tasks, seq));
                         this.tasks.error = None;
+                        this.sync_references(cx);
                     }
                     Err(error) => this.tasks.error = Some(error.to_string()),
                 }
@@ -620,6 +721,14 @@ impl PlanningScreen {
         self.set_tab(PlanningTab::Notes, cx);
     }
 
+    /// Show the contributed tab `reference`, when the layout lists it.
+    pub fn show_other(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.others.open_reference(reference, window, cx) {
+            cx.emit(ScreenEvent::Changed);
+            cx.notify();
+        }
+    }
+
     /// The Board tab with `task`'s card marked, for a task reference click.
     pub fn focus_task(&mut self, task: String, cx: &mut Context<Self>) {
         self.board.focus(task);
@@ -631,6 +740,7 @@ impl PlanningScreen {
         if tab != self.tab {
             self.tab = tab;
             self.sync_transcript(cx);
+            self.sync_references(cx);
             cx.emit(ScreenEvent::Changed);
         }
         self.load_tab(cx);
@@ -691,8 +801,26 @@ impl PlanningScreen {
             .unwrap_or_default()
     }
 
+    /// The Terminal tab: a shell in the main branch of each of the project's
+    /// repositories (its applications), never in a workstream's worktree.
+    fn render_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
+        let scopes = self
+            .project_record
+            .iter()
+            .flat_map(|project| &project.repositories)
+            .map(|repository| {
+                (
+                    TerminalScope::Repository(repository.id.clone()),
+                    repository.name.clone(),
+                )
+            })
+            .collect();
+        self.terminal.update(cx, |panel, cx| panel.show(scopes, cx));
+        self.terminal.clone().into_any_element()
+    }
+
     fn render_main(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chat = self.chat.as_ref().map(|(_, chat)| chat.clone());
+        let chat = self.shown().map(|(_, chat)| chat.clone());
         let other = self.others.element();
         let refinement = self.refinement_session(cx).map(|(session, _)| session);
         let on_own_tab = other.is_none();
@@ -702,9 +830,13 @@ impl PlanningScreen {
                 chat.is_none().then(|| self.render_no_conversation(cx))
             }
             PlanningTab::History => Some(self.render_history(cx)),
+            // An open breakout is the tab's subview, in place of the list.
+            PlanningTab::Breakouts if self.thread.is_some() => None,
             PlanningTab::Breakouts => Some(self.render_breakouts(cx)),
             PlanningTab::Notes => Some(self.render_notes(cx)),
             PlanningTab::Memory => Some(self.render_memory(cx)),
+            PlanningTab::Mcps => Some(self.render_mcps(cx)),
+            PlanningTab::Terminal => Some(self.render_terminal(cx)),
             PlanningTab::Board => Some(self.render_board(cx)),
             PlanningTab::Plan => Some(self.render_plan(cx)),
         };
@@ -732,20 +864,26 @@ impl PlanningScreen {
             .children(body)
             .when_some(
                 chat.filter(|_| on_own_tab && self.tab.keeps_composer()),
-                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Conversation) {
+                |el, chat| match refinement.filter(|_| self.tab == PlanningTab::Breakouts) {
                     // A refinement session has its own arrangement: notes,
                     // conversation and drafts together.
                     Some(session) => el.child(self.render_refinement(session, chat, cx)),
+                    None if self.tab == PlanningTab::Conversation => {
+                        el.child(self.render_with_in_flight(chat))
+                    }
                     None => el.child(chat),
                 },
             )
             .children(self.render_breakout_dialog(cx))
+            .children(self.render_follow_up_sheet(cx))
             .into_any_element()
     }
 }
 
 impl Render for PlanningScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.board.viewport_width = f32::from(window.viewport_size().width);
+        let viewer = self.render_viewer(window, cx);
         let body = if self.project.is_none() {
             self.render_all_work(cx)
         } else {
@@ -759,6 +897,6 @@ impl Render for PlanningScreen {
         };
         // Planning works on one project. The Head of Product, who
         // supervises every project, lives on the Projects screen.
-        div().flex_1().min_h_0().min_w_0().flex().child(body)
+        div().flex_1().min_h_0().min_w_0().flex().child(body).children(viewer)
     }
 }

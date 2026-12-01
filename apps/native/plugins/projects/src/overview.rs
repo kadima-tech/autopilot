@@ -85,7 +85,7 @@ impl ProjectsScreen {
                 Button::new("projects-new", "+ New project")
                     .primary()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.show_dialog(None, window, cx)
+                        this.show_dialog(super::DialogMode::Create, window, cx)
                     })),
             );
 
@@ -131,7 +131,7 @@ impl ProjectsScreen {
                 "Create a project to collect its repositories, planning tasks, harnesses and rules in one place.",
                 Button::new("projects-empty-new", "+ New project")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.show_dialog(None, window, cx)
+                        this.show_dialog(super::DialogMode::Create, window, cx)
                     }))
                     .into_any_element(),
             )

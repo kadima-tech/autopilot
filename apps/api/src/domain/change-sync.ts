@@ -2,6 +2,7 @@ import type { ChangeRequestStatus } from "@autopilot/contracts";
 import { changeRequestNumber } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { parseRepoSlug, providerForRemote, type RepoProvider, type RepoRef } from "./providers";
+import { recordRepositoryReading } from "./repository-freshness";
 import type { EventStore } from "./store";
 import { parseStoredChange } from "./views";
 
@@ -225,10 +226,23 @@ export class ChangeRequestSync {
     }
   }
 
-  /** Read one linked change request and cache it for every view. */
+  /**
+   * Read one linked change request and cache it for every view. Every
+   * attempt is recorded (`repository_readings`), so a read that keeps failing
+   * shows as unconfirmed state instead of passing for current.
+   */
   async read(workstreamId: string): Promise<ChangeReadResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, code: 404, error: "not found" };
+    const result = await this.readLinked(ws);
+    // Nothing linked is not a failed read: there is nothing to be fresh about.
+    if (result.ok || result.code !== 404) {
+      await recordRepositoryReading(this.db, String(ws.id), "change_request", result.ok ? null : (result.error ?? "unknown error"));
+    }
+    return result;
+  }
+
+  private async readLinked(ws: Row): Promise<ChangeReadResult> {
     const linked = await linkedChangeRequest(this.db, ws);
     if (!linked.ok) return linked;
     try {

@@ -1,0 +1,720 @@
+[
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "expectedRevision": 1.0,
+      "reason": "Raised",
+      "statement": "  Retries are bounded at four attempts now. ",
+      "tags": [
+        "Billing",
+        " Ops Team "
+      ]
+    },
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_fix · v2 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_fix",
+        "importance": 3.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 2.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [],
+        "source": {
+          "id": "pturn_mem",
+          "surface": "planning"
+        },
+        "statement": "Retries are bounded at four attempts now.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "ops-team"
+        ],
+        "title": "Retry limit",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Raised",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 3.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 2.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry limit"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "expectedRevision": 1.0,
+      "statement": "A stale correction of the retry count."
+    },
+    "status": 400,
+    "response": {
+      "error": "This memory changed since you opened it. Refresh and review the current version before correcting it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "expectedRevision": 2.0,
+      "importance": 5.0,
+      "title": "Retry ceiling"
+    },
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_fix · v3 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_fix",
+        "importance": 5.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": null,
+        "retiredBy": null,
+        "revision": 3.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [],
+        "source": {
+          "id": "pturn_mem",
+          "surface": "planning"
+        },
+        "statement": "Retries are bounded at four attempts now.",
+        "status": "active",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "ops-team"
+        ],
+        "title": "Retry ceiling",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Corrected by the user",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 5.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 3.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling"
+          },
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Raised",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 3.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 2.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry limit"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "expectedRevision": 3.0,
+      "statement": "The deploy key is api_key = sk_live_ABCDEFGHIJKLMNOPQRSTUV now."
+    },
+    "status": 401,
+    "response": {
+      "error": "Memory cannot contain a secret, credential, token, private key or connection string.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "expectedRevision": 3.0,
+      "statement": "Too short"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=12 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "statement": "No revision was given for this."
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected number, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": {
+      "expectedRevision": 3.0,
+      "reason": "No longer true",
+      "retire": true
+    },
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_fix · v4 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_fix",
+        "importance": 5.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": "<generated>",
+        "retiredBy": "local-user",
+        "revision": 4.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [],
+        "source": {
+          "id": "pturn_mem",
+          "surface": "planning"
+        },
+        "statement": "Retries are bounded at four attempts now.",
+        "status": "retired",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "ops-team"
+        ],
+        "title": "Retry ceiling",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "No longer true",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 5.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 4.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "retired",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling"
+          },
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Corrected by the user",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 5.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 3.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling"
+          },
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Raised",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 3.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 2.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry limit"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_fix",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected number, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "PATCH /api/projects/proj_notes/memories/mem_missing",
+    "request": {
+      "expectedRevision": 1.0,
+      "reason": "x"
+    },
+    "status": 404,
+    "response": {
+      "error": "Memory not found in this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "PATCH /api/projects/nope/memories/mem_fix",
+    "request": {
+      "expectedRevision": 1.0
+    },
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/mem_fix",
+    "request": null,
+    "status": 200,
+    "response": {
+      "memory": {
+        "assessedAt": "<generated>",
+        "assessedBy": "pm",
+        "author": {
+          "id": "pm",
+          "kind": "pm"
+        },
+        "citation": "mem_fix · v4 · pm · 2026-12-01",
+        "createdAt": "<generated>",
+        "id": "mem_fix",
+        "importance": 5.0,
+        "ownerProjectId": "proj_notes",
+        "projectId": "proj_notes",
+        "retiredAt": "<generated>",
+        "retiredBy": "local-user",
+        "revision": 4.0,
+        "shared": false,
+        "sharedFromProjectId": null,
+        "shares": [],
+        "source": {
+          "id": "pturn_mem",
+          "surface": "planning"
+        },
+        "statement": "Retries are bounded at four attempts now.",
+        "status": "retired",
+        "supersededById": null,
+        "supersedesId": null,
+        "tags": [
+          "billing",
+          "ops-team"
+        ],
+        "title": "Retry ceiling",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "No longer true",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 5.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 4.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "retired",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling"
+          },
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Corrected by the user",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 5.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 3.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling"
+          },
+          {
+            "correctedBy": "local-user",
+            "correctionReason": "Raised",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "importance": 3.0,
+            "memoryId": "mem_fix",
+            "projectId": "proj_notes",
+            "revision": 2.0,
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry limit"
+          }
+        ]
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "memory.corrected events",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "memory.corrected",
+        "planning",
+        "pconv_mem",
+        "pturn_mem",
+        {
+          "kind": "corrected",
+          "memory": {
+            "assessedAt": "<generated>",
+            "assessedBy": "pm",
+            "author": {
+              "id": "pm",
+              "kind": "pm"
+            },
+            "citation": "mem_fix · v2 · pm · 2026-12-01",
+            "createdAt": "<generated>",
+            "id": "mem_fix",
+            "importance": 3.0,
+            "ownerProjectId": "proj_notes",
+            "projectId": "proj_notes",
+            "retiredAt": null,
+            "retiredBy": null,
+            "revision": 2.0,
+            "shared": false,
+            "sharedFromProjectId": null,
+            "shares": [],
+            "source": {
+              "id": "pturn_mem",
+              "surface": "planning"
+            },
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "supersededById": null,
+            "supersedesId": null,
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry limit",
+            "updatedAt": "<generated>",
+            "versions": [
+              {
+                "correctedBy": "local-user",
+                "correctionReason": "Raised",
+                "createdAt": "<generated>",
+                "id": "<generated>",
+                "importance": 3.0,
+                "memoryId": "mem_fix",
+                "projectId": "proj_notes",
+                "revision": 2.0,
+                "statement": "Retries are bounded at four attempts now.",
+                "status": "active",
+                "tags": [
+                  "billing",
+                  "ops-team"
+                ],
+                "title": "Retry limit"
+              }
+            ]
+          },
+          "previousStatement": "Retries are bounded at three attempts.",
+          "reason": "Raised"
+        }
+      ],
+      [
+        "memory.corrected",
+        "planning",
+        "pconv_mem",
+        "pturn_mem",
+        {
+          "kind": "corrected",
+          "memory": {
+            "assessedAt": "<generated>",
+            "assessedBy": "pm",
+            "author": {
+              "id": "pm",
+              "kind": "pm"
+            },
+            "citation": "mem_fix · v3 · pm · 2026-12-01",
+            "createdAt": "<generated>",
+            "id": "mem_fix",
+            "importance": 5.0,
+            "ownerProjectId": "proj_notes",
+            "projectId": "proj_notes",
+            "retiredAt": null,
+            "retiredBy": null,
+            "revision": 3.0,
+            "shared": false,
+            "sharedFromProjectId": null,
+            "shares": [],
+            "source": {
+              "id": "pturn_mem",
+              "surface": "planning"
+            },
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "active",
+            "supersededById": null,
+            "supersedesId": null,
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling",
+            "updatedAt": "<generated>",
+            "versions": [
+              {
+                "correctedBy": "local-user",
+                "correctionReason": "Corrected by the user",
+                "createdAt": "<generated>",
+                "id": "<generated>",
+                "importance": 5.0,
+                "memoryId": "mem_fix",
+                "projectId": "proj_notes",
+                "revision": 3.0,
+                "statement": "Retries are bounded at four attempts now.",
+                "status": "active",
+                "tags": [
+                  "billing",
+                  "ops-team"
+                ],
+                "title": "Retry ceiling"
+              },
+              {
+                "correctedBy": "local-user",
+                "correctionReason": "Raised",
+                "createdAt": "<generated>",
+                "id": "<generated>",
+                "importance": 3.0,
+                "memoryId": "mem_fix",
+                "projectId": "proj_notes",
+                "revision": 2.0,
+                "statement": "Retries are bounded at four attempts now.",
+                "status": "active",
+                "tags": [
+                  "billing",
+                  "ops-team"
+                ],
+                "title": "Retry limit"
+              }
+            ]
+          },
+          "previousStatement": "Retries are bounded at four attempts now.",
+          "reason": "Corrected by the user"
+        }
+      ],
+      [
+        "memory.corrected",
+        "planning",
+        "pconv_mem",
+        "pturn_mem",
+        {
+          "kind": "corrected",
+          "memory": {
+            "assessedAt": "<generated>",
+            "assessedBy": "pm",
+            "author": {
+              "id": "pm",
+              "kind": "pm"
+            },
+            "citation": "mem_fix · v4 · pm · 2026-12-01",
+            "createdAt": "<generated>",
+            "id": "mem_fix",
+            "importance": 5.0,
+            "ownerProjectId": "proj_notes",
+            "projectId": "proj_notes",
+            "retiredAt": "<generated>",
+            "retiredBy": "local-user",
+            "revision": 4.0,
+            "shared": false,
+            "sharedFromProjectId": null,
+            "shares": [],
+            "source": {
+              "id": "pturn_mem",
+              "surface": "planning"
+            },
+            "statement": "Retries are bounded at four attempts now.",
+            "status": "retired",
+            "supersededById": null,
+            "supersedesId": null,
+            "tags": [
+              "billing",
+              "ops-team"
+            ],
+            "title": "Retry ceiling",
+            "updatedAt": "<generated>",
+            "versions": [
+              {
+                "correctedBy": "local-user",
+                "correctionReason": "No longer true",
+                "createdAt": "<generated>",
+                "id": "<generated>",
+                "importance": 5.0,
+                "memoryId": "mem_fix",
+                "projectId": "proj_notes",
+                "revision": 4.0,
+                "statement": "Retries are bounded at four attempts now.",
+                "status": "retired",
+                "tags": [
+                  "billing",
+                  "ops-team"
+                ],
+                "title": "Retry ceiling"
+              },
+              {
+                "correctedBy": "local-user",
+                "correctionReason": "Corrected by the user",
+                "createdAt": "<generated>",
+                "id": "<generated>",
+                "importance": 5.0,
+                "memoryId": "mem_fix",
+                "projectId": "proj_notes",
+                "revision": 3.0,
+                "statement": "Retries are bounded at four attempts now.",
+                "status": "active",
+                "tags": [
+                  "billing",
+                  "ops-team"
+                ],
+                "title": "Retry ceiling"
+              },
+              {
+                "correctedBy": "local-user",
+                "correctionReason": "Raised",
+                "createdAt": "<generated>",
+                "id": "<generated>",
+                "importance": 3.0,
+                "memoryId": "mem_fix",
+                "projectId": "proj_notes",
+                "revision": 2.0,
+                "statement": "Retries are bounded at four attempts now.",
+                "status": "active",
+                "tags": [
+                  "billing",
+                  "ops-team"
+                ],
+                "title": "Retry limit"
+              }
+            ]
+          },
+          "previousStatement": "Retries are bounded at four attempts now.",
+          "reason": "No longer true"
+        }
+      ]
+    ]
+  },
+  {
+    "step": "POST /api/projects/proj_notes/memories/rebuild-index",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": null,
+        "status": "building"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/nope/memories/rebuild-index",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/memories/status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "index": {
+        "embedding": {
+          "reason": "No embedding model is configured in this install; search uses the local keyword index.",
+          "status": "unavailable"
+        },
+        "error": null,
+        "indexedAt": "<generated>",
+        "pending": 0.0,
+        "status": "ready"
+      },
+      "ok": true
+    }
+  }
+]

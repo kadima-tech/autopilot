@@ -9,7 +9,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
-    let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins").canonicalize().expect("plugins/ exists");
+    // Read at run time, not baked in with `env!`: a build script compiled in
+    // one checkout can be reused by another that shares the target directory.
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR for build scripts");
+    let plugins = Path::new(&manifest_dir).join("../../plugins").canonicalize().expect("plugins/ exists");
     println!("cargo:rerun-if-changed={}", plugins.display());
     let mut dirs: Vec<_> = std::fs::read_dir(&plugins)
         .expect("reading plugins/")

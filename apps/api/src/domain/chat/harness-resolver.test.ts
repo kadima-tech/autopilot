@@ -323,8 +323,7 @@ async function continueWorkstream(db: Db) {
 }
 
 test("workstream: follow-ups inherit the previous turn's harness", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
+  const { db } = await fixtureDb(t);
   await seedProject(db, {}, [caps(["codex"])]);
   await seedWorkstream(db, { adapter: "claude", model: "claude/opus" }, null);
   assert.deepEqual({ ...(await continueWorkstream(db)) }, { adapter: "claude", model: "claude/opus" });
@@ -366,8 +365,7 @@ test("workstream: follow-ups inherit the previous turn's harness", async (t) => 
 
 test("workstream: a follow-up re-checks the project's harness policy", async (t) => {
   // Previously a follow-up kept "claude" even after the project stopped allowing it.
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
+  const { db } = await fixtureDb(t);
   await seedProject(db, { allowedHarnesses: ["codex"], harnessAccounts: { codex: "prof_codex" } }, [caps(["claude", "codex"])]);
   await seedWorkstream(db, { adapter: "claude", model: "claude/opus" }, null);
   const service = commandsFor(db) as unknown as {
@@ -495,9 +493,31 @@ test("workstream: a queued run re-checks policy, account and OpenShell at lease 
 /* Planning                                                            */
 /* ------------------------------------------------------------------ */
 
-async function planningFixture(t: { after: (fn: () => unknown) => void }, configuration: Record<string, unknown>, runtimeCaps: Caps[]) {
+/**
+ * A seeded database closed when the test ends, or earlier by `done`. Each is a
+ * PGlite instance; a test that tries a dozen configurations closes each as it
+ * goes, or CI's runner is killed for memory.
+ */
+async function fixtureDb(t: { after: (fn: () => unknown) => void }) {
   const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
+  let closing: Promise<void> | undefined;
+  const done = () => (closing ??= db.close());
+  t.after(done);
+  return { db, done };
+}
+
+/** Use a fixture once and close it straight away. */
+async function once<F extends { done: () => Promise<void> }, R>(fixture: Promise<F>, use: (f: F) => Promise<R>): Promise<R> {
+  const opened = await fixture;
+  try {
+    return await use(opened);
+  } finally {
+    await opened.done();
+  }
+}
+
+async function planningFixture(t: { after: (fn: () => unknown) => void }, configuration: Record<string, unknown>, runtimeCaps: Caps[]) {
+  const { db, done } = await fixtureDb(t);
   await seedProject(db, configuration, runtimeCaps);
   const store = new EventStore(db);
   const service = new PlanningService(db, store, new CommandService(db, store, {} as any, {} as any), "/tmp/autopilot-pm-tests", "http://localhost");
@@ -511,41 +531,41 @@ async function planningFixture(t: { after: (fn: () => unknown) => void }, config
       return { error: err instanceof Error ? err.message : String(err) };
     }
   };
-  return { db, service, send };
+  return { db, service, send, done };
 }
 
 test("planning: fallback order, defaults and the PM setting", async (t) => {
   // The global order (claude, codex, opencode, ...) replaced the old codex-first PM order.
-  assert.deepEqual(await (await planningFixture(t, {}, [caps(["opencode", "claude", "codex"])])).send(), {
+  assert.deepEqual(await once(planningFixture(t, {}, [caps(["opencode", "claude", "codex"])]), (f) => f.send()), {
     adapter: "claude",
     model: "claude/default",
   });
-  assert.equal((await (await planningFixture(t, {}, [caps(["opencode", "codex"])])).send()).adapter, "codex");
-  assert.equal((await (await planningFixture(t, {}, [caps(["opencode", "grok"])])).send()).adapter, "opencode");
-  assert.equal((await (await planningFixture(t, {}, [caps(["mystery", "grok"])])).send()).adapter, "grok");
-  assert.equal((await (await planningFixture(t, {}, [caps(["dsh"])])).send()).adapter, "dsh");
+  assert.equal((await once(planningFixture(t, {}, [caps(["opencode", "codex"])]), (f) => f.send())).adapter, "codex");
+  assert.equal((await once(planningFixture(t, {}, [caps(["opencode", "grok"])]), (f) => f.send())).adapter, "opencode");
+  assert.equal((await once(planningFixture(t, {}, [caps(["mystery", "grok"])]), (f) => f.send())).adapter, "grok");
+  assert.equal((await once(planningFixture(t, {}, [caps(["dsh"])]), (f) => f.send())).adapter, "dsh");
   assert.equal(
-    (await (await planningFixture(t, { allowedHarnesses: ["opencode"] }, [caps(["codex", "opencode"])])).send()).adapter,
+    (await once(planningFixture(t, { allowedHarnesses: ["opencode"] }, [caps(["codex", "opencode"])]), (f) => f.send())).adapter,
     "opencode",
   );
   assert.equal(
-    (await (await planningFixture(t, { defaultHarness: "claude" }, [caps(["codex", "claude"])])).send()).adapter,
+    (await once(planningFixture(t, { defaultHarness: "claude" }, [caps(["codex", "claude"])]), (f) => f.send())).adapter,
     "claude",
   );
   assert.equal(
-    (await (await planningFixture(t, { defaultHarness: "claude", planning: { adapter: "opencode" } }, [caps(["codex", "claude", "opencode"])])).send()).adapter,
+    (await once(planningFixture(t, { defaultHarness: "claude", planning: { adapter: "opencode" } }, [caps(["codex", "claude", "opencode"])]), (f) => f.send())).adapter,
     "opencode",
   );
-  assert.deepEqual(await (await planningFixture(t, { planning: { adapter: "grok" } }, [caps(["codex"])])).send(), {
+  assert.deepEqual(await once(planningFixture(t, { planning: { adapter: "grok" } }, [caps(["codex"])]), (f) => f.send()), {
     error: "The configured PM harness (grok) is not available on an online runtime.",
   });
-  assert.deepEqual(await (await planningFixture(t, {}, [])).send(), {
+  assert.deepEqual(await once(planningFixture(t, {}, []), (f) => f.send()), {
     error: "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
   });
-  assert.deepEqual(await (await planningFixture(t, {}, [caps(["scripted"])])).send(), {
+  assert.deepEqual(await once(planningFixture(t, {}, [caps(["scripted"])]), (f) => f.send()), {
     error: "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
   });
-  assert.deepEqual(await (await planningFixture(t, { allowedHarnesses: ["claude"] }, [caps(["codex"])])).send(), {
+  assert.deepEqual(await once(planningFixture(t, { allowedHarnesses: ["claude"] }, [caps(["codex"])]), (f) => f.send()), {
     error: "No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.",
   });
 });
@@ -588,9 +608,9 @@ test("planning: account, OpenShell and policy are checked at send and again at l
     "PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.";
   const account = "The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.";
   // These used to queue the turn and only fail it at lease time.
-  assert.deepEqual(await (await planningFixture(t, { harnessAccounts: { claude: "prof_shell" } }, [caps(["claude"])])).send(), { error: openShell });
-  assert.deepEqual(await (await planningFixture(t, { harnessAccounts: { claude: "prof_codex" } }, [caps(["claude"])])).send(), { error: account });
-  assert.deepEqual(await (await planningFixture(t, { harnessAccounts: { claude: "prof_gone" } }, [caps(["claude"])])).send(), { error: account });
+  assert.deepEqual(await once(planningFixture(t, { harnessAccounts: { claude: "prof_shell" } }, [caps(["claude"])]), (f) => f.send()), { error: openShell });
+  assert.deepEqual(await once(planningFixture(t, { harnessAccounts: { claude: "prof_codex" } }, [caps(["claude"])]), (f) => f.send()), { error: account });
+  assert.deepEqual(await once(planningFixture(t, { harnessAccounts: { claude: "prof_gone" } }, [caps(["claude"])]), (f) => f.send()), { error: account });
 
   const lease = async (after: Record<string, unknown> | null) => {
     const f = await planningFixture(t, { harnessAccounts: { claude: "prof_native" } }, [caps(["claude"])]);
@@ -632,8 +652,7 @@ test("planning: each turn resolves afresh instead of inheriting", async (t) => {
 /* ------------------------------------------------------------------ */
 
 async function designFixture(t: { after: (fn: () => unknown) => void }, configuration: Record<string, unknown>, runtimeCaps: Caps[]) {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
+  const { db, done } = await fixtureDb(t);
   await seedProject(db, configuration, runtimeCaps);
   await db.rows(
     `insert into project_tasks (id, project_id, title, objective, status, sort_order)
@@ -663,7 +682,7 @@ async function designFixture(t: { after: (fn: () => unknown) => void }, configur
     const result = await runDesignStage(db, { reviewId, stage: "brief", ...extra });
     return result.ok ? String(result.version?.harnessReason) : `error: ${result.error}`;
   };
-  return { db, reviewId, enqueue, reason };
+  return { db, reviewId, enqueue, reason, done };
 }
 
 test("design: qualified harnesses, project default and override", async (t) => {
@@ -693,7 +712,7 @@ test("every surface needs an adapter on an online runtime to count a harness as 
   const runtime = caps(["codex"], { harnesses: [{ id: "claude", adapter: "claude", status: "ready" }, { id: "codex", adapter: "codex", status: "ready" }] });
   assert.equal((await route([runtime], {})).adapter, "codex");
   assert.match((await route([runtime], {}, "claude")).error ?? "", /^"claude" is not installed on any online runtime/);
-  assert.equal((await (await planningFixture(t, {}, [runtime])).send()).adapter, "codex");
+  assert.equal((await once(planningFixture(t, {}, [runtime]), (f) => f.send())).adapter, "codex");
   // Design used to qualify "claude" from its reported status alone and picked it first.
   const design = await designFixture(t, {}, [runtime]);
   assert.deepEqual(await design.enqueue(), { harness: "codex", model: null });
@@ -729,8 +748,8 @@ test("every surface applies the project's saved model for the resolved harness",
   const runtime = caps(["claude"], { harnesses: [withCatalog("claude", ["sonnet", "opus"])] });
   const saved = { harnessModels: { claude: "claude/opus" } };
   assert.equal((await route([runtime], saved)).model, "claude/opus");
-  assert.deepEqual(await (await planningFixture(t, saved, [runtime])).send(), { adapter: "claude", model: "claude/opus" });
-  assert.deepEqual(await (await designFixture(t, saved, [runtime])).enqueue(), { harness: "claude", model: "claude/opus" });
+  assert.deepEqual(await once(planningFixture(t, saved, [runtime]), (f) => f.send()), { adapter: "claude", model: "claude/opus" });
+  assert.deepEqual(await once(designFixture(t, saved, [runtime]), (f) => f.enqueue()), { harness: "claude", model: "claude/opus" });
 });
 
 test("design: account, OpenShell and policy are checked at send and again at lease time", async (t) => {
@@ -786,8 +805,7 @@ test("every surface follows the one global fallback order from app settings", as
 });
 
 test("the global fallback order is saved through app settings", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
+  const { db } = await fixtureDb(t);
   assert.deepEqual(await loadHarnessFallbackOrder(db), defaultHarnessFallbackOrder());
   assert.deepEqual(defaultHarnessFallbackOrder().slice(0, 3), ["claude", "codex", "opencode"]);
   const saved = await commandsFor(db).execute({

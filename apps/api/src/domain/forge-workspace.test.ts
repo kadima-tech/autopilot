@@ -9,6 +9,7 @@ import Fastify from "fastify";
 import { openForgeGitAccess, parseCommand, sealedBoxPublicKey, type ChangeRequestStatus, type ControlToWorker } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
+import { startBuiltinPlugins } from "../plugins/testing";
 import { registerRoutes } from "../routes";
 import type { AppUpdater } from "./app-update";
 import { WorkstreamTurnSource } from "./chat/sources/workstream";
@@ -306,7 +307,7 @@ test("a forge workspace runs, opens its pull request and merges without the cont
   const opened = await workstream(f.db, created.workstreamId);
   assert.equal(opened.head_sha, HEAD_1);
   assert.equal(opened.pr_url, "https://forge.example/acme/app/pull/7");
-  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `open ${created.branch} -> main`]);
+  assert.deepEqual(f.forge.calls, [`compare main...${created.branch}`, `open ${created.branch} -> main`, "change 7"]);
 
   // A follow-up run starts from the recorded head, and its push is the pull request's update.
   await f.queueRun(created.workstreamId, "run_2");
@@ -317,7 +318,8 @@ test("a forge workspace runs, opens its pull request and merges without the cont
   assert.equal((await runRow(f.db, "run_2")).base_sha, BASE, "the worker's fetched base is recorded before it finishes");
   await f.complete(second, { headSha: HEAD_2, diffStat: { files: 3, additions: 12, deletions: 1 }, changedPaths: ["src/b.ts"] });
   assert.equal((await workstream(f.db, created.workstreamId)).head_sha, HEAD_2);
-  assert.equal(f.forge.calls.length, 2, "an open pull request is not pushed to or reopened");
+  assert.deepEqual(f.forge.calls.slice(0, 2), [`compare main...${created.branch}`, `open ${created.branch} -> main`]);
+  assert.ok(!f.forge.calls.slice(2).some((call) => call.startsWith("open ")), "an open pull request is not reopened; it is only read to announce pr.updated");
 
   const merged = await f.commands.execute({ type: "workstream.integrate", payload: { workstreamId: created.workstreamId } } as any);
   assert.equal(merged.ok, true, merged.error);
@@ -361,6 +363,45 @@ test("a pull request merged on the forge finishes a forge workspace without a mi
   assert.deepEqual(synced, { ok: true, result: { branch: "main", sha: "d".repeat(40), action: "sync-merged-pr" } });
   assert.equal((await workstream(f.db, created.workstreamId)).status, "done");
   assert.deepEqual(f.used, []);
+});
+
+/** A forge workstream merged on a project whose workflow links Engineering's `pr.merged` to the debt node on `harness`. */
+async function mergedWithDebtNode(t: { after(fn: () => Promise<void>): void }, harness: Record<string, unknown>) {
+  const f = await fixture(t);
+  const node = (id: string, agent: string, order: number, extra: Record<string, unknown> = {}) => ({ id, title: id, plugin: agent.split("/")[0], agent, order, lead: false, ...extra });
+  const configuration = {
+    workflow: {
+      version: 1,
+      name: "With debt",
+      entry: "planning",
+      nodes: [
+        { ...node("planning", "autopilot.planning/pm", 0), lead: true },
+        node("engineering", "autopilot.engineering/agent", 1),
+        node("debt", "autopilot.tech-debt/post-merge", 2, { harness }),
+      ],
+      links: [{ from: "engineering", to: "debt", trigger: "pr.merged" }],
+    },
+  };
+  const created = await f.create();
+  await f.complete((await f.claim())!, { headSha: HEAD_1, diffStat: { files: 1, additions: 1, deletions: 0 } });
+  await f.db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [JSON.stringify(configuration)]);
+  await startBuiltinPlugins(f.db);
+  const change = { ...f.forge.state.change, merged: true, state: "closed", mergeableState: "merged", mergeCommitSha: "d".repeat(40) };
+  const synced = await f.commands.reconcileMergedChange(created.workstreamId, "provider-sync", change);
+  return { synced, created, status: (await workstream(f.db, created.workstreamId)).status, turns: await f.db.rows<Row>(`select agent, workstream_id from node_turns`) };
+}
+
+test("a merged pull request reaches the node the project linked to pr.merged", async (t) => {
+  const merged = await mergedWithDebtNode(t, { adapter: "scripted" });
+  assert.equal(merged.synced.ok, true);
+  assert.deepEqual(merged.turns.map((turn) => [turn.agent, turn.workstream_id]), [["autopilot.tech-debt/post-merge", merged.created.workstreamId]]);
+});
+
+test("a debt node that cannot start does not undo or fail the merge", async (t) => {
+  const merged = await mergedWithDebtNode(t, { adapter: "nobody-offers-this" });
+  assert.equal(merged.synced.ok, true);
+  assert.equal(merged.status, "done");
+  assert.equal(merged.turns.length, 0);
 });
 
 test("a run that pushed nothing opens no pull request, and a branch with nothing ahead says so", async (t) => {

@@ -11,6 +11,7 @@ export * from "./harnesses";
 export * from "./harness-settings";
 export * from "./accounts";
 export * from "./pr-skill";
+export * from "./follow-ups";
 export * from "./environments";
 import {
   ENVIRONMENT_KEY_MAX,
@@ -22,14 +23,18 @@ import {
   EnvironmentRequirementSchema,
 } from "./environments";
 export * from "./routing";
+export * from "./applications";
 export * from "./tool-approval";
 export * from "./github-access";
 export * from "./access-grants";
 export * from "./investigate";
+export * from "./virtual-desktop";
 import { VisualEvidence } from "./visual-evidence";
-import { DiscoveryDecisionSchema, type ProjectTaskDiscovery } from "./discovery";
-export { DISCOVERY_ACCESS_ACTION } from "./discovery";
+import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
+import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
+export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
+import type { VirtualDesktopKind, VirtualDesktopOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -43,7 +48,16 @@ import {
   DesignStage,
 } from "./design-review";
 import { DESIGN_DECISION_MAX_REASON, DesignDecisionSchema } from "./planning";
+import { InitiativeOperationSchema } from "./initiatives";
+import { AgentAuthorSchema, AgentThreadRefSchema } from "./agent-threads";
 import { ConfigurationScope, MAX_CONFIGURATION_VALUE } from "./configuration";
+import {
+  ProjectMcpCredentialCommand,
+  ProjectMcpOAuthDisconnectCommand,
+  ProjectMcpOAuthStartCommand,
+  ProjectMcpRemoveCommand,
+  ProjectMcpSaveCommand,
+} from "./project-mcps";
 import type { ChatSurface } from "./chat";
 import type { LeasePurpose } from "./worker-protocol";
 import type { LeaseChat, LeaseGit, LeaseGitForge, WorkspaceDiffStat, WorkspaceTransport } from "./worker-protocol";
@@ -385,7 +399,14 @@ export const AttentionAction = z.enum(["approve", "answer", "inspect", "retry", 
 
 /** A browser-supplied image: base64 (optionally a data URL), not yet stored. */
 /** A chat reference in a command; mirrors `ChatRef` in chat.ts, which imports this module. */
-const ChatRefInput = z.object({ surface: z.enum(["workstream", "planning", "breakout", "design", "canvas"]), id: Id });
+const COMMAND_CHAT_SURFACES = ["workstream", "planning", "breakout", "design", "canvas"] as const;
+const ChatRefInput = z.object({ surface: z.enum(COMMAND_CHAT_SURFACES), id: Id });
+/**
+ * The chat a harness choice is kept for. The supervisor (Head of Product)
+ * sends and stops through its own routes, but its harness picker is chosen
+ * here like every other chat's.
+ */
+const ChatChoiceRefInput = z.object({ surface: z.enum([...COMMAND_CHAT_SURFACES, "supervisor"]), id: Id });
 
 /** Widgets a person can decide through `chat.decide`. */
 /**
@@ -676,6 +697,8 @@ export const EventPayloads = {
     note: z.string().optional(),
     /** The "always allow" rule stored with this decision. */
     rule: z.string().optional(),
+    /** The approach chosen on a discovery choice (1-based). */
+    option: z.number().int().min(1).optional(),
   }),
   "session.started": z.object({
     runId: Id,
@@ -789,6 +812,8 @@ export const EventPayloads = {
      * Absent for runs without a repository diff (scratch or research runs).
      */
     visualEvidence: VisualEvidence.optional(),
+    /** Optional recommendations the engineer left at sign-off; not blockers. */
+    followUps: z.array(z.string()).optional(),
   }),
   "run.failed": z.object({ runId: Id, error: z.string() }),
   "run.stalled": z.object({ runId: Id, reason: z.string().default("lease expired") }),
@@ -851,6 +876,10 @@ export const EventPayloads = {
     runId: Id.optional(),
     text: z.string(),
     attachments: z.array(AttachmentRef).default([]),
+    /** Another agent wrote it (agent-threads.ts), not the user. */
+    from: AgentAuthorSchema.optional(),
+    /** It is that agent's question in an agent-to-agent thread; the transcript shows one line for it. */
+    agentThread: AgentThreadRefSchema.optional(),
   }),
   "run.cancelled": z.object({ runId: Id, reason: z.string().default("") }),
   /** A steering message stopped the run; the worker's completion records how it ended. */
@@ -920,6 +949,8 @@ export const EventPayloads = {
     title: z.string(),
     body: z.string().default(""),
     draft: z.boolean().default(false),
+    /** Optional recommendations beyond this change; shown on the task. */
+    followUps: z.array(z.string()).optional(),
   }),
   "change.opened": z.object({
     provider: z.string(),
@@ -1225,6 +1256,11 @@ export const CommandPayloads = {
      * with `remember` it is where the "don't ask again" rule applies.
      */
     reach: z.enum(["computer", "project"]).optional(),
+    /**
+     * A discovery choice: the number (1-based) of the approach the user
+     * chose. Leave it out and give `note` to choose your own approach.
+     */
+    option: z.number().int().min(1).max(DISCOVERY_OPTIONS_MAX).optional(),
   }),
   "workstream.integrate": z.object({ workstreamId: Id }),
   /**
@@ -1482,6 +1518,8 @@ export const CommandPayloads = {
      * and tests able to create one explicitly.
      */
     kind: ProjectTaskKind.default("feature"),
+    /** The project application the ticket's work belongs to; omitted means the project's only one. */
+    applicationId: applicationIdSchema().optional(),
     /** Default-off; setting it creates/links exactly one design ticket. */
     needsDesign: z.boolean().default(false),
     designIntent: DesignIntent.optional(),
@@ -1518,6 +1556,8 @@ export const CommandPayloads = {
     status: ProjectTaskStatus.optional(),
     /** The gesture that caused this write; recorded on a start, never trusted for eligibility. */
     trigger: BoardStartTrigger.default("board"),
+    /** The project application the ticket's work belongs to; null clears it. */
+    applicationId: applicationIdSchema().nullable().optional(),
     /**
      * Toggling this on a feature ticket creates or links one design ticket;
      * toggling it off before any stage work removes that ticket without an
@@ -1620,6 +1660,13 @@ export const CommandPayloads = {
    */
   "projectTask.decideDiscovery": DiscoveryDecisionSchema,
   /**
+   * Choose among the approaches discovery offered on a ticket, from the
+   * ticket page: one by number, or the user's own in `text`. A run waiting
+   * on the choice receives it, as from the workstream's card; when nothing
+   * waits (the separate Discovery step), the ticket starts with it.
+   */
+  "projectTask.chooseDiscoveryOption": DiscoveryChoiceSchema,
+  /**
    * Rough notes are project-scoped scratch material above the planning board.
    *
    * Every note command carries the project id so a note can never be read or
@@ -1639,6 +1686,12 @@ export const CommandPayloads = {
     /** Optimistic-concurrency guard; a stale value is a conflict, not a save. */
     expectedRevision: z.number().int().positive().optional(),
   }),
+  /**
+   * A person edits an initiative: rename it, change an owner, add or remove an
+   * item, complete or reopen with linked evidence, or sign it off. The same
+   * rules as the PM's `initiative` tool decide it; only a person signs off.
+   */
+  "initiative.edit": z.object({ projectId: Id, change: InitiativeOperationSchema }),
   "projectNote.shape": z.object({
     projectId: Id,
     noteId: Id,
@@ -1728,6 +1781,18 @@ export const CommandPayloads = {
    * The Jev key is written to the project credential store and never
    * returned. `null` (or an empty string) revokes it.
    */
+  /**
+   * Add, rename or remove one of the project's applications. With no
+   * `applicationId`, `name` adds a new one. Removing needs `remove: true`.
+   */
+  "project.application.save": z.object({
+    projectId: Id,
+    applicationId: applicationIdSchema().optional(),
+    name: z.string().trim().min(1).max(APPLICATION_NAME_MAX).optional(),
+    /** The project repository the application lives in; null unlinks it. */
+    repoId: z.string().trim().min(1).max(64).nullable().optional(),
+    remove: z.boolean().optional(),
+  }),
   "project.routing.save": z.object({
     projectId: Id,
     autoRouteModels: z.boolean().optional(),
@@ -1748,6 +1813,29 @@ export const CommandPayloads = {
   "config.value.revoke": z.object({
     requestId: Id,
   }),
+  /**
+   * Add (no `mcpId`) or change one of the project's MCP servers, including
+   * which agents may use it. The PM's `save_mcp` proposal applies this same
+   * command once the project's autonomy allows it.
+   */
+  "project.mcp.save": ProjectMcpSaveCommand,
+  /** Remove one of the project's MCP servers and its stored credentials. */
+  "project.mcp.remove": ProjectMcpRemoveCommand,
+  /**
+   * Ask for one of a server's credentials through the protected reply. The
+   * answer is the configuration request to fill with `config.value.save`;
+   * no value is ever returned.
+   */
+  "project.mcp.credential": ProjectMcpCredentialCommand,
+  /**
+   * Begin signing in to an OAuth MCP server through the browser. The answer
+   * is `{ authorizationUrl }` to open; the browser returns to
+   * `GET /api/mcp-oauth/callback`, which stores the tokens in the project
+   * credential store. No token is ever returned.
+   */
+  "project.mcp.oauth.start": ProjectMcpOAuthStartCommand,
+  /** Forget an OAuth MCP server's tokens; it then shows that it needs a sign-in. */
+  "project.mcp.oauth.disconnect": ProjectMcpOAuthDisconnectCommand,
   /** Run one integration, or every enabled integration on the project. */
   "project.integration.sync": z.object({
     projectId: Id,
@@ -1800,6 +1888,8 @@ export const CommandPayloads = {
     harness: z.string().trim().min(1).optional(),
     /** Model for this stage; the harness default is used when omitted. */
     model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
+    profileId: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(20000).default(""),
     count: z.number().int().min(1).max(8).optional(),
   }),
@@ -1839,6 +1929,7 @@ export const CommandPayloads = {
     directionId: z.string().trim().min(1),
     harness: z.string().trim().min(1).optional(),
     model: z.string().trim().max(200).optional(),
+    profileId: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(20000).default(""),
   }),
   /**
@@ -1853,6 +1944,11 @@ export const CommandPayloads = {
     /** Required for G2; must be an id declared by the directions version. */
     directionId: z.string().trim().min(1).optional(),
     note: z.string().max(4000).default(""),
+    /** The harness the stage this decision continues into runs on; routing decides when omitted. */
+    harness: z.string().trim().min(1).optional(),
+    model: z.string().trim().max(200).optional(),
+    /** An imported account of `harness`; the project's assigned account when omitted. */
+    profileId: z.string().trim().min(1).max(200).optional(),
   }),
   /**
    * Start (or continue) the design loop owned by a design ticket.
@@ -1898,6 +1994,9 @@ export const CommandPayloads = {
     reviewId: Id,
     optionId: z.string().trim().min(1),
     note: z.string().max(4000).default(""),
+    harness: z.string().trim().min(1).optional(),
+    model: z.string().trim().max(200).optional(),
+    profileId: z.string().trim().min(1).max(200).optional(),
   }),
   "app.settings.update": z.object({
     autoUpdate: z.boolean().optional(),
@@ -1992,7 +2091,7 @@ export const CommandPayloads = {
    * sent without one. No `adapter` returns the chat to its default routing.
    */
   "chat.harness.select": z.object({
-    ref: ChatRefInput,
+    ref: ChatChoiceRefInput,
     adapter: z.string().trim().min(1).max(80).nullable().optional(),
     model: z.string().trim().max(200).nullable().optional(),
     profileId: z.string().trim().min(1).max(200).nullable().optional(),
@@ -2269,7 +2368,10 @@ export interface RunView {
  */
 export interface TerminalView {
   id: string;
+  /** Empty for a shell in a repository's main-branch checkout. */
   workstreamId: string;
+  /** The repository whose main-branch checkout the shell works in; null for a workstream's. */
+  repositoryId: string | null;
   name: string;
   cwd: string;
   shell: string;
@@ -2379,6 +2481,10 @@ export interface ProjectTaskWorkstreamView {
   /** That run's visual-evidence decision; null when it recorded none. */
   resultVisualEvidence: VisualEvidence | null;
   resultDiffstat: { files: number; additions: number; deletions: number } | null;
+  /** Optional recommendations the engineer left at sign-off; not blockers. */
+  resultFollowUps: string[];
+  /** The branch's CI as the control plane last observed it; null before any read. */
+  ci: CiObservation | null;
 }
 
 /** The design ticket linked from a feature ticket. */
@@ -2577,6 +2683,11 @@ export interface ProjectTaskView {
   kind: ProjectTaskKind;
   /** Default-off flag on a feature ticket. It creates/link one design ticket. */
   needsDesign: boolean;
+  /**
+   * The project application the ticket's work belongs to (an id from the
+   * project's applications). Null means the project's only application.
+   */
+  applicationId: string | null;
   /** The feature/implementation ticket a design ticket serves. */
   designForTaskId: string | null;
   designForTaskTitle: string | null;
@@ -2597,7 +2708,7 @@ export interface ProjectTaskView {
    * the user decided about it. Null on tickets that have had no discovery,
    * including every non-engineering ticket.
    */
-  discovery: ProjectTaskDiscovery | null;
+  discovery: ProjectTaskDiscoveryView | null;
   /** A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket. */
   investigation: ProjectTaskInvestigation | null;
   /**
@@ -3333,6 +3444,8 @@ export interface ProjectView {
    * have a home that is not an arbitrary repository row.
    */
   configuration?: Record<string, unknown>;
+  /** The applications the project contains; empty means one implicit application. */
+  applications?: ProjectApplication[];
   /** `configuration` with harness settings resolved against the global defaults. */
   effectiveConfiguration?: Record<string, unknown>;
   /** Where each harness setting in `effectiveConfiguration` came from. */
@@ -3554,11 +3667,18 @@ export interface HarnessSpec {
   extraPaths?: string[];
   /**
    * npm package that installs the CLI (`npm install -g <package>`), when the
-   * vendor publishes one. Settings offers "Install" on a computer only for
-   * these; the others link to `homepage`. The worker image installs the same
-   * packages (deploy/docker/Dockerfile).
+   * vendor publishes one. Settings offers "Install" on a computer for these
+   * and for an `installScript`; the others link to `homepage`. The worker
+   * image installs the same packages (deploy/docker/Dockerfile).
    */
   npmPackage?: string;
+  /**
+   * The vendor's own installer script (an https URL), for a CLI that is not
+   * on npm. The worker downloads it, checks it is a shell script and runs it
+   * with only the user's environment and toolchain, never the runtime's
+   * credentials. `npmPackage` wins when a harness declares both.
+   */
+  installScript?: string;
   /**
    * Harness-specific settings, on top of COMMON_HARNESS_SETTINGS.
    *
@@ -3682,6 +3802,14 @@ export interface DetectedHarness {
    * plane treats a missing catalog as `unavailable`, never as an empty success.
    */
   models?: HarnessModelCatalog;
+  /**
+   * Whether the CLI has its own sign-in on this machine (a login file or an
+   * API key in the worker's environment). Absent when the harness cannot tell,
+   * which reads as signed in. A harness that is installed but not signed in
+   * still runs with an account from Settings → Accounts, since its credential
+   * travels with each run.
+   */
+  signedIn?: boolean;
 }
 
 /**
@@ -4131,6 +4259,10 @@ export type WorkerHello = {
     investigate?: boolean;
     /** Opens `investigate.exec` grant credentials into the command's environment; older workers must not receive one. */
     investigateLive?: boolean;
+    /** Runs `desktop.exec`: it can start a virtual desktop for a run; older workers must not receive one. */
+    desktop?: boolean;
+    /** The kinds of virtual desktop it can start; absent with `desktop` means only `macos`, the one kind older workers have. */
+    desktopKinds?: string[];
     /** The commit the worker was built from, when its supervisor knows it. */
     commit?: string;
     /** Why its supervisor cannot update it to the latest main (local changes, another branch, a failed build). */
@@ -4410,7 +4542,8 @@ export type ControlToWorker =
   | {
       /**
        * Install one harness CLI on this runtime's machine from its npm package
-       * (`HarnessSpec.npmPackage`). The runtime re-registers before answering,
+       * (`HarnessSpec.npmPackage`) or the vendor's installer script
+       * (`HarnessSpec.installScript`). The runtime re-registers before answering,
        * so the control plane already lists the harness when the result arrives.
        */
       type: "harness.install";
@@ -4494,6 +4627,11 @@ export type ControlToWorker =
        * Ciphertext only, opened with the same vault key as `credential`.
        */
       projectFiles?: LeaseProjectFile[];
+      /**
+       * The project's MCP servers granted to this run's agent. Absent when the
+       * project manages none, so the harness keeps its own configuration.
+       */
+      mcp?: import("./project-mcps").LeaseMcp;
       /** Sent only with `workspace.transport: "git"`. */
       git?: LeaseGit;
       /** The playbook's command that installs dependencies in a fresh checkout; without it the worker works one out from the lockfile. */
@@ -4587,6 +4725,26 @@ export type ControlToWorker =
       requestId: string;
     }
   | {
+      /**
+       * One operation on a run's virtual desktop (`autopilot desktop <op>`),
+       * answered with `workspace.exec.result`: `output` says what happened and
+       * a screenshot travels as `screenshot`. The worker owns the desktop and
+       * deletes it when the run ends. Sent only to a runtime that advertised
+       * `desktop`, and only for a run in a project that turned it on.
+       */
+      type: "desktop.exec";
+      requestId: string;
+      runId: string;
+      op: VirtualDesktopOp;
+      /** Which kind of desktop `start` boots. */
+      kind: VirtualDesktopKind;
+      /** The image `start` boots. */
+      image: string;
+      /** The operation's arguments: `x`/`y`/`button`/`double` (click), `text` (type), `key`, `command` (exec), `path` (open). */
+      args: Record<string, unknown>;
+      timeoutMs: number;
+    }
+  | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */
       type: "broker.token.result";
       requestId: string;
@@ -4602,13 +4760,16 @@ export * from "./planning";
 
 export * from "./configuration";
 
+export * from "./initiatives";
 export * from "./memory";
 export * from "./memory-content";
+export * from "./note-text";
 export * from "./stream";
 
 export * from "./design-review";
 
 export * from "./mcp";
+export * from "./project-mcps";
 export * from "./workstream-presentation";
 
 export * from "./bug-report";
@@ -4617,6 +4778,7 @@ export * from "./credential-broker";
 export * from "./prompt-parts";
 export * from "./chat";
 export * from "./pm-reports";
+export * from "./agent-threads";
 export * from "./visual-evidence";
 export * from "./worker-protocol";
 export * from "./command-line";
@@ -4630,6 +4792,7 @@ export * from "./workspace";
 export * from "./project-workflow";
 export * from "./workflow-events";
 export * from "./node-turns";
+export * from "./node-harness";
 
 /** How many agents a computer runs at once when nothing says otherwise. */
 export const DEFAULT_AGENTS_PER_COMPUTER = 4;

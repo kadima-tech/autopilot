@@ -6,11 +6,14 @@ import {
   projectHarnessPolicy,
   type NodeTurnResult,
 } from "@autopilot/contracts";
+import type { NodeTurnRequest } from "@autopilot/plugin-api";
 import type { Db } from "../../db";
 import { effectiveConfiguration } from "../app-settings";
 import { configuredAccounts } from "../accounts";
 import { billChatTurn } from "../credential-broker";
 import { credentialUnavailableReason, leaseCredentialFor } from "../harness-credentials";
+import { projectMcpAgent } from "@autopilot/contracts";
+import { leaseProjectMcp } from "../project-mcps";
 import { profilePayload } from "../harness-profiles";
 import { newId } from "../ids";
 import { StaleLeaseError } from "../lease-fence";
@@ -26,17 +29,7 @@ export interface NodeTurnHandler {
   onResult(result: NodeTurnResult): Promise<unknown> | unknown;
 }
 
-export interface NodeTurnRequest {
-  agent: string;
-  projectId: string;
-  workstreamId?: string | null;
-  adapter: string;
-  model?: string;
-  profileId?: string | null;
-  title: string;
-  objective: string;
-  instructions?: string[];
-}
+export type { NodeTurnRequest };
 
 const handlers: NodeTurnHandler[] = [];
 
@@ -72,16 +65,22 @@ export async function enqueueNodeTurn(db: Db, input: NodeTurnRequest): Promise<{
     const workstream = await db.one<{ id: string }>(`select id from workstreams where id = $1 and project_id = $2`, [workstreamId, projectId]);
     if (!workstream) throw new Error("That workstream is not in this project.");
   }
+  const projectTaskId = input.projectTaskId?.trim() || null;
+  if (projectTaskId) {
+    const task = await db.one<{ id: string }>(`select id from project_tasks where id = $1 and project_id = $2`, [projectTaskId, projectId]);
+    if (!task) throw new Error("That ticket is not in this project.");
+  }
   const id = newId("nturn");
   const instructions = (input.instructions ?? []).map((line) => line.trim()).filter(Boolean).slice(0, 20);
   await db.rows(
-    `insert into node_turns (id, project_id, agent, workstream_id, adapter, model, profile_id, title, objective, instructions)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,
+    `insert into node_turns (id, project_id, agent, workstream_id, project_task_id, adapter, model, profile_id, title, objective, instructions)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)`,
     [
       id,
       projectId,
       agent,
       workstreamId,
+      projectTaskId,
       adapter,
       (input.model ?? "").slice(0, 120),
       input.profileId?.trim() || null,
@@ -197,8 +196,16 @@ export class NodeTurnSource implements TurnSource {
         const workspace = turn.workstream_id && chat.session === "harness-resume"
           ? path.join(this.dataDir, "node-turns", String(turn.workstream_id), "session")
           : path.join(this.dataDir, "node-turns", String(turn.id));
+        const runtimeKey = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
+        const mcp = await leaseProjectMcp(
+          this.db,
+          turn.project_id ? String(turn.project_id) : null,
+          projectMcpAgent("workstream", String(turn.adapter)),
+          runtimeKey?.public_key ? String(runtimeKey.public_key) : null,
+        );
         return {
           type: "lease",
+          ...(mcp ? { mcp } : {}),
           chat,
           leaseId,
           epoch: Number(claimed.epoch),

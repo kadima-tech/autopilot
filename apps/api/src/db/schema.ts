@@ -751,6 +751,9 @@ create table if not exists node_turns (
   project_id       text not null references projects(id) on delete cascade,
   agent            text not null,
   workstream_id    text references workstreams(id) on delete set null,
+  -- The ticket a turn judges before any workstream exists (Discovery), so
+  -- the workstream started on it later lists the turn among its stages.
+  project_task_id  text references project_tasks(id) on delete set null,
   status           text not null default 'queued',
   adapter          text not null,
   model            text not null default '',
@@ -1073,13 +1076,19 @@ create table if not exists planning_plans (
 create table if not exists planning_conversations (
  id text primary key, project_id text not null references projects(id) on delete cascade,
  title text not null, kind text not null default 'pm',
+ -- A canvas-kind conversation for one design ticket: that ticket's design
+ -- sub-agent, which works on the ticket's isolated canvas. Null for the
+ -- project's own canvas agent.
+ design_task_id text references project_tasks(id) on delete cascade,
  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
 );
 create index if not exists planning_conversations_project on planning_conversations(project_id, updated_at);
 create unique index if not exists planning_conversations_external_idx
   on planning_conversations(project_id) where kind = 'mcp';
-create unique index if not exists planning_conversations_canvas_idx
-  on planning_conversations(project_id) where kind = 'canvas';
+create unique index if not exists planning_conversations_project_canvas_idx
+  on planning_conversations(project_id) where kind = 'canvas' and design_task_id is null;
+create unique index if not exists planning_conversations_ticket_canvas_idx
+  on planning_conversations(design_task_id) where kind = 'canvas' and design_task_id is not null;
 create table if not exists planning_actions (
  id text primary key, conversation_id text not null references planning_conversations(id) on delete cascade,
  -- A chat_turns id. No foreign key, so a downgraded build that writes
@@ -1151,6 +1160,49 @@ create table if not exists planning_breakouts (
 create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc);
 create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc);
 
+-- Agent threads (agent-threads.ts): one per pair of agents, the asking chat
+-- and the agent it asks (a project's PM, or a workstream's worker). The
+-- answerer's chat is where it answers: the PM's hidden thread conversation,
+-- or the workstream itself.
+create table if not exists agent_threads (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ asker_kind text not null,
+ asker_surface text not null,
+ asker_chat_id text not null,
+ asker_name text not null,
+ answerer_kind text not null,
+ answerer_id text not null,
+ answerer_surface text not null,
+ answerer_chat_id text not null,
+ answerer_name text not null,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ unique (asker_surface, asker_chat_id, answerer_kind, answerer_id),
+ check (asker_kind in ('head_of_product','pm')),
+ check (answerer_kind in ('pm','workstream'))
+);
+create index if not exists agent_threads_answerer_idx on agent_threads (answerer_surface, answerer_chat_id);
+-- One question and its reply. delivered_at is when the asking agent's turn
+-- took the reply; until then a turn of its own is started for it.
+create table if not exists agent_exchanges (
+ id text primary key,
+ thread_id text not null references agent_threads(id) on delete cascade,
+ request_key text not null,
+ asked_turn_id text,
+ question text not null,
+ status text not null default 'waiting',
+ answer text,
+ answer_turn_id text,
+ error text,
+ created_at timestamptz not null default now(),
+ answered_at timestamptz,
+ delivered_at timestamptz,
+ unique (thread_id, request_key),
+ check (status in ('waiting','asked','answered','failed'))
+);
+create index if not exists agent_exchanges_thread_idx on agent_exchanges (thread_id, created_at);
+
 -- One row per reported worker event; the primary key is the dedupe rule.
 -- The report itself is the pm.report row in the PM conversation.
 create table if not exists pm_reports (
@@ -1170,6 +1222,53 @@ create table if not exists pm_report_cursor (
  id text primary key,
  seq bigint not null
 );
+-- When each workstream's forge state was last read (domain/repository-freshness.ts):
+-- the last attempt, the last successful read and why the last attempt failed.
+-- Bookkeeping for the pollers, not a projection: the readings themselves are
+-- events (change.observed, ci.observed).
+create table if not exists repository_readings (
+ workstream_id text not null references workstreams(id) on delete cascade,
+ kind text not null,
+ attempted_at timestamptz not null,
+ checked_at timestamptz,
+ error text,
+ primary key (workstream_id, kind)
+);
+
+-- Initiatives: the PM's living account of one outcome above its tickets
+-- (domain/initiatives.ts). Ticket status stays on project_tasks; an
+-- initiative only reads it. Every change is a row in the events table.
+create table if not exists project_initiatives (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ title text not null,
+ summary text not null default '',
+ owner text not null default '',
+ -- Items and completed phases, each with the evidence that was verified.
+ items jsonb not null default '[]'::jsonb,
+ phases jsonb not null default '{}'::jsonb,
+ signed_off jsonb,
+ request_key text,
+ revision integer not null default 1,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+create table if not exists project_initiative_events (
+ id text primary key,
+ initiative_id text not null references project_initiatives(id) on delete cascade,
+ project_id text not null references projects(id) on delete cascade,
+ actor_kind text not null,
+ actor_id text,
+ actor_name text not null,
+ conversation_id text,
+ operation text not null,
+ summary text not null,
+ evidence jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now()
+);
+create unique index if not exists project_initiatives_request_idx on project_initiatives(project_id, request_key) where request_key is not null;
+create index if not exists project_initiatives_project_idx on project_initiatives(project_id, updated_at);
+create index if not exists project_initiative_events_idx on project_initiative_events(initiative_id, created_at);
 
 -- A refinement session is the scope of one PM refinement run. Notes and their
 -- per-session state live here so the surface survives a reload; the proposals
@@ -1717,6 +1816,9 @@ export const MIGRATIONS: string[] = [
   `alter table project_tasks add column if not exists worker_adapter text`,
   `alter table project_tasks add column if not exists worker_model text`,
   `alter table project_tasks add column if not exists worker_profile_id text`,
+  // The project application (configuration.applications id) a ticket's work
+  // belongs to; null means the project's only application.
+  `alter table project_tasks add column if not exists application_id text`,
   `alter table project_tasks add column if not exists sync_state jsonb not null default '{}'::jsonb`,
   `alter table project_tasks add column if not exists last_synced_at timestamptz`,
   // Ignoring is display state, so it lives outside status and the sync
@@ -1747,6 +1849,8 @@ export const MIGRATIONS: string[] = [
   `update planning_actions set project_task_id = action->>'taskId'
      where project_task_id is null and action ? 'taskId'`,
   `create index if not exists planning_actions_task_idx on planning_actions (project_task_id, status)`,
+  // The ticket a request was raised for before its work starts (discovery's missing credentials).
+  `alter table configuration_requests add column if not exists project_task_id text`,
   // Normalize duplicates that predate the supersession rule. A later read
   // reconciliation repeats this for rows inserted by an older build.
   `update planning_actions a set status = 'superseded',
@@ -2038,8 +2142,13 @@ export const MIGRATIONS: string[] = [
   `alter table planning_conversations add column if not exists kind text not null default 'pm'`,
   `create unique index if not exists planning_conversations_external_idx
      on planning_conversations(project_id) where kind = 'mcp'`,
-  `create unique index if not exists planning_conversations_canvas_idx
-     on planning_conversations(project_id) where kind = 'canvas'`,
+  // One canvas agent per project, and one design sub-agent per design ticket.
+  `alter table planning_conversations add column if not exists design_task_id text references project_tasks(id) on delete cascade`,
+  `drop index if exists planning_conversations_canvas_idx`,
+  `create unique index if not exists planning_conversations_project_canvas_idx
+     on planning_conversations(project_id) where kind = 'canvas' and design_task_id is null`,
+  `create unique index if not exists planning_conversations_ticket_canvas_idx
+     on planning_conversations(design_task_id) where kind = 'canvas' and design_task_id is not null`,
   `alter table planning_actions add column if not exists actor_kind text`,
   `alter table planning_actions add column if not exists actor_id text`,
   `alter table planning_actions add column if not exists actor_name text`,
@@ -2475,6 +2584,87 @@ export const MIGRATIONS: string[] = [
   `alter table sessions add column if not exists node_turn_id text`,
   `alter table sessions add column if not exists workstream_id text`,
   `alter table sessions alter column run_id drop not null`,
+  `create table if not exists project_initiatives (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ title text not null,
+ summary text not null default '',
+ owner text not null default '',
+ -- Items and completed phases, each with the evidence that was verified.
+ items jsonb not null default '[]'::jsonb,
+ phases jsonb not null default '{}'::jsonb,
+ signed_off jsonb,
+ request_key text,
+ revision integer not null default 1,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);`,
+  `create table if not exists project_initiative_events (
+ id text primary key,
+ initiative_id text not null references project_initiatives(id) on delete cascade,
+ project_id text not null references projects(id) on delete cascade,
+ actor_kind text not null,
+ actor_id text,
+ actor_name text not null,
+ conversation_id text,
+ operation text not null,
+ summary text not null,
+ evidence jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now()
+);`,
+  // A node turn can name the ticket it judges (Discovery runs before any workstream).
+  `alter table node_turns add column if not exists project_task_id text references project_tasks(id) on delete set null`,
+  // A project's own MCP servers (project-mcps.ts): what each one is, the
+  // credentials it reads by variable name (values live in the project
+  // credential store), the agents granted it, and what the last run that
+  // loaded it reported. Never a credential value.
+  `create table if not exists project_mcp_servers (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ name text not null,
+ description text not null default '',
+ transport text not null default 'stdio',
+ command text,
+ args jsonb not null default '[]'::jsonb,
+ url text,
+ credentials jsonb not null default '[]'::jsonb,
+ access jsonb not null default '[]'::jsonb,
+ last_error text,
+ last_checked_at timestamptz,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ unique (project_id, name),
+ check (transport in ('stdio','http'))
+);`,
+  // An MCP server that signs in with OAuth (mcp-oauth.ts): how it proves who
+  // is calling, the client id for a server without dynamic registration, and
+  // the sign-in's state. Tokens live in the project credential store.
+  `alter table project_mcp_servers add column if not exists auth text not null default 'credentials'`,
+  `alter table project_mcp_servers add column if not exists oauth_client_id text`,
+  `alter table project_mcp_servers add column if not exists oauth_connected boolean not null default false`,
+  `alter table project_mcp_servers add column if not exists oauth_error text`,
+  `alter table project_mcp_servers add column if not exists oauth_expires_at timestamptz`,
+  // A browser sign-in in progress: the single-use state the callback names,
+  // the PKCE verifier and what the token request needs. Removed when used or expired.
+  `create table if not exists project_mcp_oauth_flows (
+ state text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ mcp_id text not null references project_mcp_servers(id) on delete cascade,
+ verifier text not null,
+ redirect_uri text not null,
+ client jsonb not null,
+ created_at timestamptz not null default now(),
+ expires_at timestamptz not null
+);`,
+  // When each workstream's change request and CI were last read (repository-freshness.ts).
+  `create table if not exists repository_readings (
+ workstream_id text not null references workstreams(id) on delete cascade,
+ kind text not null,
+ attempted_at timestamptz not null,
+ checked_at timestamptz,
+ error text,
+ primary key (workstream_id, kind)
+);`,
 ];
 
 /**

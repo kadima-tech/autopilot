@@ -1,0 +1,828 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "body": "",
+        "projectId": "proj_notes",
+        "title": "  "
+      },
+      "type": "projectNote.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Add a title or some text before saving a note.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "nope",
+        "title": "x"
+      },
+      "type": "projectNote.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_notes",
+        "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "type": "projectNote.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "routing": null,
+          "status": "raw",
+          "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Add a title or some text before saving a note.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "body": "CSV and **JSON**",
+        "projectId": "proj_notes",
+        "title": "Export"
+      },
+      "type": "projectNote.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "CSV and **JSON**",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "CSV and JSON",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "routing": null,
+          "status": "raw",
+          "title": "Export",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "body": "  An idea with no title, long enough that its generated title is cut where the limit falls in the text.",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "  An idea with no title, long enough that its generated title is cut where the limit falls in the text.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "An idea with no title, long enough that its generated title is cut where the limit falls in the text.",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "routing": null,
+          "status": "raw",
+          "title": "An idea with no title, long enough that its generated title is cut where the…",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "expectedRevision": 1.0,
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "title": "Export data"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "CSV and **JSON**",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "CSV and JSON",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "routing": null,
+          "status": "raw",
+          "title": "Export data",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "body": "stale",
+        "expectedRevision": 1.0,
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note changed in another window. Reload it to see the latest version.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "body": "",
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "title": " "
+      },
+      "type": "projectNote.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Keep a title or some text in the note.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "body": "Only CSV for now.",
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "Only CSV for now.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "Only CSV for now.",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 3.0,
+          "routing": null,
+          "status": "raw",
+          "title": "Export data",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_nope0000",
+        "projectId": "proj_notes",
+        "title": "x"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.shape"
+    },
+    "status": 400,
+    "response": {
+      "error": "Give the note a title before shaping it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "expectedRevision": 9.0,
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.shape"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note changed in another window. Reload it to see the latest version.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.shape"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "Only CSV for now.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "Only CSV for now.",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 4.0,
+          "routing": null,
+          "status": "shaping",
+          "title": "Export data",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.shape"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note is already being shaped.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.archive"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": "shaping",
+          "body": "Only CSV for now.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "Only CSV for now.",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 5.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Export data",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "title": "x"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note is archived. Restore it before editing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.shape"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note is archived. Restore it before editing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.archive"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note is archived. Restore it before editing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.restore"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "Only CSV for now.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "Only CSV for now.",
+          "id": "<generated>",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 6.0,
+          "routing": null,
+          "status": "shaping",
+          "title": "Export data",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.restore"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only an archived or dismissed note can be restored.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_promoted",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.archive"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note is archived. Restore it before editing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_promoted",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.restore"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note was promoted and keeps its ticket links. Refine it to update the linked ticket.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_legacy",
+        "projectId": "proj_notes",
+        "title": "x"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note was promoted and is read-only. Open its ticket instead.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_dismissed",
+        "projectId": "proj_notes",
+        "title": "x"
+      },
+      "type": "projectNote.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note was dismissed from a refinement session. Restore it before editing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_dismissed",
+        "projectId": "proj_notes"
+      },
+      "type": "projectNote.restore"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": null,
+          "archivedFrom": null,
+          "body": "Duplicate of search.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "Duplicate of search.",
+          "id": "pnote_dismissed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "routing": null,
+          "status": "shaping",
+          "title": "Dropped",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "pnote_dismissed",
+        "projectId": "proj_notes"
+      }
+    }
+  },
+  {
+    "step": "refinement item after restore",
+    "request": null,
+    "status": 200,
+    "response": [
+      "proposed",
+      ""
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_notes"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "The note is already in that project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_nope0000",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_other"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_legacy",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_other"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "A promoted note cannot move: its ticket belongs to this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "pnote_promoted",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_other"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "A promoted note linked to a ticket cannot move: its ticket belongs to this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "expectedRevision": 1.0,
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_other"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note changed in another window. Reload it before moving it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "targetProjectId": "nope"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown destination project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_other"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 200,
+    "response": {
+      "fromProjectId": "proj_notes",
+      "note": {
+        "archivedAt": null,
+        "archivedFrom": null,
+        "body": "Only CSV for now.",
+        "capturedVia": null,
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": null,
+        "dismissedFrom": null,
+        "dismissedReason": null,
+        "excerpt": "Only CSV for now.",
+        "id": "<generated>",
+        "producedTickets": [],
+        "projectId": "proj_other",
+        "promotedAt": null,
+        "promotedTask": null,
+        "revision": 7.0,
+        "routing": null,
+        "status": "shaping",
+        "title": "Export data",
+        "transfers": [
+          {
+            "fromProjectId": "proj_notes",
+            "fromProjectName": "Notes API",
+            "id": "<generated>",
+            "movedAt": "<generated>",
+            "movedBy": "local-user",
+            "noteRevision": 7.0,
+            "toProjectId": "proj_other",
+            "toProjectName": "Other"
+          }
+        ],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      },
+      "ok": true,
+      "targetProjectId": "proj_other"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "<generated>",
+        "projectId": "proj_notes",
+        "targetProjectId": "proj_usage"
+      },
+      "type": "projectNote.transfer"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "capture project after the move",
+    "request": null,
+    "status": 200,
+    "response": "proj_other"
+  }
+]

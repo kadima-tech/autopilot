@@ -1,24 +1,44 @@
 /**
- * What to do when a repository's default branch goes red.
+ * What to do when CI goes red: on a repository's default branch, or on a
+ * ticket's branch.
  *
- * Detection, deduplication and dispatch only. A workflow node, its trigger
- * and the link that carries the fix to review belong to the workflow
- * foundation: this module does not register a plugin, a chat surface or a
- * route, and it does not read a project's workflow. A caller hands it the
- * repositories it watches and the commands that already start an engineer.
+ * Detection, deduplication and dispatch only. The workflow decides whether
+ * anything happens. Both go through Engineering, the same flow as a ticket;
+ * only what starts it differs. A red default branch is an external event:
+ * the Main branch CI trigger publishes `ci.status_changed`, only for a
+ * project whose workflow lists it, and a link carries it to Engineering,
+ * which opens one fix workstream. A red ticket branch is an output of
+ * the Engineering node that owns the ticket (`ci.failed`), published only
+ * when a link carries it out of that node: looped back to Engineering, the
+ * engineer works on it again. With no link nothing starts.
  *
  * One broken default branch has one fix in flight. A second failing run is
  * not a second engineer. When the branch is green again the fix is closed.
  * A fix that finishes while the branch is still red is handed to a person
  * instead of started again (issue #354).
  *
- * Any red head of the default branch is enough. The failure does not have to
- * be the result of a merge. The project's autonomy approval is not waited
- * on: a start that comes back parked is released immediately.
+ * The red commit is tied to the merged pull request that produced it. A red
+ * default branch no merge explains is reported to a person rather than
+ * guessed at, unless the Main branch CI trigger is set to any red head. The
+ * project's autonomy approval is not waited on: a start that comes back
+ * parked is released immediately.
+ *
+ * A red ticket branch is sent on once per failing commit and at most the
+ * Engineering node's `ci-attempts` times, then to a person.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { builtinNodeContainers, parseCommand, projectWorkflow, type CommandInput } from "@autopilot/contracts";
+import {
+  builtinNodeContainers,
+  linkTrigger,
+  nodeAgentRef,
+  nodeConfig,
+  parseCommand,
+  projectWorkflow,
+  type CommandInput,
+  type ProjectWorkflow,
+  type ProjectWorkflowNode,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import type { CommandResult } from "./commands";
 import { parseRepoSlug, providerForRemote, type CiCheck, type CiRunDetail, type CiScope } from "./providers";
@@ -68,6 +88,9 @@ export interface Decision {
   action: CiAction;
 }
 
+/** What the CI fix node starts a fix for: a red head a merge explains, or any red head. */
+export type CiAttribution = "merge" | "any";
+
 /** A repository the caller is watching. The workflow decides which ones those are. */
 export interface CiTarget {
   /** One fix in flight per project repository. */
@@ -79,6 +102,19 @@ export interface CiTarget {
   branch: string;
   /** The workflow node that subscribed, so the fix leaves that node. */
   nodeId?: string;
+  /** The Main branch CI trigger the status is published from. Absent on a workflow saved before triggers. */
+  sourceNodeId?: string;
+  /** The CI fix node's `attribution` option. Absent is `merge`. */
+  attribution?: CiAttribution;
+}
+
+/** The merged pull request whose merge commit is the red head. */
+export interface MergeCulprit {
+  workstreamId: string;
+  taskId: string | null;
+  title: string;
+  prUrl: string | null;
+  prNumber: number | null;
 }
 
 /** What a forge hook says. A success asks for a fresh read; it is not proof the branch is green. */
@@ -109,7 +145,19 @@ const COLLECTION = "watches";
 export const CI_RESPONDER_ACTOR = "ci-responder";
 /** The container a project opts into. Installing the plugin does not add the node. */
 export const CI_PLUGIN_ID = "autopilot.ci-responder";
+/**
+ * The CI fix node of workflows saved before Engineering took
+ * `ci.status_changed` itself. No longer offered; a saved one still routes.
+ */
 export const CI_AGENT = `${CI_PLUGIN_ID}/fix`;
+/** The trigger a project lists to have its default branch's CI published (`ci.status_changed`). */
+export const CI_MAIN_TRIGGER = `${CI_PLUGIN_ID}/main`;
+/** Engineering's output when a ticket's branch goes red. Engineering also accepts it, so a link can loop it back. */
+export const CI_FAILED_EVENT = "ci.failed";
+/** The Engineering option that bounds how often `ci.failed` is sent for one ticket. */
+export const CI_ATTEMPTS_OPTION = "ci-attempts";
+/** How often a ticket's failing CI is sent on when the node does not say. */
+export const BRANCH_ATTEMPTS = 2;
 /** `ci-responder` is not a capability name: the contract allows a word, or words joined by dots. */
 export const CI_CAPABILITY = "ci";
 export const ENGINEERING_AGENT =
@@ -151,28 +199,59 @@ export function redactSecrets(value: string): string {
   return out;
 }
 
-export function fixBrief(input: { repository: string; branch: string; sha: string; runs: FailingRun[]; escalated?: boolean }): {
-  title: string;
-  objective: string;
-} {
-  const short = input.sha.slice(0, 7) || "unknown";
-  const title = input.escalated ? `Needs you: ${input.branch} CI is still red (${short})` : `Fix ${input.branch} CI (${short})`;
-  const runs = input.runs
+/** The failing runs as a list, and the first three runs' logs, redacted and shortened. */
+function failureSections(failing: FailingRun[]): { runs: string; logs: string } {
+  const runs = failing
     .map((run) => `- ${run.name}${run.conclusion ? ` (${run.conclusion})` : ""}${run.url ? ` ${run.url}` : ""}`)
     .join("\n");
-  const logs = input.runs
+  const logs = failing
     .filter((run) => run.log)
     .slice(0, 3)
     .map((run) => `### ${run.name}\n${clip(redactSecrets(run.log ?? ""), LOG_CHARS)}`)
     .join("\n\n");
-  const lead = input.escalated
-    ? `A fix was already attempted for ${input.repository} \`${input.branch}\` and it is still red at \`${input.sha || "unknown"}\`. This needs a person. No further engineer was started.`
-    : `The default branch of ${input.repository} (\`${input.branch}\`) is failing at \`${input.sha || "unknown"}\`.`;
-  const ask = input.escalated
-    ? "Look at the failing run and decide how to recover. Do not start another automatic fix for this breakage."
-    : "Fix the failure and open a pull request against the default branch. Do not force-push and do not bypass checks. The project's workflow carries the pull request on from there.";
+  return { runs, logs };
+}
+
+function culpritLine(culprit: MergeCulprit | null | undefined, sha: string): string {
+  if (!culprit) return "";
+  const pr = culprit.prNumber != null ? `#${culprit.prNumber}` : "a pull request";
+  return `Culprit: the merge of ${pr} "${culprit.title}"${culprit.prUrl ? ` (${culprit.prUrl})` : ""} at \`${sha || "unknown"}\`, from workstream ${culprit.workstreamId}${culprit.taskId ? ` (ticket ${culprit.taskId})` : ""}.`;
+}
+
+export function fixBrief(input: {
+  repository: string;
+  branch: string;
+  sha: string;
+  runs: FailingRun[];
+  escalated?: boolean;
+  /** The merge that turned it red. */
+  culprit?: MergeCulprit | null;
+  /** No merge explains the red head, so no fix is started. */
+  unattributed?: boolean;
+}): {
+  title: string;
+  objective: string;
+} {
+  const short = input.sha.slice(0, 7) || "unknown";
+  const title = input.unattributed
+    ? `Needs you: ${input.branch} CI is red with no merge to blame (${short})`
+    : input.escalated
+      ? `Needs you: ${input.branch} CI is still red (${short})`
+      : `Fix ${input.branch} CI (${short})`;
+  const { runs, logs } = failureSections(input.runs);
+  const lead = input.unattributed
+    ? `The default branch of ${input.repository} (\`${input.branch}\`) is failing at \`${input.sha || "unknown"}\`, and no merged pull request has that commit as its merge. No engineer was started.`
+    : input.escalated
+      ? `A fix was already attempted for ${input.repository} \`${input.branch}\` and it is still red at \`${input.sha || "unknown"}\`. This needs a person. No further engineer was started.`
+      : `The default branch of ${input.repository} (\`${input.branch}\`) is failing at \`${input.sha || "unknown"}\`.`;
+  const ask = input.unattributed
+    ? "Find what turned it red (a direct push, a merge made outside Autopilot, or a flaky check) and decide how to recover."
+    : input.escalated
+      ? "Look at the failing run and decide how to recover. Do not start another automatic fix for this breakage."
+      : "Fix the failure and open a pull request against the default branch. Do not force-push and do not bypass checks. The project's workflow carries the pull request on from there.";
+  const culprit = culpritLine(input.culprit, input.sha);
   const objective = redactSecrets(
-    [lead, "", ask, "", runs ? `Failing runs:\n${runs}` : "No individual failing run was named.", logs ? `\nLogs:\n${logs}` : ""]
+    [lead, culprit, "", ask, "", runs ? `Failing runs:\n${runs}` : "No individual failing run was named.", logs ? `\nLogs:\n${logs}` : ""]
       .filter((part) => part !== "")
       .join("\n"),
   );
@@ -399,6 +478,8 @@ export interface CiPorts {
   read(target: CiTarget): Promise<CiSignal | null>;
   logs(target: CiTarget, runs: FailingRun[]): Promise<FailingRun[]>;
   workstream(workstreamId: string): Promise<WorkstreamSnap | null>;
+  /** The merged pull request whose merge commit is `sha`, or null when none is known. */
+  culprit?(target: CiTarget, sha: string): Promise<MergeCulprit | null>;
   open(work: { projectId: string; repoId: string; title: string; objective: string; nodeId?: string }): Promise<OpenedWork>;
   /** A ticket for a person. It does not start an engineer. */
   record(work: { projectId: string; title: string; objective: string }): Promise<{ taskId: string | null }>;
@@ -483,6 +564,8 @@ export class CiResponder {
     }
 
     if ((decision.action === "dispatch" || decision.action === "escalate") && signal?.status === "failed") {
+      const culprit = this.ports.culprit ? await this.ports.culprit(target, signal.sha).catch(() => null) : null;
+      const unattributed = decision.action === "dispatch" && !culprit && (target.attribution ?? "merge") === "merge";
       const runs = await this.ports.logs(target, signal.runs).catch(() => signal.runs);
       const brief = fixBrief({
         repository: target.repositoryName,
@@ -490,7 +573,15 @@ export class CiResponder {
         sha: signal.sha,
         runs,
         escalated: decision.action === "escalate",
+        culprit,
+        unattributed,
       });
+      if (unattributed) {
+        // Reported, not guessed at: a person owns it until the branch is green.
+        const recorded = await this.ports.record({ projectId: target.projectId, title: brief.title, objective: brief.objective });
+        this.ports.log(`${target.repositoryName}: ${target.branch} is red at ${signal.sha.slice(0, 12)} and no merge explains it; reported`);
+        return { attempts: watch.attempts, flight: watch.flight, escalationTaskId: recorded.taskId ?? watch.escalationTaskId };
+      }
       if (decision.action === "escalate") {
         const recorded = await this.ports.record({ projectId: target.projectId, title: brief.title, objective: brief.objective });
         this.ports.log(`${target.repositoryName}: ${target.branch} is still red; a person needs to take it`);
@@ -512,7 +603,7 @@ export class CiResponder {
             reason: opened.message || "The engineer could not be started.",
           });
         }
-        this.ports.log(`${target.repositoryName}: the fix was not started`);
+        this.ports.log(`${target.repositoryName}: the fix was not started: ${opened.message || "no reason given"}`);
         return watch;
       }
       this.ports.log(`${target.repositoryName}: ${target.branch} is red at ${signal.sha.slice(0, 12)}; a fix ${opened.state}`);
@@ -534,7 +625,7 @@ interface DispatchCommands {
     taskId: string,
     actorId: string,
     trigger: string,
-    overrides?: { repoId?: string; objective?: string },
+    overrides?: { repoId?: string; objective?: string; fromWorkflow?: boolean },
   ): Promise<CommandResult>;
 }
 
@@ -602,7 +693,12 @@ export function engineeringDispatch(db: DispatchDb, commands: DispatchCommands):
       const taskId = taskIdOf(created);
       if (!taskId) return { taskId: null, workstreamId: null, state: "refused", message: "The ticket could not be created." };
       try {
-        const started = await commands.startProjectTask(taskId, CI_RESPONDER_ACTOR, "ci", { repoId: work.repoId, objective: work.objective });
+        // The workflow already carried this to Engineering; offering it at the entry again would hand a red main branch to Discovery.
+        const started = await commands.startProjectTask(taskId, CI_RESPONDER_ACTOR, "ci", {
+          repoId: work.repoId,
+          objective: work.objective,
+          fromWorkflow: true,
+        });
         return await startImmediately(commands, taskId, started);
       } catch (err) {
         return { taskId, workstreamId: null, state: "refused", message: errorMessage(err) };
@@ -693,12 +789,28 @@ export async function engineerThroughWorkflow(
   return { taskId: null, workstreamId: null, state: "refused", message };
 }
 
+/** A discovery verdict that is ready for an engineer. Set by the command service; absent in tests that only exercise CI. */
+let discoveryStart: ((ctx: { db: DispatchDb; payload: Record<string, unknown> }) => Promise<unknown>) | null = null;
+
+export function setDiscoveryEngineeringStart(
+  start: ((ctx: { db: DispatchDb; payload: Record<string, unknown> }) => Promise<unknown>) | null,
+): void {
+  discoveryStart = start;
+}
+
 /**
- * The engineering container's handler for `ticket.ready`. Only an immediate
- * start (a red default branch) skips autonomy. Any other payload is left
- * alone so a later planning hand-off can use the same event.
+ * The engineering container's handler for `ticket.ready`.
+ *
+ * An immediate start (a red default branch) skips autonomy. A discovery
+ * verdict (`fromDiscovery`) starts the package the node already judged,
+ * through the normal board path. Any other payload is left alone so a later
+ * planning hand-off can use the same event.
  */
 export async function handleTicketReady(ctx: { db: DispatchDb; payload: Record<string, unknown> }): Promise<OpenedWork | null> {
+  if (ctx.payload.fromDiscovery === true && discoveryStart) {
+    await discoveryStart(ctx);
+    return null;
+  }
   if (ctx.payload.start !== "immediate") return null;
   if (!attached) return { taskId: null, workstreamId: null, state: "refused", message: "Engineering dispatch is not available." };
   const projectId = typeof ctx.payload.projectId === "string" ? ctx.payload.projectId : "";
@@ -713,7 +825,7 @@ export async function handleTicketReady(ctx: { db: DispatchDb; payload: Record<s
 
 let engineeringHandlerReady = false;
 
-/** Register the engineering container's immediate-start handler once. */
+/** Register the engineering container's handlers once: an immediate start, and a ticket's red branch. */
 export function ensureEngineeringHandler(): void {
   if (engineeringHandlerReady) return;
   engineeringHandlerReady = true;
@@ -723,18 +835,36 @@ export function ensureEngineeringHandler(): void {
     event: "ticket.ready",
     handle: (ctx) => handleTicketReady(ctx),
   });
+  registerWorkflowHandler({
+    agent: ENGINEERING_AGENT,
+    capability: "engineering",
+    event: CI_FAILED_EVENT,
+    handle: (ctx) => handleBranchFailed(ctx),
+  });
 }
 
 type RepoRow = Record<string, unknown>;
 
-/** Repositories whose saved workflow lists this container. An unset project is not watched. */
+/**
+ * The node a project's default-branch CI is published from: its Main branch
+ * CI trigger. A workflow saved before triggers that lists only CI fix keeps
+ * being watched, with no source. Null when the project has not opted in.
+ */
+export function mainCiNode(configuration: unknown): { nodeId: string; trigger: boolean } | null {
+  const view = projectWorkflow(configuration);
+  if (view.source !== "saved") return null;
+  const trigger = view.workflow.nodes.find((entry) => entry.agent === CI_MAIN_TRIGGER);
+  if (trigger) return { nodeId: trigger.id, trigger: true };
+  const fix = view.workflow.nodes.find((entry) => entry.agent === CI_AGENT);
+  return fix ? { nodeId: fix.id, trigger: false } : null;
+}
+
+/** Repositories whose saved workflow lists Main branch CI (or, saved before it, CI fix). An unset project is not watched. */
 export async function watchedRepositories(db: Db): Promise<CiTarget[]> {
   const projects = await db.rows<RepoRow>(`select id, name, configuration from projects`);
   const targets: CiTarget[] = [];
   for (const project of projects) {
-    const view = projectWorkflow(project.configuration);
-    if (view.source !== "saved") continue;
-    const node = view.workflow.nodes.find((entry) => entry.agent === CI_AGENT || entry.plugin === CI_PLUGIN_ID);
+    const node = mainCiNode(project.configuration);
     if (!node) continue;
     const repos = await db.rows<RepoRow>(
       `select id, name, remote_url, default_branch from repos where project_id = $1 order by sort_order asc, created_at asc`,
@@ -750,11 +880,40 @@ export async function watchedRepositories(db: Db): Promise<CiTarget[]> {
         repositoryName: String(repo.name || project.name || repositoryId),
         slug: parseRepoSlug(remote),
         branch: String(repo.default_branch || "main"),
-        nodeId: node.id,
+        nodeId: node.nodeId,
+        ...(node.trigger ? { sourceNodeId: node.nodeId } : {}),
       });
     }
   }
   return targets;
+}
+
+/**
+ * The merged pull request whose merge commit is `sha`, read from the change
+ * request each workstream last observed. Null when no merge Autopilot knows
+ * of produced it: a direct push or a merge made elsewhere is not guessed at.
+ */
+export async function findMergeCulprit(
+  db: Pick<Db, "one">,
+  repositoryId: string,
+  sha: string,
+): Promise<MergeCulprit | null> {
+  const wanted = sha.trim().toLowerCase();
+  if (!wanted) return null;
+  const row = await db.one<RepoRow>(
+    `select id, project_task_id, title, pr_url, pr_number from workstreams
+      where repo_id = $1 and lower(coalesce(pr_status->>'mergeCommitSha', '')) = $2
+      order by updated_at desc limit 1`,
+    [repositoryId, wanted],
+  );
+  if (!row) return null;
+  return {
+    workstreamId: String(row.id),
+    taskId: typeof row.project_task_id === "string" && row.project_task_id ? row.project_task_id : null,
+    title: String(row.title ?? ""),
+    prUrl: typeof row.pr_url === "string" && row.pr_url ? row.pr_url : null,
+    prNumber: typeof row.pr_number === "number" ? row.pr_number : row.pr_number == null ? null : Number(row.pr_number) || null,
+  };
 }
 
 async function ciSource(db: Db, repositoryId: string) {
@@ -772,11 +931,16 @@ async function ciSource(db: Db, repositoryId: string) {
 }
 
 /** The default branch head, or null when CI cannot be read. Provider errors are not returned. */
-export async function readDefaultBranch(db: Db, repositoryId: string): Promise<CiSignal | null> {
+export function readDefaultBranch(db: Db, repositoryId: string): Promise<CiSignal | null> {
+  return readBranch(db, repositoryId, null);
+}
+
+/** A branch's head (the default branch when `branch` is null), or null when CI cannot be read. */
+export async function readBranch(db: Db, repositoryId: string, branch: string | null): Promise<CiSignal | null> {
   const source = await ciSource(db, repositoryId);
   if (!source) return null;
   try {
-    return signalFromScope(await source.ci.head(source.target, source.branch));
+    return signalFromScope(await source.ci.head(source.target, branch || source.branch));
   } catch {
     return null;
   }
@@ -819,9 +983,22 @@ export function signalFromStatusPayload(payload: Record<string, unknown>): CiSig
   return { status, sha: typeof payload.sha === "string" ? payload.sha : "", runs };
 }
 
-/** Publish `ci.status_changed` for one watched repository. Delivery follows the project's links. */
+/** Publish `ci.status_changed` for one watched repository, from its Main branch CI trigger. Delivery follows the project's links. */
 export function publishCiStatus(db: Db, target: CiTarget, signal: CiSignal): Promise<unknown> {
-  return deliverWorkflowEvent(db, { projectId: target.projectId, type: "ci.status_changed", payload: ciStatusPayload(target, signal) });
+  return deliverWorkflowEvent(db, {
+    projectId: target.projectId,
+    type: "ci.status_changed",
+    ...(target.sourceNodeId ? { sourceNodeId: target.sourceNodeId } : {}),
+    payload: ciStatusPayload(target, signal),
+  });
+}
+
+/**
+ * The `attribution` option of the node a status came from (Main branch CI),
+ * or of a CI fix node saved before it moved there. Anything else is `merge`.
+ */
+export function attributionFrom(...configs: Array<Record<string, unknown> | undefined>): CiAttribution {
+  return configs.some((config) => config?.attribution === "any") ? "any" : "merge";
 }
 
 const READINGS = "readings";
@@ -852,4 +1029,212 @@ export async function pollLinkedDefaultBranches(input: {
     published += 1;
   }
   return published;
+}
+
+/* ── A ticket's branch ─────────────────────────────────────────────────── */
+
+/** A workstream whose branch CI went red, in a project whose workflow links `ci.failed` out of its Engineering node. */
+export interface BranchFailure {
+  projectId: string;
+  workstreamId: string;
+  repositoryId: string;
+  branch: string;
+  title: string;
+  /** The Engineering node it is published from. */
+  nodeId: string;
+  /** How many times it is sent on (the node's `ci-attempts`). */
+  attempts: number;
+}
+
+export interface BranchWatch {
+  /** The failing commit last sent back or escalated. */
+  sha: string | null;
+  attempts: number;
+  escalationTaskId: string | null;
+}
+
+export type BranchAction = "send" | "dedupe" | "escalate" | "ignore";
+
+const BRANCH_COLLECTION = "branches";
+/** Workstreams whose engineer has handed the branch on: a red branch there is sent back. */
+const HANDED_ON = new Set(["ready_for_review", "ready_to_merge"]);
+
+export function parseBranchWatch(value: unknown): BranchWatch {
+  const record = asRecord(value) ?? {};
+  return {
+    sha: typeof record.sha === "string" && record.sha ? record.sha : null,
+    attempts: typeof record.attempts === "number" && record.attempts > 0 ? record.attempts : 0,
+    escalationTaskId: typeof record.escalationTaskId === "string" ? record.escalationTaskId : null,
+  };
+}
+
+/**
+ * One failing commit goes back to the engineer once. After `max` sends the
+ * next new failure is escalated to a person, once; nothing loops.
+ */
+export function decideBranch(signal: CiSignal | null, watch: BranchWatch, max: number): BranchAction {
+  if (!signal || signal.status !== "failed") return "ignore";
+  if (!signal.sha.trim() || watch.sha === signal.sha) return "dedupe";
+  if (watch.attempts >= Math.max(1, max)) return watch.escalationTaskId ? "dedupe" : "escalate";
+  return "send";
+}
+
+/** What the engineer reads in their chat when their branch's CI fails. */
+export function branchFixMessage(input: { branch: string; sha: string; runs: FailingRun[]; attempt: number; attempts: number }): string {
+  const { runs, logs } = failureSections(input.runs);
+  const text = [
+    `CI failed on this ticket's branch \`${input.branch}\` at \`${input.sha || "unknown"}\` (automatic retry ${input.attempt} of ${input.attempts}).`,
+    "",
+    "Fix the failure and push to the same branch so the pull request's checks run again. Do not force-push, do not skip or disable checks, and do not merge.",
+    "",
+    runs ? `Failing runs:\n${runs}` : "No individual failing run was named.",
+    logs ? `\nLogs:\n${logs}` : "",
+  ]
+    .filter((part) => part !== "")
+    .join("\n");
+  return clip(redactSecrets(text), OBJECTIVE_CHARS);
+}
+
+export function branchEscalationBrief(input: { title: string; branch: string; sha: string; workstreamId: string; attempts: number; runs: FailingRun[] }): {
+  title: string;
+  objective: string;
+} {
+  const short = input.sha.slice(0, 7) || "unknown";
+  const { runs } = failureSections(input.runs);
+  const objective = redactSecrets(
+    [
+      `CI on \`${input.branch}\` (workstream ${input.workstreamId}, "${input.title}") is still red at \`${input.sha || "unknown"}\` after ${input.attempts} automatic ${input.attempts === 1 ? "retry" : "retries"} by its engineer. No further retry was started.`,
+      "",
+      "Look at the failing run and decide how to recover.",
+      "",
+      runs ? `Failing runs:\n${runs}` : "No individual failing run was named.",
+    ].join("\n"),
+  );
+  return { title: `Needs you: ${input.title} CI is still red (${short})`.slice(0, 180), objective: clip(objective, OBJECTIVE_CHARS) };
+}
+
+export interface BranchPorts {
+  read(failure: BranchFailure): Promise<CiSignal | null>;
+  logs(failure: BranchFailure, runs: FailingRun[]): Promise<FailingRun[]>;
+  /** Publish `ci.failed` from the Engineering node. True when an engineer took it. */
+  send(failure: BranchFailure, payload: Record<string, unknown>): Promise<boolean>;
+  record(work: { projectId: string; title: string; objective: string }): Promise<{ taskId: string | null }>;
+  storage: WatchStore;
+  log(message: string): void;
+}
+
+/** A red reading of one ticket's branch: send it back to its engineer, dedupe it, or hand it to a person. */
+export function respondToBranchFailure(ports: BranchPorts, failure: BranchFailure): Promise<BranchAction> {
+  let action: BranchAction = "ignore";
+  return serial(`branch:${failure.workstreamId}`, async () => {
+    const watch = parseBranchWatch(await ports.storage.get(BRANCH_COLLECTION, failure.workstreamId));
+    const signal = await ports.read(failure).catch(() => null);
+    action = decideBranch(signal, watch, failure.attempts);
+    if (!signal || (action !== "send" && action !== "escalate")) return;
+    const runs = await ports.logs(failure, signal.runs).catch(() => signal.runs);
+    if (action === "escalate") {
+      const brief = branchEscalationBrief({ ...failure, sha: signal.sha, attempts: watch.attempts, runs });
+      const recorded = await ports.record({ projectId: failure.projectId, title: brief.title, objective: brief.objective });
+      ports.log(`${failure.branch}: still red after ${watch.attempts} retries; a person needs to take it`);
+      await ports.storage.put(BRANCH_COLLECTION, failure.workstreamId, { ...watch, sha: signal.sha, escalationTaskId: recorded.taskId });
+      return;
+    }
+    const attempt = watch.attempts + 1;
+    const sent = await ports.send(failure, {
+      projectId: failure.projectId,
+      workstreamId: failure.workstreamId,
+      repositoryId: failure.repositoryId,
+      branch: failure.branch,
+      sha: signal.sha,
+      runs,
+      attempt,
+      attempts: failure.attempts,
+    });
+    if (!sent) {
+      action = "ignore";
+      ports.log(`${failure.branch}: CI is red and nothing along ci.failed took it`);
+      return;
+    }
+    ports.log(`${failure.branch}: CI is red at ${signal.sha.slice(0, 12)}; sent back to its engineer (${attempt}/${failure.attempts})`);
+    await ports.storage.put(BRANCH_COLLECTION, failure.workstreamId, { ...watch, sha: signal.sha, attempts: attempt });
+  }).then(() => action);
+}
+
+/**
+ * The failure to act on for a workstream whose CI read red, or null when
+ * no link in its project's workflow carries `ci.failed` out of an
+ * Engineering node, or its engineer has not handed the branch on.
+ */
+export async function branchFailureFor(db: Db, workstreamId: string): Promise<BranchFailure | null> {
+  const ws = await db.one<RepoRow>(
+    `select w.id, w.project_id, w.repo_id, w.branch, w.title, w.status, w.archived, p.configuration
+       from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+    [workstreamId],
+  );
+  if (!ws || ws.archived === true || !ws.repo_id || !ws.branch || !HANDED_ON.has(String(ws.status ?? ""))) return null;
+  const view = projectWorkflow(ws.configuration);
+  if (view.source !== "saved") return null;
+  const node = ciFailedSource(view.workflow);
+  if (!node) return null;
+  const container = builtinNodeContainers().find((entry) => entry.id === ENGINEERING_AGENT);
+  const attempts = nodeConfig(node, container)[CI_ATTEMPTS_OPTION];
+  return {
+    projectId: String(ws.project_id),
+    workstreamId: String(ws.id),
+    repositoryId: String(ws.repo_id),
+    branch: String(ws.branch),
+    title: String(ws.title ?? ws.branch),
+    nodeId: node.id,
+    attempts: typeof attempts === "number" && attempts > 0 ? Math.floor(attempts) : BRANCH_ATTEMPTS,
+  };
+}
+
+/**
+ * The Engineering node `ci.failed` leaves from: one a link carries it out of.
+ * Null when no link does, so a workflow that never drew one sends nothing
+ * (and nothing falls through to the Project Lead).
+ */
+export function ciFailedSource(workflow: ProjectWorkflow): ProjectWorkflowNode | null {
+  const engineering = workflow.nodes.filter((node) => nodeAgentRef(node) === ENGINEERING_AGENT);
+  return engineering.find((node) => workflow.links.some((link) => link.from === node.id && linkTrigger(link) === CI_FAILED_EVENT)) ?? null;
+}
+
+/** The production ports: read the branch through its CI provider and publish through the workflow. */
+export function branchPorts(db: Db, storage: WatchStore, log: (message: string) => void): BranchPorts {
+  return {
+    read: (failure) => readBranch(db, failure.repositoryId, failure.branch),
+    logs: (failure, runs) => attachFailingLogs(db, failure.repositoryId, runs),
+    async send(failure, payload) {
+      const delivered = await deliverWorkflowEvent(db, {
+        projectId: failure.projectId,
+        type: CI_FAILED_EVENT,
+        sourceNodeId: failure.nodeId,
+        payload,
+      });
+      return delivered.results.some((result) => asRecord(result)?.sent === true);
+    },
+    record: (work) => ciDispatch(db)?.record(work) ?? Promise.resolve({ taskId: null }),
+    storage,
+    log,
+  };
+}
+
+/**
+ * The engineering container's handler for `ci.failed`: tell the
+ * engineer that owns the ticket, in its own workstream, so it runs again on
+ * the same branch. Returns `{ sent }`.
+ */
+export async function handleBranchFailed(ctx: { payload: Record<string, unknown> }): Promise<{ sent: boolean; error?: string }> {
+  if (!attached) return { sent: false, error: "Engineering dispatch is not available." };
+  const workstreamId = typeof ctx.payload.workstreamId === "string" ? ctx.payload.workstreamId : "";
+  if (!workstreamId) return { sent: false, error: "The failure names no workstream." };
+  const text = branchFixMessage({
+    branch: typeof ctx.payload.branch === "string" ? ctx.payload.branch : "",
+    sha: typeof ctx.payload.sha === "string" ? ctx.payload.sha : "",
+    runs: Array.isArray(ctx.payload.runs) ? (ctx.payload.runs as FailingRun[]) : [],
+    attempt: typeof ctx.payload.attempt === "number" ? ctx.payload.attempt : 1,
+    attempts: typeof ctx.payload.attempts === "number" ? ctx.payload.attempts : BRANCH_ATTEMPTS,
+  });
+  const result = await command(attached, "workstream.message", { workstreamId, text });
+  return result.ok ? { sent: true } : { sent: false, error: result.error ?? "The engineer could not be told." };
 }

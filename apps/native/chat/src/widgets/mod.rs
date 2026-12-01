@@ -3,7 +3,9 @@
 //! request, a planning action…) live with their feature and are registered on
 //! top of [`builtins`].
 
+mod a2ui;
 mod activity;
+mod agent_thread;
 mod agent_stream;
 mod approval;
 mod card;
@@ -14,11 +16,13 @@ mod message;
 mod run_status;
 mod tool;
 
+pub use a2ui::{A2uiStore, Reply, SurfaceView};
 pub use activity::Activity;
+pub use agent_thread::AgentThread;
 pub use agent_stream::{GitCommit, RunProgress, TestResult};
 pub use tool::ToolCallRow;
 pub use approval::{
-    approval_command, Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY, INVESTIGATION_ACTIONS, INVESTIGATION_CARD,
+    approval_command, choice_option, Approval, ALWAYS_ALLOW, APPROVE, AUTO_APPROVE, DENY, INVESTIGATION_ACTIONS, INVESTIGATION_CARD,
 };
 pub use card::AttentionCard;
 pub use config::ConfigurationRequest;
@@ -42,6 +46,7 @@ pub fn builtins() -> WidgetRegistry {
         .with(Line)
         .with(Thinking)
         .with(Activity)
+        .with(AgentThread)
         .with(Approval)
         .with(ConfigurationRequest)
         .with(RunStatus)

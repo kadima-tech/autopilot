@@ -263,7 +263,8 @@ async function startAll() {
   if (remoteUrl) return startRemote();
   // The control plane is the Rust server (apps/server), which runs the
   // TypeScript API behind it for the routes not ported yet.
-  // AUTOPILOT_API=typescript runs the TypeScript API alone, as before.
+  // AUTOPILOT_API=typescript runs the TypeScript API alone: the routes ported
+  // to Rust are missing there, so it is only for debugging the API itself.
   const typescriptOnly = process.env.AUTOPILOT_API?.trim() === "typescript";
   if (!typescriptOnly && !buildServer()) {
     console.error("[dev] the server did not build; see cargo's output above");

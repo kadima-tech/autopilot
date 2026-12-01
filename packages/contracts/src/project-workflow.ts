@@ -23,6 +23,31 @@ export const PROJECT_WORKFLOW_KEY = "workflow";
 export const PROJECT_WORKFLOW_MAX_NODES = 32;
 export const PROJECT_WORKFLOW_MAX_LINKS = 128;
 
+/** A node option's value: a toggle, a number or a choice. */
+const NodeConfigValue = z.union([z.boolean(), z.number(), z.string().max(400)]);
+export type NodeConfigValue = z.infer<typeof NodeConfigValue>;
+
+/** A dotted event type, such as `design.requested`. */
+const EventType = z
+  .string()
+  .trim()
+  .regex(/^[a-z][a-z0-9]*(\.[a-z0-9_]+)+$/, "A trigger is a dotted event type, such as design.requested")
+  .max(80);
+
+/**
+ * The harness a plugin step runs its agent turns on, chosen on the workflow
+ * screen. Absent means the project worker default (`nodeHarnessChoice`).
+ * The account and model are optional: an unset account is the project's
+ * assigned one, an unset model is the project's saved model or the harness
+ * default.
+ */
+export const ProjectWorkflowNodeHarnessSchema = z.object({
+  adapter: z.string().trim().min(1).max(80),
+  model: z.string().trim().min(1).max(160).optional(),
+  profileId: z.string().trim().min(1).max(160).optional(),
+});
+export type ProjectWorkflowNodeHarness = z.infer<typeof ProjectWorkflowNodeHarnessSchema>;
+
 /** One node the project opted into: a plugin container and the view it opens. */
 export const ProjectWorkflowNodeSchema = z.looseObject({
   /** Unique within the workflow; links name nodes by it. */
@@ -47,6 +72,17 @@ export const ProjectWorkflowNodeSchema = z.looseObject({
    * A document that sets `entry` instead is read the same way.
    */
   lead: z.boolean().default(false),
+  /**
+   * Values for the options its container declares (`NodeOption`), by option
+   * id. An option left out uses its default; a key the container no longer
+   * declares is kept as written and ignored.
+   */
+  config: z.record(LocalId, NodeConfigValue).optional(),
+  /**
+   * The harness this step runs on, for a container that declares
+   * `harnessChoice`. Absent means the project worker default.
+   */
+  harness: ProjectWorkflowNodeHarnessSchema.optional(),
 });
 export type ProjectWorkflowNode = z.infer<typeof ProjectWorkflowNodeSchema>;
 
@@ -57,12 +93,13 @@ export const ProjectWorkflowLinkSchema = z.looseObject({
   /** What flows along it, such as "Design tickets". Kept for documents saved before triggers. */
   label: z.string().trim().min(1).max(120).optional(),
   /** The event type the link carries, such as `design.requested`. */
-  trigger: z
-    .string()
-    .trim()
-    .regex(/^[a-z][a-z0-9]*(\.[a-z0-9_]+)+$/, "A trigger is a dotted event type, such as design.requested")
-    .max(80)
-    .optional(),
+  trigger: EventType.optional(),
+  /**
+   * The event the target sends back to the source along this link, such as
+   * `work.reported` answering `ticket.ready`. Routed like a link from `to` to
+   * `from`, and drawn as a return line beside it.
+   */
+  response: EventType.optional(),
 });
 export type ProjectWorkflowLink = z.infer<typeof ProjectWorkflowLinkSchema>;
 

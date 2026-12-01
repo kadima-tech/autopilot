@@ -98,6 +98,15 @@ importers:
         specifier: ^5.12.8
         version: 5.12.8
 
+  plugins/discovery:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+
   plugins/github:
     dependencies:
       '@autopilot/contracts':
@@ -220,6 +229,43 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  plugins/tech-debt:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  tools/dev-portal:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.0
+        version: 22.20.5
 
 packages:
 
@@ -662,6 +708,11 @@ packages:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
     engines: {node: '>=0.4'}
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
@@ -1043,5 +1094,7 @@ snapshots:
   ws@8.22.1: {}
 
   xtend@4.0.2: {}
+
+  yaml@2.9.1: {}
 
   zod@4.6.7: {}

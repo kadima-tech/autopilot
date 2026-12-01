@@ -90,7 +90,53 @@ pub struct Project {
     pub updated_at: Option<String>,
 }
 
+/// One of a project's applications: project-wide, so the canvas, planning
+/// and tickets all refer to it by `id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectApplication {
+    pub id: String,
+    pub name: String,
+    /// The project repository its code lives in; `None` means the project's
+    /// only (or first) one.
+    pub repo_id: Option<String>,
+}
+
 impl Project {
+    /// The applications the project contains, from its configuration; none
+    /// means one implicit application.
+    pub fn applications(&self) -> Vec<ProjectApplication> {
+        let Some(Value::Array(rows)) = self.configuration.get("applications") else {
+            return Vec::new();
+        };
+        rows.iter()
+            .filter_map(|row| {
+                let id = row.get("id")?.as_str()?.trim();
+                let name = row.get("name")?.as_str()?.trim();
+                let repo_id = row
+                    .get("repoId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|repo| !repo.is_empty())
+                    .map(str::to_owned);
+                (!id.is_empty() && !name.is_empty()).then(|| ProjectApplication {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    repo_id,
+                })
+            })
+            .collect()
+    }
+
+    /// The name of the repository `application` lives in, when it names one
+    /// the project still has.
+    pub fn application_repository(&self, application: &ProjectApplication) -> Option<&str> {
+        let repo_id = application.repo_id.as_deref()?;
+        self.repositories
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .map(|repo| repo.name.as_str())
+    }
+
     /// The organisation as the web shows and filters it.
     pub fn organization_label(&self) -> &str {
         self.organization.as_deref().unwrap_or("Local")
@@ -2416,7 +2462,7 @@ pub fn encode(segment: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -2660,7 +2706,7 @@ mod tests {
     }
 
     /// Serves one canned response per connection and hands back each raw request.
-    fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
+    pub(crate) fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));

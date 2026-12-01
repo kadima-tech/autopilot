@@ -70,6 +70,27 @@ pub async fn load_jev_credential(db: &PgPool, project_id: &str) -> Option<JevCre
     (!from_env.is_empty()).then_some(JevCredential { api_key: from_env, source: JevKeySource::Environment, integration_id: None })
 }
 
+/// What a failed save says; the key itself is never echoed.
+const SAVE_FAILED: &str = "Could not save the Jev API key.";
+
+/// Store or revoke the install-wide key. An empty or missing key revokes it.
+pub async fn save_install_jev_api_key(db: &PgPool, api_key: Option<&str>) -> Result<(), &'static str> {
+    let key = clean(api_key.map(|key| Value::String(key.to_string())).as_ref());
+    let saved = if key.is_empty() {
+        sqlx::query("delete from app_settings where key = $1").bind(INSTALL_KEY).execute(db).await
+    } else {
+        sqlx::query(
+            "insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
+             on conflict (key) do update set value = excluded.value, updated_at = now()",
+        )
+        .bind(INSTALL_KEY)
+        .bind(serde_json::json!({ "apiKey": key }))
+        .execute(db)
+        .await
+    };
+    saved.map(|_| ()).map_err(|_| SAVE_FAILED)
+}
+
 /// `AppSettings.jev`: whether a key is available to callers that span projects. Never the key.
 pub async fn install_jev_view(db: &PgPool) -> InstallJevView {
     let credential = load_jev_credential(db, "").await;

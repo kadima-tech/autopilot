@@ -1,0 +1,1752 @@
+# Agent endpoints: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Agent endpoints
+  description: |
+    What a run or chat turn calls back with its own token, mostly through the
+    `autopilot` CLI inside the run. None of these take the operator token.
+
+    The control plane mints a token for each lease it gives a worker: an
+    engineering run's `tools.token`, or a PM, breakout, canvas or voice turn's.
+    A tool answers only while that lease is active, and only for what the
+    lease was granted: the shared tool library pins the tools a lease may use,
+    and revoking a grant stops the next call. The run tools also take the
+    token as `token` in a JSON body, for clients that cannot set a header.
+
+    Run tools answer `{ "ok": true, "result": … }` or a refusal. A refusal
+    whose message mentions the token is a `401`; any other is a `400`.
+
+paths:
+  /api/agent/tools:
+    get:
+      summary: List the run tools
+      description: |
+        The manifest of run tools: each one's name, what it does, the endpoint
+        to call and its input as JSON Schema. It covers the pull request,
+        images, memory candidates, environment access, discovery and the
+        playbook. Needs no token; calling a tool does.
+      security: []
+      responses:
+        "200":
+          description: The tools.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tools: { type: array, items: { $ref: "#/components/schemas/AgentToolManifestEntry" } }
+                required: [tools]
+              example:
+                tools:
+                  - name: record_playbook_entry
+                    description: Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.
+                    method: POST
+                    endpoint: /api/agent/tools/playbook
+                    input:
+                      type: object
+                      required: [field, command]
+                      properties:
+                        field: { type: string, enum: [toolchains, run, runFake, runReal, build, test, capture] }
+                        command: { type: string, description: "Run without a shell in the checkout. A capture command contains {out}." }
+                        note: { type: string, description: "Caveats, such as what a capture does not show." }
+    post:
+      summary: Call a run tool by name
+      description: |
+        One dispatcher for clients that model tools as a name and arguments.
+        `tool` (or `name`) picks the tool and the other fields are its input.
+        `publish_image`, `attach_image`, `add_image` and `screenshot` publish an
+        image exactly like `POST /api/agent/tools/attach-image`;
+        `open_pull_request` (the default when no name is given), `open_change`,
+        `open_pr` and `create_pull_request` record the pull request exactly like
+        `POST /api/agent/tools/open-change`. Any other name is refused before
+        the token is read.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tool: { type: string, description: The tool's name; `open_pull_request` when neither this nor `name` is given. }
+                name: { type: string, description: Read when `tool` is absent. }
+                token: { type: string, description: "The run token, when it is not sent as a bearer header." }
+                title: { type: string }
+                body: { type: string }
+                description: { type: string }
+                draft: { type: boolean }
+                followUps: { type: array, items: { type: string } }
+                reproduced: { type: string }
+                data: { type: string }
+                mimeType: { type: string }
+                caption: { type: string }
+                source: { type: string }
+                unavailable: { type: string }
+            examples:
+              image:
+                summary: Say why there is no screenshot
+                value: { tool: screenshot, unavailable: The app needs a database this computer does not have. }
+              pullRequest:
+                summary: Record the pull request
+                value: { tool: open_pull_request, title: Add note tags, body: Notes can carry tags. }
+      responses:
+        "200":
+          description: The tool's answer, as the image or pull-request route gives it.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    anyOf:
+                      - $ref: "#/components/schemas/AgentImageResult"
+                      - $ref: "#/components/schemas/AgentChangeResult"
+                required: [ok, result]
+              example: { ok: true, result: { message: Recorded. The completion report will say the visual evidence is missing and why. } }
+        "400":
+          description: The tool name is unknown, or the tool refused (as its own route would).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Unknown tool: send_email" }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/access/propose:
+    post:
+      summary: Propose an agent identity for an environment
+      description: |
+        A run proposes an identity of its own for an external environment (a
+        cloud project, a database, an API), with the setup it needs. The user
+        approves the environment and identity once (an `access_identity`
+        approval); read access is then retained for later runs. A live grant
+        for the same environment and identity is returned as it is, with no new
+        approval (`approvalId` is then null). The user's own login is never
+        used. Called by `autopilot access propose`.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                environment: { type: string, maxLength: 200, description: "The environment's name, e.g. `Org / project / Production`. Needs letters or digits." }
+                kind: { type: string, maxLength: 80, description: "What it is, in the agent's words." }
+                identity: { type: string, maxLength: 200, description: The agent identity to create there. }
+                setupMode: { type: string, enum: [pull_request, manual, both], default: manual, description: How setup happens. Anything else is `manual`. }
+                steps:
+                  type: array
+                  description: Steps the user still owes. A step to store the credential in the vault is always added.
+                  items:
+                    type: object
+                    properties:
+                      owner: { type: string, maxLength: 80, default: You }
+                      text: { type: string, maxLength: 600 }
+                discovery: { type: string, maxLength: 2000, description: What the agent found about how access is managed today. }
+                token: { type: string }
+              required: [environment, kind, identity]
+            example: { environment: Notes / Production, kind: a database, identity: autopilot-reader, setupMode: manual, steps: [] }
+      responses:
+        "200":
+          description: The grant, and the approval the user is asked for (null when a live grant was reused).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      grant: { $ref: "#/components/schemas/AccessGrantView" }
+                      approvalId: { type: [string, "null"] }
+                    required: [grant, approvalId]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  approvalId: apv_9843eca6ce
+                  grant:
+                    id: gnt_a203d479f6
+                    projectId: proj_notes
+                    environment: Notes / Production
+                    kind: a database
+                    identity: autopilot-reader
+                    state: awaiting_identity
+                    stateLabel: Awaiting identity approval
+                    setupMode: manual
+                    setup:
+                      - { id: credential, owner: Environment administrator, text: Store the issued agent credential for this environment in the vault., kind: credential, done: false }
+                    approvedBy: null
+                    approvedAt: null
+                    lastUsedAt: null
+                    revokedAt: null
+                    createdAt: "2026-11-27T02:35:08.469Z"
+        "400":
+          description: The environment, identity or kind is missing, or the environment name has no letters or digits; or the run has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: The agent identity name is required }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/access/read:
+    post:
+      summary: Read through a retained access grant
+      description: |
+        Reads through a ready grant of the run's project, named by `grantId` or
+        by `environment`, with no new approval. The credential is the native
+        app's ciphertext under the vault key, delivered only to the runtime
+        holding this run's lease. A grant that is not ready answers the exact
+        remaining step in `needsYou`; there is no fallback to another credential.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentGrantSelector"
+            example: { environment: Notes / Production }
+      responses:
+        "200":
+          description: The grant and its credential's ciphertext.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      grant: { $ref: "#/components/schemas/AccessGrantView" }
+                      credential:
+                        type: object
+                        properties:
+                          ciphertext: { $ref: "#/components/schemas/AgentCredentialCiphertext" }
+                        required: [ciphertext]
+                    required: [grant, credential]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  grant:
+                    id: gnt_a203d479f6
+                    projectId: proj_notes
+                    environment: Notes / Production
+                    kind: a database
+                    identity: autopilot-reader
+                    state: ready
+                    stateLabel: Read access retained
+                    setupMode: manual
+                    setup:
+                      - { id: credential, owner: Environment administrator, text: Store the issued agent credential for this environment in the vault., kind: credential, done: true }
+                    approvedBy: local-user
+                    approvedAt: "2026-11-27T02:35:08.495Z"
+                    lastUsedAt: null
+                    revokedAt: null
+                    createdAt: "2026-11-27T02:35:08.469Z"
+                  credential:
+                    ciphertext: { v: 1, alg: xchacha20poly1305-ietf, nonce: 46QSj-vApadfPfYPWtd-RctxMx5RpZ-o, ciphertext: zSa9xYiyM4pP5h9rJ57yeBCI6tdG-P-MnRvrEtAaTpkQMYmU }
+        "400":
+          description: |
+            No grant is approved for the environment, the grant is not ready
+            (`needsYou` says the remaining step, and a pending setup asks the user
+            to verify it), its credential is not in the vault, or this computer
+            cannot open the vault.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example:
+                ok: false
+                error: "Identity approved · Setup pending. Remaining: Environment administrator: Store the issued agent credential for this environment in the vault."
+                needsYou: "Environment administrator: Store the issued agent credential for this environment in the vault."
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/access/write:
+    post:
+      summary: Ask to write to an environment
+      description: |
+        Asks the user to approve one write through a ready grant: `target` says
+        what changes and `operation` exactly what the write does. Every write
+        needs its own `access_write` approval, which nothing earlier covers. The
+        run then polls `/access/write/{id}/status`, calls `/authorize` right
+        before it writes and `/complete` afterwards.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                grantId: { type: string }
+                environment: { type: string, description: "The environment, when there is no grant id." }
+                target: { type: string, maxLength: 300, description: What will be changed. }
+                operation: { type: string, maxLength: 1000, description: Exactly what the write does. }
+                token: { type: string }
+              required: [target, operation]
+            example: { grantId: gnt_a203d479f6, target: notes table, operation: Add a tags column }
+      responses:
+        "200":
+          description: The approval the user is asked for.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      approvalId: { type: string }
+                    required: [approvalId]
+                required: [ok, result]
+              example: { ok: true, result: { approvalId: apv_81abda3012 } }
+        "400":
+          description: The target or operation is missing, or no ready grant exists for the environment (`needsYou` says what is missing).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: A write needs a target and the operation to perform }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/access/write/{id}/authorize:
+    post:
+      summary: Authorize an approved environment write
+      description: |
+        Called once, right before the run performs an approved write. It marks
+        the approval used: a second attempt needs a new approval. Refused while
+        the write is undecided or declined, or once its grant is no longer ready.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/AgentWriteApprovalId"
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentTokenBody" }
+      responses:
+        "200":
+          description: Authorized; perform the write now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentEmptyResult" }
+              example: { ok: true, result: {} }
+        "400":
+          description: No write approval of this run has that id, it is not approved, it was already used, or its grant is no longer active.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: This write has not been approved; it is not performed, needsYou: Approve or decline the write }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/access/write/{id}/complete:
+    post:
+      summary: Record an environment write's outcome
+      description: Records what an authorized write did (`result`) in the run's activity. The approval is not reusable either way.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/AgentWriteApprovalId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                result: { type: string, maxLength: 300, description: What the write did; the operation is recorded when this is empty. }
+                token: { type: string }
+            example: { result: Added the tags column. }
+      responses:
+        "200":
+          description: Recorded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentEmptyResult" }
+              example: { ok: true, result: {} }
+        "400":
+          description: No write approval of this run has that id, or the write was never authorized.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: This write was not authorized }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/access/write/{id}/status:
+    post:
+      summary: Read an environment write's decision
+      description: Whether the user approved, declined or has not yet decided a requested write, or it was already performed. The run polls it.
+      security:
+        - leaseToken: []
+      parameters:
+        - $ref: "#/components/parameters/AgentWriteApprovalId"
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentTokenBody" }
+      responses:
+        "200":
+          description: The decision, with the user's note when they left one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      decision: { type: string, enum: [pending, approved, declined, performed] }
+                      note: { type: string }
+                    required: [decision]
+                required: [ok, result]
+              example: { ok: true, result: { decision: pending } }
+        "400":
+          description: No write approval of this run has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: Unknown write approval }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/approval:
+    post:
+      summary: Ask whether a harness may run a tool call
+      description: |
+        A harness's hook (`autopilot approval hook`) asks before a tool call (a
+        shell command, a fetch), with an engineering run's token or a PM,
+        breakout, canvas or design turn's. Calls the project's policy covers, and
+        every call in a project that auto-approves, are allowed at once. A GitHub
+        operation the platform performs itself is denied with the platform's way
+        to do it. Anything else becomes a pending `tool` approval the user
+        decides in the app; the hook polls `GET /api/agent/tools/approval/{id}`.
+        A rule is decided once per run: a call whose rule is waiting shares that
+        approval, and one the user decided is answered again without a new card.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tool: { type: string, maxLength: 120, description: "The harness's tool name (`Bash`, `WebFetch`, …)." }
+                input: { type: object, description: "The tool call's input; for a shell tool, `command` (and `description`)." }
+                token: { type: string }
+              required: [tool]
+            example: { tool: WebFetch, input: { url: "https://example.com/spec" } }
+      responses:
+        "200":
+          description: Allowed, denied with a reason the agent reads, or pending with the approval to poll.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result: { $ref: "#/components/schemas/AgentToolApprovalDecision" }
+                required: [ok, result]
+              examples:
+                pending:
+                  summary: Waiting for the user
+                  value: { ok: true, result: { decision: pending, approvalId: apv_cad1f62d95 } }
+                denied:
+                  summary: Done by the platform instead
+                  value: { ok: true, result: { decision: deny, message: "Autopilot does not let a run perform `gh pr create`: The platform opens the workstream's pull request and tracks it from then on." } }
+        "400":
+          description: No tool name, or the run or turn has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: A tool name is required }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/approval/{id}:
+    get:
+      summary: Read a tool approval's decision
+      description: |
+        The user's decision on a pending `tool` approval of this run or turn,
+        for the harness hook polling it. The token is read from the bearer
+        header only.
+      security:
+        - leaseToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The approval's id, from `POST /api/agent/tools/approval`.
+          schema: { type: string }
+          example: apv_cad1f62d95
+      responses:
+        "200":
+          description: Allowed, denied (with the user's note and what the agent reads) or still pending.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      decision: { type: string, enum: [allow, deny, pending] }
+                      note: { type: string }
+                      message: { type: string, description: "For a denial, what the agent is told." }
+                    required: [decision]
+                required: [ok, result]
+              example: { ok: true, result: { decision: pending } }
+        "400":
+          description: This run or turn has no tool approval with that id, or it has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown approval }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/attach-image:
+    post:
+      summary: Publish a run's screenshot
+      description: |
+        Publishes a screenshot or other image from a run, as an `agent.image`
+        event: it shows in the activity and on the completed task. With
+        `unavailable` instead of an image, records why no screenshot of the
+        visual change could be captured, which the completion report states as
+        missing evidence. Called by `autopilot image`. Available on every run,
+        including one on a local repository.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentImage"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentImagePublished"
+        "400":
+          $ref: "#/components/responses/AgentImageRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/call/{key}:
+    post:
+      summary: Call a plugin tool
+      description: |
+        Calls the plugin tool `key` with `input`, for an engineering run or a
+        PM, breakout or canvas turn, and returns the plugin's result. The call
+        is allowed only while the caller's lease pinned the tool and its grant is
+        still live: revoking the grant stops the next call.
+      security:
+        - leaseToken: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: "The tool's key, `<plugin id>.<tool id>`."
+          schema: { type: string }
+          example: autopilot.github.repository.search
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input: { description: "The tool's input, as its parameters describe; `{}` when absent." }
+                token: { type: string }
+            example: { input: { query: billing } }
+      responses:
+        "200":
+          description: The plugin's result, as the tool returns it.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result: { description: Whatever the tool returned. }
+                required: [ok, result]
+              example: { ok: true, result: { state: no_connection, forge: github, message: Connect GitHub before choosing or creating a repository. } }
+        "401":
+          description: No token was sent (checked first), or it is not an active run's or a running turn's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This run token is invalid or expired }
+        "403":
+          description: The caller's lease was not granted this tool, or its grant has since been revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This tool was not granted to this run. }
+        "404":
+          description: No plugin in effect provides a tool with that key. Checked before the token is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: There is no tool "no.such.tool" on this control plane }
+        "502":
+          description: The plugin's tool failed, or its plugin is not running.
+          x-unverified: true
+          x-unverified-reason: Needs a plugin tool whose handler throws; the built-in tools a test can reach answer their failures as a result instead.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "This tool's plugin is not running." }
+
+  /api/agent/tools/discovery:
+    post:
+      summary: Record a run's discovery
+      description: |
+        An engineering run records what discovery found on its ticket before
+        implementing (`autopilot discovery record`): what was inspected and what
+        could not be, the risks and a recommendation. It lands on the ticket and
+        in the run's conversation, once per run. `split` leaves the ticket
+        waiting on the user. `blocked` asks the user for the access it names: it
+        opens an access request and answers `decision: pending` with its
+        `approvalId`, which `autopilot discovery wait` polls with the run open.
+        `options` lists two or more materially different approaches (manual
+        steps, risk, scope or repositories differ); it opens a choice the
+        workstream shows with every option inline and answers the same way, and
+        the user's choice is what the wait prints. An option that names a
+        constraint it breaks must quote one the run's brief states.
+        A run that may request access must have asked for it with
+        `autopilot investigate request` before it records a block, unless it says
+        in `unrequestable` why no request can give it.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recommendation: { type: string, enum: [proceed, split, options, blocked] }
+                summary: { type: string, maxLength: 4000, default: "", description: What was found. }
+                inspected: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 1000 }, description: What was inspected. }
+                couldNotInspect: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 1000 }, description: What could not be inspected. }
+                risks: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 1000 } }
+                missingAccess: { type: string, maxLength: 1000, description: "For `blocked`: exactly what access is missing." }
+                unrequestable: { type: string, maxLength: 1000, description: "For `blocked` without an access request: why no request can give the access." }
+                packages:
+                  type: array
+                  maxItems: 8
+                  description: "For `split`: at least two work packages and the risk each removes."
+                  items:
+                    type: object
+                    properties:
+                      title: { type: string, minLength: 1, maxLength: 200 }
+                      risk: { type: string, minLength: 1, maxLength: 2000 }
+                    required: [title, risk]
+                options:
+                  type: array
+                  maxItems: 6
+                  description: "For `options`: two or more materially different approaches the user chooses among."
+                  items:
+                    type: object
+                    properties:
+                      title: { type: string, minLength: 1, maxLength: 200 }
+                      changes: { type: string, minLength: 1, maxLength: 2000, description: What the approach changes. }
+                      manualSteps: { type: array, maxItems: 20, default: [], items: { type: string, minLength: 1, maxLength: 1000 }, description: Every step a person would still do by hand; empty when none. }
+                      repositories: { type: array, maxItems: 10, default: [], items: { type: string, minLength: 1, maxLength: 200 }, description: Every repository it touches. }
+                      size: { type: string, enum: [small, medium, large] }
+                      risk: { type: string, maxLength: 2000, default: "" }
+                      violates: { type: array, maxItems: 20, default: [], items: { type: string, minLength: 1, maxLength: 1000 }, description: The user's constraints from the brief it breaks, quoted exactly. }
+                    required: [title, changes, size]
+                reproduction:
+                  type: object
+                  description: For a bug, how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.
+                  properties:
+                    how: { type: string, enum: [investigate, tool, test] }
+                    target: { type: string, maxLength: 1000, description: The investigation target or computer it ran on. }
+                    command: { type: string, minLength: 1, maxLength: 2000 }
+                    observed: { type: string, minLength: 1, maxLength: 8000, description: The output that shows the failure. }
+                  required: [how, command, observed]
+                token: { type: string }
+              required: [recommendation]
+            example:
+              recommendation: blocked
+              summary: The tag store lives in a service I cannot reach.
+              missingAccess: The tags service
+              unrequestable: It is not deployed anywhere yet.
+      responses:
+        "200":
+          description: Recorded; `message` is what the agent does next.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      status: { type: string, enum: [proceed, split_proposed, options_proposed, blocked] }
+                      decision: { type: string, const: pending, description: Only for a block or options. }
+                      approvalId: { type: string, description: "Only for a block or options: the access request or choice to wait on." }
+                      message: { type: string }
+                    required: [status, message]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  status: blocked
+                  decision: pending
+                  approvalId: apv_840510ac26
+                  message: "Recorded. The user is asked for this access. Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait apv_840510ac26` to keep waiting."
+        "400":
+          description: |
+            The run is not on an engineering ticket, discovery is not open on it
+            (already recorded, or not started), the record is invalid or breaks a
+            rule (a block names no missing access, a split has fewer than two
+            packages, options have fewer than two approaches or quote a constraint
+            the brief does not state, a bug has no reproduction, a block was never
+            asked for), the
+            tool is not granted to this run, or the run has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Discovery is already recorded (Needs you · Missing access). It is recorded once per run. }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/discovery/status:
+    post:
+      summary: Read the answer to a discovery access request or choice
+      description: |
+        The user's answer to the access request a blocked discovery opened, or
+        their choice among the approaches an options record offered, for
+        `autopilot discovery wait` while the run holds on it. `decision` speaks
+        the tool-approval words and `message` is what the agent reads: for a
+        choice, the chosen approach in full (or the user's own approach).
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                approvalId: { type: string }
+                token: { type: string }
+              required: [approvalId]
+            example: { approvalId: apv_840510ac26 }
+      responses:
+        "200":
+          description: Pending, allowed or denied, with the user's note.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      decision: { type: string, enum: [pending, allow, deny] }
+                      approvalId: { type: string }
+                      note: { type: string }
+                      message: { type: string }
+                    required: [decision, approvalId, message]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  decision: pending
+                  approvalId: apv_840510ac26
+                  message: "Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait apv_840510ac26` to keep waiting."
+        "400":
+          description: This run has no access request or choice with that id, or it has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown access request }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/forge-access:
+    post:
+      summary: Renew a run's forge git credential
+      description: |
+        A fresh git credential for the run's own repository on its forge, sealed
+        to the public key of the runtime holding the lease. The worker calls it
+        when the credential sealed into the lease may have expired. The token
+        names no repository, so it reaches only its own. Never logged.
+      security:
+        - leaseToken: []
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentTokenBody" }
+      responses:
+        "200":
+          description: The credential, sealed to the runtime's key.
+          x-unverified: true
+          x-unverified-reason: Needs a repository on a forge (GitHub or GitLab) with a credential the control plane holds; a test's repositories are local.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  access: { $ref: "#/components/schemas/AgentSealedBoxEnvelope" }
+                required: [ok, access]
+              example: { ok: true, access: { v: 1, alg: x25519-xsalsa20-poly1305-sealedbox, ephemeralPublicKey: "x25519:3cIrQnuwM770HZFlY5Dm2cpHXXFPO_40cvAtv9XfOXU", ciphertext: ZXFrKSCrDiDTmaYFM_kq_tqNC3KYl } }
+        "401":
+          description: |
+            No token, or it is not an active lease's. A run that has finished is
+            refused here too, because its token no longer renews anything.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Missing run token }
+        "409":
+          description: The workstream has no repository on a forge, or the control plane has no credential for it it can hand this computer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "The control plane has no Local mirror credential it can hand this computer. Reconnect Local mirror, then retry." }
+
+  /api/agent/tools/image:
+    post:
+      summary: Publish a run's screenshot (alias)
+      description: The same as `POST /api/agent/tools/attach-image`.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentImage"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentImagePublished"
+        "400":
+          $ref: "#/components/responses/AgentImageRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/investigate/{op}:
+    post:
+      summary: Run an investigation operation
+      description: |
+        One `autopilot investigate` operation on the user's computers, decided by
+        the project's investigation rules and run through the worker there:
+        `targets` (what may be investigated), `request` (ask the user for access:
+        `kind`, `target`, `computer`, `scope`, …), `status` (`approvalId`), `run`
+        (a command on a target), `read` (a file or logs), `watch` (follow logs),
+        `output` and `stop` (a watch, by `watchId`), and `note` (a repeat report's
+        investigation run writes why earlier fixes did not hold). The body is the
+        operation's input; each answers its own `result`.
+      security:
+        - leaseToken: []
+      parameters:
+        - name: op
+          in: path
+          required: true
+          description: The operation.
+          schema: { type: string, enum: [targets, request, status, run, read, watch, output, stop, note] }
+          example: targets
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: The operation's input; `token` may carry the run token.
+              additionalProperties: true
+            example: {}
+      responses:
+        "200":
+          description: The operation's result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result: { type: object, description: "What the operation answers; for `targets`, the mode, the user's computer, the approved computers and the targets." }
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  mode: ask
+                  userComputer: null
+                  computers: [{ runtimeId: rt_local, name: Contract worker, os: linux, arch: x64, online: true, commit: null, current: true, user: false }]
+                  targets: []
+        "400":
+          description: The operation is unknown or refused (`needsYou` names what the user must do), the tool is not granted to this run, or the run has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: "Unknown investigate operation: teleport" }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/desktop/{op}:
+    post:
+      summary: Drive the run's virtual desktop
+      description: |
+        One `autopilot desktop` operation on the run's virtual desktop: a
+        throwaway sandbox on the computer the run is on, where the agent
+        launches, sees and drives the app under test instead of the user's
+        screen. Offered only when the project turned it on
+        (`configuration.virtualDesktop.enabled`; off by default). The project
+        picks the kind (`configuration.virtualDesktop.kind`): `container` (a
+        Linux desktop under Docker, the default and lightest), `microvm` (the
+        same Linux desktop in its own lightweight virtual machine under
+        Apple's `container`) or `macos` (a macOS virtual machine under Tart;
+        at most two per Mac). The control plane relays the operation to that
+        computer's worker (`desktop.exec`), which owns the desktop and deletes
+        it when the run ends. `start` boots it (or says why it cannot: its
+        runtime missing or stopped, the image still being prepared, or the Mac
+        already running its two macOS guests), `status`, `screenshot` (a PNG
+        in `result.screenshot`), `click` (`x`, `y`, `button`, `double`),
+        `type` (`text`), `key` (`key`, such as `cmd+q` or `ctrl+q`), `exec`
+        (`command`, `timeoutSeconds`), `open` (`path` in the run's checkout,
+        `args`) and `stop`. An operation never falls back to the user's own
+        screen.
+      security:
+        - leaseToken: []
+      parameters:
+        - name: op
+          in: path
+          required: true
+          description: The operation.
+          schema: { type: string, enum: [start, status, screenshot, click, type, key, exec, open, stop] }
+          example: status
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              description: The operation's arguments; `token` may carry the run token.
+              additionalProperties: true
+            example: {}
+      responses:
+        "200":
+          description: What the desktop did.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      detail: { type: string, description: What happened, in one sentence. }
+                      output: { type: string, description: "What to show the agent: for `exec`, what the command printed." }
+                      screenshot:
+                        type: object
+                        description: The desktop's screen, for `screenshot`.
+                        properties:
+                          name: { type: string }
+                          mimeType: { type: string, const: image/png }
+                          data: { type: string, description: The PNG, base64. }
+                        required: [name, mimeType, data]
+                      exitCode: { type: integer, description: "For `exec`: the command's exit status." }
+                    required: [detail, output]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  detail: No desktop is running for this run. The guest image is ready.
+                  output: No desktop is running for this run. The guest image is ready.
+        "400":
+          description: The operation is unknown, the project has the virtual desktop turned off, the tool is not granted to this run, the run has finished, or the desktop could not do it (the message says why; nothing ran on the user's screen).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentToolError" }
+              example: { ok: false, error: "Unknown desktop operation: reboot. Use start, status, screenshot, click, type, key, exec, open, stop." }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/memory:
+    post:
+      summary: Propose a candidate learning (alias)
+      description: The same as `POST /api/agent/tools/memory-candidate`.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentMemoryCandidate"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentMemoryCandidateRecorded"
+        "400":
+          $ref: "#/components/responses/AgentMemoryCandidateRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/memory-candidate:
+    post:
+      summary: Propose a candidate learning
+      description: |
+        Records one reusable candidate learning from an engineering run for the
+        PM to assess at the end of its session (`autopilot memory propose`). It
+        never writes durable memory. The body is checked before the token. A
+        statement proposed twice in one run is one candidate (`duplicate`), and
+        a run proposes at most five.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentMemoryCandidate"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentMemoryCandidateRecorded"
+        "400":
+          $ref: "#/components/responses/AgentMemoryCandidateRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/open-change:
+    post:
+      summary: Record the run's pull request
+      description: |
+        The title and description for the pull request a run supplies
+        (`autopilot pr open`). Nothing is opened now: the platform commits the
+        run's work, pushes the branch and opens the change request when the run
+        completes; if either fails, the next run is told why. A workstream that
+        already has one answers `already_open`. With a reproduction recorded in
+        discovery, `reproduced` is the same reproduction's output after the
+        change, and the description gains its before and after.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentOpenChange"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentChangeRecorded"
+        "400":
+          $ref: "#/components/responses/AgentChangeRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/open-pr:
+    post:
+      summary: Record the run's pull request (alias)
+      description: The same as `POST /api/agent/tools/open-change`.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentOpenChange"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentChangeRecorded"
+        "400":
+          $ref: "#/components/responses/AgentChangeRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/open-pull-request:
+    post:
+      summary: Record the run's pull request (alias)
+      description: The same as `POST /api/agent/tools/open-change`.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentOpenChange"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentChangeRecorded"
+        "400":
+          $ref: "#/components/responses/AgentChangeRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/playbook:
+    post:
+      summary: Record a playbook entry
+      description: |
+        An engineering run records how to run, build, test or screenshot its
+        project (`autopilot playbook set`). It writes one command entry of the
+        project's playbook and nothing else, marked as recorded by that run
+        until the user changes it.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                field: { type: string, enum: [toolchains, setup, run, runFake, runReal, build, test, capture] }
+                command: { type: string, description: "Run without a shell in the checkout. A capture command contains `{out}`." }
+                note: { type: string, description: "Caveats, such as what a capture does not show." }
+                token: { type: string }
+              required: [field, command]
+            example: { field: test, command: npm test }
+      responses:
+        "200":
+          description: Recorded, or replaced.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      field: { type: string }
+                      message: { type: string }
+                    required: [field, message]
+                required: [ok, result]
+              example: { ok: true, result: { field: test, message: "Recorded the playbook's test entry. Every later run of this project starts with it, and the user sees that this run recorded it." } }
+        "400":
+          description: The entry is not one an agent may record or its command is invalid, the tool is not granted to this run, or the run has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Unknown playbook entry \"deploy\". An agent can record: toolchains, setup, run, runFake, runReal, build, test, capture." }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/pr:
+    post:
+      summary: Record the run's pull request (alias)
+      description: The same as `POST /api/agent/tools/open-change`.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentOpenChange"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentChangeRecorded"
+        "400":
+          $ref: "#/components/responses/AgentChangeRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/repo-switch:
+    post:
+      summary: Switch the run's ticket to another repository
+      description: |
+        An engineering run found its checkout is the wrong repository of the
+        project (`autopilot repo switch`). The request is recorded on the run and
+        applied when the run ends: the workstream is closed and the same work
+        starts in the named repository, so nothing from this checkout is pushed.
+        Offered only to a run whose project has another repository; a run
+        switches once.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo: { type: string, description: The repository's id or name (any case). }
+                reason: { type: string, description: Why; kept on the new workstream's objective. }
+                token: { type: string }
+              required: [repo]
+            example: { repo: billing, reason: The ticket is about invoices. }
+      responses:
+        "200":
+          description: Recorded; the agent stops now.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      repoId: { type: string }
+                      message: { type: string }
+                    required: [repoId, message]
+                required: [ok, result]
+              example: { ok: true, result: { repoId: repo_5f00252fde, message: "Recorded. When this run ends the ticket starts again in billing. Stop now: change nothing here, and do not open a pull request or record discovery." } }
+        "400":
+          description: |
+            No repository named, it is not one of the project's or is the current
+            one, the run already asked, the run fixes a conflict, the workstream
+            already has a pull request, the tool is not granted to this run (its
+            project has one repository), or the run has finished.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: This run already asked to switch repository. Stop now. }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/screenshot:
+    post:
+      summary: Publish a run's screenshot (alias)
+      description: The same as `POST /api/agent/tools/attach-image`.
+      security:
+        - leaseToken: []
+      requestBody:
+        $ref: "#/components/requestBodies/AgentImage"
+      responses:
+        "200":
+          $ref: "#/components/responses/AgentImagePublished"
+        "400":
+          $ref: "#/components/responses/AgentImageRefused"
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/agent/tools/status:
+    post:
+      summary: Read the run's workstream state
+      description: |
+        The run's own workstream as the platform recorded it (`autopilot
+        status`): the same state its brief was built from, with the lines the
+        brief shows, so an agent checks rather than assumes.
+      security:
+        - leaseToken: []
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentTokenBody" }
+      responses:
+        "200":
+          description: The state, and its lines.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result:
+                    type: object
+                    properties:
+                      state: { $ref: "#/components/schemas/WorkstreamStateBrief" }
+                      lines: { type: array, items: { type: string } }
+                    required: [state, lines]
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  state:
+                    workstreamId: ws_c797cad3d2
+                    title: Add note tags
+                    branch: agent/add-note-tags-ad3d2
+                    baseBranch: main
+                    status: running
+                    version: 14
+                    presentation: { state: working, label: Working, tone: amber, group: running, active: true, needsAction: false, stopped: false }
+                    headSha: null
+                    unpushed: null
+                    changeRequest: null
+                    ci: null
+                    previousRun: null
+                    attentions: []
+                  lines: ["State: Working.", No pull request is open yet.]
+        "400":
+          description: The run has finished (its lease not yet released), or the tool is not granted to it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The run has already finished; it cannot read its state }
+        "401":
+          $ref: "#/components/responses/AgentRunTokenRefused"
+
+  /api/broker/mint:
+    post:
+      summary: Mint a subscription access token
+      description: |
+        A short-lived access token for the subscription account a lease bills
+        to, for the worker and the harness's helpers. The authority is the
+        broker capability minted for that lease, not the operator: it is checked
+        against the active lease or running turn, the runtime's approval and the
+        account's generation on every call. A cached token is returned while it
+        is fresh; otherwise the broker refreshes it with the vendor, once per
+        account however many runs ask. `forceRefresh` spends the refresh token
+        again (after the vendor refused the current access token). A failed
+        refresh pauses the account until it is reconnected; it never falls back
+        to API credits. The token is never logged.
+      security:
+        - AgentBrokerCapability: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token: { type: string, maxLength: 200, description: "The capability, when it is not sent as a bearer header." }
+                forceRefresh: { type: boolean, default: false }
+            example: { forceRefresh: false }
+      responses:
+        "200":
+          description: The access token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBrokerToken" }
+              example:
+                ok: true
+                accessToken: at-contract
+                expiresAt: "2026-11-27T03:35:08.684Z"
+                accountId: acct-contract
+                planType: null
+                harnessId: codex
+                billing: subscription
+                billingLabel: Subscription usage (unverified)
+        "400":
+          description: |
+            The broker cannot mint for another reason: the vault key is not
+            sealed to the broker or cannot be opened (`vault_unavailable`), or the
+            account is gone (`account_missing`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBrokerError" }
+              example: { ok: false, code: vault_unavailable, error: The broker has no sealed vault key. Seal it from the native app before minting. }
+        "401":
+          description: |
+            The capability is missing, unknown, longer than 200 characters, not an
+            active lease's or running turn's, its runtime is no longer approved, or
+            the account was reconnected since (`capability_invalid`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBrokerError" }
+              example: { ok: false, code: capability_invalid, error: "This run's broker capability is invalid or expired. Start a new run." }
+        "409":
+          description: The account needs to be reconnected (a refresh failed or was refused) or was revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBrokerError" }
+              example: { ok: false, code: account_needs_reconnect, error: "The last refresh did not succeed. Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits." }
+        "503":
+          description: |
+            The broker is not running (`AUTOPILOT_BROKER_SECRET_KEY` is not set),
+            or another control-plane process is refreshing the same account and
+            did not finish in time (`broker_unavailable`).
+          x-unverified: true
+          x-unverified-reason: The broker key is fixed when the API starts, and a refresh another process holds needs a second control plane on the same database.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBrokerError" }
+              example: { ok: false, code: broker_unavailable, error: "The credential broker is unavailable, so a subscription token cannot be minted." }
+
+  /api/planning/tools:
+    post:
+      summary: Run a PM tool
+      description: |
+        One tool call from a running PM, breakout or canvas turn, authorised by
+        that turn's bearer token: `context` (read the project, one ticket or
+        workstream, or search tickets), `focus` (the context panel), `action`
+        (propose a board change or a worker start), `plan`, `refine`, `note`,
+        `memory`, `config` (ask the user for a setting), `initiative` and
+        `ask` (ask one of the project's workers a question in an agent-to-agent
+        thread). A breakout gets a narrower set: it cannot rewrite the plan,
+        start workers or ask them, and only a PM conversation assesses memory
+        or asks for configuration. A PM answering another agent's question in
+        a thread may only read context and ask. A tool whose
+        grant was revoked is refused on the next call. The body is checked
+        before the token.
+      security:
+        - leaseToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tool: { type: string, enum: [context, focus, action, plan, refine, note, memory, config, initiative, ask] }
+                input: { description: "The tool's input. For `context`: one of `taskId`, `workstreamId`, `query`, or `turn: full`." }
+              required: [tool]
+            example: { tool: context, input: { query: tags } }
+      responses:
+        "200":
+          description: The tool's result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result: { description: "What the tool answers, which differs per tool." }
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  query: tags
+                  total: 1
+                  tickets: [{ id: ptask_8c6ba0f74a, title: Add note tags, status: in_progress, kind: feature, externalIdentifier: null, externalUrl: null, labels: [], matched: [title] }]
+        "400":
+          description: |
+            The body or the tool's input is invalid (an unknown tool's error is
+            zod's issue list as text), the tool is not allowed to this
+            conversation or not granted to the turn, or the tool refused.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Invalid planning context filter \"owner\": Unrecognized key: \"owner\"" }
+        "401":
+          description: No token, or it is not a running PM, breakout or canvas turn's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Missing PM tool token }
+
+  /api/voice/tools/{key}:
+    post:
+      summary: Run a voice or Head of Product tool
+      description: |
+        One tool call from a running voice or Head of Product turn, authorised
+        only by that turn's bearer token. A Head of Product turn may call only
+        `status`, `pending`, `instruct_pm` and `ask_pm`: it reads projects,
+        directs their PMs, who act within their project's autonomy and approval
+        rules, and asks a PM a question in an agent-to-agent thread whose reply
+        starts its next turn. `ask_pm` is the Head of Product's alone. `start_work`, `stop_work` and `decide` act only on a spoken
+        confirmation: called without `confirmationKey` they perform nothing and
+        answer `status: confirm` with what to ask and a key; called with the key
+        in a later turn, after the user answered, they act. Only text crosses
+        this boundary, never audio.
+      security:
+        - leaseToken: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: The tool. Checked after the token.
+          schema: { type: string, enum: [status, pending, show, instruct_pm, ask_pm, start_work, stop_work, decide] }
+          example: status
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                input: { type: object, description: "The tool's input, e.g. `{ \"projectId\": \"proj_notes\" }` for `status`." }
+            example: { input: { projectId: proj_notes } }
+      responses:
+        "200":
+          description: The tool's result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  result: { type: object, description: "What the tool answers, which differs per tool." }
+                required: [ok, result]
+              example:
+                ok: true
+                result:
+                  readAt: "2026-11-27T02:35:07.806Z"
+                  attentionCount: 0
+                  projects: [{ projectId: proj_notes, name: Notes API, stage: active, conditions: [unknown], activeWork: 1, coverage: missing, unresolved: [], initiatives: [], target: { kind: project, projectId: proj_notes } }]
+        "400":
+          description: The input is invalid, or the action failed (a ticket that could not start, a run that could not stop).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Invalid input: expected string, received number" }
+        "401":
+          description: No token, or it is not a running voice or Head of Product turn's.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Invalid or expired voice tool token }
+        "404":
+          description: The tool is unknown or not granted to the turn's chat, or the project, ticket or workstream it names is not found.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown voice tool launch }
+        "409":
+          description: The confirmation key does not hold (unknown, for another action, used, expired, issued in this turn, or the user has not answered), or what was to be decided is no longer pending.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: "Not confirmed: unknown confirmation key. Ask the user again." }
+
+components:
+  securitySchemes:
+    AgentBrokerCapability:
+      type: http
+      scheme: bearer
+      description: |
+        The broker capability a subscription lease or turn carries
+        (`broker.token`), bound to that lease and the account's generation. Also
+        accepted as `token` in the body.
+
+  parameters:
+    AgentWriteApprovalId:
+      name: id
+      in: path
+      required: true
+      description: The write's approval id, from `POST /api/agent/tools/access/write`.
+      schema: { type: string }
+      example: apv_81abda3012
+
+  requestBodies:
+    AgentImage:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            description: Either an image (`data`) or why there is none (`unavailable`).
+            properties:
+              name: { type: string, default: screenshot.png, description: "File name, e.g. `checkout-after.png`." }
+              mimeType: { type: string, default: image/png, description: "`image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/avif`." }
+              data: { type: string, description: "Base64, optionally as a data URL." }
+              caption: { type: string, maxLength: 300, description: "What the image shows, e.g. `after`." }
+              source: { type: string, maxLength: 40, default: agent }
+              unavailable: { type: string, description: "Instead of `data`: why a screenshot could not be captured." }
+              token: { type: string }
+          examples:
+            image:
+              summary: Publish a screenshot
+              value: { name: after.png, mimeType: image/png, data: iVBORw0KGgoAAAANSUhEUgAAAAgAAAAI, caption: after }
+            unavailable:
+              summary: Say why there is none
+              value: { unavailable: There is no display on this computer. }
+    AgentMemoryCandidate:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/MemoryCandidateSchema" }
+          example: { statement: The notes API stores notes in memory only., evidence: src/store.ts, tags: [storage] }
+    AgentOpenChange:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              title: { type: string, description: Concise pull request title. }
+              body: { type: string, description: What changed and why. }
+              description: { type: string, description: Read when `body` is absent. }
+              draft: { type: boolean, default: false }
+              followUps: { type: array, items: { type: string }, description: "Recommendations beyond this change; shown on the task as follow-ups, never blocking." }
+              reproduced: { type: string, description: "After a recorded reproduction: the same reproduction's output now. Required then." }
+              token: { type: string }
+            required: [title]
+          example: { title: Add note tags, body: Notes can carry tags., draft: false }
+
+  responses:
+    AgentRunTokenRefused:
+      description: No run token was sent, or it is not an active lease's (unknown, expired or released).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Missing run token }
+    AgentImagePublished:
+      description: The image is published (or was already, in this run), or the missing screenshot is recorded.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              result: { $ref: "#/components/schemas/AgentImageResult" }
+            required: [ok, result]
+          example:
+            ok: true
+            result:
+              image: { id: att_2bbc5c15f8, name: after.png, mimeType: image/png, size: 187, caption: after }
+              url: /api/attachments/att_2bbc5c15f8
+              message: Image published. It appears in the run activity and on the completed task.
+    AgentImageRefused:
+      description: |
+        The image is invalid (type, size, data), blank (one flat colour or fully
+        transparent, as a locked screen produces) or the run already published
+        its maximum; `unavailable` gives no reason; the tool is not granted to
+        this run; or the run has finished.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: Say why the screenshot could not be captured (--reason) }
+    AgentMemoryCandidateRecorded:
+      description: The candidate, recorded for the PM. No memory was written.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              result:
+                type: object
+                properties:
+                  candidateId: { type: string }
+                  status: { type: string, description: "`pending` until the PM assesses it." }
+                  duplicate: { type: boolean, description: This run already proposed the same statement. }
+                  message: { type: string }
+                required: [candidateId, status, duplicate, message]
+            required: [ok, result]
+          example: { ok: true, result: { candidateId: memcand_b70489aef8, status: pending, duplicate: false, message: Candidate learning recorded for the PM to assess. No memory was written. } }
+    AgentMemoryCandidateRefused:
+      description: The body is invalid (`error` is the first issue), the statement holds what memory may not (a secret, a transcript), the run already proposed five, the tool is not granted to this run, or the run has finished.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: "Too small: expected string to have >=12 characters" }
+    AgentChangeRecorded:
+      description: The details are recorded for the platform to open the change request when the run completes, or one is already open.
+      x-unverified: true
+      x-unverified-reason: Needs a repository on a forge that supports change requests (GitHub, GitLab); a test's repositories are local, so the tool is not granted.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              ok: { type: boolean, const: true }
+              result: { $ref: "#/components/schemas/AgentChangeResult" }
+            required: [ok, result]
+          example:
+            ok: true
+            result:
+              status: deferred
+              provider: github
+              title: Add note tags
+              draft: false
+              followUps: []
+              message: Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.
+    AgentChangeRefused:
+      description: |
+        The tool is not granted to this run (its repository has no review
+        remote), discovery is open on the ticket or this is a repeat report's
+        investigation run, the forge is unavailable or has no change requests,
+        the title is missing, the reproduction is missing or not after the
+        change, or the run has finished.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { ok: false, error: This tool was not granted to this run. }
+
+  schemas:
+    AgentToolManifestEntry:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        method: { type: string, const: POST }
+        endpoint: { type: string }
+        input: { type: object, description: The tool's input as JSON Schema. }
+      required: [name, description, method, endpoint, input]
+    AgentTokenBody:
+      type: object
+      description: No input; the run token may be sent here instead of as a bearer header.
+      properties:
+        token: { type: string }
+    AgentEmptyResult:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        result: { type: object, maxProperties: 0 }
+      required: [ok, result]
+    AgentToolError:
+      type: object
+      description: A refusal; `needsYou` names what the user must do first, when that is why.
+      properties:
+        ok: { type: boolean, const: false }
+        error: { type: string }
+        needsYou: { type: string }
+      required: [ok, error]
+    AgentGrantSelector:
+      type: object
+      description: The grant, by id or by environment name.
+      properties:
+        grantId: { type: string }
+        environment: { type: string }
+        token: { type: string }
+    AgentCredentialCiphertext:
+      type: object
+      description: A credential encrypted under the install vault key; only a runtime holding the vault key opens it.
+      properties:
+        v: { type: integer, const: 1 }
+        alg: { type: string, const: xchacha20poly1305-ietf }
+        nonce: { type: string }
+        ciphertext: { type: string }
+      required: [v, alg, nonce, ciphertext]
+    AgentSealedBoxEnvelope:
+      type: object
+      description: Bytes sealed to one runtime's X25519 public key.
+      properties:
+        v: { type: integer, const: 1 }
+        alg: { type: string, const: x25519-xsalsa20-poly1305-sealedbox }
+        ephemeralPublicKey: { type: string }
+        ciphertext: { type: string }
+      required: [v, alg, ephemeralPublicKey, ciphertext]
+    AgentToolApprovalDecision:
+      type: object
+      properties:
+        decision: { type: string, enum: [allow, deny, pending] }
+        approvalId: { type: string, description: "With `pending`: the approval to poll." }
+        message: { type: string, description: "With `deny`: what the agent is told, and the way to do it instead." }
+      required: [decision]
+    AgentImageResult:
+      anyOf:
+        - type: object
+          description: Published.
+          properties:
+            image:
+              type: object
+              properties:
+                id: { type: string }
+                name: { type: string }
+                mimeType: { type: string }
+                size: { type: integer }
+                caption: { type: string }
+              required: [id, name, mimeType, size, caption]
+            url: { type: string, description: The attachment's URL on this API. }
+            message: { type: string }
+          required: [image, url, message]
+        - type: object
+          description: The same bytes were already published in this run; not attached again.
+          properties:
+            duplicate: { type: boolean, const: true }
+            url: { type: string }
+            message: { type: string }
+          required: [duplicate, url, message]
+        - type: object
+          description: The missing screenshot is recorded.
+          properties:
+            message: { type: string }
+          required: [message]
+    AgentChangeResult:
+      anyOf:
+        - type: object
+          description: Recorded; opened when the run completes.
+          properties:
+            status: { type: string, const: deferred }
+            provider: { type: string, description: "The forge, e.g. `github`." }
+            title: { type: string }
+            draft: { type: boolean }
+            followUps: { type: array, items: { type: string } }
+            message: { type: string }
+          required: [status, provider, title, draft, followUps, message]
+        - type: object
+          description: The workstream already has a change request.
+          properties:
+            status: { type: string, const: already_open }
+            url: { type: string }
+            message: { type: string }
+          required: [status, url, message]
+    AgentBrokerToken:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        accessToken: { type: string }
+        expiresAt: { type: string, format: date-time, description: "From the vendor's `expires_in`, with a safety margin." }
+        accountId: { type: string, description: "The vendor's account id." }
+        planType: { type: [string, "null"] }
+        harnessId: { type: string, enum: [codex, grok] }
+        billing: { type: string, const: subscription }
+        billingLabel: { type: string }
+      required: [ok, accessToken, expiresAt, accountId, planType, harnessId, billing, billingLabel]
+    AgentBrokerError:
+      type: object
+      properties:
+        ok: { type: boolean, const: false }
+        code:
+          type: string
+          enum: [broker_unavailable, capability_invalid, account_missing, account_revoked, account_needs_reconnect, lease_lost, vault_unavailable, refresh_failed, no_subscription_account]
+        error: { type: string }
+      required: [ok, code, error]

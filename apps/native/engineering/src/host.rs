@@ -89,6 +89,8 @@ pub struct Options {
     pub open_voice: bool,
     /// Development harness: open the New task dialog once the projects loaded.
     pub open_new_task: bool,
+    /// Development harness: open this ticket's page once the projects loaded.
+    pub open_task: Option<String>,
     /// Development harness: start with Settings open on this section;
     /// `--capture` captures that window.
     pub open_settings: Option<String>,

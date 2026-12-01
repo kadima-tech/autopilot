@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { ProjectNoteStatus, ProjectNoteTicketLink } from "./index";
-import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema } from "./discovery";
+import { DISCOVERY_PACKAGES_MAX, DiscoveryPackageSchema, UserConstraintsSchema } from "./discovery";
+import { APPLICATION_NAME_MAX, applicationIdSchema } from "./applications";
+import { PROJECT_MCP_NAME_MAX, ProjectMcpFieldsSchema } from "./project-mcps";
 
 export const PlanningSettingsSchema = z.object({
   autonomy: z.enum(["review", "board", "delegate"]).default("review"),
@@ -93,12 +95,19 @@ export type RepositoryVisibility = z.infer<typeof RepositoryVisibilitySchema>;
 const WorkstreamTarget = { workstreamId: z.string().min(1), workstreamTitle: z.string().max(300).optional() };
 
 const PlanningActionBase = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
-  z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
+  z.object({ kind: z.literal("create_task"), title: z.string().trim().min(1).max(300), objective: z.string().max(30000).default(""), status: z.enum(["backlog", "planned"]).default("backlog"), applicationId: applicationIdSchema().optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
+  z.object({ kind: z.literal("update_task"), taskId: z.string().min(1), title: z.string().trim().min(1).max(300).optional(), objective: z.string().max(30000).optional(), status: z.enum(["backlog", "planned", "in_progress", "in_review", "done", "cancelled"]).optional(), applicationId: applicationIdSchema().nullable().optional(), designDecision: DesignDecisionSchema.optional(), designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional() }),
   z.object({
     kind: z.literal("delegate"),
     taskId: z.string().min(1),
     objective: z.string().trim().min(1).max(30000),
+    /**
+     * Constraints the user stated in the conversation (for example "no
+     * database operations by hand"), each quoted exactly as they said it.
+     * They are carried verbatim into the worker's brief, and discovery marks
+     * an approach that breaks one.
+     */
+    constraints: UserConstraintsSchema.default([]),
     repoId: z.string().optional(),
     risk: z.enum(["low", "medium", "high", "critical"]).default("low"),
     /**
@@ -117,6 +126,22 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("add_repository"), forge: z.string().trim().min(1).max(80), fullName: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(200).optional(), remoteUrl: z.string().trim().min(1).max(500).optional(), defaultBranch: z.string().trim().min(1).max(200).optional(), visibility: RepositoryVisibilitySchema.optional() }),
   /** Create a new repository on the connected forge account, then link it. */
   z.object({ kind: z.literal("create_repository"), forge: z.string().trim().min(1).max(80), owner: z.string().trim().min(1).max(100).optional(), name: z.string().trim().min(1).max(100), visibility: RepositoryVisibilitySchema, description: z.string().trim().min(1).max(350).optional() }),
+  /**
+   * Add, rename, relink or remove one of the project's applications. With no
+   * `applicationId`, `name` adds a new one; `repoId` names the project
+   * repository it lives in (null unlinks). Linking a repository or removing an
+   * application always waits for the user's approval. `applicationName` is
+   * filled by the control plane when it is proposed, so the card names it.
+   */
+  z.object({
+    kind: z.literal("save_application"),
+    applicationId: applicationIdSchema().optional(),
+    name: z.string().trim().min(1).max(APPLICATION_NAME_MAX).optional(),
+    repoId: z.string().trim().min(1).max(64).nullable().optional(),
+    remove: z.boolean().optional(),
+    applicationName: z.string().max(APPLICATION_NAME_MAX).optional(),
+    repoName: z.string().max(200).optional(),
+  }),
   /**
    * Archive one of the project's workstreams, as its header's Archive does.
    * Archiving is reversible and keeps the branch. `workstreamTitle` is filled
@@ -196,6 +221,15 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
     designDecision: DesignDecisionSchema.optional(),
     designReason: z.string().trim().min(1).max(DESIGN_DECISION_MAX_REASON).optional(),
   }),
+  /**
+   * Add (no `mcpId`) or change one of the project's MCP servers and which
+   * agents may use it: the same configuration the MCPs tab saves. Credentials
+   * are never part of it; once applied, each missing one is asked for through
+   * the protected reply in this conversation.
+   */
+  z.object({ kind: z.literal("save_mcp"), mcpId: z.string().min(1).optional(), ...ProjectMcpFieldsSchema.shape }),
+  /** Remove one of the project's MCP servers. `mcpName` is filled when it is proposed. */
+  z.object({ kind: z.literal("remove_mcp"), mcpId: z.string().min(1), mcpName: z.string().max(PROJECT_MCP_NAME_MAX).optional() }),
 ]);
 export const PlanningActionSchema = PlanningActionBase.superRefine((value, ctx) => {
   if ("designDecision" in value) validateDesignDecision(value, ctx);
@@ -251,7 +285,8 @@ export function refinementTicketObjective(input: {
 }
 /** Who originated a planning surface. MCP conversations are visible approval surfaces, not a second PM. */
 /** `canvas` is the design canvas's own agent: a project conversation outside the PM's threads. */
-export type PlanningConversationKind = "pm" | "mcp" | "breakout" | "canvas";
+/** `agent` is where the PM answers another agent's questions (agent-threads.ts); it is never listed. */
+export type PlanningConversationKind = "pm" | "mcp" | "breakout" | "canvas" | "agent";
 export interface PlanningConversation { id: string; projectId: string; title: string; updatedAt: string; kind?: PlanningConversationKind }
 
 /**

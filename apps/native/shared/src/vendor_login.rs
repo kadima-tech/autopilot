@@ -198,6 +198,30 @@ pub fn scan_output(output: &str, pattern: &str) -> Option<Found> {
     Some(Found { secret, ended })
 }
 
+/// What a device-code sign-in asks the user to do: open `url` (on any
+/// device) and confirm `code`. Neither is a credential; the code only lets
+/// the person who started the sign-in approve it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevicePrompt {
+    pub url: String,
+    /// The code to confirm, when the URL carries it (`user_code=`).
+    pub code: Option<String>,
+}
+
+/// The approval page a device-code sign-in printed, by the declared pattern;
+/// colour codes are ignored. `None` until the CLI has printed it.
+pub fn device_prompt(output: &str, pattern: &str) -> Option<DevicePrompt> {
+    let escapes = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").ok()?;
+    let clean = escapes.replace_all(output, "");
+    let url = regex::Regex::new(pattern).ok()?.find(&clean)?.as_str().trim_end_matches(['.', ',', ')']).to_owned();
+    let code = url
+        .split_once('?')
+        .and_then(|(_, query)| query.split('&').find_map(|pair| pair.strip_prefix("user_code=")))
+        .filter(|code| !code.is_empty())
+        .map(str::to_owned);
+    Some(DevicePrompt { url, code })
+}
+
 /// [`scan_output`]'s credential, for output that is complete.
 pub fn find_in_output(output: &str, pattern: &str) -> Option<String> {
     scan_output(output, pattern).map(|found| found.secret)
@@ -359,9 +383,88 @@ fn terminal_capture(
     ))
 }
 
+/// Run a device-code sign-in: the CLI prints where to approve it and waits.
+/// Its output is read as it arrives, so `on_prompt` hears of the page the
+/// moment it is printed; the output itself is kept only in memory.
+fn device_code_sign_in(
+    binary: &Path,
+    args: &[String],
+    home_env: &str,
+    home: &Path,
+    pattern: &str,
+    vendor: &str,
+    on_prompt: &(dyn Fn(DevicePrompt) + Sync),
+) -> Result<(), String> {
+    use std::io::Read;
+    use std::sync::{Arc, Mutex};
+    let mut child = Command::new(binary)
+        .args(args)
+        .env(home_env, home)
+        .current_dir(home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start the {vendor} sign-in: {error}"))?;
+    let output = Arc::new(Mutex::new(String::new()));
+    let readers: Vec<_> = [
+        child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+        child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|mut pipe| {
+        let output = output.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 1024];
+            while let Ok(read) = pipe.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                output.lock().unwrap_or_else(|p| p.into_inner()).push_str(&String::from_utf8_lossy(&chunk[..read]));
+            }
+        })
+    })
+    .collect();
+    let started = Instant::now();
+    let mut prompted = false;
+    let result = loop {
+        if !prompted {
+            let text = output.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            if let Some(prompt) = device_prompt(&text, pattern) {
+                prompted = true;
+                on_prompt(prompt);
+            }
+        }
+        match child.try_wait().map_err(|error| error.to_string())? {
+            Some(status) if status.success() => break Ok(()),
+            Some(_) => break Err(format!("The {vendor} sign-in was cancelled or failed.")),
+            None if started.elapsed() > SIGN_IN_TIMEOUT => {
+                let _ = child.kill();
+                break Err(format!("The {vendor} sign-in was not approved within 10 minutes."));
+            }
+            None => std::thread::sleep(Duration::from_millis(300)),
+        }
+    };
+    for reader in readers {
+        let _ = reader.join();
+    }
+    output.lock().unwrap_or_else(|p| p.into_inner()).zeroize();
+    result
+}
+
 /// Sign in with `method` of `harness` and return the fresh credential. Blocks
 /// until the sign-in ends; run it off the UI thread.
 pub fn sign_in(harness: &Harness, method: &CredentialMethod) -> Result<VendorLogin, String> {
+    sign_in_with(harness, method, &|_| {})
+}
+
+/// [`sign_in`], telling `on_prompt` where to approve a device-code sign-in.
+pub fn sign_in_with(
+    harness: &Harness,
+    method: &CredentialMethod,
+    on_prompt: &(dyn Fn(DevicePrompt) + Sync),
+) -> Result<VendorLogin, String> {
     let definition = harness
         .definition
         .as_ref()
@@ -412,6 +515,14 @@ pub fn sign_in(harness: &Harness, method: &CredentialMethod) -> Result<VendorLog
         .login_file
         .as_deref()
         .ok_or_else(|| format!("{vendor} declares neither a login file nor an output pattern."))?;
+    if let Some(pattern) = spec.verification_url_pattern.as_deref() {
+        device_code_sign_in(&binary, args, &spec.home_env, &home.0, pattern, &vendor, on_prompt)?;
+        let mut json = std::fs::read_to_string(home.0.join(login_file))
+            .map_err(|_| format!("The {vendor} sign-in finished, but no login file was written."))?;
+        let login = parse_login_file(&json, spec, &vendor);
+        json.zeroize();
+        return login;
+    }
     let child = Command::new(&binary)
         .args(args)
         .env(&spec.home_env, &home.0)
@@ -451,7 +562,25 @@ mod tests {
             }),
             output_pattern: None,
             terminal: false,
+            verification_url_pattern: None,
         }
+    }
+
+    #[test]
+    fn a_device_code_prompt_is_read_from_the_cli_output() {
+        let pattern = r"https://[^\s]+/device[^\s]*";
+        assert_eq!(device_prompt("Waiting…", pattern), None);
+        // What `grok login --device-auth` prints, colour codes included.
+        let output = "To sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=DKCM-EQHW\n\nConfirm this code in your browser:\n\n  DKCM-EQHW\n\n\x1b[90mOnly continue with a code you requested.\x1b[0m\n";
+        assert_eq!(
+            device_prompt(output, pattern),
+            Some(DevicePrompt {
+                url: "https://accounts.x.ai/oauth2/device?user_code=DKCM-EQHW".into(),
+                code: Some("DKCM-EQHW".into()),
+            })
+        );
+        let bare = device_prompt("Open https://example.com/device.", pattern).unwrap();
+        assert_eq!((bare.url.as_str(), bare.code), ("https://example.com/device", None));
     }
 
     #[test]

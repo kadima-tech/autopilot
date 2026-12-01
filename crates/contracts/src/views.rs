@@ -220,7 +220,10 @@ pub enum TerminalStatus {
 #[view]
 pub struct TerminalView {
     pub id: String,
+    /// Empty for a shell in a repository's main-branch checkout.
     pub workstream_id: String,
+    /// The repository whose main-branch checkout the shell works in.
+    pub repository_id: Option<String>,
     pub name: String,
     pub cwd: String,
     pub shell: String,
@@ -314,6 +317,10 @@ pub struct ProjectTaskWorkstreamView {
     pub result_images: Vec<ImageOutput>,
     pub result_visual_evidence: Option<VisualEvidence>,
     pub result_diffstat: Option<Diffstat>,
+    /// Optional recommendations the engineer left at sign-off; not blockers.
+    pub result_follow_ups: Vec<String>,
+    /// The branch's CI as last observed; null before any read.
+    pub ci: Option<CiObservation>,
 }
 
 /* ------------------------------------------------------------------ */
@@ -385,6 +392,8 @@ pub struct ProjectTaskDiscovery {
     pub decision: Option<ProjectTaskDiscoveryDecision>,
     pub workstream_id: Option<String>,
     pub updated_at: String,
+    /// The discovery step itself failed (its turn could not run), rather than asking a person.
+    pub failed: bool,
     pub label: String,
     pub open: bool,
 }

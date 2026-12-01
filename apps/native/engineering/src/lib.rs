@@ -17,6 +17,7 @@ mod capture;
 mod control;
 mod desktop;
 mod host;
+mod local_runtime;
 mod palette;
 mod preferences;
 mod shell;
@@ -41,7 +42,7 @@ gpui::actions!(app, [Quit, CloseWindow, OpenPreferences]);
 
 const USAGE: &str = "usage: autopilot-engineering [--api URL] [--web URL] \
 [--screen VIEW] [--workstream ID] [--tab activity|changes] \
-[--state PATH] [--control] [--open-usage] [--open-voice] [--open-new-task] [--open-settings SECTION] \
+[--state PATH] [--control] [--open-usage] [--open-voice] [--open-new-task] [--open-task ID] [--open-settings SECTION] \
 [--open-updates check|available|blocked|current|failed] [--open-bug-report none|FAILING_CALL_JSON] \
 [--window-size WxH] \
 [--capture PATH [--capture-delay-ms N] [--exit-after-capture] [--capture-hidden]]";
@@ -55,6 +56,7 @@ fn parse_args() -> Result<Options, String> {
     let mut open_usage = false;
     let mut open_voice = false;
     let mut open_new_task = false;
+    let mut open_task = None;
     let mut open_settings = None;
     let mut open_updates = None;
     let mut open_bug_report = None;
@@ -87,6 +89,8 @@ fn parse_args() -> Result<Options, String> {
             "--open-voice" => open_voice = true,
             // Development harness: the New task dialog, once the projects loaded.
             "--open-new-task" => open_new_task = true,
+            // Development harness: a ticket's page, once the projects loaded.
+            "--open-task" => open_task = Some(value("--open-task")?),
             "--open-settings" => open_settings = Some(value("--open-settings")?),
             // Development harness: the update dialog, checking for real
             // (`check`) or showing a fixed state for a screenshot.
@@ -140,6 +144,7 @@ fn parse_args() -> Result<Options, String> {
         open_usage,
         open_voice,
         open_new_task,
+        open_task,
         open_settings,
         open_updates,
         open_bug_report,
@@ -154,7 +159,8 @@ fn default_state() -> Option<PathBuf> {
     Some(autopilot_shared::local_plugins::support_dir()?.join("state.json"))
 }
 
-/// The few icons the native app draws from SVG.
+/// The icons the native app draws from SVG: its own, and the ones the UI
+/// components ship (`autopilot_ui::icons`).
 struct Assets;
 
 impl gpui::AssetSource for Assets {
@@ -163,12 +169,16 @@ impl gpui::AssetSource for Assets {
             bug_report::ICON => Some(std::borrow::Cow::Borrowed(include_bytes!(
                 "../assets/icons/bug.svg"
             ))),
-            _ => None,
+            other => autopilot_ui::icons::asset(other).map(std::borrow::Cow::Borrowed),
         })
     }
 
-    fn list(&self, _path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
-        Ok(vec![bug_report::ICON.into()])
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        Ok(std::iter::once(bug_report::ICON.to_owned())
+            .chain(autopilot_ui::icons::assets())
+            .filter(|asset| asset.starts_with(path))
+            .map(Into::into)
+            .collect())
     }
 }
 
@@ -186,11 +196,14 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
     let open_usage = options.open_usage;
     let open_voice = options.open_voice;
     let open_new_task = options.open_new_task;
+    let open_task = options.open_task.clone();
     let open_settings = options.open_settings.clone();
     let open_updates = options.open_updates.clone();
     let open_bug_report = options.open_bug_report.clone();
+    autopilot_ui::locale::init();
     Application::new()
         .with_assets(Assets)
+        .with_http_client(autopilot_ui::web_client::WebClient::new())
         .run(move |cx: &mut App| {
             cx.on_action(|_: &Quit, cx| cx.quit());
             // Deferred for the same reason as Preferences below: the window
@@ -208,6 +221,18 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 }
             })
             .detach();
+
+            // This computer's runtime, when the app ships one (a published build).
+            let harness_run = options.capture.path.is_some() || options.control;
+            if let Some(runtime) =
+                local_runtime::start(&options.api, options.token.as_deref(), harness_run)
+            {
+                cx.on_app_quit(move |_| {
+                    runtime.stop();
+                    async {}
+                })
+                .detach();
+            }
 
             // The window binds the keys and builds the menus from the layout.
             let (registry, plugin_bindings) = host::plugins(&extra);
@@ -276,6 +301,13 @@ pub fn run(extra: Vec<Box<dyn Plugin>>) {
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
                     let _ = window.update(cx, |view, window, cx| view.open_new_task(window, cx));
+                })
+                .detach();
+            }
+            if let Some(id) = open_task {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                    let _ = window.update(cx, |view, window, cx| view.open_task_page(&id, window, cx));
                 })
                 .detach();
             }

@@ -126,9 +126,7 @@ pub async fn create_mcp_client(
     input: &autopilot_contracts::mcp::McpClientCreateInput,
 ) -> Result<(McpClientView, String)> {
     if let Some(project_id) = &input.project_id {
-        let found: Option<String> =
-            sqlx::query_scalar("select id from projects where id = $1").bind(project_id).fetch_optional(db).await?;
-        if found.is_none() {
+        if !crate::domain::projects::exists(db, project_id).await? {
             return Err(McpRefusal("Unknown project".into()).into());
         }
     }

@@ -1,0 +1,54 @@
+{
+  "$comment": "The developer portal's table of contents. The docs app in kadima-tech/autopilot-web (apps/docs) renders exactly these files, in this order; pnpm docs:check checks every one of them against the code. A page is any Markdown file in this repository that opens with a # Title.",
+  "title": "Autopilot developers",
+  "description": "Build on, extend and work on Autopilot: the API, the MCP endpoint, plugins and the system's architecture.",
+  "repository": "https://github.com/kadima-tech/autopilot",
+  "branch": "main",
+  "sections": [
+    {
+      "label": "Start here",
+      "pages": [
+        { "slug": "", "file": "docs/portal/index.md", "label": "Overview" },
+        { "slug": "local-setup", "file": "docs/portal/local-setup.md" },
+        { "slug": "repository-rules", "file": "AGENTS.md", "label": "Repository rules" },
+        { "slug": "contributing-docs", "file": "docs/portal/contributing-docs.md" }
+      ]
+    },
+    {
+      "label": "API",
+      "pages": [
+        { "slug": "api", "file": "docs/portal/api.md", "label": "Using the API" },
+        { "slug": "api/reference", "openapi": "docs/portal/reference/openapi.json", "label": "API reference" },
+        { "slug": "api/commands", "file": "docs/portal/reference/commands.md" },
+        { "slug": "api/rust-server", "file": "docs/server.md", "label": "The Rust control plane" }
+      ]
+    },
+    {
+      "label": "MCP",
+      "pages": [
+        { "slug": "mcp", "file": "docs/mcp.md", "label": "External MCP clients" },
+        { "slug": "mcp/tools", "file": "docs/portal/reference/mcp-tools.md", "label": "Tool reference" }
+      ]
+    },
+    {
+      "label": "Plugins",
+      "pages": [
+        { "slug": "plugins", "file": "docs/portal/plugins.md", "label": "Plugin development" },
+        { "slug": "plugins/manifest", "file": "docs/portal/reference/plugin-manifest.md", "label": "Manifest reference" },
+        { "slug": "plugins/server-api", "file": "docs/portal/reference/plugin-host-api.md", "label": "Server plugin API" },
+        { "slug": "plugins/architecture", "file": "docs/architecture/06-plugin-architecture.md", "label": "Plugin architecture" }
+      ]
+    },
+    {
+      "label": "Architecture",
+      "pages": [
+        { "slug": "architecture", "file": "docs/portal/architecture.md", "label": "System overview" },
+        { "slug": "architecture/components", "file": "docs/portal/reference/components.md" },
+        { "slug": "architecture/environment-access", "file": "docs/architecture/07-environment-access.md" },
+        { "slug": "architecture/github-access", "file": "docs/github-access.md", "label": "GitHub access for workers" },
+        { "slug": "architecture/worker-encryption", "file": "docs/worker-encryption.md", "label": "Worker encryption" },
+        { "slug": "architecture/deployment", "file": "docs/deployment.md", "label": "Deployment" }
+      ]
+    }
+  ]
+}

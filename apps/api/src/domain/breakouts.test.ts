@@ -328,7 +328,7 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   const first = (await f.service.lease("rt", ["codex"]))!;
   assert.equal(first.purpose, "canvas");
   assert.equal(first.chat?.surface, "canvas");
-  assert.deepEqual(first.chat?.promptParts, ["role.canvas"]);
+  assert.deepEqual(first.chat?.promptParts, ["role.canvas", "ui.a2ui"]);
   assert.equal(first.chat?.session, "harness-resume");
   assert.ok(!first.chat?.toolGrants.some((grant) => grant.id.startsWith("planning.")), "no planning tools");
   assert.equal(first.resumeSessionId, null);
@@ -353,6 +353,46 @@ test("the canvas agent has its own conversation and surface, and each turn resum
   assert.doesNotMatch(second.task.message ?? "", /settings screen|Rendered it/);
   const detail = await f.service.detail(canvas.id);
   assert.equal(detail.conversation.kind, "canvas");
+});
+
+test("a design ticket gets a design sub-agent of its own, told its ticket and brief", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  await f.db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog')`);
+  await f.db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'A feature', 'feature', 'backlog')`);
+  await f.db.rows(`insert into design_reviews (id, project_id, project_task_id, title, brief, mode) values ('dr1', 'p1', 'task_d', 'Redesign', 'Make the ticket detail calmer.', 'annotated-spec')`);
+  const project = await f.service.openCanvas("p1", "Design canvas");
+  const ticket = await f.service.openCanvas("p1", "Design: Redesign ticket detail", "task_d");
+  assert.notEqual(ticket.id, project.id, "the ticket's agent is not the project's canvas agent");
+  assert.equal(ticket.designTaskId, "task_d");
+  assert.equal((await f.service.openCanvas("p1", "Design: again", "task_d")).id, ticket.id, "one per ticket");
+  assert.equal((await f.service.openCanvas("p1", "Design canvas")).id, project.id, "the project's canvas agent is unchanged");
+  await assert.rejects(f.service.openCanvas("p1", "Design", "task_f"), /Design ticket not found/);
+
+  await f.service.message(ticket.id, { text: "Start", requestId: "d1" });
+  const lease = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(lease.purpose, "canvas");
+  assert.equal(lease.task.title, "Design ticket: Redesign ticket detail");
+  assert.match(lease.task.objective, /design sub-agent for design ticket/);
+  assert.match(lease.task.objective, /Make the ticket detail calmer/);
+  const caller = await f.service.turnToolCaller(lease.tools?.token ?? "");
+  assert.equal(caller?.conversationId, ticket.id, "its tool calls name the conversation, so the canvas tools find the ticket");
+  const fence = { runId: lease.runId, leaseId: lease.leaseId, epoch: lease.epoch };
+  await f.service.handle("rt", { type: "planning.event", ...fence, event: { type: "session.started", payload: { sessionId: "sess-d", resumable: true } } });
+  await f.service.handle("rt", { type: "planning.complete", ...fence, status: "completed", summary: "Round 1." });
+
+  // Reset: a fresh conversation replaces it, so the agent starts over from the brief.
+  const fresh = await f.service.openCanvas("p1", "Design: Redesign ticket detail", "task_d", true);
+  assert.notEqual(fresh.id, ticket.id);
+  assert.equal(fresh.designTaskId, "task_d");
+  assert.equal((await f.service.openCanvas("p1", "Design: again", "task_d")).id, fresh.id, "still one per ticket");
+  assert.equal(await f.service.turnToolCaller(lease.tools?.token ?? ""), null, "the old turn's tools stop working");
+  assert.equal((await f.service.openCanvas("p1", "Design canvas")).id, project.id, "the project's canvas agent is untouched");
+  await assert.rejects(f.service.openCanvas("p1", "Design canvas", null, true), /Only a design ticket/);
+  await f.service.message(fresh.id, { text: "Start again", requestId: "d2" });
+  const again = (await f.service.lease("rt", ["codex"]))!;
+  assert.equal(again.resumeSessionId, null, "no earlier harness session resumes");
+  assert.match(again.task.objective, /Make the ticket detail calmer/, "the brief is kept");
 });
 
 test("each conversation kind's tool calls are checked under its own role", () => {

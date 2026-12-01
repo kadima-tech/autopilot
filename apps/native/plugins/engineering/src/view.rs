@@ -17,7 +17,9 @@ use crate::fork::ForkDialog;
 use autopilot_kit::widgets;
 use autopilot_chat::WidgetRegistry;
 use autopilot_kit::ci_panel::{CiEvent, CiPanel};
+use autopilot_kit::stages_panel::{StagesEvent, StagesPanel};
 use autopilot_kit::verify_inspector::VerifyInspector;
+use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
 use autopilot_plugin::{Host, ViewContext, Workspace};
@@ -44,32 +46,40 @@ const CHAT_SLOT: &str = "chat";
 enum Tab {
     Activity,
     Task,
+    /// Discovery and Review either side of the implementation.
+    Stages,
     Changes,
     Memory,
     /// Run the tests, run the app and take a screenshot from the playbook.
     Verify,
     /// The runs and logs of the branch the work builds against.
     Ci,
+    /// Shells in the work's checkout.
+    Terminal,
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [
+    const ALL: [Tab; 8] = [
         Tab::Activity,
         Tab::Task,
+        Tab::Stages,
         Tab::Changes,
         Tab::Memory,
         Tab::Verify,
         Tab::Ci,
+        Tab::Terminal,
     ];
 
     fn key(self) -> &'static str {
         match self {
             Tab::Activity => "activity",
             Tab::Task => "task",
+            Tab::Stages => "stages",
             Tab::Changes => "changes",
             Tab::Memory => "memory",
             Tab::Verify => "verify",
             Tab::Ci => "ci",
+            Tab::Terminal => "terminal",
         }
     }
 
@@ -77,10 +87,12 @@ impl Tab {
         match self {
             Tab::Activity => "Activity",
             Tab::Task => "Run",
+            Tab::Stages => "Stages",
             Tab::Changes => "Changes",
             Tab::Memory => "Memory",
             Tab::Verify => "Check",
             Tab::Ci => "CI",
+            Tab::Terminal => "Terminal",
         }
     }
 
@@ -129,6 +141,11 @@ pub struct EngineeringScreen {
     /// The CI tab: the selected work's branch runs and their logs.
     ci: Entity<CiPanel>,
     _ci: Subscription,
+    /// The Terminal tab: shells in the selected work's checkout.
+    terminal: Entity<TerminalPanel>,
+    /// The Stages tab: Discovery, the implementation and Review.
+    stages: Entity<StagesPanel>,
+    _stages: Subscription,
     /// The run, build and test steps beside Activity, shown while the work
     /// waits in review or the merge queue (`verify::shows_steps`).
     inspector: Entity<VerifyInspector>,
@@ -150,6 +167,7 @@ impl EngineeringScreen {
         others.sync(&app.config);
         let verify = cx.new(|_| VerifyPanel::new(context.client.clone()));
         let ci = cx.new(|cx| CiPanel::new(context.client.clone(), cx));
+        let terminal = cx.new(|cx| TerminalPanel::new(context.client.clone(), cx));
         let host = context.host.clone();
         let ci_events = cx.subscribe(&ci, move |this, _, event: &CiEvent, cx| {
             match event {
@@ -157,12 +175,19 @@ impl EngineeringScreen {
             }
             cx.notify();
         });
+        let stages = cx.new(|_| StagesPanel::new(context.client.clone()));
+        let stage_events = cx.subscribe(&stages, |this, _, event: &StagesEvent, _| match event {
+            StagesEvent::OpenTicket(id) => this.open_stage_ticket(id),
+        });
         let inspector = cx.new(|_| VerifyInspector::new(context.client.clone()));
         let mut screen = Self {
             others,
             verify,
             ci,
             _ci: ci_events,
+            terminal,
+            stages,
+            _stages: stage_events,
             inspector,
             client: context.client,
             links: context.links,

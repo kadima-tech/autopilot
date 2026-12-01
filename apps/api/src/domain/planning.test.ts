@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PLANNING_CONTEXT_MAX_LINE_LENGTH } from "@autopilot/contracts";
+import { PLANNING_CONTEXT_MAX_LINE_LENGTH, PLANNING_RULES } from "@autopilot/contracts";
+import { userConstraints } from "@autopilot/contracts/discovery";
+import { FINISHED_WORKSTREAM_NOTE } from "./planning-workstreams";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
@@ -588,6 +590,19 @@ test('the PM archives and replies in its project workstreams through the action 
  });
 });
 
+test('a PM message to a finished workstream only asks it a question',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'board',maxWorkers:1});
+ await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws-merged','p1','task1','Step 1','agent/step-1','done'),('ws-open','p1','task1','Step 1 review','agent/step-1-review','ready_to_merge')`);
+ const delivered=async(id:string)=>(await f.db.rows<any>(`select payload from events where workstream_id=$1 and type='user.message' order by seq`,[id])).map(e=>String(e.payload.text));
+ const sent=await f.service.tool(f.token,action('step-2',{kind:'message_workstream',workstreamId:'ws-merged',text:'Now do step 2.'}));
+ assert.equal((sent.result as any).status,'applied',JSON.stringify(sent.result));
+ assert.deepEqual(await delivered('ws-merged'),[`${FINISHED_WORKSTREAM_NOTE}\n\nNow do step 2.`],'a merged workstream\'s worker is told to answer, not to take on the work');
+ await f.service.tool(f.token,action('open',{kind:'message_workstream',workstreamId:'ws-open',text:'Rename the flag.'}));
+ assert.deepEqual(await delivered('ws-open'),['Rename the flag.'],'an unfinished workstream gets the message as sent');
+ assert.match(PLANNING_RULES,/never send new work to a finished workstream/);
+});
+
 test('the PM reads a worker\'s whole reply and follows up with it in the same conversation',async t=>{
  const f=await fixture();t.after(f.close);
  await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch,status) values('ws-research','p1','task1','Middleware research','agent/research','ready_to_merge'),('ws-other','p2','task2','Other project','agent/other','ready_to_merge')`);
@@ -829,6 +844,37 @@ test('a session is not resumed on another harness, and a failed resume restarts 
  assert.equal(state.mode,'fresh');assert.equal(state.turn,1);assert.equal(state.harnessSessionId,'sess-3');
 });
 
+test('a fresh turn on another computer carries the recent exchange inline, with the conversation first in its context file',async t=>{
+ const f=await fixture();t.after(f.close);
+ await finishTurn(f,f.lease,'sess-1');
+ await f.db.rows(`update chat_turns set runtime_id='elsewhere' where id=$1`,[f.lease.runId]);
+ await f.service.message(f.conversation.id,{text:'The design for that ticket is done, pick it up',requestId:'second'});
+ const moved=(await f.service.lease('rt',['codex']))!;
+ assert.equal(moved.resumeSessionId,null,'a fresh session');
+ const message=moved.task.message??'';
+ assert.match(message,/Help me plan/,'the earlier user message is inline');
+ assert.match(message,new RegExp(`Reply from ${f.lease.runId}`),'and the PM reply that "that ticket" refers to');
+ assert.match(message,/The design for that ticket is done/);
+ assert.match(message,/context file/,'it says where the rest of the conversation is');
+ const objective=moved.task.objective;
+ assert.ok(objective.indexOf('Help me plan')<objective.indexOf('"needsDecision"'),'the conversation comes before the brief, so a cut-short read still has it');
+});
+
+test('a fresh turn carries at most the last ten messages, and always everything since the last reply',async t=>{
+ const f=await fixture();t.after(f.close);
+ let lease:any=f.lease;
+ for(let i=2;i<=8;i++){
+  await finishTurn(f,lease,`sess-${i}`);
+  await f.db.rows(`update chat_turns set runtime_id='elsewhere' where id=$1`,[lease.runId]);
+  await f.service.message(f.conversation.id,{text:`Message ${i}`,requestId:`m${i}`});
+  lease=(await f.service.lease('rt',['codex']))!;
+ }
+ const message=lease.task.message??'';
+ const quoted=(message.match(/"text": "/g)??[]).length;
+ assert.equal(quoted,10,'ten messages');
+ assert.match(message,/Message 8/);assert.doesNotMatch(message,/Help me plan/,'the oldest fall out');
+});
+
 test('a PM reads a page the user links: its fetch goes through the project tool approvals and the card is in the PM chat',async t=>{
  // Issue #624: the PM lease carried no approval endpoint, so headless Claude
  // refused WebFetch with nobody to ask and the PM could not open the link.
@@ -863,4 +909,52 @@ test('a PM reads a page the user links: its fetch goes through the project tool 
  // A finished PM turn cannot ask any more.
  await f.service.cancel(f.conversation.id);
  assert.equal((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).ok,false);
+});
+
+test('the PM finds any ticket by search, however many tickets the brief leaves out',async t=>{
+ const f=await fixture();t.after(f.close);
+ // A tracker-synced project: well over a hundred open backlog tickets, so the
+ // brief's index cannot hold them all, then the Linear ticket the user names.
+ for(let i=0;i<150;i++) await f.db.rows(`insert into project_tasks(id,project_id,title,status,created_at) values($1,'p1',$2,'backlog',now()-interval '30 days'+($3::int*interval '1 minute'))`,[`old${i}`,`Backlog ${i}`,i]);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,objective,status,external_identifier) values('signed','p1','Signed CDN URLs (editor)','Derive media URLs from asset identity behind the seam.','backlog','COR-4868')`);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,status,external_metadata) values('labelled','p1','Retry uploads','done',$1::jsonb)`,[JSON.stringify({identifier:'GH-12',labels:['media-pipeline','bug']})]);
+ await f.db.rows(`insert into project_tasks(id,project_id,title,objective) values('other-project','p2','Signed CDN URLs elsewhere','COR-4868 in another project')`);
+ await f.service.cancel(f.conversation.id);
+ await f.service.message(f.conversation.id,{text:'COR-4868 can be picked up now',requestId:'pick-up'});
+ const next=(await f.service.lease('rt',['codex']))!;
+ assert.match(next.task.objective,/"query"/,'the turn brief tells the PM it can search tickets');
+ const search=async(query:string)=>(await f.service.tool(next.tools!.token,{tool:'context',input:{query}})).result as any;
+
+ const byIdentifier=await search('cor-4868');
+ assert.deepEqual(byIdentifier.tickets.map((t:any)=>t.id),['signed'],'a tracker identifier finds the ticket, case-insensitively, in this project only');
+ assert.deepEqual(byIdentifier.tickets[0].matched,['externalIdentifier']);
+ assert.equal(byIdentifier.tickets[0].status,'backlog');
+ assert.deepEqual((await search('signed')).tickets.map((t:any)=>t.id),['signed'],'an internal id finds it');
+ assert.deepEqual((await search('cdn editor')).tickets.map((t:any)=>t.id),['signed'],'every word must match, here in the title');
+ const byBody=await search('asset identity');
+ assert.deepEqual(byBody.tickets.map((t:any)=>t.id),['signed']);
+ assert.match(byBody.tickets[0].excerpt,/asset identity/,'a body match shows where it matched');
+ const byLabel=await search('media-pipeline');
+ assert.deepEqual(byLabel.tickets.map((t:any)=>({id:t.id,status:t.status,externalIdentifier:t.externalIdentifier,labels:t.labels})),[{id:'labelled',status:'done',externalIdentifier:'GH-12',labels:['media-pipeline','bug']}],'labels are searched and settled tickets are found too');
+ assert.deepEqual((await search('gh-12')).tickets.map((t:any)=>t.id),['labelled'],'an identifier kept only in tracker metadata is found');
+ const many=await search('backlog');
+ assert.equal(many.total,150,'the total says how many matched');
+ assert.equal(many.tickets.length,20,'results are bounded');
+ assert.deepEqual((await search('100%_')).tickets,[],'like wildcards in a query are literal');
+ await assert.rejects(f.service.tool(next.tools!.token,{tool:'context',input:{query:'x',bogus:1}}),/bogus/,'an unknown filter is still named');
+});
+
+test('constraints the user stated to the PM reach the worker brief verbatim',async t=>{
+ const f=await fixture();t.after(f.close);
+ await f.service.saveSettings('p1',{autonomy:'review',maxWorkers:2});
+ let sent:any=null;
+ f.commands.execute=async(command:any)=>{sent=command;return {ok:true,result:{workstreamId:'ws-1'}};};
+ const constraint='no database operations by hand — the dev DB is shared';
+ const proposed=await f.service.tool(f.token,action('constrained',{kind:'delegate',taskId:'task1',objective:'Unblock deploys. A no-op migration plus a runbook is one way.',constraints:[constraint]}));
+ await f.service.applyAction((proposed.result as any).actionId);
+ assert.equal(sent?.type,'task.create');
+ const objective=String(sent.payload.objective);
+ assert.match(objective,/^Unblock deploys\. A no-op migration plus a runbook is one way\.\n\n## Constraints you stated\n/);
+ assert.ok(objective.includes(`- "${constraint}"`),objective);
+ assert.deepEqual(userConstraints(objective),[constraint]);
 });

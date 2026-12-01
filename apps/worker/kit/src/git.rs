@@ -380,8 +380,9 @@ async fn merge_head(worktree: &Path) -> String {
 /// A plain `git commit` while `MERGE_HEAD` exists is a merge commit, so the
 /// branch gets both parents even when the agent only resolved file contents.
 /// A genuinely unresolved conflict is never committed: the merge is aborted
-/// first and the error names every path plus the two sides.
-pub async fn commit_worktree_changes(worktree: &Path, subject: &str) -> anyhow::Result<Option<CommittedChange>> {
+/// first and the error names every path plus the two sides. `message` is the
+/// whole commit message: a subject line, optionally a body and trailers.
+pub async fn commit_worktree_changes(worktree: &Path, message: &str) -> anyhow::Result<Option<CommittedChange>> {
     let merging = merge_head(worktree).await;
     let conflicts = unmerged_paths(worktree).await;
     if !conflicts.is_empty() {
@@ -425,7 +426,7 @@ pub async fn commit_worktree_changes(worktree: &Path, subject: &str) -> anyhow::
 
     // The platform's commit must not depend on the repository's own tooling:
     // a hook or a signing key the runtime lacks would fail a resolved run.
-    git(worktree, &["-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", subject]).await?;
+    git(worktree, &["-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", message]).await?;
     let sha = git(worktree, &["rev-parse", "HEAD"]).await?;
     let parents = head_parents(worktree).await?;
     let committed_subject = git(worktree, &["log", "-1", "--format=%s"]).await?;
@@ -451,6 +452,34 @@ pub async fn emit_head_numstat(ctx: &AdapterContext) -> anyhow::Result<usize> {
     Ok(files.len())
 }
 
+/// The commit message the agent left, as git should get it: the first
+/// non-blank line is the subject (cut to 72), the rest is the body, kept as
+/// written so attribution trailers survive. `None` when nothing usable is left.
+pub fn commit_message(raw: &str) -> Option<String> {
+    let text = raw.replace("\r\n", "\n");
+    let mut lines = text.lines().skip_while(|line| line.trim().is_empty());
+    let subject = cut(lines.next()?.trim(), 72);
+    let body: Vec<&str> = lines.skip_while(|line| line.trim().is_empty()).map(str::trim_end).collect();
+    let body = body.join("\n");
+    let body = body.trim_end();
+    Some(if body.is_empty() { subject } else { format!("{subject}\n\n{body}") })
+}
+
+/// Read and remove the commit message the agent left in the worktree. A
+/// missing, unreadable or blank file is `None`: the caller falls back.
+pub async fn take_commit_message(worktree: &Path) -> Option<String> {
+    let path = worktree.join(autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE);
+    let raw = tokio::fs::read_to_string(&path).await.ok();
+    let _ = tokio::fs::remove_file(&path).await;
+    commit_message(&raw?)
+}
+
+/// Remove a commit message an earlier turn left, so a turn that writes none
+/// falls back instead of reusing it.
+pub async fn clear_commit_message(worktree: &Path) {
+    let _ = tokio::fs::remove_file(worktree.join(autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE)).await;
+}
+
 /// Commit whatever the harness produced, and report it as events.
 ///
 /// The platform owns the commit in every adapter — that is what keeps a PR a
@@ -462,14 +491,19 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
     }
     ctx.step("Committing harness changes", 2, 3);
 
+    // The agent's own message describes the change; the task title is only
+    // the fallback, since a follow-up's title is the user's request.
+    let written = take_commit_message(&ctx.worktree).await;
     let merging = merge_head(&ctx.worktree).await;
-    let subject = if merging.is_empty() {
-        cut(&ctx.task.title, 72)
-    } else {
-        cut(&format!("Merge {} into {}", ctx.base_branch.as_deref().unwrap_or("the base branch"), ctx.branch), 72)
-    };
+    let message = written.unwrap_or_else(|| {
+        if merging.is_empty() {
+            cut(&ctx.task.title, 72)
+        } else {
+            cut(&format!("Merge {} into {}", ctx.base_branch.as_deref().unwrap_or("the base branch"), ctx.branch), 72)
+        }
+    });
 
-    let Some(committed) = commit_worktree_changes(&ctx.worktree, &subject).await? else {
+    let Some(committed) = commit_worktree_changes(&ctx.worktree, &message).await? else {
         let summary = cut(last_text, 400);
         return Ok(AdapterResult { summary: if summary.is_empty() { fallback_summary.to_owned() } else { summary }, reply: None });
     };
@@ -619,6 +653,61 @@ mod tests {
         let written = tokio::fs::read_to_string(bare.join("info/exclude")).await.unwrap();
         assert_eq!(written.lines().filter(|line| *line == ".autopilot/").count(), 1);
         assert_eq!(written.lines().filter(|line| *line == "/.env").count(), 1);
+    }
+
+    #[test]
+    fn a_written_commit_message_keeps_its_body_and_trailers() {
+        let trailer = "Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>";
+        let raw = format!("\r\n  Use the worker's commit message  \r\n\r\n\r\nThe prompt is no longer the subject.\r\n\r\n{trailer}\r\n\r\n");
+        assert_eq!(commit_message(&raw).unwrap(), format!("Use the worker's commit message\n\nThe prompt is no longer the subject.\n\n{trailer}"));
+        assert_eq!(commit_message("Only a subject\n").unwrap(), "Only a subject");
+        assert_eq!(commit_message(&"x".repeat(100)).unwrap(), "x".repeat(72), "the subject is cut, as the fallback is");
+        for blank in ["", "\n", "  \n\t\n"] {
+            assert_eq!(commit_message(blank), None);
+        }
+    }
+
+    /// A worktree with a run's commit message (or none) and one change, run through `finalize_run` as `title`.
+    async fn finalized(title: &str, message: Option<&str>) -> String {
+        let dir = repo().await;
+        let at = dir.path();
+        git(at, &["config", "user.name", "Autopilot"]).await.unwrap();
+        exclude_from_commits(at, &[AUTOPILOT_SCRATCH_PATTERN.to_owned()]).await.unwrap();
+        write(at, "feature.txt", "done\n");
+        if let Some(message) = message {
+            std::fs::create_dir_all(at.join(".autopilot")).unwrap();
+            write(at, autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE, message);
+        }
+        let mut ctx = crate::testing::context(at);
+        ctx.task.title = title.to_owned();
+        finalize_run(&ctx, "Done.", 3, "nothing").await.unwrap();
+        assert!(!at.join(autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE).exists(), "the message is used once");
+        let files = git(at, &["show", "--name-only", "--format=", "HEAD"]).await.unwrap();
+        assert_eq!(files, "feature.txt", "the message file is never committed");
+        git(at, &["log", "-1", "--format=%B"]).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_run_commits_with_the_message_its_worker_wrote_not_the_prompt() {
+        let prompt = "Please fix CI";
+        let written = "Pin the toolchain so the lint job passes\n\nCI used a newer clippy.\n\nCo-authored-by: Agent <agent@example.com>\n";
+        assert_eq!(finalized(prompt, Some(written)).await, written.trim_end());
+    }
+
+    #[tokio::test]
+    async fn a_run_without_a_usable_message_falls_back_to_its_title() {
+        assert_eq!(finalized("Add the feature", None).await, "Add the feature");
+        assert_eq!(finalized("Add the feature", Some(" \n\n")).await, "Add the feature");
+    }
+
+    #[tokio::test]
+    async fn clearing_removes_a_message_an_earlier_turn_left() {
+        let dir = tempfile::tempdir().unwrap();
+        clear_commit_message(dir.path()).await;
+        std::fs::create_dir_all(dir.path().join(".autopilot")).unwrap();
+        write(dir.path(), autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE, "Old change\n");
+        clear_commit_message(dir.path()).await;
+        assert_eq!(take_commit_message(dir.path()).await, None);
     }
 
     #[test]

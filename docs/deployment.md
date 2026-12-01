@@ -68,7 +68,7 @@ Before this change the API was unauthenticated because it only listened on
   `POST /api/planning/tools`, `POST /api/mcp` client tokens, `/api/git/*` lease
   tokens).
 
-Tokens can be given as `NAME_FILE` pointing at a file (for Swarm secrets).
+Tokens can be given as `<NAME>_FILE` pointing at a file (for Swarm secrets).
 Each must be at least 24 characters.
 
 ### Workspace transports: shared disk or git
@@ -325,6 +325,9 @@ targets and runs `deploy/docker/smoke-test.sh` against them on every pull reques
 and push. On `main` (and `v*` tags) it pushes multi-arch (`linux/amd64`,
 `linux/arm64`) images to Artifact Registry, tagged with the full commit SHA and
 `latest` (plus the version for tags). Deploy a SHA tag to know exactly what runs.
+A newer push cancels the run still going for an older commit on the same
+branch, so `latest` is always the newest commit, and a commit pushed over before
+its run finished has no SHA tag of its own.
 
 The smoke test runs anywhere with Docker, so the published images can be checked
 on another machine before deploying:
@@ -335,7 +338,7 @@ deploy/docker/smoke-test.sh $REG/autopilot-api:<sha> $REG/autopilot-worker:<sha>
 
 CI authenticates with the `home-network` workload identity provider, which must
 trust `kadima-tech/autopilot` (the `github_repos` Terraform variable in
-`home-network/terraform`), and reads the `GCP_*` repository variables.
+`home-network/terraform`)<!-- docs-check: external github_repos -->, and reads the `GCP_*` repository variables.
 
 To build by hand, use an Apple Silicon Mac (native arm64) or anywhere with buildx:
 
@@ -353,7 +356,8 @@ docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux
 The harness CLIs sit in a layer that doesn't depend on the source, so code changes reuse it. Pass `--build-arg HARNESS_CLI_REFRESH=$(date -u +%F)` to re-resolve `latest` (CI does this daily). Pin harness versions with `--build-arg CLAUDE_CODE_VERSION=…`,
 `CODEX_VERSION=…`, `OPENCODE_VERSION=…` (default `latest`). Add
 `--platform linux/arm64,linux/amd64` for a multi-arch image. The API image
-serves only the API; run the native app against its URL. In-app updates
+runs `autopilot-server`, which owns the port and starts the TypeScript API
+behind it (`docs/server.md`), and serves only the API; run the native app against its URL. In-app updates
 (`git pull`) do not apply to containers; update by pushing a new image and
 redeploying.
 
@@ -539,7 +543,9 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 
 ## Operations
 
-- **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`.
+- **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`. `[server]` lines
+  come from the Rust server, `[api]` lines from the TypeScript API behind it,
+  and each response's `x-autopilot-served-by` header says which one answered.
 - **Update:** automatic. `autopilot-api` carries the `autodeploy=true` label, so
   within 5 minutes of a new `latest` the home-network `autodeploy` stack does a
   *Pull and redeploy* of this whole stack, worker included. To update by hand, do
@@ -560,9 +566,10 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 
 Connect an account once in the native app and every approved computer can use it. A computer only needs the harness CLI installed.
 
-- **Codex, Grok:** Settings → Subscription accounts → Connect account → "Sign in with …". The app runs the vendor's own browser sign-in in a throwaway folder, encrypts the fresh login with the vault key and hands it to the broker. The folder is deleted afterwards. The sign-in is deliberately **separate** from the CLI's login on this Mac: the vendors rotate refresh tokens, and two refreshers sharing one token can get the login revoked.
+- **Codex, Grok:** Settings → Accounts → Add account → "Sign in with …". The app runs the vendor's own sign-in in a throwaway folder, encrypts the fresh login with the vault key and hands it to the broker, so one sign-in serves every computer. The folder is deleted afterwards. Codex opens its browser sign-in; Grok signs in with a device code (`grok login --device-auth`): the app opens x.ai's approval page and shows the code to confirm there, so it needs no browser on the machine that runs Grok. The sign-in is deliberately **separate** from the CLI's login on this Mac: the vendors rotate refresh tokens, and two refreshers sharing one token can get the login revoked.
 - **Claude:** add a credential to a Claude profile. "Open Terminal: claude setup-token" prints a long-lived token to paste. Claude's own login is a refresh-token login, which the vault refuses.
-- **CLIs:** Settings → Computers shows "Install {harness}" for each CLI an online, approved computer is missing that has an npm package (Claude Code, Codex, OpenCode). The worker runs `npm install -g` with the first npm on its PATH, then re-registers. Install Grok from its homepage.
+- **CLIs:** Settings → Computers shows "Install {harness}" for each CLI an online, approved computer is missing that has an npm package (Claude Code, Codex, OpenCode) or a vendor installer script (Grok Build, `https://x.ai/cli/install.sh`). The worker runs `npm install -g` with the first npm on its PATH, or downloads the script and runs it with the user's environment only (no credentials), then re-registers.
+- **Sign-in state:** a computer lists a harness as taking work only when it can run there: its CLI is signed in on that computer, or an account in Settings → Accounts covers it. One that is installed but signed in neither way is listed under "Installed, not signed in" with a "Sign in …" button, which opens Add account for that harness. Grok reports its own sign-in (`~/.grok/auth.json` or `XAI_API_KEY`); a harness that cannot tell (Claude keeps its login in the keychain) is treated as signed in.
 - Set the project's **How runs pay** to subscription (Project → Harnesses) for runs to use a connected Codex or Grok account.
 
 ## Credential broker

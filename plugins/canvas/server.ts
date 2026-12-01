@@ -5,8 +5,9 @@ import { playbookScreenCapture, pngSizeError, type CaptureRuntimes } from "../..
 import type { Db } from "../../apps/api/src/db";
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
 import { AGENT_INSTRUCTIONS, canvasTools, type ScreenRenderer } from "./agent";
-import { registerCanvasRoutes } from "./routes";
+import { canvasTarget, registerCanvasRoutes } from "./routes";
 import { CanvasStore } from "./store";
+import { canvasProject } from "./tickets";
 
 /**
  * The design canvas's server half: the document and its versions in the
@@ -17,17 +18,18 @@ import { CanvasStore } from "./store";
 export default defineTrustedPlugin({
   setup(host) {
     const { db, store: events, runtimes } = host.core;
-    const store = new CanvasStore(host.storage, (projectId) => {
-      events.bus.emit("message", { kind: "canvas", projectId });
+    // A design ticket's isolated canvas announces itself as its project's canvas.
+    const store = new CanvasStore(host.storage, (key) => {
+      events.bus.emit("message", { kind: "canvas", projectId: canvasProject(key) });
     });
     current = store;
-    for (const tool of canvasTools(started, playbookRenderer(db, runtimes), (message) => host.log(message))) host.tools.register(tool);
+    for (const tool of canvasTools(started, playbookRenderer(db, runtimes), (message) => host.log(message), Date.now, canvasTarget(db))) host.tools.register(tool);
     host.agents?.extend(AGENT_INSTRUCTIONS);
   },
   // Registered once per process, before the plugin may have started; they
   // answer only while it is in effect and read the store of the latest setup.
-  routes(app, { db }) {
-    registerCanvasRoutes(app, db, started);
+  routes(app, { db, store }) {
+    registerCanvasRoutes(app, db, started, () => store.bus.emit("message", { kind: "board" }));
   },
 });
 

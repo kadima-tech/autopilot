@@ -440,6 +440,9 @@ pub struct GithubAccount {
     pub token_source: Option<String>,
     pub oauth_login: Option<String>,
     pub scopes: Vec<String>,
+    /// Scopes Autopilot requests that this connection was not granted: it
+    /// was authorized before they were requested. Reconnecting adds them.
+    pub missing_scopes: Vec<String>,
     pub needs_reauth: bool,
     pub auth_message: Option<String>,
     /// The credential is the install's GitHub account, shared by every
@@ -471,6 +474,7 @@ impl GithubAccount {
             token_source: text("tokenSource"),
             oauth_login: text("oauthLogin"),
             scopes: string_list(config.get("oauthScopes")),
+            missing_scopes: string_list(config.get("oauthMissingScopes")),
             needs_reauth: state == "needs_reauth",
             auth_message: integration.auth.message.clone(),
             shared: config.get("sharedCredential") == Some(&Value::Bool(true)),
@@ -490,6 +494,7 @@ impl GithubAccount {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             scopes: string_list(account.get("scopes")),
+            missing_scopes: string_list(account.get("missingScopes")),
             shared: true,
             ..Self::default()
         })
@@ -519,6 +524,26 @@ impl GithubAccount {
             .unwrap_or_else(|| REAUTH_FALLBACK.to_owned())
     }
 
+    /// The warning for a connection missing requested scopes, naming what
+    /// each one is for so the user knows why to reconnect.
+    pub fn missing_scopes_message(&self) -> Option<String> {
+        if self.missing_scopes.is_empty() {
+            return None;
+        }
+        let names = self
+            .missing_scopes
+            .iter()
+            .map(|scope| match scope_purpose(scope) {
+                Some(purpose) => format!("{scope} ({purpose})"),
+                None => scope.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!(
+            "This GitHub connection was authorized without {names}. Reconnect with GitHub to grant it."
+        ))
+    }
+
     /// The reconnect button's label.
     pub fn reconnect_label(&self) -> &'static str {
         if self.needs_reauth {
@@ -545,6 +570,16 @@ impl GithubAccount {
         } else {
             "Authorize Autopilot first; the repository picker appears after the connection completes."
         }
+    }
+}
+
+/// What runs use a scope Autopilot requests for.
+fn scope_purpose(scope: &str) -> Option<&'static str> {
+    match scope {
+        "repo" => Some("runs fetch and push repositories"),
+        "workflow" => Some("runs change .github/workflows"),
+        "read:packages" => Some("runs install private GitHub Packages"),
+        _ => None,
     }
 }
 
@@ -764,6 +799,14 @@ mod tests {
         let account = GithubAccount::read(Some(&github));
         assert_eq!(account.summary(), "Connected as @octo · scopes: repo");
         assert_eq!(account.reconnect_label(), "Reconnect with GitHub");
+        assert_eq!(account.missing_scopes_message(), None);
+        github
+            .config
+            .insert("oauthMissingScopes".into(), json!(["read:packages"]));
+        assert_eq!(
+            GithubAccount::read(Some(&github)).missing_scopes_message().as_deref(),
+            Some("This GitHub connection was authorized without read:packages (runs install private GitHub Packages). Reconnect with GitHub to grant it.")
+        );
         github.auth.state = "needs_reauth".into();
         let account = GithubAccount::read(Some(&github));
         assert!(account.needs_reauth);
@@ -791,10 +834,10 @@ mod tests {
             "Connected as @octo · shared by every project"
         );
 
-        let status =
-            json!({ "available": true, "account": { "login": "octo", "scopes": ["repo"] } });
+        let status = json!({ "available": true, "account": { "login": "octo", "scopes": ["repo"], "missingScopes": ["workflow"] } });
         let shared = GithubAccount::shared(&status).expect("an authorized account");
         assert!(shared.has_token && shared.shared && !shared.needs_reauth);
+        assert_eq!(shared.missing_scopes, vec!["workflow".to_owned()]);
         assert_eq!(shared.reconnect_label(), "Reconnect with GitHub");
         assert_eq!(shared.repository_placeholder(), "No repository linked yet");
         assert_eq!(

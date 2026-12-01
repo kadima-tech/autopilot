@@ -275,6 +275,7 @@ test("a clone or fetch that hangs is stopped with a clear error", async (t) => {
     manager.ensureMirror("repo_hang", remote),
     /git clone did not finish within 300 ms and was stopped; the remote may be unreachable or too slow/,
   );
-  const mirror = await manager.ensureMirror("repo_local", source);
+  // The local clone is set up without the 300 ms limit: on a busy runner it alone can take longer.
+  const mirror = await new RepoManager(path.join(root, "data")).ensureMirror("repo_local", source);
   await assert.rejects(manager.fetchBase(mirror, remote, "main"), /git fetch did not finish within 300 ms/);
 });

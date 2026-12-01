@@ -65,6 +65,26 @@ pub struct ChatRefInput {
     pub id: String,
 }
 
+/// The chats a harness choice may be kept for: the command surfaces and the
+/// supervisor, which sends through its own route but picks its harness here.
+#[contract]
+pub enum ChatChoiceSurface {
+    Workstream,
+    Planning,
+    Breakout,
+    Design,
+    Canvas,
+    Supervisor,
+}
+
+/// The chat a harness choice is kept for.
+#[contract]
+pub struct ChatChoiceRefInput {
+    pub surface: ChatChoiceSurface,
+    #[contract(id)]
+    pub id: String,
+}
+
 /// The gesture that caused a board write.
 #[contract(derive(Default))]
 pub enum BoardStartTrigger {
@@ -152,6 +172,10 @@ pub struct ApprovalResolve {
     /// An investigation approval's reach: the computer it was asked for, or
     /// every computer the project uses.
     pub reach: Option<ApprovalReach>,
+    /// A discovery choice: the number (1-based) of the approach the user
+    /// chose. Left out with a `note`, the user chose their own approach.
+    #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
+    pub option: Option<i64>,
 }
 
 /// Where an investigation approval applies.
@@ -437,6 +461,9 @@ pub struct ProjectTaskCreate {
     pub status: ProjectTaskStatus,
     #[contract(default = ProjectTaskKind::Feature)]
     pub kind: ProjectTaskKind,
+    /// The project application the ticket's work belongs to.
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
     #[contract(default)]
     pub needs_design: bool,
     pub design_intent: Option<DesignIntent>,
@@ -468,6 +495,9 @@ pub struct ProjectTaskUpdate {
     pub status: Option<ProjectTaskStatus>,
     #[contract(default)]
     pub trigger: BoardStartTrigger,
+    /// The project application the ticket's work belongs to; null clears it.
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<Option<String>>,
     pub needs_design: Option<bool>,
     pub design_intent: Option<DesignIntent>,
     pub design_mode: Option<DesignOutputMode>,
@@ -567,6 +597,22 @@ pub struct ProjectTaskDecideDiscovery {
     pub packages: Vec<DiscoveryPackageInput>,
 }
 
+/// Choose among the approaches discovery offered on a ticket, from the ticket
+/// page: one by number, or the user's own in `text`. A run waiting on the
+/// choice receives it, as from the workstream's card; when nothing waits (the
+/// separate Discovery step), the ticket starts with it.
+#[contract]
+pub struct ProjectTaskChooseDiscoveryOption {
+    #[contract(id)]
+    pub task_id: String,
+    /// The chosen approach (1-based). Left out with `text`, the user chose their own approach.
+    #[contract(min = 1, max = crate::discovery::DISCOVERY_OPTIONS_MAX)]
+    pub option: Option<i64>,
+    /// The user's own approach, or a note beside the chosen option.
+    #[contract(trim, max = crate::discovery::DISCOVERY_OPTION_TEXT_MAX)]
+    pub text: Option<String>,
+}
+
 #[contract]
 pub struct ProjectNoteCreate {
     #[contract(id)]
@@ -575,6 +621,14 @@ pub struct ProjectNoteCreate {
     pub title: String,
     #[contract(max = MAX_PROJECT_NOTE_BODY, default)]
     pub body: String,
+}
+
+/// A person edits an initiative with the same rules as the PM's tool; only a person signs off.
+#[contract]
+pub struct InitiativeEdit {
+    #[contract(id)]
+    pub project_id: String,
+    pub change: crate::initiatives::InitiativeOperation,
 }
 
 #[contract]
@@ -700,6 +754,21 @@ pub struct ProjectRoutingSave {
     pub jev_api_key: Option<Option<String>>,
 }
 
+/// Add (no `application_id`), rename or remove one of the project's applications.
+#[contract]
+pub struct ProjectApplicationSave {
+    #[contract(id)]
+    pub project_id: String,
+    #[contract(trim, min = 1, max = 64)]
+    pub application_id: Option<String>,
+    #[contract(trim, min = 1, max = crate::applications::APPLICATION_NAME_MAX)]
+    pub name: Option<String>,
+    /// The project repository the application lives in; null unlinks it.
+    #[contract(trim, min = 1, max = 64)]
+    pub repo_id: Option<Option<String>>,
+    pub remove: Option<bool>,
+}
+
 /// Store a protected reply's value; it is never returned or echoed.
 #[contract]
 pub struct ConfigValueSave {
@@ -767,6 +836,8 @@ pub struct DesignStageRun {
     pub harness: Option<String>,
     #[contract(trim, max = 200)]
     pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
     #[contract(max = 20000, default)]
     pub notes: String,
     #[contract(min = 1, max = 8)]
@@ -804,6 +875,8 @@ pub struct DesignPrototypeRun {
     pub harness: Option<String>,
     #[contract(trim, max = 200)]
     pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
     #[contract(max = 20000, default)]
     pub notes: String,
 }
@@ -822,6 +895,12 @@ pub struct DesignGateDecide {
     pub direction_id: Option<String>,
     #[contract(max = 4000, default)]
     pub note: String,
+    #[contract(trim, min = 1)]
+    pub harness: Option<String>,
+    #[contract(trim, max = 200)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
 }
 
 #[contract]
@@ -870,6 +949,12 @@ pub struct DesignDesignPick {
     pub option_id: String,
     #[contract(max = 4000, default)]
     pub note: String,
+    #[contract(trim, min = 1)]
+    pub harness: Option<String>,
+    #[contract(trim, max = 200)]
+    pub model: Option<String>,
+    #[contract(trim, min = 1, max = 200)]
+    pub profile_id: Option<String>,
 }
 
 #[contract]
@@ -992,7 +1077,7 @@ pub struct ChatStop {
 /// kept until changed and applied to every turn sent without one.
 #[contract]
 pub struct ChatHarnessSelect {
-    pub r#ref: ChatRefInput,
+    pub r#ref: ChatChoiceRefInput,
     /// Null or omitted returns the chat to its default routing.
     #[contract(trim, min = 1, max = 80, nullish)]
     pub adapter: Option<String>,
@@ -1133,8 +1218,10 @@ payloads! {
         "projectTask.skipDesign" => ProjectTaskSkipDesign(ProjectTaskSkipDesign),
         "projectTask.reenableDesign" => ProjectTaskReenableDesign(TaskRef),
         "projectTask.decideDiscovery" => ProjectTaskDecideDiscovery(ProjectTaskDecideDiscovery),
+        "projectTask.chooseDiscoveryOption" => ProjectTaskChooseDiscoveryOption(ProjectTaskChooseDiscoveryOption),
         "projectNote.create" => ProjectNoteCreate(ProjectNoteCreate),
         "projectNote.update" => ProjectNoteUpdate(ProjectNoteUpdate),
+        "initiative.edit" => InitiativeEdit(InitiativeEdit),
         "projectNote.shape" => ProjectNoteShape(ProjectNoteStep),
         "projectNote.archive" => ProjectNoteArchive(ProjectNoteStep),
         "projectNote.restore" => ProjectNoteRestore(ProjectNoteStep),
@@ -1143,9 +1230,15 @@ payloads! {
         "projectNote.refineUpdate" => ProjectNoteRefineUpdate(ProjectNoteRefineUpdate),
         "project.integration.save" => ProjectIntegrationSave(ProjectIntegrationSave),
         "project.integration.delete" => ProjectIntegrationDelete(ProjectIntegrationRef),
+        "project.application.save" => ProjectApplicationSave(ProjectApplicationSave),
         "project.routing.save" => ProjectRoutingSave(ProjectRoutingSave),
         "config.value.save" => ConfigValueSave(ConfigValueSave),
         "config.value.revoke" => ConfigValueRevoke(ConfigValueRevoke),
+        "project.mcp.save" => ProjectMcpSave(crate::project_mcps::ProjectMcpSave),
+        "project.mcp.remove" => ProjectMcpRemove(crate::project_mcps::ProjectMcpRemove),
+        "project.mcp.credential" => ProjectMcpCredential(crate::project_mcps::ProjectMcpCredentialRequest),
+        "project.mcp.oauth.start" => ProjectMcpOAuthStart(crate::project_mcps::ProjectMcpOAuthStart),
+        "project.mcp.oauth.disconnect" => ProjectMcpOAuthDisconnect(crate::project_mcps::ProjectMcpOAuthDisconnect),
         "project.integration.sync" => ProjectIntegrationSync(ProjectIntegrationSync),
         "project.importConductor" => ProjectImportConductor(ProjectImportConductor),
         "project.syncConductor" => ProjectSyncConductor(ProjectSyncConductor),

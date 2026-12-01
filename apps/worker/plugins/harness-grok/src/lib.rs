@@ -10,10 +10,10 @@ use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCa
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
-use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env, helper_command};
+use autopilot_worker_kit::harness::{declared_sign_in, definitions_from_json, harness_config_env, helper_command};
 use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
 use autopilot_worker_kit::loose::{read_loose, Loose, LooseShape};
-use autopilot_worker_kit::tool_calls::ToolCalls;
+use autopilot_worker_kit::tool_calls::{result_text, ToolCallRef, ToolCallResult, ToolCalls};
 use autopilot_worker_kit::models::{
     clean_lines, cli_model_catalog, dedupe, default_model_line, from_id, is_bullet, is_list_heading, model_id_str, strip_bullet, strip_default_mark, ModelProbe,
 };
@@ -46,7 +46,18 @@ impl WorkerHarness for Grok {
     async fn helper(&self, _args: &[String]) -> Option<i32> {
         Some(broker_helper().await)
     }
+
+    /// `~/.grok/auth.json` (or `$GROK_HOME/auth.json`), or an xAI key in the
+    /// worker's environment; Grok keeps its login nowhere else.
+    fn signed_in(&self) -> Option<bool> {
+        Some(declared_sign_in("grok"))
+    }
 }
+
+/// Why a Grok run on the machine's own sign-in cannot start here, worded for
+/// Settings rather than Grok's own `grok login --device-code` advice, which
+/// would mean opening a terminal on this computer.
+pub const NOT_SIGNED_IN: &str = "Grok Build is not signed in on this computer. Sign it in from Settings → Computers (an xAI API key or a SuperGrok sign-in, added once for every computer), then retry.";
 
 /// The plugin `autopilot.harness-grok`.
 pub fn plugin() -> WorkerPlugin {
@@ -140,6 +151,12 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let tool_env = agent_tool_env(ctx).await?;
     let grok_home = profile_env.get("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let linked = if using_vault || using_broker { Vec::new() } else { link_into(&grok_home, &credentials).await? };
+    // Without an account credential the run relies on this machine's login;
+    // with none, Grok would only fail later with advice to log in by hand.
+    let ambient_key = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].iter().any(|name| autopilot_worker_kit::env::var(name).is_some());
+    if !using_vault && !using_broker && !ambient_key && !grok_home.join("auth.json").is_file() {
+        anyhow::bail!(NOT_SIGNED_IN);
+    }
     if !linked.is_empty() {
         ctx.progress(format!("Grok credentials linked: {}", linked.join(", ")));
     }
@@ -188,8 +205,8 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
 
 /// Where Grok's stream keeps each piece.
 const SHAPE: LooseShape = LooseShape {
-    reasoning: &["/text", "/content", "/delta/text"],
-    text: &["/text", "/content", "/delta/text", "/message/text"],
+    reasoning: &["/data", "/text", "/content", "/delta/text"],
+    text: &["/data", "/text", "/content", "/delta/text", "/message/text"],
     tool_trigger: &["/tool", "/name", "/call/tool", "/message/tool"],
 };
 
@@ -202,6 +219,10 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
         }
         return;
     };
+    if event.get("toolCallId").is_some() {
+        acp_tool_event(ctx, stream, &event);
+        return;
+    }
     match read_loose(&event, &SHAPE) {
         Loose::Error(message) => {
             stream.last_error = message;
@@ -215,6 +236,41 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
         Loose::Tool => stream.tools.observe(ctx, &event),
         Loose::Other => {}
     }
+}
+
+/// The text of ACP content blocks (`{"type":"content","content":{"type":"text","text":…}}`).
+fn acp_content_text(content: Option<&Value>) -> String {
+    let Some(Value::Array(blocks)) = content else { return String::new() };
+    blocks
+        .iter()
+        .filter_map(|block| block.pointer("/content/text").or_else(|| block.get("text")).and_then(Value::as_str))
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `streaming-json` tool events: `tool_call` announces a call (`toolName`,
+/// `rawInput`), `tool_call_update` reports progress and finally its result
+/// (`rawOutput`, `content`) under the same `toolCallId`.
+fn acp_tool_event(ctx: &AdapterContext, stream: &mut Stream, event: &Value) {
+    let text = |key: &str| event.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+    let call_id = text("toolCallId");
+    let status = text("status").unwrap_or_default().to_lowercase();
+    let terminal = matches!(status.as_str(), "completed" | "complete" | "success" | "done" | "failed" | "error");
+    if event.get("type").and_then(Value::as_str) == Some("tool_call_update") {
+        if !terminal {
+            return;
+        }
+        let content = acp_content_text(event.get("content"));
+        let output = if content.is_empty() { event.get("rawOutput").filter(|v| !v.is_null()).cloned() } else { Some(Value::String(content)) };
+        let output = output.map(|v| Value::String(result_text(Some(&v))));
+        let call = ToolCallRef { call_id, name: text("toolName").or_else(|| text("title")), args: event.get("rawInput").cloned() };
+        let result = ToolCallResult { ok: Some(!matches!(status.as_str(), "failed" | "error")), output, ..Default::default() };
+        stream.tools.completed(ctx, call, result, None);
+        return;
+    }
+    let call = ToolCallRef { call_id, name: text("toolName").or_else(|| text("title")), args: event.get("rawInput").cloned() };
+    stream.tools.started(ctx, call, None);
 }
 
 /// Grok's `auth_provider_command`: Grok runs it on a background refresh
@@ -292,6 +348,34 @@ mod tests {
                 json!({ "name": "read_file", "args": {}, "ok": false, "output": "denied", "phase": "completed", "durationMs": 12 }),
             ]
         );
+        assert_eq!(stream.tools.count, 2);
+    }
+
+    #[test]
+    fn streaming_json_tool_calls_carry_name_input_and_output() {
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let mut stream = Stream::new(ToolCalls::new());
+        let lines = [
+            json!({"type":"tool_call","toolCallId":"c1","title":"Read","kind":"read","status":"in_progress","toolName":"read_file","rawInput":{"path":"src/main.rs"},"content":[],"locations":[]}),
+            json!({"type":"tool_call_update","toolCallId":"c1","status":"in_progress","content":[],"locations":[]}),
+            json!({"type":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"fn main() {}"}}],"rawOutput":{"lines":1}}),
+            json!({"type":"tool_call","toolCallId":"c2","toolName":"run_terminal_cmd","rawInput":{"command":"ls"}}),
+            json!({"type":"tool_call_update","toolCallId":"c2","status":"completed","content":[],"rawOutput":{"stdout":"a\n"}}),
+            json!({"type":"text","data":"Done"}),
+        ];
+        for line in lines {
+            handle_line(&ctx, &mut stream, &line.to_string());
+        }
+        let events = sink.events.lock().unwrap();
+        let calls: Vec<&serde_json::Map<String, Value>> = events.iter().filter(|(k, _)| k == "tool.call").map(|(_, p)| p).collect();
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[0]["name"], "read_file");
+        assert_eq!(calls[0]["args"], json!({"path":"src/main.rs"}));
+        assert_eq!(calls[1]["output"], "fn main() {}");
+        assert_eq!(calls[1]["name"], "read_file");
+        assert_eq!(calls[3]["output"], json!({"stdout":"a\n"}).to_string());
+        assert_eq!(stream.last_text, "Done");
         assert_eq!(stream.tools.count, 2);
     }
 

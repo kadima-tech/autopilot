@@ -6,16 +6,17 @@
 //! The document and its operations are the plugin's contract with its server
 //! half (`plugins/canvas/canvas.ts`); this is the lenient read side of it.
 
+use crate::design::Size;
 use autopilot_shared::de;
 use autopilot_shared::harness::RequestFields;
 use autopilot_shared::viewport::{Rect, ZoomRange};
-use crate::design::Size;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// A frame's footprint on the canvas: its free-text title over a 4:3 screen.
-/// The server still lays frames out on its 204×180 grid (`FRAME_WIDTH`,
-/// `FRAME_HEIGHT`), whose 255×263 pitch leaves room for this larger screen.
+/// The server's `FRAME_WIDTH`, `FRAME_HEIGHT` and `FRAME_TAG`
+/// (`plugins/canvas/canvas.ts`) are these, so it can keep frames it places
+/// from landing on each other.
 pub const FRAME_W: f64 = 240.;
 pub const FRAME_H: f64 = 206.;
 /// The free-text title above a frame's screen.
@@ -57,6 +58,23 @@ pub struct Room {
     /// "App", or the direction's letter among its feature's.
     #[serde(deserialize_with = "de::string")]
     pub stamp: String,
+    /// A proposal: the app room it is for; empty is the first app room.
+    #[serde(default, deserialize_with = "de::string")]
+    pub app: String,
+    /// An app room: the project application it shows; empty is the project's first.
+    #[serde(default, deserialize_with = "de::string")]
+    pub application: String,
+}
+
+impl Frame {
+    /// What a choice names: the shared proposal id, else the frame's own id.
+    pub fn proposal_key(&self) -> &str {
+        if self.proposal.is_empty() {
+            &self.id
+        } else {
+            &self.proposal
+        }
+    }
 }
 
 impl Room {
@@ -101,6 +119,10 @@ pub struct Frame {
     pub y: f64,
     #[serde(deserialize_with = "de::string")]
     pub note: String,
+    /// The proposal this frame belongs to on an isolated canvas; empty when
+    /// the frame is a proposal by itself.
+    #[serde(deserialize_with = "de::string")]
+    pub proposal: String,
     /// `project` or `local`.
     #[serde(deserialize_with = "de::string")]
     pub style: String,
@@ -137,9 +159,10 @@ impl Frame {
             Size::Fixed(n) => Some(n),
             _ => None,
         };
-        let page = self.design.as_ref().and_then(|design| {
-            Some((fixed(design.root.width)?, fixed(design.root.height)?))
-        });
+        let page = self
+            .design
+            .as_ref()
+            .and_then(|design| Some((fixed(design.root.width)?, fixed(design.root.height)?)));
         self.height_for(page)
     }
 
@@ -235,6 +258,8 @@ pub struct CanvasPage {
     pub links: Links,
     /// The design system design frames are drawn with and checked against.
     pub tokens: crate::design::Tokens,
+    /// The project's open design tickets, to pick up and to highlight on their views.
+    pub tickets: Vec<crate::tickets::Ticket>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -255,6 +280,29 @@ impl Canvas {
     pub fn members<'a>(&'a self, room: &str) -> impl Iterator<Item = &'a Frame> + 'a {
         let room = room.to_owned();
         self.frames.iter().filter(move |frame| frame.room == room)
+    }
+
+    /// Whether `room` belongs to the project application `selected`, among
+    /// the project's `applications` (ids, in order). A room with no
+    /// application is the first one's, so single-app canvases show whole.
+    pub fn room_in_application(&self, room: &str, selected: &str, applications: &[String]) -> bool {
+        let Some(room) = self.room(room) else {
+            return false;
+        };
+        let app_room = if room.is_app() {
+            Some(room)
+        } else {
+            self.rooms
+                .iter()
+                .find(|other| other.is_app() && other.id == room.app)
+                .or_else(|| self.app_room())
+        };
+        let application = app_room
+            .map(|app| app.application.as_str())
+            .filter(|id| !id.is_empty())
+            .or_else(|| applications.first().map(String::as_str))
+            .unwrap_or_default();
+        application == selected
     }
 
     pub fn app_room(&self) -> Option<&Room> {
@@ -524,10 +572,14 @@ pub fn connector(from: &Frame, to: &Frame, restart: bool) -> Connector {
 }
 
 /// Every link on the canvas, with the action label it carries.
-pub fn connectors(canvas: &Canvas) -> Vec<(Connector, String, bool)> {
+pub fn connectors(
+    canvas: &Canvas,
+    shown: impl Fn(&Frame) -> bool,
+) -> Vec<(Connector, String, bool)> {
     canvas
         .frames
         .iter()
+        .filter(|frame| shown(frame))
         .filter_map(|frame| {
             let target = canvas.frame(frame.next()?)?;
             let restart = canvas.entry(&target.room).map(|entry| entry.id.as_str())
@@ -786,7 +838,7 @@ mod tests {
     #[test]
     fn links_route_by_where_the_target_is() {
         let canvas = sample();
-        let routes = connectors(&canvas);
+        let routes = connectors(&canvas, |_| true);
         assert_eq!(routes.len(), 3);
         // start → invite: a forward curve from the right edge to the left edge.
         let (forward, label, alternative) = &routes[0];
@@ -916,10 +968,50 @@ mod tests {
         assert_eq!(chosen["model"], "claude-work");
         assert_eq!(chosen["profileId"], "acct");
         assert_eq!(task["projectId"], "p1");
-        assert_eq!(task["title"], "Update designed screens: Removed Text from Home");
-        assert!(task["objective"].as_str().unwrap().contains("Removed Text from Home"));
+        assert_eq!(
+            task["title"],
+            "Update designed screens: Removed Text from Home"
+        );
+        assert!(task["objective"]
+            .as_str()
+            .unwrap()
+            .contains("Removed Text from Home"));
         assert!(draft_task_title(&"x".repeat(500)).chars().count() == 120);
         let pending: Pending = serde_json::from_value(json!({ "author": "user" })).unwrap();
         assert!(pending.is_draft() && !Pending::default().is_draft());
+    }
+}
+
+#[cfg(test)]
+mod application_tests {
+    use super::*;
+
+    fn room(id: &str, role: &str, app: &str, application: &str) -> Room {
+        Room {
+            id: id.into(),
+            role: role.into(),
+            app: app.into(),
+            application: application.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_room_belongs_to_its_application_and_unnamed_ones_to_the_first() {
+        let canvas = Canvas {
+            rooms: vec![
+                room("web", "app", "", ""),
+                room("mobile", "app", "", "ios"),
+                room("p1", "proposal", "", ""),
+                room("p2", "proposal", "mobile", ""),
+            ],
+            ..Default::default()
+        };
+        let apps = ["web-app".to_owned(), "ios".to_owned()];
+        assert!(canvas.room_in_application("web", "web-app", &apps));
+        assert!(canvas.room_in_application("p1", "web-app", &apps));
+        assert!(canvas.room_in_application("mobile", "ios", &apps));
+        assert!(canvas.room_in_application("p2", "ios", &apps));
+        assert!(!canvas.room_in_application("p2", "web-app", &apps));
     }
 }

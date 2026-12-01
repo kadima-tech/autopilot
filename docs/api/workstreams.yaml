@@ -1,0 +1,1199 @@
+# Workstreams and runs: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Workstreams and runs
+  description: |
+    A workstream is one piece of work on its own branch; runs are the agent
+    turns inside it. Workstreams are created and steered with commands
+    (`task.create`, `workstream.message`, …, through `POST /api/commands`);
+    these routes read them and hang the review tools off them: diffs, the
+    change request, CI, terminals in the checkout and the playbook's verify
+    steps.
+
+paths:
+  /api/workstreams:
+    get:
+      summary: List workstreams
+      description: |
+        Every workstream's view, most recently updated first. The normal list
+        leaves archived workstreams out; `archived` lists only those instead.
+        The two sets never overlap.
+      parameters:
+        - name: archived
+          in: query
+          description: "`1` or `true` lists the archived workstreams instead of the others. Any other value is ignored."
+          schema: { type: string, enum: ["1", "true"] }
+      responses:
+        "200":
+          description: The workstreams.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  workstreams: { type: array, items: { $ref: "#/components/schemas/WorkstreamView" } }
+                required: [workstreams]
+
+  /api/workstreams/{id}:
+    get:
+      summary: Get a workstream
+      description: |
+        One workstream's view: its status and presentation, branch, linked
+        change request and CI as last read, latest run, attention items and
+        change counts. The same shape the list and the event stream carry.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The workstream.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamView" }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/workstreams/{id}/archive:
+    post:
+      summary: Archive a workstream
+      description: |
+        Runs the `workstream.archive` command: cancels every unfinished run,
+        releases the checkouts and hides the workstream from the normal lists.
+        An open change request is closed on its forge when possible
+        (`closedChange`); a forge that cannot be reached leaves it open and is
+        not an error. Archiving an archived workstream succeeds again.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: Archived.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsArchiveResult" }
+              example: { ok: true, result: { workstreamId: ws_e828fe22a1, archived: true, branch: agent/add-search-e22a1 } }
+        "400":
+          description: The command refused, for example because no workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown workstream }
+
+  /api/workstreams/{id}/unarchive:
+    post:
+      summary: Restore an archived workstream
+      description: |
+        Runs the `workstream.unarchive` command, which puts the workstream back
+        in the normal lists. Its cancelled runs stay cancelled. Restoring a
+        workstream that is not archived succeeds again.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: Restored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsArchiveResult" }
+              example: { ok: true, result: { workstreamId: ws_e828fe22a1, archived: false, branch: agent/add-search-e22a1 } }
+        "400":
+          description: The command refused, for example because no workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown workstream }
+
+  /api/workstreams/{id}/events:
+    get:
+      summary: Page through a workstream's events
+      description: |
+        The newest page of the workstream's event log, oldest first so an
+        older page can be prepended as it is. To read further back, pass the
+        lowest `seq` you hold as `before`; `hasMore` says whether older events
+        remain. An unknown workstream has no events, so it answers an empty
+        page rather than 404.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+        - name: before
+          in: query
+          description: Only events with a `seq` lower than this. Absent or not a number reads the newest page.
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          description: How many events to return. Values outside 1 to 2000 are clamped, not refused; not a number means the default.
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }
+      responses:
+        "200":
+          description: The page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamEventPage" }
+              example:
+                events:
+                  - seq: 4
+                    workstreamId: ws_e828fe22a1
+                    runId: run_4a0727fc74
+                    type: run.queued
+                    payload: { model: scripted/deterministic, runId: run_4a0727fc74, taskId: task_feef29c912, adapter: scripted, attempt: 1 }
+                    actorId: local-user
+                    createdAt: "2026-11-27T02:21:16.274Z"
+                hasMore: true
+
+  /api/workstreams/{id}/task-snapshot:
+    get:
+      summary: Get what the latest run was given
+      description: |
+        The ticket and starting context captured for the workstream's latest
+        run, read-only, with whether the live ticket has changed since. A run
+        that has not been leased yet reports `contextState: pending`; one that
+        predates capture reports `missing` rather than today's settings.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The snapshot.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/WorkstreamTaskSnapshot"
+                  - type: object
+                    properties:
+                      ok: { type: boolean, const: true }
+                    required: [ok]
+                    additionalProperties: true
+              example:
+                ok: true
+                runId: run_c54549f17c
+                runStatus: queued
+                taskId: null
+                snapshot: null
+                current: null
+                changed: false
+                context: null
+                designMissing: null
+                contextState: pending
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/workstreams/{id}/stages:
+    get:
+      summary: Get the workstream's stages
+      description: |
+        The Discovery, implementation, Review and Technical debt stages of the
+        workstream, in the order the work passes them, each with its state worded by the
+        server, its log and what it concluded. Served by the Rust server only.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The stages.
+          x-unverified: true
+          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkStages" }
+              example:
+                workstreamId: ws_3f2a9c1d0e
+                stages:
+                  - kind: review
+                    title: Review
+                    state: needs_you
+                    stateLabel: Needs you
+                    headline: Review passed
+                    detail: "PR #214"
+                    at: null
+                    log: [{ at: null, text: Review queued }]
+                    report: null
+        "404":
+          description: No workstream has that id.
+          x-unverified: true
+          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown workstream. }
+
+  /api/workstreams/{id}/change:
+    get:
+      summary: Read the workstream's change request
+      description: |
+        Reads the linked pull or merge request from its forge now, including
+        whether it can merge. Mergeability is the forge's state, not the event
+        log's, so it is read on demand; a reading that differs from the stored
+        one is recorded (`change.observed`) and so reaches every client. A
+        failure is reported as it is and never reads as "mergeable".
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The change request as the forge reports it now.
+          x-unverified: true
+          x-unverified-reason: Needs a change request on a forge (GitHub, GitLab), which only a finished run can open.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  change: { $ref: "#/components/schemas/ChangeRequestStatus" }
+                required: [change]
+              example:
+                change:
+                  provider: github
+                  number: 42
+                  url: https://github.com/acme/notes-api/pull/42
+                  state: open
+                  merged: false
+                  draft: false
+                  mergeable: true
+                  mergeableState: mergeable
+                  headBranch: agent/add-search-e22a1
+                  headSha: 3f2c1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b
+                  baseSha: 9a8f7e6d5c4b3f2c1e0b9a8d7c6b5a4f3e2d1c0b
+                  mergeCommitSha: null
+        "400":
+          description: |
+            The change request cannot be read: its number is missing, or the
+            repository's provider is unavailable or does not support change
+            requests.
+          x-unverified: true
+          x-unverified-reason: Needs a workstream linked to a change request, which only a finished run on a forge can open.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Local mirror does not support change requests }
+        "404":
+          description: No workstream has that id, it has no linked change request, or its repository is gone.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: no change request linked }
+        "502":
+          description: The forge failed to answer, with its error.
+          x-unverified: true
+          x-unverified-reason: Needs a linked change request on a forge that fails, an external service.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "GitHub answered 502: Bad Gateway" }
+
+  /api/workstreams/{id}/diff:
+    get:
+      summary: Get a workstream's changes
+      description: |
+        What the workstream changed, read whichever way it can be: an imported
+        workstream's own checkout (uncommitted work included), the checkout
+        while it is on the branch head, the branch in the control plane's
+        mirror (from the fork point recorded for it, so a merged branch still
+        shows its work), a forge workspace's comparison on the forge, or, once
+        the branch is gone, the linked change request's own diff.
+
+        `state` says what the answer means: `changed`, `empty` (genuinely no
+        changes) or `unavailable` (the changes could not be read; `note` says
+        why, and it is not "no changes"). A diff that could not be read is a
+        200 with `state: unavailable`, not an error.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The changes, or why they cannot be read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsDiff" }
+              examples:
+                changed:
+                  summary: A branch with changes
+                  value:
+                    state: changed
+                    patch: "diff --git a/src/search.ts b/src/search.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/search.ts\n@@ -0,0 +1 @@\n+export const search = () => [];\n"
+                    files: 1
+                    additions: 1
+                    deletions: 0
+                    numstat: [{ path: src/search.ts, additions: 1, deletions: 0 }]
+                    commits: [{ sha: 3f2c1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b, subject: Add search }]
+                    base: main
+                    head: agent/add-search-e22a1
+                unavailable:
+                  summary: Not prepared yet
+                  value:
+                    state: unavailable
+                    patch: ""
+                    files: 0
+                    additions: 0
+                    deletions: 0
+                    commits: []
+                    base: main
+                    head: agent/add-search-e22a1
+                    note: The repository is not prepared for this workstream yet.
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: unknown workstream }
+        "500":
+          description: Git failed to diff a branch and base that both exist in the mirror.
+          x-unverified: true
+          x-unverified-reason: Needs git to fail on a prepared mirror, which a test cannot arrange; preparing a mirror also needs a worker to claim the run.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/runs/{id}/diff:
+    get:
+      summary: Get a run's changes
+      description: |
+        The diff of one run: from the commit it started on to its branch in
+        the mirror, or a forge workspace's comparison on the forge. Unlike the
+        workstream's diff, the mirror path sends no `state`: a branch that does
+        not exist yet is an empty answer without a `note`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The run's id (`run_…`).
+          schema: { type: string }
+          example: run_4a0727fc74
+      responses:
+        "200":
+          description: The run's changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsDiff" }
+              example: { patch: "", files: 0, additions: 0, deletions: 0, commits: [], base: main, head: agent/add-search-e22a1 }
+        "404":
+          description: No run has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: unknown run }
+        "500":
+          description: Git failed to diff the run's base and branch in the mirror.
+          x-unverified: true
+          x-unverified-reason: Needs git to fail on a run branch that exists, which only a worker creates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/workstreams/{id}/ci:
+    get:
+      summary: Get a workstream's CI
+      description: |
+        Live CI of the workstream's branch and change request, read through
+        the provider its repository's CI is assigned to (else the code host's
+        own CI). Read-only: nothing here re-runs, cancels or merges. A provider
+        that is not connected or refuses is a 200 whose `state` says so
+        (`connection_required`, `denied`, `error`), never results alongside a
+        failure.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The CI view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BranchCiView" }
+              example:
+                repository: notes-api
+                host: Local mirror
+                verifiedAt: null
+                state: unconfigured
+                source: null
+                message: CI is not configured for this repository. Choose a provider and target in CI source.
+                providers:
+                  - { id: github, label: GitHub Actions, defaultTarget: "" }
+                  - { id: gitlab, label: GitLab CI, defaultTarget: "" }
+                branch: agent/add-search-e22a1
+                change: null
+                commits: []
+                runs: []
+        "400":
+          description: The workstream has no repository.
+          x-unverified: true
+          x-unverified-reason: Needs a workstream without a repository, which the API no longer creates (task.create refuses a project without one, and a repository in use cannot be removed).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: This workstream has no repository. }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: unknown workstream }
+
+  /api/workstreams/{id}/ci-source:
+    put:
+      summary: Choose where a workstream's CI is read
+      description: |
+        Assigns the CI provider and target of the workstream's repository (so
+        it applies to every workstream in it), then answers the refreshed CI
+        view. A null or absent `provider` clears the assignment, going back to
+        the code host's own CI.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provider:
+                  type: [string, "null"]
+                  description: A registered provider that reports CI (`github`, `gitlab`, see `providers` in the CI view); null clears.
+                target:
+                  type: [string, "null"]
+                  description: Where CI lives there, such as `owner/repo`. Required with a provider; trimmed.
+            example: { provider: github, target: acme/notes-api }
+      responses:
+        "200":
+          description: Saved; the CI view read through the new source.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BranchCiView" }
+        "400":
+          description: The provider does not report CI, or no target was given for it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: Enter the CI target for that provider. }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: unknown workstream }
+
+  /api/workstreams/{id}/ci/runs/{runId}:
+    get:
+      summary: Get one CI run
+      description: |
+        One CI run of the workstream's repository, with its jobs, steps and
+        failed jobs' logs, read from the repository's CI source. The provider's
+        refusals keep their meaning: 403 for denied access, 409 for a provider
+        that is not connected, 502 for any other failure.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+        - name: runId
+          in: path
+          required: true
+          description: The run's id at the CI provider, as `runs[].id` in the CI view gives it.
+          schema: { type: string }
+          example: "9876543210"
+      responses:
+        "200":
+          description: The run.
+          x-unverified: true
+          x-unverified-reason: Needs a connected CI provider (GitHub, GitLab), an external service.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CiRunDetail" }
+        "400":
+          description: The workstream has no repository.
+          x-unverified: true
+          x-unverified-reason: Needs a workstream without a repository, which the API no longer creates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: This workstream has no repository. }
+        "403":
+          description: The provider denied access to the run (`failure` is `denied`).
+          x-unverified: true
+          x-unverified-reason: Needs a connected CI provider that refuses the credential, an external service.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: GitHub denied access to acme/notes-api., failure: denied }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: unknown workstream }
+        "409":
+          description: The assigned provider is not connected (`failure` is `no_connection`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: GitHub is not connected. Connect it in Provider connections., failure: no_connection }
+        "502":
+          description: |
+            The provider failed, or no CI source is assigned and the code host
+            reports none (`failure` is `refused`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkstreamsCiError" }
+              example: { error: No CI source is assigned., failure: refused }
+
+  /api/workstreams/{id}/investigations/watches:
+    get:
+      summary: List a workstream's investigation watches
+      description: |
+        The investigation watches running for the workstream now, each with
+        what it watches, on which computer and which stream. A watch whose run
+        has ended is stopped by this read and left out. An unknown workstream
+        has none.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The watches.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  watches: { type: array, items: { $ref: "#/components/schemas/WorkstreamsInvestigationWatch" } }
+                required: [watches]
+              example:
+                watches:
+                  - id: iwatch_3b9c1d2e4f
+                    runId: run_4a0727fc74
+                    targetId: itgt_8a7b6c5d4e
+                    target: Staging API logs
+                    computer: Laptop
+                    stream: stdout
+                    startedAt: "2026-11-27T02:30:00.000Z"
+
+  /api/workstreams/{id}/terminals:
+    get:
+      summary: List a workstream's terminals
+      description: |
+        The terminals open in the workstream's checkout, in the order they were
+        opened. Terminals are live shells, not events: an API restart ends them.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The terminals.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminals: { type: array, items: { $ref: "#/components/schemas/TerminalView" } }
+                required: [terminals]
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+    post:
+      summary: Open a terminal
+      description: |
+        Starts a login shell with a pseudo-terminal in the workstream's
+        checkout on this machine (its `home` worktree), so what is typed acts
+        on the branch under review. Follow it with
+        `GET /api/terminals/{id}/output` and type with
+        `POST /api/terminals/{id}/input`. A forge workspace has no checkout on
+        the control plane, and neither has a workstream whose run has not been
+        leased, so both are refused.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 80, description: "The tab's name; trimmed, cut to 80 characters. Default `Terminal <n>`." }
+                cols: { type: number, description: Columns, clamped to 20 to 400. Default 100. }
+                rows: { type: number, description: Rows, clamped to 6 to 200. Default 30. }
+            example: { name: Tests, cols: 120, rows: 32 }
+      responses:
+        "200":
+          description: The terminal, running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminal: { $ref: "#/components/schemas/TerminalView" }
+                required: [terminal]
+              example:
+                terminal:
+                  id: term_29ef349fb6f04fd1
+                  workstreamId: ws_e828fe22a1
+                  repositoryId: null
+                  name: Tests
+                  cwd: /Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home
+                  shell: /bin/zsh
+                  status: running
+                  exitCode: null
+                  cols: 120
+                  rows: 32
+                  createdAt: "2026-11-27T02:23:20.211Z"
+                  updatedAt: "2026-11-27T02:23:20.211Z"
+        "400":
+          description: The workstream has no checkout on this machine (a forge workspace, or no run leased yet), or the shell could not start.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first." }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/terminals/{id}/output:
+    get:
+      summary: Stream a terminal's output
+      description: |
+        Server-sent events, one JSON message per `data:` line. The first is a
+        `snapshot` of the terminal with its recent output (up to 200,000
+        characters), then `output` messages as the shell writes, and finally
+        `exit` with its exit code, after which the stream closes. A terminal
+        that already exited answers its snapshot and `exit` at once. A comment
+        line (`: ping`) keeps the connection open every 20 seconds.
+        Reconnecting replays the snapshot, so a dropped stream loses nothing.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsTerminalId"
+      responses:
+        "200":
+          description: The stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  `data: <json>` messages, each one of
+                  `{ "type": "snapshot", "terminal": TerminalView, "data": string }`,
+                  `{ "type": "output", "data": string }` or
+                  `{ "type": "exit", "code": number | null }`.
+              example: |
+                data: {"type":"snapshot","terminal":{"id":"term_29ef349fb6f04fd1","workstreamId":"ws_e828fe22a1","repositoryId":null,"name":"Tests","cwd":"/Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home","shell":"/bin/zsh","status":"running","exitCode":null,"cols":120,"rows":32,"createdAt":"2026-11-27T02:23:20.211Z","updatedAt":"2026-11-27T02:23:20.226Z"},"data":"$ "}
+
+                data: {"type":"output","data":"echo hi\r\nhi\r\n"}
+        "404":
+          description: No terminal has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/terminals/{id}/input:
+    post:
+      summary: Type into a terminal
+      description: |
+        Writes `data` to the shell as keystrokes (include `\r` or `\n` to press
+        Enter). Input is posted separately from the output stream, so a
+        dropped stream never loses a keystroke.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsTerminalId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data: { type: string, minLength: 1, maxLength: 64000, description: The characters to write. }
+              required: [data]
+            example: { data: "pnpm test\n" }
+      responses:
+        "200":
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400":
+          description: "`data` is missing, empty or longer than 64,000 characters."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: data is required }
+        "404":
+          description: No terminal has that id, or its shell has exited.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/terminals/{id}:
+    delete:
+      summary: Close a terminal
+      description: Ends the terminal's shell and forgets the terminal.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsTerminalId"
+      responses:
+        "200":
+          description: Closed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "404":
+          description: No terminal has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/terminals/{id}/resize:
+    post:
+      summary: Resize a terminal
+      description: |
+        Tells a running shell its viewport changed, so full-screen programs
+        redraw to the new size. Sizes are clamped like the ones given when the
+        terminal is opened.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsTerminalId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cols: { type: number, description: Columns, clamped to 20 to 400. }
+                rows: { type: number, description: Rows, clamped to 6 to 200. }
+            example: { cols: 132, rows: 40 }
+      responses:
+        "200":
+          description: Resized.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "404":
+          description: No terminal has that id, or its shell has exited or cannot be resized.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/repositories/{id}/terminals:
+    get:
+      summary: List a repository's terminals
+      description: |
+        The terminals open in the repository's main-branch checkout (the
+        Planning view's), in the order they were opened. They are separate from
+        every workstream's terminals.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The repository id.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The terminals.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminals: { type: array, items: { $ref: "#/components/schemas/TerminalView" } }
+                required: [terminals]
+        "404":
+          description: No repository has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+    post:
+      summary: Open a terminal on a repository's main branch
+      description: |
+        Starts a login shell in the repository's main-branch checkout
+        (`<data dir>/main/<repository id>`, a detached worktree of its mirror
+        that follows the default branch while it is clean), so a session never
+        touches a running workstream's worktree. Several can be open at once,
+        one or more per repository. Follow and type as for a workstream's
+        terminal.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The repository id.
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 80, description: "The tab's name; trimmed, cut to 80 characters. Default `Terminal <n>`." }
+                cols: { type: number, description: Columns, clamped to 20 to 400. Default 100. }
+                rows: { type: number, description: Rows, clamped to 6 to 200. Default 30. }
+            example: { cols: 120, rows: 32 }
+      responses:
+        "200":
+          description: The terminal, running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  terminal: { $ref: "#/components/schemas/TerminalView" }
+                required: [terminal]
+              example:
+                terminal:
+                  id: term_5c1e0a7b93d24f68
+                  workstreamId: ""
+                  repositoryId: repo_9a1c3e5f70
+                  name: Terminal 1
+                  cwd: /Users/me/.autopilot/data/main/repo_9a1c3e5f70
+                  shell: /bin/zsh
+                  status: running
+                  exitCode: null
+                  cols: 120
+                  rows: 32
+                  createdAt: "2026-11-27T02:23:20.211Z"
+                  updatedAt: "2026-11-27T02:23:20.211Z"
+        "400":
+          x-unverified: true
+          x-unverified-reason: The seeded repository always has its default branch, so the contract run cannot make the mirror lack it.
+          description: The main branch is not available in the repository's mirror, or the shell could not start.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "The default branch main is not available in this repository's mirror." }
+        "404":
+          description: No repository has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/workstreams/{id}/verify-status:
+    get:
+      summary: Get what Verify is doing
+      description: |
+        What the reviewer's `workstream.verify` is doing for the workstream
+        now: `preparing` a checkout, `running` a step, or `idle`. Polled by the
+        Verify panel. An unknown workstream is idle.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The activity.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VerifyActivityView" }
+              example: { state: idle }
+
+  /api/workstreams/{id}/verify-steps:
+    get:
+      summary: List a workstream's verify steps
+      description: |
+        The run, build and test steps a finished task offers: the commands of
+        the project's playbook (`configuration.playbook`: `run`, `runFake`,
+        `runReal`, `build`, `test`), each with what the latest run's worker
+        established about it (`evidence`; a command the worker never ran is
+        `unverified`). `checkout` is where a step would run on this machine;
+        `unavailable` says why local execution is not possible, or is null.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The steps.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  steps: { type: array, items: { $ref: "#/components/schemas/VerifyStep" } }
+                  checkout: { type: string, description: The workstream's checkout on this machine. }
+                  unavailable: { type: [string, "null"], description: Why a step cannot run here (a forge workspace, or no checkout); null when it can. }
+                required: [steps, checkout, unavailable]
+              example:
+                steps:
+                  - id: test
+                    name: Test
+                    group: Test
+                    command: pnpm test
+                    directory: .
+                    source: Launch configuration
+                    service: false
+                    confirm: null
+                    evidence: { state: passed, detail: "Worker passed · exit 0", exitCode: 0 }
+                checkout: /Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home
+                unavailable: null
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/workstreams/{id}/verify-steps/{step}/run:
+    post:
+      summary: Run a verify step
+      description: |
+        Starts one step in the workstream's checkout on this machine and
+        answers the step run; follow it with `GET /api/step-runs/{id}`. The
+        command is taken from the project's playbook, never from the request,
+        and runs without a shell.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+        - name: step
+          in: path
+          required: true
+          description: The step's `id`, as the verify steps list it.
+          schema: { type: string, enum: [run, fake, real, build, test] }
+          example: test
+      responses:
+        "200":
+          description: Started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run: { $ref: "#/components/schemas/StepRunView" }
+                required: [run]
+              example:
+                run:
+                  id: step_3a73efc28ebb4402
+                  workstreamId: ws_e828fe22a1
+                  stepId: test
+                  command: pnpm test
+                  directory: /Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home
+                  status: running
+                  exitCode: null
+                  startedAt: "2026-11-27T02:23:19.665Z"
+        "400":
+          description: Local execution is unavailable (the `unavailable` reason of the steps), or the playbook has no such step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: This run has no such step. }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+  /api/step-runs/{id}:
+    get:
+      summary: Follow a step run
+      description: |
+        The step run's state and what it printed from offset `after` on, with
+        the offset to ask for next. Offsets count characters from the start of
+        the run and stay valid when old output is dropped (only the last
+        200,000 characters are kept). Finished runs are forgotten once more
+        than 40 have finished.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsStepRunId"
+        - name: after
+          in: query
+          description: The offset to read from, usually the previous answer's `next`. Not a number reads from the start.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: The run and its new output.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run: { $ref: "#/components/schemas/StepRunView" }
+                  output: { type: string, description: What the command printed (stdout and stderr) from `after` on. The first line echoes the command. }
+                  next: { type: integer, description: The offset to pass as `after` next time. }
+                required: [run, output, next]
+              example:
+                run:
+                  id: step_3a73efc28ebb4402
+                  workstreamId: ws_e828fe22a1
+                  stepId: test
+                  command: pnpm test
+                  directory: /Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home
+                  status: passed
+                  exitCode: 0
+                  startedAt: "2026-11-27T02:23:19.665Z"
+                output: "$ pnpm test\n42 tests passed\n"
+                next: 28
+        "404":
+          description: No step run has that id (or it was forgotten).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+    delete:
+      summary: Stop a step run
+      description: |
+        Asks a running step to stop (SIGTERM to its process group, SIGKILL
+        two seconds later if it ignores that) and answers its state, which is
+        `stopping` until it exits and `stopped` after. A step that already
+        finished is answered as it is.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsStepRunId"
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run: { $ref: "#/components/schemas/StepRunView" }
+                required: [run]
+        "404":
+          description: No step run has that id (or it was forgotten).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: not found }
+
+components:
+  parameters:
+    WorkstreamsId:
+      name: id
+      in: path
+      required: true
+      description: The workstream's id (`ws_…`).
+      schema: { type: string }
+      example: ws_e828fe22a1
+    WorkstreamsTerminalId:
+      name: id
+      in: path
+      required: true
+      description: The terminal's id (`term_…`).
+      schema: { type: string }
+      example: term_29ef349fb6f04fd1
+    WorkstreamsStepRunId:
+      name: id
+      in: path
+      required: true
+      description: The step run's id (`step_…`).
+      schema: { type: string }
+      example: step_3a73efc28ebb4402
+  schemas:
+    WorkStages:
+      type: object
+      properties:
+        workstreamId: { type: string }
+        stages: { type: array, items: { $ref: "#/components/schemas/WorkStage" } }
+      required: [workstreamId, stages]
+    WorkStage:
+      type: object
+      properties:
+        kind: { type: string, enum: [discovery, implementation, review, tech_debt] }
+        title: { type: string, description: '"Discovery", "Implementation", "Review", "Technical debt".' }
+        state: { type: string, enum: [pending, running, complete, needs_you, failed], description: "`needs_you`: stopped on a person's decision." }
+        stateLabel: { type: string, description: "`state` in words." }
+        headline: { type: string, description: What it concluded, as a heading. }
+        detail: { type: [string, "null"], description: The short line under the title in a list. }
+        at: { type: [string, "null"], description: When it last changed. }
+        log:
+          type: array
+          items:
+            type: object
+            properties:
+              at: { type: [string, "null"] }
+              text: { type: string }
+            required: [at, text]
+        report:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/WorkStageReport"
+      required: [kind, title, state, stateLabel, headline, detail, at, log, report]
+    WorkStageReport:
+      type: object
+      description: What a stage concluded apart from any pull request.
+      properties:
+        title: { type: string }
+        summary: { type: string }
+        sections:
+          type: array
+          items:
+            type: object
+            properties:
+              title: { type: string }
+              items: { type: array, items: { type: string } }
+            required: [title, items]
+        ticketsTitle: { type: [string, "null"] }
+        tickets:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: [string, "null"], description: Absent for a package proposed and not yet a ticket. }
+              title: { type: string }
+            required: [title]
+        footnote: { type: [string, "null"] }
+      required: [title, summary, sections, ticketsTitle, tickets, footnote]
+    WorkstreamsArchiveResult:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+        result:
+          type: object
+          properties:
+            workstreamId: { type: string }
+            archived: { type: boolean, description: The workstream's archived state now. }
+            branch: { type: [string, "null"] }
+            closedChange:
+              type: object
+              description: The change request that archiving closed on its forge; absent when none was closed.
+              properties:
+                number: { type: integer }
+                url: { type: string }
+              required: [number, url]
+          required: [workstreamId, archived, branch]
+      required: [ok, result]
+    WorkstreamsDiff:
+      type: object
+      description: A diff as the diff routes answer it.
+      properties:
+        state:
+          type: string
+          enum: [changed, empty, unavailable]
+          description: "`changed`, `empty` (no changes), or `unavailable` (could not be read; see `note`). Always sent by the workstream diff; the run diff sends it only for forge workspaces and missing repositories."
+        patch: { type: string, description: The unified diff. }
+        files: { type: integer, description: Files changed. }
+        additions: { type: integer }
+        deletions: { type: integer }
+        numstat:
+          type: array
+          description: Per-file line counts.
+          items:
+            type: object
+            properties:
+              path: { type: string }
+              additions: { type: integer }
+              deletions: { type: integer }
+            required: [path, additions, deletions]
+        commits:
+          type: array
+          description: The commits on the branch that the base lacks, newest first.
+          items:
+            type: object
+            properties:
+              sha: { type: string }
+              subject: { type: string }
+            required: [sha, subject]
+        base: { type: string, description: The base branch (or, for a run, the commit it started on). }
+        head: { type: string, description: The branch. }
+        note: { type: string, description: Why the diff is empty or unavailable, or that it is partial. }
+        compareUrl: { type: string, description: The comparison or change request on the forge, when the diff was read there. }
+        truncated: { type: boolean, const: true, description: The forge returned only part of the change; see `compareUrl`. }
+      required: [patch, files, additions, deletions, commits]
+    WorkstreamsCiError:
+      type: object
+      description: A CI refusal. `failure` names the provider's refusal when there was one.
+      properties:
+        error: { type: string }
+        failure: { type: string, description: "`denied`, `no_connection`, `refused` or another provider failure." }
+      required: [error]
+    WorkstreamsInvestigationWatch:
+      type: object
+      description: One investigation watch running for a run of the workstream.
+      properties:
+        id: { type: string }
+        runId: { type: string }
+        targetId: { type: string, description: The investigation target watched. }
+        target: { type: string, description: The target's name. }
+        computer: { type: string, description: The computer it runs on. }
+        stream: { type: string, description: The stream it follows. }
+        startedAt: { type: string, format: date-time }
+      required: [id, runId, targetId, target, computer, stream, startedAt]

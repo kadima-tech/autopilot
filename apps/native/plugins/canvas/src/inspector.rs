@@ -95,6 +95,7 @@ impl CanvasScreen {
             .overflow_y_scroll();
         let combine = self.render_combine(cx);
         let elements = self.render_elements(window, cx);
+        let scroll = scroll.child(self.render_tickets_section(cx));
         let (Some(canvas), Some(frame)) = (self.canvas(), self.selected_frame()) else {
             return scroll
                 .child(

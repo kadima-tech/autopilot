@@ -15,6 +15,7 @@ import {
   designModeLabel,
   designQuestionsText,
   designSkillPack,
+  DesignArtifactSchema,
   normalizeDesignCount,
   projectAllowsHarness,
   projectHarnessPolicy,
@@ -27,6 +28,7 @@ import {
   type DesignDirectionVariant,
   type DesignGate,
   type DesignGateDecisionView,
+  type DesignGrounding,
   type DesignHarnessCapability,
   type DesignHarnessNeed,
   type DesignIntent,
@@ -1327,6 +1329,23 @@ function attachPrototypeLink(
   };
 }
 
+/** The harness, model and account a design action was asked to run on; left out, routing decides. */
+export interface DesignHarnessChoice {
+  harness?: string;
+  model?: string;
+  /** An imported account of `harness`; the project's assigned account when omitted. */
+  profileId?: string;
+}
+
+/** The choice as the fields `runDesignStage` takes, leaving out what is not chosen. */
+export function designHarnessFields(choice: DesignHarnessChoice): DesignHarnessChoice {
+  return {
+    ...(choice.harness ? { harness: choice.harness } : {}),
+    ...(choice.model?.trim() ? { model: choice.model.trim() } : {}),
+    ...(choice.profileId ? { profileId: choice.profileId } : {}),
+  };
+}
+
 export async function runDesignStage(
   db: Db,
   payload: {
@@ -1800,6 +1819,116 @@ export async function runDesignStage(
   return { ok: true, review: review ?? undefined, version };
 }
 
+/**
+ * Pin an approved spec version and hand it off: attach it to the linked
+ * implementation ticket, record the handoff version, close the review and
+ * mark the design ticket done. G3 in the studio and an approved canvas
+ * proposal both end here, inside the caller's transaction.
+ */
+async function pinApprovedSpec(
+  tx: Db,
+  input: {
+    reviewRow: Row;
+    version: DesignVersionView;
+    versions: DesignVersionView[];
+    chosenDirection: DesignDirectionVariant | null;
+    note: string;
+    grounding: DesignGrounding;
+    context: DesignContext;
+    actorId: string;
+  },
+): Promise<{ taskId: string }> {
+  const { reviewRow, version, versions, chosenDirection, note, actorId } = input;
+  const gateGrounding = input.grounding;
+  const gateDesignContext = input.context;
+  const attached = await attachPinnedSpecToImplementation(tx, reviewRow, {
+    id: version.id,
+    version: version.version,
+    title: version.artifact.title,
+    mode: version.mode,
+    artifact: version.artifact,
+  });
+  const target = await tx.one<Row>(`select title from project_tasks where id = $1`, [attached.taskId]);
+  const handoffRow = await tx.one<Row>(
+    `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = 'handoff'`,
+    [String(reviewRow.id)],
+  );
+  const handoffVersion = Number(handoffRow?.version ?? 0) + 1;
+  const pack = designSkillPack(reviewRow.pack_id == null ? null : String(reviewRow.pack_id));
+  const handoffArtifact = compileDesignHandoff(
+    {
+      review: {
+        id: String(reviewRow.id),
+        projectId: String(reviewRow.project_id),
+        title: String(reviewRow.title),
+        brief: String(reviewRow.brief),
+        mode: String(reviewRow.mode) as DesignOutputMode,
+        packId: reviewRow.pack_id == null ? null : String(reviewRow.pack_id),
+        intent: normalizeDesignIntent(reviewRow.intent),
+        designContext: normalizeDesignContext(reviewRow.context),
+        designForTaskId: attached.taskId,
+      },
+      pack,
+      stage: "handoff",
+      versionNumber: handoffVersion,
+      priorVersions: versions,
+      chosenDirection,
+      notes: note,
+      grounding: gateGrounding,
+    },
+    version,
+    chosenDirection,
+    {
+      id: attached.taskId,
+      title: String(target?.title ?? `Implement design: ${String(reviewRow.title)}`),
+    },
+  );
+  const handoffArtifactWithGrounding = attachGroundingToArtifact(handoffArtifact, gateGrounding, {
+    stage: "handoff",
+    intent: normalizeDesignIntent(reviewRow.intent),
+    title: String(reviewRow.title),
+    context: gateDesignContext,
+    chosenDirectionName: chosenDirection?.name ?? null,
+  }, { prependBody: true });
+  const handoffVersionId = newId("dver");
+  await tx.rows(
+    `insert into design_versions
+       (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
+        generator, prompt, notes, status, approved_at, approved_by)
+     values ($1,$2,'handoff',$3,$4::jsonb,$5,$6,$7,$8,'builtin-v1',$9,$10,'approved',now(),$11)`,
+    [
+      handoffVersionId,
+      String(reviewRow.id),
+      handoffVersion,
+      JSON.stringify(handoffArtifactWithGrounding),
+      reviewRow.mode,
+      reviewRow.pack_id,
+      version.harness,
+      version.harnessReason,
+      stagePrompt(pack, "handoff"),
+      note,
+      actorId,
+    ],
+  );
+  await tx.rows(
+    `update design_reviews
+        set stage = 'handoff', pinned_spec_version_id = $2, status = 'handed_off',
+            handoff_version_id = $3, handoff_project_task_id = $4, design_for_task_id = $4,
+            last_error = null, updated_at = now()
+      where id = $1`,
+    [String(reviewRow.id), version.id, handoffVersionId, attached.taskId],
+  );
+  if (reviewRow.project_task_id != null) {
+    const designTask = await tx.one<Row>(`select kind from project_tasks where id = $1`, [
+      String(reviewRow.project_task_id),
+    ]);
+    if (designTask && String(designTask.kind) === "design") {
+      await setDesignTicketStatus(tx, String(reviewRow.project_task_id), "done");
+    }
+  }
+  return { taskId: attached.taskId };
+}
+
 export async function decideDesignGate(
   db: Db,
   payload: {
@@ -1809,7 +1938,7 @@ export async function decideDesignGate(
     versionId: string;
     directionId?: string;
     note?: string;
-  },
+  } & DesignHarnessChoice,
   actorId = "local-user",
 ): Promise<DesignCommandResult> {
   const reviewRow = await db.one<Row>(`select * from design_reviews where id = $1`, [payload.reviewId]);
@@ -1920,91 +2049,16 @@ export async function decideDesignGate(
         chosenDirectionVersion?.artifact.directions?.find(
           (entry) => entry.id === String(reviewRow.chosen_direction_id ?? ""),
         ) ?? null;
-      const attached = await attachPinnedSpecToImplementation(tx, reviewRow, {
-        id: version.id,
-        version: version.version,
-        title: version.artifact.title,
-        mode: version.mode,
-        artifact: version.artifact,
-      });
-      const target = await tx.one<Row>(`select title from project_tasks where id = $1`, [attached.taskId]);
-      const handoffRow = await tx.one<Row>(
-        `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = 'handoff'`,
-        [payload.reviewId],
-      );
-      const handoffVersion = Number(handoffRow?.version ?? 0) + 1;
-      const pack = designSkillPack(reviewRow.pack_id == null ? null : String(reviewRow.pack_id));
-      const handoffArtifact = compileDesignHandoff(
-        {
-          review: {
-            id: String(reviewRow.id),
-            projectId: String(reviewRow.project_id),
-            title: String(reviewRow.title),
-            brief: String(reviewRow.brief),
-            mode: String(reviewRow.mode) as DesignOutputMode,
-            packId: reviewRow.pack_id == null ? null : String(reviewRow.pack_id),
-            intent: normalizeDesignIntent(reviewRow.intent),
-            designContext: normalizeDesignContext(reviewRow.context),
-            designForTaskId: attached.taskId,
-          },
-          pack,
-          stage: "handoff",
-          versionNumber: handoffVersion,
-          priorVersions: versions,
-          chosenDirection,
-          notes: note,
-          grounding: gateGrounding,
-        },
+      await pinApprovedSpec(tx, {
+        reviewRow,
         version,
+        versions,
         chosenDirection,
-        {
-          id: attached.taskId,
-          title: String(target?.title ?? `Implement design: ${String(reviewRow.title)}`),
-        },
-      );
-      const handoffArtifactWithGrounding = attachGroundingToArtifact(handoffArtifact, gateGrounding, {
-        stage: "handoff",
-        intent: normalizeDesignIntent(reviewRow.intent),
-        title: String(reviewRow.title),
+        note,
+        grounding: gateGrounding,
         context: gateDesignContext,
-        chosenDirectionName: chosenDirection?.name ?? null,
-      }, { prependBody: true });
-      const handoffVersionId = newId("dver");
-      await tx.rows(
-        `insert into design_versions
-           (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
-            generator, prompt, notes, status, approved_at, approved_by)
-         values ($1,$2,'handoff',$3,$4::jsonb,$5,$6,$7,$8,'builtin-v1',$9,$10,'approved',now(),$11)`,
-        [
-          handoffVersionId,
-          payload.reviewId,
-          handoffVersion,
-          JSON.stringify(handoffArtifactWithGrounding),
-          reviewRow.mode,
-          reviewRow.pack_id,
-          version.harness,
-          version.harnessReason,
-          stagePrompt(pack, "handoff"),
-          note,
-          actorId,
-        ],
-      );
-      await tx.rows(
-        `update design_reviews
-            set stage = 'handoff', pinned_spec_version_id = $2, status = 'handed_off',
-                handoff_version_id = $3, handoff_project_task_id = $4, design_for_task_id = $4,
-                last_error = null, updated_at = now()
-          where id = $1`,
-        [payload.reviewId, payload.versionId, handoffVersionId, attached.taskId],
-      );
-      if (reviewRow.project_task_id != null) {
-        const designTask = await tx.one<Row>(`select kind from project_tasks where id = $1`, [
-          String(reviewRow.project_task_id),
-        ]);
-        if (designTask && String(designTask.kind) === "design") {
-          await setDesignTicketStatus(tx, String(reviewRow.project_task_id), "done");
-        }
-      }
+        actorId,
+      });
     }
   });
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -2074,9 +2128,7 @@ export async function sendDesignMessage(
     {
       reviewId: payload.reviewId,
       stage,
-      ...(payload.harness ? { harness: payload.harness } : {}),
-      ...(payload.model?.trim() ? { model: payload.model.trim() } : {}),
-      ...(payload.profileId ? { profileId: payload.profileId } : {}),
+      ...designHarnessFields(payload),
       notes: payload.text,
       attachments: payload.attachments ?? [],
     },
@@ -2095,7 +2147,7 @@ export async function sendDesignMessage(
  */
 export async function pickDesignOption(
   db: Db,
-  payload: { reviewId: string; optionId: string; note?: string },
+  payload: { reviewId: string; optionId: string; note?: string } & DesignHarnessChoice,
   actorId = "local-user",
 ): Promise<DesignCommandResult> {
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -2139,6 +2191,7 @@ export async function pickDesignOption(
   const spec = await runDesignStage(db, {
     reviewId: payload.reviewId,
     stage: "spec",
+    ...designHarnessFields(payload),
     notes: `Chosen design: ${name}.${payload.note?.trim() ? ` ${payload.note.trim()}` : ""}`,
   });
   if (!spec.ok) return spec;
@@ -2154,6 +2207,70 @@ export async function pickDesignOption(
     },
     actorId,
   );
+}
+
+/**
+ * Approve a proposal made outside the studio (a design ticket's canvas) and
+ * hand it to engineering: the proposal becomes the review's approved spec,
+ * recorded as a G3 approval and pinned like one, so the feature ticket gets
+ * the pinned design and the design ticket is done. Earlier gates are not
+ * replayed: the canvas is where this ticket's directions were explored and
+ * chosen. Nothing is written when it is refused.
+ */
+export async function approveDesignProposal(
+  db: Db,
+  payload: { designTaskId: string; artifact: unknown; note: string },
+  actorId = "local-user",
+): Promise<DesignCommandResult & { featureTaskId?: string }> {
+  const reviewRow = await db.one<Row>(
+    `select * from design_reviews where project_task_id = $1 order by updated_at desc limit 1`,
+    [payload.designTaskId],
+  );
+  if (!reviewRow) return { ok: false, error: "This design ticket has no design review to approve the proposal into." };
+  const reviewId = String(reviewRow.id);
+  if (reviewRow.status === "handed_off") {
+    return { ok: false, error: "This design ticket is already handed off to engineering." };
+  }
+  if (await db.one(`select id from chat_turns where review_id = $1 and status in ('queued','running')`, [reviewId])) {
+    return { ok: false, error: "A design run for this ticket is still working in Design. Wait for it to finish, then approve again." };
+  }
+  const parsed = DesignArtifactSchema.safeParse(payload.artifact);
+  if (!parsed.success || parsed.data.kind !== "spec") {
+    return { ok: false, error: `The proposal could not be turned into a spec: ${parsed.success ? "it is not a spec" : parsed.error.issues[0]?.message ?? "invalid"}.` };
+  }
+  const artifact = parsed.data as DesignArtifact;
+  const context = normalizeDesignContext(reviewRow.context);
+  const grounding =
+    (await ensureDesignGrounding(db, reviewId)) ??
+    unavailableDesignGrounding(
+      { title: String(reviewRow.title), context },
+      [{ kind: "commit", detail: "No grounding pack could be attached to this design review." }],
+    );
+  const note = payload.note.trim();
+  const pinned = await db.tx(async (tx) => {
+    const numbered = await tx.one<Row>(
+      `select coalesce(max(version), 0)::int as version from design_versions where review_id = $1 and stage = 'spec'`,
+      [reviewId],
+    );
+    const versionId = newId("dver");
+    await tx.rows(
+      `insert into design_versions
+         (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
+          generator, prompt, notes, status, approved_at, approved_by)
+       values ($1,$2,'spec',$3,$4::jsonb,$5,$6,'canvas','Approved on the design ticket''s canvas.','canvas','',$7,'approved',now(),$8)`,
+      [versionId, reviewId, Number(numbered?.version ?? 0) + 1, JSON.stringify(artifact), reviewRow.mode, reviewRow.pack_id, note, actorId],
+    );
+    await tx.rows(
+      `insert into design_gate_decisions (id, review_id, gate, version_id, decision, direction_id, note, actor_id)
+       values ($1,$2,'g3',$3,'approved',null,$4,$5)`,
+      [newId("dgate"), reviewId, versionId, note, actorId],
+    );
+    const versions = versionRowsToViews(await loadVersionRows(tx, [reviewId]));
+    const version = versions.find((entry) => entry.id === versionId)!;
+    return pinApprovedSpec(tx, { reviewRow, version, versions, chosenDirection: null, note, grounding, context, actorId });
+  });
+  const review = await loadDesignReviewView(db, reviewId);
+  return { ok: true, review: review ?? undefined, featureTaskId: pinned.taskId };
 }
 
 /**
@@ -2265,10 +2382,8 @@ export async function runDesignPrototype(
   payload: {
     reviewId: string;
     directionId: string;
-    harness?: string;
-    model?: string;
     notes?: string;
-  },
+  } & DesignHarnessChoice,
   execution: DesignStageExecution = {},
 ): Promise<DesignCommandResult> {
   const review = await loadDesignReviewView(db, payload.reviewId);
@@ -2330,8 +2445,7 @@ export async function runDesignPrototype(
     {
       reviewId: payload.reviewId,
       stage: "spec",
-      ...(payload.harness ? { harness: payload.harness } : {}),
-      ...(payload.model?.trim() ? { model: payload.model.trim() } : {}),
+      ...designHarnessFields(payload),
       notes: payload.notes?.trim() || `Clickable prototype for ${name}.`,
       prototype: true,
     },

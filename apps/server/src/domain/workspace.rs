@@ -1,6 +1,10 @@
-//! Installed plugins. Port of `listPlugins` in `apps/api/src/domain/workspace.ts`.
+//! Installed plugins and the workspace layout. Port of `listPlugins`,
+//! `loadWorkspace`, `saveLayout` and `resetLayout` in
+//! `apps/api/src/domain/workspace.ts`. Installing and enabling plugins is
+//! still the TypeScript API's: it starts and stops their code.
 
-use autopilot_contracts::workspace::{builtin_plugins, InstalledPlugin, PluginManifest};
+use autopilot_contracts::stream::StreamHintKind;
+use autopilot_contracts::workspace::{builtin_plugins, default_layout, resolve_layout, with_new_defaults, InstalledPlugin, Layout, PluginManifest, WorkspaceConfig};
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 
@@ -40,4 +44,68 @@ pub async fn list_plugins(db: &PgPool) -> sqlx::Result<Vec<InstalledPlugin>> {
         }
     }
     Ok(plugins)
+}
+
+const LAYOUT_ID: &str = "default";
+
+/// The plugins, the stored layout (or the default), the layout a client
+/// renders, and the revision every change bumps.
+pub async fn load_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
+    let plugins = list_plugins(db).await?;
+    let row: Option<(Option<Value>, i32)> = sqlx::query_as("select layout, revision from workspace_layouts where id = $1")
+        .bind(LAYOUT_ID)
+        .fetch_optional(db)
+        .await?;
+    let stored = row.as_ref().and_then(|(layout, _)| layout.as_ref()).map(|layout| match layout {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        other => other.clone(),
+    });
+    let layout = stored
+        .and_then(|value| autopilot_contracts::parse_opt::<Layout>(&value))
+        .map_or_else(|| default_layout().clone(), |saved| with_new_defaults(&saved));
+    let resolved = resolve_layout(&layout, &plugins);
+    Ok(WorkspaceConfig { plugins, layout, resolved, revision: row.map_or(0, |(_, revision)| i64::from(revision)) })
+}
+
+/// Bump the one revision clients compare against, storing `layout` when it
+/// is given (`Some(None)` stores "follow the default"), and tell open clients.
+async fn bump(db: &PgPool, layout: Option<Option<&Layout>>) -> anyhow::Result<()> {
+    let mut tx = db.begin().await?;
+    let stored = match layout {
+        Some(Some(layout)) => Some(serde_json::to_value(layout)?),
+        _ => None,
+    };
+    sqlx::query(
+        "insert into workspace_layouts (id, layout, revision, updated_at)
+         values ($1, $2::jsonb, 1, now())
+         on conflict (id) do update
+           set layout = case when $3 then $2::jsonb else workspace_layouts.layout end,
+               revision = workspace_layouts.revision + 1,
+               updated_at = now()",
+    )
+    .bind(LAYOUT_ID)
+    .bind(stored)
+    .bind(layout.is_some())
+    .execute(&mut *tx)
+    .await?;
+    crate::stream::publish_hint(&mut tx, StreamHintKind::Workspace).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Save a layout. `revision` is the one the edit was made against; a stale
+/// one is refused, so two windows cannot overwrite each other unseen.
+pub async fn save_layout(db: &PgPool, layout: &Layout, revision: Option<i64>) -> anyhow::Result<Result<WorkspaceConfig, String>> {
+    let current = load_workspace(db).await?;
+    if revision.is_some_and(|revision| revision != current.revision) {
+        return Ok(Err("The layout changed elsewhere. Reload it and try again.".into()));
+    }
+    bump(db, Some(Some(layout))).await?;
+    Ok(Ok(load_workspace(db).await?))
+}
+
+/// Return to the default layout, so a later default is followed again.
+pub async fn reset_layout(db: &PgPool) -> anyhow::Result<WorkspaceConfig> {
+    bump(db, Some(None)).await?;
+    Ok(load_workspace(db).await?)
 }

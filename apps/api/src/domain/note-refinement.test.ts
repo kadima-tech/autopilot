@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProjectNoteView, ProjectTaskView } from "@autopilot/contracts";
+import type { ProjectTaskView } from "@autopilot/contracts";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
@@ -8,6 +8,7 @@ import { CommandService } from "./commands";
 import { createRefinementSession, openRefinementsForNotes } from "./note-refinement";
 import { getProjectNoteView, listProjectNoteViews } from "./project-notes";
 import { getProjectTaskView } from "./project-tasks";
+import { storeProjectNote } from "./testing";
 
 async function fixture() {
   const db = await seedAccounts(await openMemoryDb());
@@ -26,14 +27,7 @@ async function fixture() {
   await service.message(conversation.id, { text: "Help me refine notes", requestId: "first" });
   const lease = (await service.lease("rt", ["codex"]))!;
   const token = lease.tools!.token;
-  const createNote = async (title: string, body: string, projectId = "p1") => {
-    const result = await commands.execute(
-      { type: "projectNote.create", payload: { projectId, title, body } } as any,
-      "local-user",
-    );
-    assert.equal(result.ok, true, result.error);
-    return result.result?.note as ProjectNoteView;
-  };
+  const createNote = (title: string, body: string, projectId = "p1") => storeProjectNote(db, { projectId, title, body });
   // Starting a refinement opens a working session. Every later refinement
   // operation runs on that breakout's lease, exactly as the agent would.
   const sessionTokens = new Map<string, string>();
@@ -183,17 +177,8 @@ test("dismissing a note records a reason, creates nothing and stays recoverable"
     [note.id],
   );
 
-  const restored = await f.commands.execute({
-    type: "projectNote.restore",
-    payload: { projectId: "p1", noteId: note.id, expectedRevision: dismissed.note.revision },
-  } as any);
-  assert.equal(restored.ok, true, restored.error);
-  assert.equal((restored.result?.note as ProjectNoteView).status, "raw");
-  assert.equal((await getProjectNoteView(f.db, "p1", note.id))?.dismissedAt, null);
-  assert.equal(
-    (await f.db.one<any>(`select state from note_refinement_items where note_id=$1`, [note.id]))?.state,
-    "proposed",
-  );
+  // Restoring a dismissed note, which offers it to the session again, is the
+  // Rust server's `projectNote.restore` (its parity recording holds it).
 });
 
 test("rejecting a proposal creates nothing and leaves the note untouched", async (t) => {

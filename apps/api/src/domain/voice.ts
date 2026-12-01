@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import {
-  VOICE_CHAT_ID, VoiceMessage, VoiceTargetSchema,
+  SUPERVISOR_ID, VOICE_CHAT_ID, VoiceMessage, VoiceTargetSchema,
   type LeaseToolGrant, type ProjectTaskSummary, type SupervisorOverview, type VoiceTarget, type VoiceTier, type VoiceVia, type WorkstreamView,
 } from "@autopilot/contracts";
 import { toIso, type Db } from "../db";
@@ -18,6 +18,7 @@ import { boardStartRequiresApproval, projectRepoChoice } from "./project-task-st
 import { listWorkstreamViews } from "./views";
 import { clip, describeVoiceTarget, listVoicePending, loadVoiceScreens, resolveVoiceTarget, spokenTicket } from "./voice-pending";
 import { newId } from "./ids";
+import { HEAD_OF_PRODUCT_NAME, pmName } from "./agent-threads";
 import {
   JEV_VOICE_ESCALATE, chooseVoiceIntentWithJev, loadJevCredential, resolveJevVoiceMinConfidence, type JevDeps,
 } from "./jev-routing";
@@ -30,7 +31,22 @@ type Row = Record<string, any>;
 const REF = supervisorRef(VOICE_CHAT_ID);
 
 export const VOICE_TOOLS = ["status", "pending", "show", "instruct_pm", "start_work", "stop_work", "decide"] as const;
-export type VoiceTool = (typeof VOICE_TOOLS)[number];
+/** Every tool a chat on the supervisor surface may hold: the voice chat's, and asking a PM a question. */
+const SUPERVISOR_TOOLS = [...VOICE_TOOLS, "ask_pm"] as const;
+export type VoiceTool = (typeof SUPERVISOR_TOOLS)[number];
+
+/**
+ * The Head of Product's tools: read any project, direct its PM and ask its PM
+ * a question. It never starts, stops or approves anything itself; a PM it
+ * instructs acts within that project's own autonomy and approval rules.
+ */
+export const HEAD_OF_PRODUCT_TOOLS = ["status", "pending", "instruct_pm", "ask_pm"] as const satisfies readonly VoiceTool[];
+
+/** Which tools each chat on the supervisor surface holds, and the prefix its agent calls them by. */
+const CHAT_TOOLS: Record<string, { prefix: string; tools: readonly VoiceTool[] }> = {
+  [VOICE_CHAT_ID]: { prefix: "voice", tools: VOICE_TOOLS },
+  [SUPERVISOR_ID]: { prefix: "supervisor", tools: HEAD_OF_PRODUCT_TOOLS },
+};
 
 const VOICE_TOOL_USAGE: Record<VoiceTool, string> = {
   status:
@@ -40,7 +56,9 @@ const VOICE_TOOL_USAGE: Record<VoiceTool, string> = {
   show:
     'Navigate the app to an item and highlight it, with a few words on why: {"target":{"kind":"task","projectId":"<project id>","taskId":"<ticket id>"},"reason":"The ticket you asked about"}. One of the app\'s views, listed under "views" in your context, is {"kind":"view","screen":"<view id>","tab":"<optional tab id>"}',
   instruct_pm:
-    'Send the user\'s instruction to one project\'s project manager; returns the receipt: {"projectId":"<project id>","text":"Prioritise the login bug this week"}',
+    'Send an instruction to one project\'s project manager, who acts on it within that project\'s autonomy and approval rules; returns the receipt: {"projectId":"<project id>","text":"Prioritise the login bug this week"}',
+  ask_pm:
+    'Ask one project\'s project manager a question in an agent-to-agent thread, apart from both of your conversations with the user. The PM\'s reply comes back to you in a later turn that starts by itself: {"projectId":"<project id>","question":"What is the brief for the checkout initiative?"}',
   start_work:
     'Start work on a ticket. Needs the user\'s spoken confirmation; in a project with several repositories it returns the choices until repoId is given: {"projectId":"<project id>","taskId":"<ticket id or identifier>","confirmationKey":"<only on the confirmed second call>"}',
   stop_work:
@@ -67,6 +85,7 @@ const INPUTS = {
   pending: z.object({ projectId: Id.optional() }),
   show: z.object({ target: VoiceTargetSchema, reason: z.string().trim().min(1).max(500) }),
   instruct_pm: z.object({ projectId: Id, text: z.string().trim().min(1).max(20000) }),
+  ask_pm: z.object({ projectId: Id, question: z.string().trim().min(1).max(20000) }),
   start_work: z.object({ projectId: Id, taskId: Id, repoId: Id.optional(), objective: z.string().trim().min(1).max(30000).optional(), ...Confirmed }),
   stop_work: z.object({ workstreamId: Id.optional(), runId: Id.optional(), ...Confirmed })
     .refine((input) => Boolean(input.workstreamId || input.runId), "Name the workstream or the run to stop"),
@@ -158,8 +177,10 @@ export class VoiceService implements VoiceTurns {
     return overview;
   }
 
-  grants(): LeaseToolGrant[] {
-    return VOICE_TOOLS.map((tool) => ({ id: `voice.${tool}`, url: `${this.apiUrl}/api/voice/tools/${tool}`, usage: VOICE_TOOL_USAGE[tool] }));
+  grants(chatId: string = VOICE_CHAT_ID): LeaseToolGrant[] {
+    const chat = CHAT_TOOLS[chatId];
+    if (!chat) return [];
+    return chat.tools.map((tool) => ({ id: `${chat.prefix}.${tool}`, url: `${this.apiUrl}/api/voice/tools/${tool}`, usage: VOICE_TOOL_USAGE[tool] }));
   }
 
   async objective(turn: Row, transcript: Row[], overview: SupervisorOverview) {
@@ -377,7 +398,7 @@ export class VoiceService implements VoiceTurns {
   /** A handler's addition to the chat: appended now on the agent's turn, kept for the write on a draft. */
   private async emit(turn: Row, type: string, payload: Record<string, unknown>) {
     if (turn.draft) (turn as DraftTurn).draft.events.push({ type, payload });
-    else await this.store.appendChat(REF, String(turn.id), type, payload);
+    else await this.store.appendChat(supervisorRef(String(turn.chat_id ?? VOICE_CHAT_ID)), String(turn.id), type, payload);
   }
 
   stop() {
@@ -386,14 +407,17 @@ export class VoiceService implements VoiceTurns {
 
   private async authorize(token: string): Promise<Row> {
     const turn = await turnForToken(this.db, token);
-    if (!turn || turn.surface !== "supervisor" || turn.chat_id !== VOICE_CHAT_ID) throw new Error("Invalid or expired voice tool token");
+    if (!turn || turn.surface !== "supervisor" || !CHAT_TOOLS[String(turn.chat_id)]) throw new Error("Invalid or expired voice tool token");
     return turn;
   }
 
-  /** `POST /api/voice/tools/:key`, authorised only by a running voice turn's token. */
+  /**
+   * `POST /api/voice/tools/:key`, authorised only by a running voice or Head
+   * of Product turn's token. Each chat may call only the tools it was granted.
+   */
   async tool(token: string, key: string, body: unknown): Promise<{ ok: true; result: unknown }> {
     const turn = await this.authorize(token);
-    if (!(VOICE_TOOLS as readonly string[]).includes(key)) throw new ChatError(`Unknown voice tool ${key}`, 404);
+    if (!(CHAT_TOOLS[String(turn.chat_id)]!.tools as readonly string[]).includes(key)) throw new ChatError(`Unknown voice tool ${key}`, 404);
     const raw = z.object({ input: z.unknown().optional() }).parse(body ?? {}).input ?? {};
     return { ok: true, result: await this.run(key as VoiceTool, turn, raw) };
   }
@@ -410,6 +434,7 @@ export class VoiceService implements VoiceTurns {
       },
       show: (turn, input) => this.show(turn, input),
       instruct_pm: (turn, input) => this.instructPm(turn, input),
+      ask_pm: (turn, input) => this.askPm(turn, input),
       start_work: (turn, input) => this.startWork(turn, input),
       stop_work: (turn, input) => this.stopWork(turn, input),
       decide: (turn, input) => this.decide(turn, input),
@@ -439,6 +464,7 @@ export class VoiceService implements VoiceTurns {
       projectId: project.id, name: project.name, stage: project.stage, conditions: project.conditions,
       activeWork: project.activeWork, coverage: project.coverage,
       unresolved: project.reports.filter((entry) => entry.unresolved).map((entry) => entry.report.text),
+      initiatives: project.initiatives.map((initiative) => ({ title: initiative.title, status: initiative.statusLabel, headline: initiative.headline })),
       target: { kind: "project", projectId: project.id } satisfies VoiceTarget,
     });
     if (!input.projectId && !input.taskId && !input.workstreamId && !input.query) {
@@ -497,6 +523,28 @@ export class VoiceService implements VoiceTurns {
     return {
       status: "queued", projectName: project.name, conversationId: payload.conversationId, turnId: payload.turnId,
       note: "Queued for the project manager. That is a receipt, not a completed outcome.",
+      target: { kind: "project", projectId: project.id } satisfies VoiceTarget,
+    };
+  }
+
+  /**
+   * A question for one project's PM, in the thread between the Head of
+   * Product and that PM. Both chats get one line; the reply comes back as the
+   * Head of Product's next turn.
+   */
+  private async askPm(turn: Row, input: z.infer<typeof INPUTS.ask_pm>) {
+    const project = (await this.overview(String(turn.id))).projects.find((candidate) => candidate.id === input.projectId);
+    if (!project) throw new ChatError("Project is no longer available", 404);
+    // Stable for this turn and question, so a repeated call cannot ask twice.
+    const requestKey = `${turn.request || turn.id}:${createHash("sha256").update(`${input.projectId}\n${input.question}`).digest("hex").slice(0, 16)}`;
+    const asked = await this.planning.threads.ask({
+      projectId: project.id,
+      asker: { kind: "head_of_product", ref: supervisorRef(String(turn.chat_id ?? SUPERVISOR_ID)), name: HEAD_OF_PRODUCT_NAME },
+      answerer: { kind: "pm", id: project.id, name: pmName(project.name) },
+    }, { question: input.question, requestKey, turnId: String(turn.id) });
+    return {
+      ...asked, projectName: project.name,
+      note: "Asked. The PM's reply comes back to you in a later turn, which starts by itself; end this turn and tell the user what you asked.",
       target: { kind: "project", projectId: project.id } satisfies VoiceTarget,
     };
   }

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { AttentionItem, CiObservation, StoredEvent } from "@autopilot/contracts";
 import { PushRefusalKind, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
+import { discoveryAttention } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
 import { unpushedAttentionDetail, unpushedRefusedAttention } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
@@ -240,21 +241,15 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "discovery.recorded": {
         const dedupeKey = `discovery:${p.projectTaskId}`;
-        // A block that asked for its access holds the run on that request: the
-        // request is what the user answers, so it is the only attention.
-        if (p.status === "blocked" && p.approvalId) discoveries.delete(dedupeKey);
-        else if (p.status === "blocked" || p.status === "split_proposed") {
-          const blocked = p.status === "blocked";
-          discoveries.set(dedupeKey, {
-            dedupeKey,
-            kind: "clarification",
-            severity: "normal",
-            title: blocked ? "Discovery blocked · Missing access" : "Discovery needs a decision",
-            detail: blocked
-              ? "The agent could not inspect what it needs. Supply the access, then start the ticket again."
-              : "Discovery recommends splitting this ticket. Split it, adjust the split or accept the risk from the ticket.",
-            action: "answer",
-          });
+        // A block that asked for its access, or options waiting for a choice,
+        // hold the run on that approval: it is what the user answers, so it is
+        // the only attention.
+        const open = discoveryAttention(p.status);
+        if ((p.status === "blocked" || p.status === "options_proposed") && p.approvalId) discoveries.delete(dedupeKey);
+        else if (open) {
+          // A newer record reopens it, even after an earlier one was resolved.
+          resolved.delete(dedupeKey);
+          discoveries.set(dedupeKey, { dedupeKey, kind: "clarification", severity: "normal", ...open, action: "answer" });
         } else discoveries.delete(dedupeKey);
         break;
       }

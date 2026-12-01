@@ -12,6 +12,7 @@
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { WORKSTREAM_REPLY_EXCERPT } from "./planning-brief";
+import type { RepositoryFreshness } from "./repository-freshness";
 
 type Row = Record<string, any>;
 
@@ -34,10 +35,63 @@ const PLANNING_ACTOR_PREFIX = "planning:";
 export const WORKSTREAM_NOT_IN_PROJECT =
   "Workstream does not belong to this project. Use a workstream id from context.workstreams or context.archivedWorkstreams.";
 
+/**
+ * A finished workstream: its change is merged into its base (the projection's
+ * `done`). It can still be asked about the work it did, but it never takes on
+ * more: new work starts a new workstream.
+ */
+export function workstreamFinished(workstream: { status?: unknown }): boolean {
+  return workstream.status === "done";
+}
+
+/** What a PM message to a finished workstream tells its worker before the message itself. */
+export const FINISHED_WORKSTREAM_NOTE =
+  "Autopilot: this workstream is finished and its change is merged. Answer this from the work you already did. Do not change files, commit or open a change request here; new work gets a new workstream.";
+
+/** A PM message as its workstream's worker receives it: a finished one is only asked, never given work. */
+export function pmMessageForWorkstream(workstream: { status?: unknown }, text: string): string {
+  return workstreamFinished(workstream) ? `${FINISHED_WORKSTREAM_NOTE}\n\n${text}` : text;
+}
+
 const object = (value: unknown): Row => (typeof value === "string" ? JSON.parse(value) : (value as Row) ?? {});
 
-/** A workstream as the PM's context lists it, with the worker's latest reply. */
-export function pmWorkstream(workstream: Row, reply: string | null | undefined): Row {
+/**
+ * A workstream's repository as the forge last reported it: the branch, its
+ * change request, its CI, and when each was last confirmed. The status alone
+ * cannot say this: a change request closed without merging, or merged while
+ * a run was still finishing, leaves the status where it was, and only the
+ * forge's reading shows it. Null when the workstream has no branch yet.
+ */
+export function pmRepository(workstream: Row, freshness: RepositoryFreshness | undefined): Row | null {
+  const branch = typeof workstream.branch === "string" ? workstream.branch : "";
+  const change = workstream.changeRequest;
+  const ci = workstream.ci;
+  const linked = workstream.prNumber != null || workstream.prUrl != null;
+  if (!branch && !linked) return null;
+  return {
+    branch,
+    baseBranch: workstream.baseBranch ?? null,
+    changeRequest: change
+      ? {
+          number: change.number,
+          url: change.url,
+          state: change.state,
+          merged: change.merged,
+          draft: Boolean(change.draft),
+          mergeable: change.mergeable,
+          mergeableState: change.mergeableState,
+          headSha: change.headSha,
+        }
+      : linked
+        ? { number: workstream.prNumber ?? null, url: workstream.prUrl ?? null, state: "not read yet" }
+        : null,
+    ci: ci ? { state: ci.state, status: ci.status, conclusion: ci.conclusion } : null,
+    freshness: freshness ?? {},
+  };
+}
+
+/** A workstream as the PM's context lists it, with the worker's latest reply and its repository. */
+export function pmWorkstream(workstream: Row, reply: string | null | undefined, freshness?: RepositoryFreshness): Row {
   const run = workstream.latestRun;
   return {
     id: workstream.id,
@@ -45,6 +99,7 @@ export function pmWorkstream(workstream: Row, reply: string | null | undefined):
     title: workstream.title,
     status: workstream.status,
     attentions: workstream.attentions,
+    repository: pmRepository(workstream, freshness),
     latestRun: run
       ? {
           status: run.status,

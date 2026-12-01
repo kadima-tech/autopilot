@@ -125,8 +125,8 @@ export class RepositoryCi {
   constructor(
     private readonly db: Db,
     private readonly store = new CiStore(),
-    /** Told each reading of a workstream's CI, to record it (`ciObserver`). */
-    private readonly observed?: (workstreamId: string, reading: CiObservation) => Promise<void>,
+    /** Told each reading of a workstream's CI, and why it failed, to record it (`ciObserver`). */
+    private readonly observed?: (workstreamId: string, reading: CiObservation, message?: string | null) => Promise<void>,
   ) {}
 
   private async workstream(workstreamId: string): Promise<{ ws: Row; repo: Row }> {
@@ -246,7 +246,7 @@ export class RepositoryCi {
       at: Date.now(),
       summary: { workstreamId, state: view.state, status, conclusion, verifiedAt: view.verifiedAt, message: view.message },
     });
-    void this.observed?.(workstreamId, { state: view.state, status, conclusion, verifiedAt: view.verifiedAt ?? null }).catch(() => undefined);
+    void this.observed?.(workstreamId, { state: view.state, status, conclusion, verifiedAt: view.verifiedAt ?? null }, view.message).catch(() => undefined);
   }
 
   /**
@@ -264,6 +264,7 @@ export class RepositoryCi {
           return this.cache.get(id)!.summary;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          await this.observed?.(id, { state: "error", status: null, conclusion: null, verifiedAt: null }, message).catch(() => undefined);
           return { workstreamId: id, state: "error" as const, status: null, conclusion: null, verifiedAt: null, message };
         }
       }),

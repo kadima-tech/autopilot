@@ -5,6 +5,7 @@ import { PLANNING_SURFACES, planningChatRef, type PlanningService } from "../../
 import type { CommandService } from "../../commands";
 import { ChatError, type ChatDecideInput, type ChatHandler, type ChatResult, type ChatSendInput } from "../engine";
 import { decideApproval } from "./approval";
+import { headOfProductAuthor } from "../../agent-threads";
 
 type Row = Record<string, any>;
 
@@ -39,7 +40,8 @@ export class PlanningChatHandler implements ChatHandler {
       ...(input.adapter ? { adapter: input.adapter } : {}),
       ...(input.model ? { model: input.model } : {}),
       ...(input.profileId ? { profileId: input.profileId } : {}),
-    }, { delivery: input.delivery });
+    // The Head of Product's instructions say they are its, not the user's, even after waiting as pending.
+    }, { delivery: input.delivery, from: headOfProductAuthor(input.requestKey) });
   }
 
   async stop(ref: ChatRef, _active?: Row, reason?: string) {

@@ -5,7 +5,7 @@ import test from "node:test";
 import { parseCommand } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { discoveryFromRow, prepareDiscoveryRun } from "./discovery";
+import { discoveryFromRow, discoveryStartBlock, prepareDiscoveryRun } from "./discovery";
 import { getProjectTaskView } from "./project-tasks";
 import { project } from "./projector";
 import { setForges, type RepoProvider } from "./providers";
@@ -91,7 +91,7 @@ test("an engineering run starts in discovery and tells the agent not to implemen
 test("PM, design and other non-engineering tickets get no discovery step", async (t) => {
   const f = await fixture(t, "design");
 
-  assert.deepEqual(await f.begin(), { prompt: "", supersededWorkstreamId: null });
+  assert.deepEqual(await f.begin(), { prompt: "", supersededWorkstreamId: null, attention: null });
   assert.equal(await f.stored(), null);
   const refused = await f.record({ recommendation: "proceed", inspected });
   assert.equal(refused.ok, false);
@@ -218,6 +218,7 @@ test("a split recommendation pauses everything until the user decides, and the a
   // A later run is told to do nothing either.
   const prompt = (await f.begin()).prompt;
   assert.match(prompt, /waiting on the user/);
+  assert.match(prompt, /Discovery needs a decision/, "the brief names the item the workstream shows");
   assert.equal((await f.stored())?.status, "split_proposed");
 });
 
@@ -435,6 +436,7 @@ test("an agent that never asked for access cannot record a block, and is told ho
   assert.match(assumed.error ?? "", /You have not asked for this access/);
   assert.match(assumed.error ?? "", /autopilot investigate request/);
   assert.match(assumed.error ?? "", /also when the computer is offline/);
+  assert.match(assumed.error ?? "", /autopilot investigate propose --environment/, "an environment without a grant can be asked for too");
   assert.equal((await f.stored())?.status, "discovering", "nothing is recorded");
   assert.equal((await f.projection()).attentions.length, 0, "the user is not asked for access the agent never requested");
 
@@ -529,4 +531,302 @@ test("a ticket that is not a bug hands off as before", async (t) => {
   assert.equal(handed.ok, true, handed.error);
   const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
   assert.equal(requested.body, "Records the checkout.");
+});
+
+test("follow-ups handed over with the pull request are recorded and cleaned", async (t) => {
+  const f = await bugFixture(t);
+  await f.db.rows(`update project_tasks set external_metadata = '{}'::jsonb where id = 'ptask_1'`);
+  await f.begin();
+  assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, true);
+  const handed = await f.commands.requestChange({
+    token: "run-token",
+    title: "Move webhooks",
+    followUps: [" Share counters ", "", "Share counters", "Document 429s"],
+  });
+  assert.equal(handed.ok, true, handed.error);
+  const requested = (await f.store.forWorkstream("ws_1")).find((e) => e.type === "change.requested")?.payload as any;
+  assert.deepEqual(requested.followUps, ["Share counters", "Document 429s"]);
+});
+
+/** The ticket's discovery as the workflow's discovery node leaves it: no run, no workstream of its own. */
+async function recordFromNode(f: Awaited<ReturnType<typeof fixture>>, discovery: Record<string, unknown>) {
+  await f.db.rows(`update project_tasks set discovery = $1::jsonb where id = 'ptask_1'`, [
+    JSON.stringify({ inspected: [], couldNotInspect: [], risks: [], summary: "", asked: [], packages: [], workstreamId: null, updatedAt: new Date().toISOString(), ...discovery }),
+  ]);
+}
+
+test("a run told that a split waits on the user shows that decision on its workstream, and deciding clears it", async (t) => {
+  const f = await fixture(t);
+  await recordFromNode(f, { status: "split_proposed", recommendation: "split", summary: "Two independent risks.", packages });
+  assert.equal((await f.projection()).attentions.length, 0, "the node's split reached no workstream");
+
+  const prepared = await f.begin();
+  assert.match(prepared.prompt, /Discovery is open/);
+  assert.match(prepared.prompt, /Discovery needs a decision/);
+  assert.match(prepared.prompt, /Make webhook delivery idempotent/);
+  assert.equal(prepared.attention?.status, "split_proposed");
+  // What the workstream source appends with the brief.
+  await f.store.append("ws_1", [{ type: "discovery.recorded", payload: { ...prepared.attention } }], "system");
+  const shown = await f.projection();
+  assert.equal(shown.status, "needs_action");
+  assert.deepEqual(shown.attentions.map((item) => item.title), ["Discovery needs a decision"]);
+
+  await f.db.rows(`update runs set status = 'completed' where id = 'run_1'`);
+  const decided = await f.decide({ decision: "split" });
+  assert.equal(decided.ok, true, decided.error);
+  assert.equal((await f.projection()).attentions.length, 0, "the decision clears it on every workstream of the ticket");
+});
+
+test("discovery that needs a person is never briefed as waiting: a run re-discovers, and the person may proceed anyway", async (t) => {
+  const f = await fixture(t);
+  await recordFromNode(f, { status: "needs_human", summary: "Which repository should this target?", unrequestable: "Which repository should this target?" });
+  assert.equal((await f.stored())?.open, true);
+  assert.equal((await f.stored())?.failed, false);
+
+  // The person proceeds anyway: there is no split to record, but the risk can be accepted.
+  const split = await f.decide({ decision: "split" });
+  assert.equal(split.ok, false);
+  assert.match(split.error ?? "", /no split/);
+  const proceeded = await f.decide({ decision: "accept_risk" });
+  assert.equal(proceeded.ok, true, proceeded.error);
+  assert.equal((await f.stored())?.status, "risk_accepted");
+  const accepted = (await f.begin()).prompt;
+  assert.match(accepted, /could not settle this ticket on its own/);
+  assert.doesNotMatch(accepted, /recommended splitting/);
+
+  // Left undecided, the next run discovers again instead of being told a decision waits.
+  await recordFromNode(f, { status: "needs_human", failed: true, summary: "Claude Code is not assigned to this project." });
+  const again = await f.begin();
+  assert.doesNotMatch(again.prompt, /Discovery is open/);
+  assert.match(again.prompt, /Discovery comes first/);
+  assert.equal(again.attention, null);
+  assert.equal((await f.stored())?.status, "discovering");
+});
+
+/* Options: materially different approaches wait for the user's choice */
+
+const NO_HAND_OPS = "No database operations by hand";
+const approaches = [
+  {
+    title: "No-op migration plus a runbook",
+    changes: "Marks P3009 as applied with an empty migration and documents the fix.",
+    manualSteps: ["Run `prisma migrate resolve --applied 20261101_p3009` against dev", "Re-run the deploy pipeline"],
+    repositories: ["iam-service"],
+    size: "small",
+    violates: [NO_HAND_OPS],
+  },
+  {
+    title: "Resolve mode in the migration runner",
+    changes: "Adds a resolve mode the deploy runs before migrating, so a failed migration is settled automatically.",
+    repositories: ["iam-service", "migration-runner", "deploy-config"],
+    size: "medium",
+    risk: "Touches the shared migration runner used by every service.",
+  },
+];
+const brief = `Fix the P3009 deploy block.\n\n## Constraints you stated\n\nThe user stated these. They hold for every approach; an approach that breaks one is the user's call, never yours.\n\n- "${NO_HAND_OPS}"`;
+
+test("materially different approaches are recorded as options, and the run waits on the user's choice in the workstream", async (t) => {
+  const f = await fixture(t);
+  const { prompt } = await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+  // The run is told about options and about the constraint it marks them against.
+  assert.match(prompt, /`options`: there are materially different ways/);
+  assert.match(prompt, /A single clear approach is `proceed`/);
+  assert.ok(prompt.includes(`- "${NO_HAND_OPS}"`), prompt);
+  assert.deepEqual((await f.stored())?.constraints, [NO_HAND_OPS]);
+
+  const recorded = await f.record({ recommendation: "options", summary: "P3009 blocks deploys.", inspected, options: approaches });
+  assert.equal(recorded.ok, true, recorded.error);
+  const result = recorded.result as Record<string, any>;
+  assert.equal(result.status, "options_proposed");
+  assert.equal(result.decision, "pending", "the agent waits instead of stopping");
+  assert.match(String(result.message), /autopilot discovery wait apv_/);
+
+  const discovery = await f.stored();
+  assert.equal(discovery?.open, true);
+  assert.equal(discovery?.label, "Needs you · Choose an approach");
+  assert.deepEqual(discovery?.options[0]?.violates, [NO_HAND_OPS]);
+  assert.deepEqual(discovery?.options[1]?.manualSteps, []);
+
+  // One needs-you item: the choice itself, carrying every option inline.
+  const attentions = (await f.projection()).attentions;
+  assert.equal(attentions.length, 1);
+  assert.equal(attentions[0]!.approvalId, result.approvalId);
+  const approval = await f.db.one<Row>(`select action, scope from approvals where id = $1`, [result.approvalId]);
+  assert.equal(approval?.action, "discovery_choice");
+  assert.equal(approval?.scope.options.length, 2);
+  assert.deepEqual(approval?.scope.constraints, [NO_HAND_OPS]);
+
+  // The conversation says what each option leaves by hand, and which breaks the constraint.
+  const said = (await f.store.forWorkstream("ws_1")).find((event) => event.type === "discovery.recorded");
+  const message = String((said?.payload as any)?.message);
+  assert.match(message, /You would still do by hand: Run `prisma migrate resolve/);
+  assert.match(message, /No manual steps/);
+  assert.match(message, /Breaks your constraint: "No database operations by hand"/);
+  assert.match(message, /Repositories: iam-service, migration-runner, deploy-config/);
+
+  // Nobody has chosen yet: the agent keeps waiting, and a worker may not start a second run on it.
+  const waiting = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((waiting.result as any).decision, "pending");
+  assert.match(String((waiting.result as any).message), /Nobody has chosen/);
+  const pr = await f.commands.requestChange({ token: "run-token", title: "Fix" });
+  assert.equal(pr.ok, false, "nothing is delivered while the choice is open");
+  assert.match(pr.error ?? "", /Choose an approach/);
+
+  // The user chooses option 2 on the card; the run is open, so the choice goes to the agent.
+  const chose = await f.commands.execute(
+    parseCommand({ type: "approval.resolve", payload: { approvalId: result.approvalId, decision: "approved", option: 2 } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(chose.ok, true, chose.error);
+  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((status.result as any).decision, "allow");
+  assert.match(String((status.result as any).message), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
+  assert.match(String((status.result as any).message), /Implement this approach/);
+
+  const chosen = await f.stored();
+  assert.equal(chosen?.status, "option_chosen");
+  assert.equal(chosen?.open, false);
+  assert.equal(chosen?.choice?.option, 2);
+  assert.equal(chosen?.choice?.decidedBy, "Sjaak Meulen");
+  assert.equal((await f.projection()).attentions.length, 0);
+  // Discovery is settled: the agent does not record it again.
+  assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, false);
+});
+
+test("options need two approaches, and a constraint an option breaks must be one the user stated", async (t) => {
+  const f = await fixture(t);
+  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+
+  const one = await f.record({ recommendation: "options", inspected, options: [approaches[1]] });
+  assert.equal(one.ok, false);
+  assert.match(one.error ?? "", /record proceed/);
+  const invented = await f.record({
+    recommendation: "options",
+    inspected,
+    options: [{ ...approaches[0], violates: ["No downtime"] }, approaches[1]],
+  });
+  assert.equal(invented.ok, false);
+  assert.match(invented.error ?? "", /not one of the user's constraints.*"No database operations by hand"/);
+  const unverified = await f.record({ recommendation: "options", inspected, couldNotInspect: ["Dev database"], options: approaches });
+  assert.equal(unverified.ok, false, "options are never offered on an unverified picture");
+  // Quoting the constraint with different case still names the one the user stated.
+  const quoted = await f.record({
+    recommendation: "options",
+    inspected,
+    options: [{ ...approaches[0], violates: ["no database operations by hand"] }, approaches[1]],
+  });
+  assert.equal(quoted.ok, true, quoted.error);
+  assert.deepEqual((await f.stored())?.options[0]?.violates, [NO_HAND_OPS]);
+});
+
+test("the user writes their own approach; a choice made after the run ended continues the work on it", async (t) => {
+  const f = await fixture(t);
+  await seedAccounts(f.db);
+  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+  const result = (await f.record({ recommendation: "options", inspected, options: approaches })).result as Record<string, any>;
+  // Starting the ticket again while the choice is open is refused with where to choose.
+  const row = await f.db.one<Row>(`select * from project_tasks where id = 'ptask_1'`);
+  assert.match(discoveryStartBlock(row!) ?? "", /waiting for your choice\. Choose one on the ticket/);
+
+  await f.db.rows(`update runs set status = 'completed', finished_at = now() where id = 'run_1'`);
+  await f.store.append("ws_1", [{ type: "run.completed", payload: { runId: "run_1", summary: "Waiting on a choice", images: [] } }], "worker");
+  assert.equal((await f.projection()).attentions.some((item) => item.approvalId === result.approvalId), true, "still choosable");
+
+  // An option that does not exist, or a choice with nothing chosen, is refused.
+  for (const payload of [{ option: 3 }, {}]) {
+    const refused = await f.commands.execute(
+      parseCommand({ type: "approval.resolve", payload: { approvalId: result.approvalId, decision: "approved", ...payload } } as any),
+      "Sjaak Meulen",
+    );
+    assert.equal(refused.ok, false, JSON.stringify(payload));
+  }
+  const own = await f.commands.execute(
+    parseCommand({
+      type: "approval.resolve",
+      payload: { approvalId: result.approvalId, decision: "approved", note: "Add the resolve step to the deploy job only, behind a flag." },
+    } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(own.ok, true, own.error);
+  const chosen = await f.stored();
+  assert.equal(chosen?.choice?.option, null);
+  assert.equal(chosen?.choice?.title, "Your own approach");
+
+  const message = (await f.store.forWorkstream("ws_1")).filter((event) => event.type === "user.message").at(-1);
+  assert.match(String((message?.payload as any)?.text), /wrote their own approach:\nAdd the resolve step/);
+  assert.match(String((message?.payload as any)?.text), /constraints still hold: "No database operations by hand"/);
+  const queued = await f.db.one<Row>(`select count(*)::int as n from runs where workstream_id = 'ws_1' and status = 'queued'`);
+  assert.equal(queued?.n, 1, "the choice starts the work again");
+
+  // The next run is briefed with the choice, not sent back into discovery.
+  const { prompt } = await f.begin();
+  assert.match(prompt, /## Discovery is done/);
+  assert.match(prompt, /Add the resolve step to the deploy job only/);
+  assert.equal((await f.stored())?.status, "option_chosen");
+});
+
+test("choosing on the ticket page reaches the run waiting on the choice, as the workstream's card does", async (t) => {
+  const f = await fixture(t);
+  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
+  const result = (await f.record({ recommendation: "options", summary: "P3009 blocks deploys.", inspected, options: approaches })).result as Record<string, any>;
+
+  // The ticket view lists every option in the card's own words.
+  const view = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(view?.discovery?.optionCards.length, 2);
+  assert.equal(view?.discovery?.optionCards[1]?.manual, "No manual steps: nothing is left for a person to do by hand.");
+  assert.equal(view?.discovery?.choiceLine, null);
+
+  const chose = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 2 } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(chose.ok, true, chose.error);
+  // The waiting run hears it through its own approval, as from the workstream.
+  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
+  assert.equal((status.result as any).decision, "allow");
+  assert.match(String((status.result as any).message), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
+  assert.equal((await f.projection()).attentions.length, 0);
+  const after = await getProjectTaskView(f.db, "ptask_1");
+  assert.equal(after?.discovery?.status, "option_chosen");
+  assert.equal(after?.discovery?.choiceLine, "2. Resolve mode in the migration runner");
+
+  // A choice is made once.
+  const again = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 1 } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(again.ok, false);
+});
+
+test("options from the separate Discovery step wait on the ticket, and the choice starts engineering with that approach", async (t) => {
+  const f = await fixture(t);
+  await seedAccounts(f.db);
+  // The Discovery step recorded the options on the ticket; no run waits on them.
+  await f.db.rows(`delete from runs`);
+  await f.db.rows(`update workstreams set archived = true`);
+  await f.db.rows(`update project_tasks set status = 'planned', discovery = $1::jsonb where id = 'ptask_1'`, [
+    JSON.stringify({ status: "options_proposed", summary: "P3009 blocks deploys.", inspected, recommendation: "options", options: approaches, constraints: [], workstreamId: null }),
+  ]);
+  const row = await f.db.one<Row>(`select * from project_tasks where id = 'ptask_1'`);
+  assert.match(discoveryStartBlock(row!) ?? "", /Choose one on the ticket/);
+
+  const refused = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1" } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(refused.ok, false, "nothing chosen is refused");
+  const chose = await f.commands.execute(
+    parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 1, text: "Only on staging first." } } as any),
+    "Sjaak Meulen",
+  );
+  assert.equal(chose.ok, true, chose.error);
+  const chosen = await f.stored();
+  assert.equal(chosen?.status, "option_chosen");
+  assert.equal(chosen?.choice?.option, 1);
+  assert.equal(chosen?.choice?.text, "Only on staging first.");
+  // The start went to engineering, and its run is briefed with the chosen approach.
+  assert.equal((await f.db.one<Row>(`select status from project_tasks where id = 'ptask_1'`))?.status, "in_progress");
+  const { prompt } = await prepareDiscoveryRun(f.db, "ptask_1", "ws_next");
+  assert.match(prompt, /The user chose option 1:\n1\. /);
+  assert.match(prompt, /The user added: Only on staging first\./);
 });

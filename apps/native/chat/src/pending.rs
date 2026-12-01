@@ -108,7 +108,7 @@ impl PendingTray {
             let (cancel, save) = (self.on_edit.clone(), self.on_save.clone());
             let save_id = id.clone();
             actions.push(
-                Button::new(SharedString::from(format!("pending-cancel-{ix}")), "Cancel")
+                Button::new(SharedString::from(format!("pending-cancel-{ix}")), "Discard changes")
                     .disabled(self.busy)
                     .on_click(move |_: &ClickEvent, window, cx| cancel(None, window, cx))
                     .into_any_element(),
@@ -171,10 +171,10 @@ impl PendingTray {
             let act = self.on_act.clone();
             let action = remove.clone();
             actions.push(
-                Button::new(SharedString::from(format!("pending-remove-{ix}")), "Remove")
+                Button::new(SharedString::from(format!("pending-remove-{ix}")), "Cancel")
                     .danger()
                     .pending(pending(&remove))
-                    .pending_label("Removing…")
+                    .pending_label("Cancelling…")
                     .disabled(disabled)
                     .on_click(move |_: &ClickEvent, window, cx| act(action.clone(), window, cx))
                     .into_any_element(),

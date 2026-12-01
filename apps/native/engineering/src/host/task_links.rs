@@ -156,4 +156,17 @@ impl AppWindow {
         }
         self.dispatch(intent, window, cx);
     }
+
+    /// Development harness (`--open-task ID`): the ticket's own page rather
+    /// than its card on the board, so a capture shows what the page offers.
+    pub(crate) fn open_task_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.tasks.borrow().get(id).cloned() else {
+            return;
+        };
+        let intent = Intent::new(intents::TASK_OPEN)
+            .with("id", task.id)
+            .with(intents::TASK_PAGE, true)
+            .in_project(task.project_id);
+        self.dispatch(intent, window, cx);
+    }
 }

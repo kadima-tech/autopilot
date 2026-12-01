@@ -157,7 +157,7 @@ export class IsolatedPlugin {
     return this.request("turns.result", { agent, result }, CALL_TIMEOUT_MS);
   }
 
-  callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null }): Promise<unknown> {
+  callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null; conversationId?: string | null }): Promise<unknown> {
     return this.request("tool", { id, input, context }, CALL_TIMEOUT_MS);
   }
 

@@ -159,22 +159,31 @@ export async function downloadTicketImages(
   return (await Promise.all(downloads)).filter((image): image is TicketImage => image !== null);
 }
 
+/** An attachment's bytes as plain base64, whether it was sent as a data URL or not. */
+function base64Of(raw: unknown): string {
+  const data = String((raw as { data?: unknown } | null)?.data ?? "");
+  const comma = data.startsWith("data:") ? data.indexOf(",") : -1;
+  return comma >= 0 ? data.slice(comma + 1) : data;
+}
+
 /**
  * Add a ticket's images after the user's own attachments, keeping within the
- * attachment count and total size so they can never make a start fail.
+ * attachment count and total size so they can never make a start fail. An
+ * image already attached under its name (a continued workstream brings the
+ * ticket's images along) is not added twice.
  */
-export function withTicketImages(attachments: unknown[], images: TicketImage[]): unknown[] {
-  const merged = [...attachments];
-  let total = attachments.reduce<number>((sum, raw) => {
-    const data = String((raw as { data?: unknown } | null)?.data ?? "");
-    const comma = data.startsWith("data:") ? data.indexOf(",") : -1;
-    return sum + base64ByteLength(comma >= 0 ? data.slice(comma + 1) : data);
-  }, 0);
+export function withTicketImages<T>(attachments: T[], images: TicketImage[]): Array<T | TicketImage> {
+  const merged: Array<T | TicketImage> = [...attachments];
+  const key = (raw: unknown) => `${String((raw as { name?: unknown } | null)?.name ?? "")}\n${base64Of(raw)}`;
+  const present = new Set(attachments.map(key));
+  let total = attachments.reduce<number>((sum, raw) => sum + base64ByteLength(base64Of(raw)), 0);
   for (const image of images) {
     if (merged.length >= MAX_ATTACHMENTS) break;
+    if (present.has(key(image))) continue;
     const size = base64ByteLength(image.data);
     if (total + size > MAX_ATTACHMENT_TOTAL_BYTES) continue;
     total += size;
+    present.add(key(image));
     merged.push(image);
   }
   return merged;

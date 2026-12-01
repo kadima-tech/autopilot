@@ -33,6 +33,19 @@ autopilot-server ── ported routes ──────────────
   starts. The server listens only after that, so its routes always see the
   current schema. The schema moves to Rust with the last routes.
 
+The Docker image's API target runs `autopilot-server` the same way: it finds
+the checkout at `AUTOPILOT_REPO_ROOT=/app` and starts the TypeScript API from
+it. Its base is Debian 13, since the embedded PGlite engine needs glibc 2.38
+or later. A route that exists only in Rust therefore answers on the cluster
+too and needs no TypeScript copy.
+
+Every response carries `x-autopilot-served-by: rust` or `typescript`, so a
+failing request on a deployed control plane says which side answered it. Both
+log to the container: `[server]` lines are Rust's, `[api]` lines
+TypeScript's. The smoke test (`deploy/docker/smoke-test.sh`) checks that both
+started, that health is answered by Rust and an unported route by TypeScript,
+and that a Rust-only route answers.
+
 ## The database
 
 With `DATABASE_URL` set (the cluster), both sides use that Postgres.
@@ -61,8 +74,9 @@ missing its core files is removed at start and unpacked again
 (`src/pglite_runtime.rs`).
 
 `AUTOPILOT_API=typescript pnpm dev` still runs the TypeScript API alone, over
-`pgdata`. After the copy that database no longer sees new work, so use it only
-to compare behaviour.
+`pgdata`. The routes ported to Rust are missing there, and after the copy that
+database no longer sees new work, so use it only to debug the TypeScript API
+itself.
 
 ## Moving a route
 
@@ -75,15 +89,34 @@ to compare behaviour.
    and JSON. Strings are measured and cut in UTF-16 units (`js::truncate`,
    `js::trim`), and timestamps are written as `Date#toISOString` does
    (`db::iso`).
-3. Add the group's requests to `tests/parity.rs`: reads compare as they are,
-   and writes compare with generated ids and timestamps masked. Check the
-   test catches a difference by changing one message and watching it fail.
-4. Keep the TypeScript handler, with a note at its top that the server serves
-   it. It is the reference the parity test holds the Rust to. It is deleted,
-   with `apps/api`, when the last route has moved.
+3. Add the group's requests to `tests/parity.rs` as a group of its own
+   (`Check::new(server, "<group>")`, one request after another, using the ids
+   earlier answers returned). Record the TypeScript handler's answers with
+   `PARITY_RECORD=typescript cargo test -p autopilot-server --test parity`,
+   then run it without the variable: the Rust answers must equal the
+   recording (`tests/fixtures/parity/<group>.json`; generated ids and
+   timestamps are masked). Check it catches a difference by changing one
+   message and watching it fail.
+4. Delete the TypeScript handler, its HTTP tests, and the TypeScript code
+   only that handler used (`tsc --noUnusedLocals` in `apps/api` lists what is
+   left orphaned). A TypeScript test of behaviour that still runs there sets
+   its rows up in SQL, as the Rust route stores them (the tool library's
+   helpers are in `apps/api/src/domain/testing.ts`). From then on the route
+   exists once.
 5. Logic other TypeScript code still calls stays in TypeScript until those
    callers move too. Say so in the Rust module's header, as
    `domain/routing.rs` does for `resolvePolicyRoute`.
+
+## Changing a ported route
+
+Change the Rust only. If what the route answers changes on purpose, record
+the new answers with `PARITY_RECORD=rust cargo test -p autopilot-server --test
+parity` and read the fixture diff before committing it: it is the change
+clients will see. A fixture diff nobody intended is a regression.
+
+The recordings also change when something a route reports changes elsewhere,
+such as a new built-in tool, plugin or default layout tab; re-record the same
+way.
 
 State that lives only in the TypeScript API's memory is published for the
 server rather than worked out twice. The plugin runtime writes what the
@@ -97,6 +130,23 @@ reference, move into the contracts instead, where both languages read one copy.
 A write the TypeScript side broadcasts on its event bus (`store.bus` →
 `/api/stream`) cannot move until the stream does. The groups below are ordered
 so that this comes late.
+
+## Moving a command
+
+Most writes are commands: `POST /api/commands` with `{ type, payload }`. The
+server owns that route and reads `type`. A type in `domain::commands::PORTED`
+is parsed (`autopilot_contracts::commands::parse_command`, which already knows
+every type's payload), run and recorded under its `x-idempotency-key` here;
+any other request is forwarded unchanged, and the TypeScript API handles its
+key. Both sides read and write the same `command_log`, so a key recorded by
+either replays on the other.
+
+Moving one is moving a route: port the case of `CommandService.execute` into
+`domain::commands::execute`, add its type to `PORTED`, publish what the
+TypeScript case emitted (see below), and add its payloads to the parity test's
+`commands` group and record them, including the refusals. The TypeScript case
+stays, because TypeScript callers still run commands in process (the MCP
+endpoint, auto-update); it is deleted when they move.
 
 ## Announcing writes: the stream bridge
 
@@ -130,15 +180,20 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Group | State |
 |---|---|
 | Health, auth session/login/logout | Rust |
-| Routing (`/api/routing/*`, 11 routes) | Rust, held by the parity test |
+| Routing (`/api/routing/*`, 11 routes) | Rust, held to recorded answers (`tests/parity.rs`) |
 | Built-in harness plugins in effect (registry) | Rust (`src/plugins.rs`), read from the same `plugins/*/definition.json` as the worker |
-| Tools (`/api/tools*`, 8 routes) | Rust, held by the parity test |
-| MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held by the parity test. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
-| References (`GET /api/references`) | Rust, held to the TypeScript handler by `tests/references.rs`. The TypeScript handler stays because the Docker image runs the TypeScript API alone; without it every reference in chat read as unavailable there |
+| Tools (`/api/tools*`, 8 routes) | Rust, held to recorded answers |
+| MCP settings (`GET /api/mcp`, clients, grants, calls; 8 routes) | Rust, held to recorded answers. `POST /api/mcp`, the protocol, is still TypeScript: it writes notes and broadcasts |
+| References (`GET /api/references`) | Rust, `tests/references.rs` |
 | Project workflow (`GET`/`PUT /api/projects/:id/workflow`) | Rust only, new here (no TypeScript handler); `tests/project_workflow.rs`. Stored at `projects.configuration.workflow`; `project.update` keeps it (`keepProjectWorkflow`) |
-| Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held by the parity test |
-| `GET /api/settings` | Rust, held by the parity test. Saving settings is a command, still TypeScript |
-| Memory corrections and index rebuilds | Rust, held by the parity test, which also compares the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
+| Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone (`AUTOPILOT_API=typescript`) answers 404 and the Stages tab says so |
+| Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held to recorded answers |
+| `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held to recorded answers |
+| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `device.register`, `layout.save`, `layout.reset`, and the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`). Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
+| Memory corrections and index rebuilds | Rust, held to recorded answers, including the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
+| Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`) | Rust, held to recorded answers; the `notes` and `note-captures` hints reach open clients through the stream bridge. Still TypeScript: promotion, refinement and capture (they create tickets or run in the background), and the read model those and the MCP endpoint use |
+| Client devices (`GET /api/client-devices`, approve, reject, remove; `device.register`) | Rust, held to recorded answers, including the audit entries and the wrapped vault keys a refusal deletes. The vault settings still list devices from TypeScript |
+| Usage (`GET /api/usage`) | Rust, held to recorded answers. A duration derived from a run's timestamps keeps its milliseconds (TypeScript dropped them) |
 | Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
@@ -148,9 +203,6 @@ Known gaps:
 
 - Harnesses defined by an **installed** (isolated) plugin are put in effect
   only by the TypeScript API. Built-in harness plugins are read by both.
-- The Docker image (`deploy/docker`) still runs the TypeScript API directly.
-  Switching it to `autopilot-server` is a separate change, because it is what
-  the cluster runs.
 - `PUT /api/routing/selection` writes the project's *effective*
   configuration back, resolving the global harness defaults into the
   project's own. The port keeps that behaviour for parity; it should be fixed

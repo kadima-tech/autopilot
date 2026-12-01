@@ -11,7 +11,7 @@ import {
   patchGithubAccount,
   withGithubAccount,
 } from "./github-account";
-import { parseGithubOAuthSettings } from "./github-oauth-settings";
+import { missingGithubOAuthScopes, parseGithubOAuthSettings } from "./github-oauth-settings";
 import { newId } from "../../apps/api/src/domain/ids";
 import {
   mapProjectIntegrationView,
@@ -73,6 +73,11 @@ export interface GithubConfig {
   /** Account and scopes recorded when the token came from the OAuth flow. */
   oauthLogin: string | null;
   oauthScopes: string[];
+  /**
+   * Scopes Autopilot requests that this OAuth connection was not granted
+   * (it was authorized before they were requested). Reconnecting adds them.
+   */
+  oauthMissingScopes: string[];
   oauthConnectedAt: string | null;
   /** When the current OAuth access token expires; null for non-expiring tokens. */
   oauthExpiresAt: string | null;
@@ -251,6 +256,9 @@ export function parseGithubConfig(
     throw new Error('GitHub repository must be written as "owner/name"');
   }
   const requestedMax = Number(raw.maxIssues);
+  const oauthScopes = Array.isArray(raw.oauthScopes)
+    ? raw.oauthScopes.filter((scope: unknown): scope is string => typeof scope === "string")
+    : [];
   const maxIssues =
     Number.isFinite(requestedMax) && requestedMax > 0
       ? Math.min(GITHUB_MAX_ISSUES, Math.max(1, Math.floor(requestedMax)))
@@ -271,9 +279,8 @@ export function parseGithubConfig(
       text(env.GITHUB_OAUTH_CLIENT_ID) || text(env.GITHUB_CLIENT_ID),
     ),
     oauthLogin: text(raw.oauthLogin) || null,
-    oauthScopes: Array.isArray(raw.oauthScopes)
-      ? raw.oauthScopes.filter((scope: unknown): scope is string => typeof scope === "string")
-      : [],
+    oauthScopes,
+    oauthMissingScopes: missingGithubOAuthScopes(oauthScopes, env),
     oauthConnectedAt: text(raw.oauthConnectedAt) || null,
     oauthExpiresAt: text(raw.oauthExpiresAt) || null,
     refreshToken: text(raw.oauthRefreshToken) || null,
@@ -342,6 +349,7 @@ export const githubIntegrationDriver: TrackerDriver<GithubConfig> = {
     tokenSource: config.oauthConnectedAt ? "oauth" : config.token ? "token" : null,
     oauthLogin: config.oauthLogin,
     oauthScopes: config.oauthScopes,
+    oauthMissingScopes: config.oauthMissingScopes,
     oauthConnectedAt: config.oauthConnectedAt,
     oauthExpiresAt: config.oauthExpiresAt,
     oauthAvailable: config.oauthAvailable,

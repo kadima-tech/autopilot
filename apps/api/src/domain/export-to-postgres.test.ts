@@ -43,6 +43,8 @@ insert into project_note_transfers (id, note_id, from_project_id, to_project_id)
 insert into project_note_tickets (id, project_id, note_id, task_id) values ('nt_1', 'proj_1', 'note_1', 'task_z');
 insert into project_integrations (id, project_id, provider) values ('int_1', 'proj_1', 'github');
 insert into routing_policies (id, project_id, name, definition) values ('rpol_1', 'proj_1', 'Default', '{}');
+insert into project_mcp_servers (id, project_id, name) values ('pmcp_1', 'proj_1', 'GitHub');
+insert into project_mcp_oauth_flows (state, project_id, mcp_id, verifier, redirect_uri, client, expires_at) values ('st_1', 'proj_1', 'pmcp_1', 'v', 'http://127.0.0.1/cb', '{}', now());
 insert into project_environments (id, project_id, name, kind, provider, required_checks) values
   ('env_1', 'proj_1', 'Production', 'production', 'none', '[]');
 insert into environment_observations (id, environment_id, health, version, commit_sha) values
@@ -113,6 +115,10 @@ insert into planning_actions (id, conversation_id, turn_id, request_key, action,
   ('pact_1', 'pconv_1', 'pturn_1', 'req_1', '{"type": "create_task"}', 'asked');
 insert into configuration_requests (id, project_id, conversation_id, turn_id, request_key, name, purpose, destination, secret, required, requested_scope, status, value_scope, set_by, set_at) values
   ('cfg_1', 'proj_1', 'pconv_1', 'pturn_1', 'jev-api-key', 'Jev API key', 'Routing', 'Jev model routing', true, true, 'project', 'set', 'project', 'local-user', now());
+insert into project_initiatives (id, project_id, title, owner, items, phases, request_key) values
+  ('init_1', 'proj_1', 'API rate limiting', 'Platform', '[{"id":"item_1","kind":"check","title":"Retry path","owner":"QA","taskId":null,"state":"open","evidence":[]}]', '{}', 'rate-limiting');
+insert into project_initiative_events (id, initiative_id, project_id, actor_kind, actor_id, actor_name, conversation_id, operation, summary) values
+  ('ievt_1', 'init_1', 'proj_1', 'pm', 'pturn_1', 'Project manager', 'pconv_1', 'create', 'Started tracking');
 insert into planning_breakouts (id, project_id, parent_conversation_id, conversation_id, title, problem) values
   ('brk_1', 'proj_1', 'pconv_1', 'pconv_2', 'Focus', 'A problem');
 insert into note_refinement_sessions (id, project_id, conversation_id) values ('nrs_1', 'proj_1', 'pconv_1');
@@ -121,6 +127,10 @@ insert into note_refinement_revisions (id, session_id, action_id, kind, reason) 
 insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values
   ('pmr_1', 'proj_1', 'pconv_1', 'ws_1', 1, 'run_completed', 'noted');
 insert into pm_report_cursor (id, seq) values ('default', 1);
+insert into agent_threads (id, project_id, asker_kind, asker_surface, asker_chat_id, asker_name, answerer_kind, answerer_id, answerer_surface, answerer_chat_id, answerer_name) values
+  ('athread_1', 'proj_1', 'head_of_product', 'supervisor', 'head-of-product', 'Head of Product', 'pm', 'proj_1', 'planning', 'pconv_2', 'Autopilot PM');
+insert into agent_exchanges (id, thread_id, request_key, question, status, answer) values ('aex_1', 'athread_1', 'k1', 'What is the brief?', 'answered', 'Ship it');
+insert into repository_readings (workstream_id, kind, attempted_at, checked_at, error) values ('ws_1', 'ci', now(), now(), null);
 insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1', 'proj_1', 'Look', 'Make it nice', 'full');
 insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason) values
   ('dver_1', 'dreview_1', 'spec', 1, '{"html": "<p>hi</p>"}', 'full', 'claude', 'default');

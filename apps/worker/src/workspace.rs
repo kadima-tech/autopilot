@@ -385,8 +385,6 @@ pub struct PreparedGitWorktree {
     pub forge_head: Option<String>,
     /// Where the fetched base branch is in the cache.
     pub base_ref: String,
-    /// The commit the worktree started this turn at.
-    pub start: String,
     /// Commits an earlier run left only on this computer, which this turn builds on.
     pub unpushed: usize,
     /// The ref that records the last head the remote took from this workstream.
@@ -576,8 +574,21 @@ async fn fetch_from_control_plane(
     Ok(lease.head_sha.clone())
 }
 
+/// What a forge lease fetched: where the worktree starts, what the forge's
+/// branch is at, and how many of the two refs the forge listed.
+struct ForgeFetch {
+    start: String,
+    forge_head: Option<String>,
+    listed: usize,
+}
+
 /// Fetch a forge lease's base and branch from the forge, and return where the
 /// worktree starts and what the forge's branch is at.
+///
+/// One `ls-remote` of the two refs says what the forge has; only a ref the
+/// cache does not already hold at that commit is fetched, so the next turn on
+/// a workstream whose base and branch did not move asks the forge once and
+/// downloads nothing.
 ///
 /// A branch the forge does not have starts from the base. One it has must be
 /// the commit the control plane expects or a descendant of it: anything else
@@ -589,29 +600,21 @@ async fn fetch_from_forge(
     lease: &LeaseGitForgeWorkspace,
     credential: &ForgeCredential,
     on_progress: &(dyn Fn(&str) + Sync),
-) -> anyhow::Result<(String, Option<String>)> {
+) -> anyhow::Result<ForgeFetch> {
     let url = &lease.forge.url;
-    let forge = |what: String, args: Vec<String>| async move {
-        forge_git(repo, credential, None, &args).await.map_err(|err| anyhow::anyhow!("Could not {what} {url}: {err}"))
-    };
     let base = format!("refs/remotes/origin/{}", lease.base_branch);
     let branch = format!("refs/remotes/origin/{}", lease.branch);
-    let label = crate::git_progress::remote_label(url);
-    let fetch = |from: String, to: String| {
-        let label = label.clone();
-        async move {
-            let args = ["fetch", "--progress", "--no-tags", url.as_str(), &format!("+refs/heads/{from}:{to}")].map(str::to_owned);
-            forge_git(repo, credential, Some((&label, on_progress)), &args).await.map_err(|err| anyhow::anyhow!("Could not fetch {from} from {url}: {err}"))
-        }
-    };
-    ensure_base_branch(repo, lease, credential, on_progress).await?;
-    fetch(lease.base_branch.clone(), base.clone()).await?;
-    let listed = forge(
-        format!("look up {} on", lease.branch),
-        ["ls-remote", "--heads", url.as_str(), &format!("refs/heads/{}", lease.branch)].map(str::to_owned).to_vec(),
-    )
-    .await?;
-    if listed.is_empty() {
+    let (base_head, branch_head) = (format!("refs/heads/{}", lease.base_branch), format!("refs/heads/{}", lease.branch));
+    let args = ["ls-remote", "--heads", url.as_str(), &base_head, &branch_head].map(str::to_owned);
+    let listing = forge_git(repo, credential, None, &args).await.map_err(|err| anyhow::anyhow!("Could not list refs on {url}: {err}"))?;
+    let heads = listed_heads(&listing);
+    let on_forge = |name: &str| heads.iter().find(|(_, head)| head == name).map(|(sha, _)| sha.clone());
+    let remote_base = on_forge(&base_head);
+    if remote_base.is_none() {
+        ensure_base_branch(repo, lease, credential, on_progress).await?;
+    }
+    let remote_branch = on_forge(&branch_head);
+    if remote_branch.is_none() {
         if let Some(expected) = lease.expected_head.as_deref() {
             bail!(
                 "{url} has no branch {}, but this workstream's last run left it at {}. It was deleted on the forge: restore it, or start the ticket again as a new workstream.",
@@ -620,9 +623,27 @@ async fn fetch_from_forge(
             );
         }
         let _ = git(repo, &["update-ref", "-d", &branch]).await;
-        return Ok((git(repo, &["rev-parse", &format!("{base}^{{commit}}")]).await?, None));
     }
-    fetch(lease.branch.clone(), branch.clone()).await?;
+
+    // Fetch only what the cache does not already have where the forge has it.
+    let mut wanted: Vec<(&str, &str)> = Vec::new();
+    if !holds(repo, &base, remote_base.as_deref()).await {
+        wanted.push((&lease.base_branch, &base));
+    }
+    if remote_branch.is_some() && branch != base && !holds(repo, &branch, remote_branch.as_deref()).await {
+        wanted.push((&lease.branch, &branch));
+    }
+    if !wanted.is_empty() {
+        let mut args: Vec<String> = ["fetch", "--progress", "--no-tags", url.as_str()].map(str::to_owned).to_vec();
+        args.extend(wanted.iter().map(|(from, to)| format!("+refs/heads/{from}:{to}")));
+        let names = wanted.iter().map(|(from, _)| *from).collect::<Vec<_>>().join(" and ");
+        let label = crate::git_progress::remote_label(url);
+        forge_git(repo, credential, Some((&label, on_progress)), &args).await.map_err(|err| anyhow::anyhow!("Could not fetch {names} from {url}: {err}"))?;
+    }
+    let listed = heads.len();
+    if remote_branch.is_none() {
+        return Ok(ForgeFetch { start: git(repo, &["rev-parse", &format!("{base}^{{commit}}")]).await?, forge_head: None, listed });
+    }
     let forge_head = git(repo, &["rev-parse", &format!("{branch}^{{commit}}")]).await?;
     if let Some(expected) = lease.expected_head.as_deref().filter(|expected| *expected != forge_head) {
         if !is_ancestor(repo, expected, &forge_head).await {
@@ -634,7 +655,29 @@ async fn fetch_from_forge(
             );
         }
     }
-    Ok((forge_head.clone(), Some(forge_head)))
+    Ok(ForgeFetch { start: forge_head.clone(), forge_head: Some(forge_head), listed })
+}
+
+/// The `(sha, ref)` pairs of an `ls-remote` listing.
+fn listed_heads(listing: &str) -> Vec<(String, String)> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.to_owned(), parts.next()?.to_owned()))
+        })
+        .collect()
+}
+
+/// Whether the cache already holds `remote`, the commit the forge listed, as
+/// its `local` ref. A commit the cache has under another name (the last turn
+/// pushed it by URL, so no remote-tracking ref moved) only needs the ref moved.
+async fn holds(repo: &Path, local: &str, remote: Option<&str>) -> bool {
+    let Some(remote) = remote else { return false };
+    if git(repo, &["rev-parse", "-q", "--verify", &format!("{local}^{{commit}}")]).await.is_ok_and(|sha| sha == remote) {
+        return true;
+    }
+    git(repo, &["cat-file", "-e", &format!("{remote}^{{commit}}")]).await.is_ok() && git(repo, &["update-ref", local, remote]).await.is_ok()
 }
 
 /// Make sure the forge has the base branch a run starts from.
@@ -704,6 +747,15 @@ pub fn plural(count: usize) -> String {
 /// What a run says when it starts on commits an earlier run could not push.
 fn unpushed_work_line(count: usize) -> String {
     format!("This checkout holds {} from an earlier run that never reached the remote. This run continues from that work and pushes it when it ends.", plural(count))
+}
+
+/// What a run says when uncommitted changes in its checkout could not be kept
+/// (for example a half-resolved merge) and are dropped.
+fn discarded_changes_line(count: usize) -> String {
+    format!(
+        "This checkout held {count} uncommitted change{} that could not be kept: the branch has moved on from it, or a merge was half done. They were discarded.",
+        if count == 1 { "" } else { "s" }
+    )
 }
 
 /// Where a turn starts when an earlier run left commits only on this
@@ -815,7 +867,8 @@ pub async fn prepare_git_worktree(
             // Mapped as a normal clone maps it, so an agent's own `git fetch origin <base>` reads the forge.
             ensure_repo_cache(&repo, &forge.forge.url, "+refs/heads/*:refs/remotes/origin/*").await?;
             let seeded = seed_from_local_checkout(&repo, forge.local_seed.as_deref(), &forge.base_branch, on_progress).await;
-            (fetch_from_forge(&repo, forge, credential, on_progress).await, seeded, format!("refs/remotes/origin/{}", forge.base_branch))
+            let fetched = fetch_from_forge(&repo, forge, credential, on_progress).await.map(|f| (f.start, f.forge_head, Some(f.listed)));
+            (fetched, seeded, format!("refs/remotes/origin/{}", forge.base_branch))
         }
         LeaseGit::Mirror(mirror) => {
             ensure_repo_cache(&repo, &control_url(&config.control_base, &mirror.url), "+refs/remotes/origin/*:refs/remotes/origin/*").await?;
@@ -823,13 +876,13 @@ pub async fn prepare_git_worktree(
             let from_forge = mirror.forge.is_some() && !base_branch.is_empty() && base_branch != mirror.branch;
             let seeded = from_forge && seed_from_local_checkout(&repo, mirror.local_seed.as_deref(), base_branch, on_progress).await;
             let fetched = fetch_from_control_plane(config, &repo, mirror, base_branch, credential, on_forge_fallback, on_progress).await;
-            (fetched.map(|start| (start, None)), seeded, format!("refs/remotes/origin/{base_branch}"))
+            (fetched.map(|start| (start, None, None)), seeded, format!("refs/remotes/origin/{base_branch}"))
         }
     };
     if seeded {
         drop_seed_refs(&repo).await;
     }
-    let (mut start, forge_head) = fetched?;
+    let (mut start, forge_head, forge_listed) = fetched?;
     let remote_has_branch = forge_head.is_some() || matches!(lease, LeaseGit::Mirror(_));
 
     // The run starts from this exact base, fetched before the harness runs.
@@ -841,34 +894,18 @@ pub async fn prepare_git_worktree(
         }
         LeaseGit::Mirror(mirror) => control_plane_parts(config, mirror),
     };
-    let credential_env = expanded_git_env(&git_env, &git_config);
-    let (label, listed) = match lease {
-        LeaseGit::Forge(forge) => {
-            let args = vec![
-                "ls-remote".to_owned(),
-                "--heads".to_owned(),
-                forge.forge.url.clone(),
-                format!("refs/heads/{}", forge.base_branch),
-                format!("refs/heads/{}", forge.branch),
-            ];
-            (
-                crate::git_progress::remote_label(&forge.forge.url),
-                forge_git(&repo, credential, None, &args)
-                    .await
-                    .map_err(|err| anyhow::anyhow!("Could not list refs on {}: {err}", forge.forge.url))?,
-            )
-        }
+    // A forge lease already listed its base and branch; a mirror lists what the control plane serves.
+    let (label, fetched_refs) = match lease {
+        LeaseGit::Forge(forge) => (crate::git_progress::remote_label(&forge.forge.url), forge_listed.unwrap_or_default()),
         LeaseGit::Mirror(mirror) => {
             let url = control_url(&config.control_base, &mirror.url);
-            (
-                crate::git_progress::remote_label(&url),
-                git_with_env(&repo, &credential_env, &["ls-remote", "origin"])
-                    .await
-                    .map_err(|err| anyhow::anyhow!("Could not list refs on {}: {}", url, git_failure(&err)))?,
-            )
+            let credential_env = expanded_git_env(&git_env, &git_config);
+            let listed = git_with_env(&repo, &credential_env, &["ls-remote", "origin"])
+                .await
+                .map_err(|err| anyhow::anyhow!("Could not list refs on {}: {}", url, git_failure(&err)))?;
+            (crate::git_progress::remote_label(&url), listed.lines().filter(|line| !line.trim().is_empty()).count())
         }
     };
-    let fetched_refs = listed.lines().filter(|line| !line.trim().is_empty()).count();
     on_progress(&format!(
         "Fetched {base_ref} at {}; git ls-remote listed {fetched_refs} refs on {label}",
         short(&base_sha)
@@ -879,6 +916,14 @@ pub async fn prepare_git_worktree(
     if let (true, Some(keep)) = (checked_out, lease_keep(lease)) {
         if let Some(kept) = kept_head(&worktree, branch, &start, remote_has_branch, keep).await {
             start = kept;
+        }
+    }
+    if checked_out {
+        // Whatever is still uncommitted now could not be kept: the reset below
+        // drops it, so say so instead of discarding it silently.
+        let leftovers = git(&worktree, &["status", "--porcelain"]).await.map(|out| out.lines().filter(|line| !line.trim().is_empty()).count()).unwrap_or(0);
+        if leftovers > 0 {
+            on_progress(&discarded_changes_line(leftovers));
         }
     }
     let (start, unpushed) =
@@ -905,7 +950,6 @@ pub async fn prepare_git_worktree(
         repo,
         forge_head,
         base_ref,
-        start,
         unpushed,
         settled_ref: settled_ref(workstream_id),
         base_sha,
@@ -1009,17 +1053,6 @@ pub async fn local_only_head(prepared: &PreparedGitWorktree, lease: &LeaseGit) -
     args.extend(git(worktree, &["rev-parse", "-q", "--verify", &format!("{}^{{commit}}", prepared.base_ref)]).await.ok());
     let count = git(worktree, &args).await.ok()?.parse::<usize>().ok()?;
     (count > 0).then_some(head)
-}
-
-/// Take back the commits a turn made, leaving their changes in the checkout:
-/// a cancelled turn whose work the control plane did not ask to keep must not
-/// come back as unpushed commits. Commits kept from an earlier run stay.
-pub async fn uncommit_turn(prepared: &PreparedGitWorktree) {
-    let worktree = &prepared.path;
-    let Ok(head) = git(worktree, &["rev-parse", "HEAD"]).await else { return };
-    if head != prepared.start && is_ancestor(worktree, &prepared.start, &head).await {
-        let _ = git(worktree, &["reset", "--quiet", "--soft", &prepared.start]).await;
-    }
 }
 
 /// Push the worktree's HEAD to where the lease's commits go and report it: a
@@ -1661,29 +1694,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dropped_turn_takes_its_commits_back_and_keeps_an_earlier_runs() {
-        let root = tempfile::tempdir().unwrap();
-        let (forge, url) = forge(root.path()).await;
-        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
-        let lease = forge_lease(&url, None);
-        let (first, _) = prepare_saying(&config, &lease).await;
-        commit(&first.path, "kept.txt", "k\n").await;
-        let kept = git(&first.path, &["rev-parse", "HEAD"]).await.unwrap();
-
-        let (second, _) = prepare_saying(&config, &lease).await;
-        assert_eq!(second.start, kept);
-        commit(&second.path, "dropped.txt", "d\n").await;
-        uncommit_turn(&second).await;
-        assert_eq!(git(&second.path, &["rev-parse", "HEAD"]).await.unwrap(), kept);
-        assert_eq!(local_only_head(&second, &lease).await.as_deref(), Some(kept.as_str()));
-
-        let (third, _) = prepare_saying(&config, &lease).await;
-        assert_eq!(git(&third.path, &["rev-parse", "HEAD"]).await.unwrap(), kept);
-        assert!(!third.path.join("dropped.txt").exists());
-        assert_eq!(forge_head(&forge).await, None);
-    }
-
-    #[tokio::test]
     async fn a_refused_credential_is_renewed_once_and_an_old_one_before_the_push() {
         let root = tempfile::tempdir().unwrap();
         let (forge, url) = forge(root.path()).await;
@@ -1723,6 +1733,91 @@ mod tests {
         push_git_worktree(&again, &next, None, &credential, false).await.unwrap();
         assert_eq!(control.count(), 1);
         assert_eq!(forge_head(&forge).await, git(&again.path, &["rev-parse", "HEAD"]).await.ok());
+    }
+
+    /// A credential whose git commands log themselves (git's own trace2 events)
+    /// to `log`, so a test sees every command that reached the forge.
+    fn counting(log: &Path, extra: Option<ForgeGitAccess>) -> ForgeCredential {
+        let mut access = extra.unwrap_or_else(|| access("GIT_TRACE2_EVENT", ""));
+        access.env.insert("GIT_TRACE2_EVENT".into(), log.display().to_string());
+        ForgeCredential::leased(Some(access))
+    }
+
+    /// The git commands that reached the forge, oldest first; local ones, from
+    /// git itself or a git wrapper on the PATH, don't count. The log starts over.
+    async fn forge_commands(log: &Path) -> Vec<String> {
+        let text = tokio::fs::read_to_string(log).await.unwrap_or_default();
+        let _ = tokio::fs::remove_file(log).await;
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| event["event"] == "start" && !event["sid"].as_str().unwrap_or("/").contains('/'))
+            .filter_map(|event| event["argv"].get(1).and_then(|arg| arg.as_str()).map(str::to_owned))
+            .filter(|command| ["ls-remote", "fetch", "push", "clone"].contains(&command.as_str()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_resumed_turn_asks_the_forge_once_and_fetches_only_what_moved() {
+        let root = tempfile::tempdir().unwrap();
+        let (forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let log = root.path().join("trace.json");
+        let lease = forge_lease(&url, None);
+        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", &counting(&log, None), quiet, quiet).await.unwrap();
+        assert_eq!(forge_commands(&log).await, ["ls-remote", "fetch"], "a new workstream lists the forge's heads and fetches its base");
+        commit(&first.path, "one.txt", "1\n").await;
+        let head = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
+        let _ = forge_commands(&log).await;
+
+        // The next turn on the same workstream: nothing moved, so nothing is fetched.
+        let next = forge_lease(&url, Some(&head));
+        let resumed = prepare_git_worktree(&config, "ws_1", &next, "main", &counting(&log, None), quiet, quiet).await.unwrap();
+        assert_eq!(forge_commands(&log).await, ["ls-remote"]);
+        assert_eq!(git(&resumed.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
+        assert_eq!(resumed.forge_head.as_deref(), Some(head.as_str()));
+        assert_eq!(resumed.fetched_refs, Some(2), "the base and the branch");
+
+        // The base moved on: only that is fetched.
+        let elsewhere = root.path().join("elsewhere");
+        git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
+        commit(&elsewhere, "main-moved.txt", "m\n").await;
+        git(&elsewhere, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await.unwrap();
+        let moved = prepare_git_worktree(&config, "ws_1", &next, "main", &counting(&log, None), quiet, quiet).await.unwrap();
+        assert_eq!(forge_commands(&log).await, ["ls-remote", "fetch"]);
+        assert_eq!(moved.base_sha, git(&forge, &["rev-parse", "main"]).await.unwrap());
+        assert_eq!(git(&moved.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
+    }
+
+    /// The same resumed turn against a real forge. Run it by hand with
+    /// `AUTOPILOT_REPRO_FORGE_URL` (an https URL), `AUTOPILOT_REPRO_FORGE_TOKEN`,
+    /// `AUTOPILOT_REPRO_BRANCH` (a branch the forge has) and, to skip the
+    /// download, `AUTOPILOT_REPRO_SEED` (a local checkout of it):
+    /// `cargo test -p autopilot-worker resuming_against_a_real_forge -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "needs a real forge and a token"]
+    async fn resuming_against_a_real_forge() {
+        use base64::Engine;
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+        let (url, token, branch) = (var("AUTOPILOT_REPRO_FORGE_URL"), var("AUTOPILOT_REPRO_FORGE_TOKEN"), var("AUTOPILOT_REPRO_BRANCH"));
+        let header = format!("Authorization: Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}")));
+        let auth = ForgeGitAccess { env: Default::default(), config: vec![("http.extraHeader".into(), header)] };
+        let root = tempfile::tempdir().unwrap();
+        let log = root.path().join("trace.json");
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let lease: LeaseGit = serde_json::from_value(serde_json::json!({
+            "mode": "forge", "repoId": "repo_1", "branch": branch, "baseBranch": "main",
+            "forge": { "url": url, "access": null }, "localSeed": std::env::var("AUTOPILOT_REPRO_SEED").ok()
+        }))
+        .unwrap();
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        prepare_git_worktree(&config, "ws_1", &lease, "main", &counting(&log, Some(auth.clone())), quiet, quiet).await.unwrap();
+        println!("first turn: {:?}", forge_commands(&log).await);
+        let started = std::time::Instant::now();
+        prepare_git_worktree(&config, "ws_1", &lease, "main", &counting(&log, Some(auth)), quiet, quiet).await.unwrap();
+        println!("resumed turn: {:?} in {:.1}s", forge_commands(&log).await, started.elapsed().as_secs_f64());
     }
 }
 

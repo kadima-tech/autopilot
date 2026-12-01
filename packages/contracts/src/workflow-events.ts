@@ -18,7 +18,7 @@
 
 import type { ChatSpec, ChatSurface, ComposerSpec, ToolGrantId } from "./chat";
 import type { PromptPartId } from "./prompt-parts";
-import type { ProjectWorkflow, ProjectWorkflowLink, ProjectWorkflowNode } from "./project-workflow";
+import type { NodeConfigValue, ProjectWorkflow, ProjectWorkflowLink, ProjectWorkflowNode } from "./project-workflow";
 import catalog from "./node-containers.json";
 
 /** A dotted platform or plugin event name, such as `design.requested`. */
@@ -33,7 +33,10 @@ const WORKFLOW_CAPABILITY = /^[a-z][a-z0-9]*(\.[a-z0-9_]+)*$/;
  */
 export const WORKFLOW_EVENT_TYPES = [
   "ci.status_changed",
+  "ci.failed",
   "pr.opened",
+  "pr.updated",
+  "pr.merged",
   "work.state_changed",
   "work.reported",
   "ticket.ready",
@@ -53,6 +56,104 @@ export const LEGACY_LINK_TRIGGERS: Readonly<Record<string, string>> = {
   "Approved designs": "design.approved",
 };
 
+/** How a node option is edited: on/off, a number in a range, or one of a list. */
+export type NodeOptionKind = "toggle" | "number" | "choice";
+
+/**
+ * One setting a node container declares, so a project changes how the node
+ * behaves without a new node type. The value is stored on the workflow node
+ * (`config`) and reaches the container's workflow handler as
+ * `delivery.config`.
+ */
+export interface NodeOption {
+  id: string;
+  title: string;
+  kind: NodeOptionKind;
+  /** One sentence on what it changes. */
+  help?: string;
+  default: NodeConfigValue;
+  /** A number option's bounds. */
+  min?: number;
+  max?: number;
+  /** A choice option's values, in order. */
+  choices?: { value: string; title: string }[];
+}
+
+const OPTION_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const MAX_OPTIONS = 16;
+
+function nodeOption(value: unknown): NodeOption | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== "string" || !OPTION_ID.test(raw.id)) return null;
+  const title = typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 80) : raw.id;
+  const help = typeof raw.help === "string" && raw.help.trim() ? { help: raw.help.trim().slice(0, 240) } : {};
+  if (raw.kind === "toggle") {
+    return { id: raw.id, title, kind: "toggle", ...help, default: raw.default === true };
+  }
+  if (raw.kind === "number") {
+    const min = typeof raw.min === "number" && Number.isFinite(raw.min) ? raw.min : undefined;
+    const max = typeof raw.max === "number" && Number.isFinite(raw.max) ? raw.max : undefined;
+    if (min !== undefined && max !== undefined && min > max) return null;
+    const fallback = min ?? 0;
+    const value = typeof raw.default === "number" && Number.isFinite(raw.default) ? raw.default : fallback;
+    const clamped = Math.min(max ?? value, Math.max(min ?? value, value));
+    return { id: raw.id, title, kind: "number", ...help, default: clamped, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+  }
+  if (raw.kind === "choice") {
+    const choices = (Array.isArray(raw.choices) ? raw.choices : [])
+      .map((choice) => {
+        if (typeof choice === "string") return { value: choice, title: choice };
+        if (!choice || typeof choice !== "object") return null;
+        const entry = choice as Record<string, unknown>;
+        if (typeof entry.value !== "string") return null;
+        return { value: entry.value, title: typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : entry.value };
+      })
+      .filter((choice): choice is { value: string; title: string } => !!choice && !!choice.value && choice.value.length <= 400);
+    if (choices.length === 0) return null;
+    const preferred = choices.find((choice) => choice.value === raw.default) ?? choices[0]!;
+    return { id: raw.id, title, kind: "choice", ...help, default: preferred.value, choices };
+  }
+  return null;
+}
+
+/** The options a container or contribution declares. Malformed entries and repeated ids are dropped. */
+export function nodeOptions(value: unknown): NodeOption[] {
+  const options: NodeOption[] = [];
+  for (const entry of Array.isArray(value) ? value : []) {
+    const option = nodeOption(entry);
+    if (option && !options.some((existing) => existing.id === option.id) && options.length < MAX_OPTIONS) options.push(option);
+  }
+  return options;
+}
+
+/** A stored value when it fits the option, otherwise the option's default. */
+export function nodeOptionValue(option: NodeOption, stored: unknown): NodeConfigValue {
+  switch (option.kind) {
+    case "toggle":
+      return typeof stored === "boolean" ? stored : option.default;
+    case "number":
+      return typeof stored === "number" &&
+        Number.isFinite(stored) &&
+        (option.min === undefined || stored >= option.min) &&
+        (option.max === undefined || stored <= option.max)
+        ? stored
+        : option.default;
+    case "choice":
+      return typeof stored === "string" && (option.choices ?? []).some((choice) => choice.value === stored) ? stored : option.default;
+  }
+}
+
+/** Every option the container declares, with the node's value or the default. */
+export function nodeConfig(
+  node: Pick<ProjectWorkflowNode, "config">,
+  container: Pick<NodeContainer, "options"> | undefined,
+): Record<string, NodeConfigValue> {
+  const out: Record<string, NodeConfigValue> = {};
+  for (const option of container?.options ?? []) out[option.id] = nodeOptionValue(option, node.config?.[option.id]);
+  return out;
+}
+
 export interface NodeContainer {
   /** `<plugin>/<contribution>`. */
   id: string;
@@ -64,8 +165,17 @@ export interface NodeContainer {
   surface?: ChatSurface;
   /** What this container provides. Another plugin may provide the same capability. */
   capability: string;
+  /** The actions (event types) it accepts as input. A link into it must carry one. */
   subscribes: string[];
   emits: string[];
+  /** Settings a project can change on this node. */
+  options: NodeOption[];
+  /**
+   * The node runs agent turns on a harness the project chooses per node on the
+   * workflow screen (`node.harness`, `nodeHarnessChoice`). A built-in surface
+   * with its own composer picker leaves it off.
+   */
+  harnessChoice: boolean;
   prompt: PromptPartId[];
   tools: ToolGrantId[];
   widgets: ChatSpec["widgets"];
@@ -80,7 +190,11 @@ export interface NodeContainer {
   output?: NonNullable<ChatSpec["output"]>;
 }
 
-const BUILTIN: readonly NodeContainer[] = catalog.containers as NodeContainer[];
+const BUILTIN: readonly NodeContainer[] = catalog.containers.map((container) => ({
+  ...container,
+  harnessChoice: (container as { harnessChoice?: unknown }).harnessChoice === true,
+  options: nodeOptions((container as { options?: unknown }).options),
+})) as unknown as NodeContainer[];
 
 /**
  * Plugin containers registered for this process. A built-in id is never stored
@@ -202,6 +316,8 @@ export function containerFromContribution(pluginId: string, contribution: Record
     capability,
     subscribes: stringList(contribution.subscribes).filter((event) => WORKFLOW_EVENT_TYPE.test(event)),
     emits: stringList(contribution.emits).filter((event) => WORKFLOW_EVENT_TYPE.test(event)),
+    options: nodeOptions(contribution.options),
+    harnessChoice: contribution.harnessChoice === true,
     prompt: stringList(contribution.prompt) as PromptPartId[],
     tools: stringList(contribution.tools) as ToolGrantId[],
     widgets: stringList(contribution.widgets) as ChatSpec["widgets"],
@@ -278,14 +394,20 @@ export interface WorkflowDelivery {
   agent: string | null;
   /** The target container's capability. Null when the container is not known. */
   capability: string | null;
+  /** The target node's option values, defaults filled in. Empty when the container is not known. */
+  config: Record<string, NodeConfigValue>;
+  /** Whether the event answers the link it travels back along (`link.response`). */
+  response: boolean;
 }
 
 /**
  * Where `event` goes in this project.
  *
  * A link matches when its trigger is the event type and, when the event names
- * the node that emitted it, the link leaves that node. An event with no source
- * matches every link of that trigger (it came from outside the graph). The
+ * the node that emitted it, the link leaves that node. A link whose
+ * `response` is the event type matches the other way: the event leaves the
+ * link's target and goes back to its source. An event with no source
+ * matches every link of that type (it came from outside the graph). The
  * target must be a node the project listed. A known container on a link
  * receives the event only when it subscribes to that type. When no link
  * matches, the event is delivered to the entry node, the Project Lead.
@@ -298,27 +420,46 @@ export function routeWorkflowEvent(
   if (!WORKFLOW_EVENT_TYPE.test(event.type)) return [];
   const deliveries: WorkflowDelivery[] = [];
   let matched = false;
-  for (const link of workflow.links) {
-    if (linkTrigger(link) !== event.type) continue;
-    if (event.sourceNodeId && link.from !== event.sourceNodeId) continue;
-    matched = true;
-    const to = workflow.nodes.find((node) => node.id === link.to);
-    if (!to) continue;
+  const deliver = (fromId: string | null, toId: string, response: boolean) => {
+    const to = workflow.nodes.find((node) => node.id === toId);
+    if (!to) return;
     const agent = nodeAgentRef(to, containers);
     const container = agent ? containerById(agent, containers) : undefined;
-    if (container && !container.subscribes.includes(event.type)) continue;
+    if (container && !container.subscribes.includes(event.type)) return;
     deliveries.push({
       trigger: event.type,
-      from: workflow.nodes.find((node) => node.id === link.from) ?? null,
+      from: fromId ? workflow.nodes.find((node) => node.id === fromId) ?? null : null,
       to,
       agent,
       capability: container?.capability ?? null,
+      config: nodeConfig(to, container),
+      response,
     });
+  };
+  for (const link of workflow.links) {
+    if (linkTrigger(link) === event.type && (!event.sourceNodeId || link.from === event.sourceNodeId)) {
+      matched = true;
+      deliver(link.from, link.to, false);
+    }
+    if (link.response === event.type && (!event.sourceNodeId || link.to === event.sourceNodeId)) {
+      matched = true;
+      deliver(link.to, link.from, true);
+    }
   }
   if (matched) return deliveries;
   const entry = workflowEntry(workflow);
   if (!entry) return [];
   const agent = nodeAgentRef(entry, containers);
   const container = agent ? containerById(agent, containers) : undefined;
-  return [{ trigger: event.type, from: null, to: entry, agent, capability: container?.capability ?? null }];
+  return [
+    {
+      trigger: event.type,
+      from: null,
+      to: entry,
+      agent,
+      capability: container?.capability ?? null,
+      config: nodeConfig(entry, container),
+      response: false,
+    },
+  ];
 }

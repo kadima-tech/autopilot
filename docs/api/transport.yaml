@@ -1,0 +1,248 @@
+# Git transport and webhooks: see docs/api/openapi.yaml for how this file is used.
+tag:
+  name: Git transport and webhooks
+  description: |
+    Git smart HTTP on the control plane's mirrors, for workers that reach the
+    control plane over the network (the `git` transport) and authorise with
+    their lease token, and the signed forge webhook that reports CI on
+    watched repositories' default branches. Neither takes the operator token.
+
+paths:
+  /api/git/{repo}/{path}:
+    get:
+      summary: Advertise a mirror's refs over git smart HTTP
+      description: |
+        The first request of a `git fetch` or `git push`:
+        `GET /api/git/<repoId>.git/info/refs?service=git-upload-pack` (or
+        `git-receive-pack`), answered by `git http-backend` on the control
+        plane's bare mirror of that repository. Workers call it through git
+        itself, with the lease token as the credential.
+
+        A lease sees only its own refs: the workstream branch and the base it
+        starts from. Only the smart protocol's paths are served; the dumb
+        protocol's raw file access never is.
+      security:
+        - leaseToken: []
+        - TransportGitBasic: []
+      parameters:
+        - $ref: "#/components/parameters/TransportRepo"
+        - name: path
+          in: path
+          required: true
+          description: "`info/refs`; anything else answers 404. It spans more than one path segment."
+          schema: { type: string, const: info/refs }
+          example: info/refs
+        - name: service
+          in: query
+          required: true
+          description: Which service's refs to advertise. Any other value answers 404.
+          schema: { type: string, enum: [git-upload-pack, git-receive-pack] }
+      responses:
+        "200":
+          description: The ref advertisement, in git's pkt-line format.
+          content:
+            application/x-git-upload-pack-advertisement:
+              schema: { type: string, format: binary }
+            application/x-git-receive-pack-advertisement:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/TransportGitUnauthorized"
+        "403":
+          $ref: "#/components/responses/TransportGitForbidden"
+        "404":
+          $ref: "#/components/responses/TransportGitNotFound"
+        "500":
+          $ref: "#/components/responses/TransportGitFailed"
+    post:
+      summary: Fetch from or push to a mirror over git smart HTTP
+      description: |
+        The pack exchange of a fetch (`git-upload-pack`) or a push
+        (`git-receive-pack`), streamed to and from `git http-backend` on the
+        mirror without being buffered or parsed. A fetch can reach only the
+        lease's refs, even by object id. A push may create or move only the
+        lease's own ref and never delete one; anything else is refused by the
+        mirror's pre-receive hook inside the git answer. A checkout lease
+        (for Verify) can never push.
+      security:
+        - leaseToken: []
+        - TransportGitBasic: []
+      parameters:
+        - $ref: "#/components/parameters/TransportRepo"
+        - name: path
+          in: path
+          required: true
+          description: The service, `git-upload-pack` or `git-receive-pack`; anything else answers 404.
+          schema: { type: string, enum: [git-upload-pack, git-receive-pack] }
+          example: git-upload-pack
+      requestBody:
+        required: true
+        description: The client's pkt-line request, as git sends it (possibly gzip-encoded, with `Content-Encoding`).
+        content:
+          application/x-git-upload-pack-request:
+            schema: { type: string, format: binary }
+          application/x-git-receive-pack-request:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The service's answer in git's pkt-line format; for a push, a refused ref update is reported inside it.
+          content:
+            application/x-git-upload-pack-result:
+              schema: { type: string, format: binary }
+            application/x-git-receive-pack-result:
+              schema: { type: string, format: binary }
+        "401":
+          $ref: "#/components/responses/TransportGitUnauthorized"
+        "403":
+          $ref: "#/components/responses/TransportGitForbidden"
+        "404":
+          $ref: "#/components/responses/TransportGitNotFound"
+        "500":
+          $ref: "#/components/responses/TransportGitFailed"
+
+  /api/hooks/ci:
+    post:
+      summary: Receive a forge CI webhook
+      description: |
+        Where GitHub (`workflow_run`, `check_suite`) and GitLab (pipeline
+        hooks) report finished CI. Point the forge's webhook here and give it
+        the secret set as `CI_RESPONDER_WEBHOOK_SECRET`. The raw body's
+        signature is checked before anything else.
+
+        Only a completed run on a repository's default branch counts, and only
+        for repositories a project watches (matched by `owner/repo` and
+        branch): a failure is published as the branch's CI status at once, and
+        a success makes the control plane read the branch's CI afresh and
+        publish that. Everything else is accepted and ignored, so the answer is
+        204 either way.
+      security:
+        - TransportGithubSignature: []
+        - TransportGitlabToken: []
+      parameters:
+        - name: x-github-event
+          in: header
+          description: GitHub's event name; `workflow_run` and `check_suite` are read.
+          schema: { type: string }
+          example: workflow_run
+        - name: x-gitlab-event
+          in: header
+          description: GitLab's event name; `Pipeline Hook` is read. Used when `X-GitHub-Event` is absent.
+          schema: { type: string }
+          example: Pipeline Hook
+      requestBody:
+        required: true
+        description: The forge's event payload, unchanged; the signature covers these exact bytes.
+        content:
+          application/json:
+            schema:
+              type: object
+              description: |
+                The fields read: for `workflow_run`, `action`, `workflow_run`
+                (`id`, `name`, `head_branch`, `head_sha`, `conclusion`, `html_url`)
+                and `repository` (`full_name`, `default_branch`); for
+                `check_suite`, `action`, `check_suite` (`id`, `head_branch`,
+                `head_sha`, `conclusion`) and `repository`; for a GitLab
+                pipeline, `object_attributes` (`id`, `ref`, `sha`, `status`,
+                `url`) and `project` (`path_with_namespace`, `default_branch`).
+              additionalProperties: true
+            example:
+              action: completed
+              workflow_run:
+                id: 9876543210
+                name: CI
+                head_branch: main
+                head_sha: 3f2c1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b
+                conclusion: failure
+                html_url: https://github.com/acme/notes-api/actions/runs/9876543210
+              repository: { full_name: acme/notes-api, default_branch: main }
+      responses:
+        "204":
+          description: Accepted, whether or not the delivery concerned a watched default branch. No body.
+        "400":
+          description: The signature matched, but the body is not JSON.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The hook body is not JSON. }
+        "401":
+          description: Neither a GitHub signature nor a GitLab token was sent, or the one sent does not match the secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The hook signature does not match. }
+        "503":
+          description: "`CI_RESPONDER_WEBHOOK_SECRET` is not set, so no delivery can be checked; every delivery is refused."
+          x-unverified: true
+          x-unverified-reason: Needs an API started without CI_RESPONDER_WEBHOOK_SECRET, while this area's test starts one with it to check signatures.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: The CI hook is not configured. }
+
+components:
+  securitySchemes:
+    TransportGitBasic:
+      type: http
+      scheme: basic
+      description: |
+        What git credential helpers send: HTTP Basic with the run's lease
+        token as the password (the username is ignored). The token may also
+        be sent as `Authorization: Bearer`. It must be a current lease's
+        token for this repository; it stops working when the lease ends,
+        expires or is granted again.
+    TransportGithubSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: |
+        GitHub's signature: `sha256=` and the hex HMAC-SHA256 of the raw body
+        keyed with `CI_RESPONDER_WEBHOOK_SECRET`, compared in constant time.
+        When present it alone decides.
+    TransportGitlabToken:
+      type: apiKey
+      in: header
+      name: X-Gitlab-Token
+      description: GitLab's secret token, which must equal `CI_RESPONDER_WEBHOOK_SECRET` (compared in constant time).
+  parameters:
+    TransportRepo:
+      name: repo
+      in: path
+      required: true
+      description: The repository's id with `.git` appended (`<repoId>.git`). A name not of that form answers 404.
+      schema: { type: string, pattern: "^[A-Za-z0-9_-][A-Za-z0-9_.-]*\\.git$" }
+      example: repo_notes.git
+  responses:
+    TransportGitUnauthorized:
+      description: No token was sent, or it is not a current lease's token for this repository.
+      headers:
+        www-authenticate: { description: "Always `Basic realm=\"autopilot\"`, so git asks its credential helper.", schema: { type: string } }
+      content:
+        text/plain:
+          schema: { type: string }
+          example: "A current lease token for this repository is required.\n"
+    TransportGitForbidden:
+      description: The lease may only fetch (a checkout lease for Verify), and this is a push.
+      x-unverified: true
+      x-unverified-reason: Needs a live checkout lease's token, which only a connected worker receives.
+      content:
+        text/plain:
+          schema: { type: string }
+          example: "This lease may only fetch.\n"
+    TransportGitNotFound:
+      description: |
+        Not a smart-HTTP request (an unknown path, method or service, or a
+        repository name not of the form `<repoId>.git`), answered before the
+        token is checked; or, with a valid token, the repository has no mirror.
+      content:
+        text/plain:
+          schema: { type: string }
+          examples:
+            notSmartHttp: { summary: Not a smart-HTTP path, value: "Not a git smart-HTTP path.\n" }
+            noMirror: { summary: No mirror, value: "No such repository.\n" }
+    TransportGitFailed:
+      description: "`git http-backend` could not start, or exited before answering; the message carries its error."
+      x-unverified: true
+      x-unverified-reason: Needs a live lease token and a git http-backend that fails, which a test cannot arrange.
+      content:
+        text/plain:
+          schema: { type: string }
+          example: "git http-backend exited with 128: fatal: not a git repository\n"

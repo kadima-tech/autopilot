@@ -14,6 +14,7 @@ use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
 use autopilot_shared::usage::{workstream_usage, workstream_usage_line, workstream_usage_measured};
 use autopilot_shared::panel_sizes::{panels, Edge};
+use autopilot_shared::terminal::TerminalScope;
 use autopilot_shared::verify;
 use autopilot_shared::task_snapshot::{
     ContextAbsent, RunContextSnapshot, SnapshotAttachment, Target, TaskSnapshot, WorkstreamTaskSnapshot,
@@ -357,6 +358,9 @@ impl EngineeringScreen {
         }
         if tab == Tab::Ci {
             self.ci.update(cx, |ci, cx| ci.refresh(cx));
+        }
+        if tab == Tab::Stages {
+            self.stages.update(cx, |stages, cx| stages.refresh(cx));
         }
         if tab == Tab::Memory {
             let needs = self
@@ -778,6 +782,12 @@ impl EngineeringScreen {
         );
     }
 
+    /// A ticket the Stages tab names (a split's resulting ticket), on its page.
+    pub(super) fn open_stage_ticket(&self, id: &str) {
+        let Some(ws) = self.selected_workstream() else { return };
+        self.open_ticket(id, false, &ws.project_id);
+    }
+
     /// Show the owning surface for a ticket; the Run tab never edits one.
     fn open_ticket(&self, id: &str, design: bool, project_id: &str) {
         let name = if design {
@@ -1079,7 +1089,9 @@ impl EngineeringScreen {
             Button::new("run-project-instructions", "Edit in project settings").on_click(
                 cx.listener(move |this, _: &ClickEvent, _, _| {
                     this.host.intent(
-                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                            .with("id", project.clone())
+                            .in_project(project.clone()),
                     );
                 }),
             )
@@ -1530,7 +1542,9 @@ impl EngineeringScreen {
             Button::new("run-project-tools", "Manage tools in project settings").on_click(
                 cx.listener(move |this, _: &ClickEvent, _, _| {
                     this.host.intent(
-                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                            .with("id", project.clone())
+                            .in_project(project.clone()),
                     );
                 }),
             )
@@ -1830,7 +1844,9 @@ impl EngineeringScreen {
             Button::new("run-project-settings", "Open project settings").on_click(cx.listener(
                 move |this, _: &ClickEvent, _, _| {
                     this.host.intent(
-                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                            .with("id", project.clone())
+                            .in_project(project.clone()),
                     );
                 },
             ))
@@ -2154,9 +2170,22 @@ impl EngineeringScreen {
             (None, Tab::Task) => self.render_task(detail, &ws, cx),
             (None, Tab::Changes) => self.render_changes(detail, cx),
             (None, Tab::Memory) => self.render_memory(detail),
+            (None, Tab::Stages) => {
+                self.stages.update(cx, |stages, cx| {
+                    stages.show(&ws.id);
+                    stages.visit(cx);
+                });
+                self.stages.clone().into_any_element()
+            }
             (None, Tab::Ci) => {
                 self.ci.update(cx, |ci, cx| ci.visit(cx));
                 self.ci.clone().into_any_element()
+            }
+            (None, Tab::Terminal) => {
+                let scope = TerminalScope::Workstream(ws.id.clone());
+                self.terminal
+                    .update(cx, |panel, cx| panel.show(vec![(scope, "Workstream".to_owned())], cx));
+                self.terminal.clone().into_any_element()
             }
             (None, Tab::Verify) => {
                 let project = self.app.project(&ws.project_id).cloned();

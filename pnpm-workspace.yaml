@@ -2,6 +2,7 @@ packages:
   - "apps/*"
   - "packages/*"
   - "plugins/*"
+  - "tools/dev-portal"
 
 # esbuild ships a platform binary and needs its install script to be run.
 allowBuilds:

@@ -11,6 +11,7 @@
 //! answers.
 
 mod agents;
+mod applications;
 mod detail;
 mod environments;
 mod dialog;
@@ -26,8 +27,11 @@ mod settings;
 mod supervisor;
 mod tools;
 mod vault;
+mod virtual_desktop;
 
 pub use plugin::ProjectsPlugin;
+/// For the fixture example; the host reaches it through the Projects view.
+pub use supervisor::SupervisorScreen;
 
 pub use autopilot_kit::tracker_panel::TrackerPanels;
 use autopilot_kit::panel::{columns, empty, panel, prose};
@@ -41,12 +45,12 @@ use autopilot_shared::api::{ApiClient, Harness, Project, Provider, Workstream};
 use autopilot_shared::present::count_noun;
 use autopilot_shared::design::ProjectTask;
 use autopilot_shared::environments::EnvironmentLedger;
-use autopilot_shared::projects::sections::{self, Home, ProjectPage};
+use autopilot_shared::projects::sections::{self, Area, Home, ProjectPage};
 use autopilot_shared::projects::{DetailTab, Stage};
 use autopilot_shared::stream::StreamMessage;
 use autopilot_ui::theme::{color, theme};
 use autopilot_ui::TextInput;
-use dialog::{DialogEvent, ProjectDialog};
+use dialog::{DialogEvent, DialogMode, ProjectDialog};
 use environments::EnvironmentDialog;
 use autopilot_chat::WidgetRegistry;
 use autopilot_ui::markdown::LinkHandler;
@@ -54,7 +58,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     MouseButton, MouseDownEvent, ScrollHandle, Subscription, Window,
 };
-use supervisor::SupervisorScreen;
 use new_task::{NewTaskDialog, NewTaskEvent};
 use std::rc::Rc;
 
@@ -65,8 +68,11 @@ pub struct ProjectsScreen {
     /// What shows when no project is open.
     home: Home,
     /// The Head of Product: its one surface, kept alive across pages so its
-    /// conversation and routing survive.
-    supervisor: Entity<SupervisorScreen>,
+    /// conversation and routing survive. Absent on the Settings tab.
+    supervisor: Option<Entity<SupervisorScreen>>,
+    /// This is the Settings tab of the Planning view: only the settings of
+    /// the project in scope, without the portfolio around them.
+    settings_only: bool,
     /// The open project's default-branch CI, on its Overview.
     default_ci: Entity<autopilot_kit::project_ci::ProjectCiPanel>,
     projects: Vec<Project>,
@@ -105,6 +111,10 @@ pub struct ProjectsScreen {
     routing_key: Option<(String, Entity<autopilot_kit::jev_key::JevKeyField>)>,
     _routing_key_events: Option<Subscription>,
     reorder: WriteStatus,
+    /// The open project's applications panel: its name field and last write.
+    application_field: Option<applications::ApplicationsField>,
+    applications: WriteStatus,
+    virtual_desktop: WriteStatus,
     dialog: Option<(Entity<ProjectDialog>, Subscription)>,
     agents: Option<Entity<agents::AgentsPanel>>,
     tools: Option<Entity<tools::ToolsPanel>>,
@@ -134,6 +144,9 @@ impl ProjectsScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let supervisor = cx.new(|cx| SupervisorScreen::new(client.clone(), links, widgets, cx));
+        let mut screen = Self::assemble(client, Some(supervisor.clone()), home, open, tab, cx);
+        // A saved state may name a settings page, which is no longer here.
+        screen.tab = screen.page_here(screen.tab);
         cx.subscribe(&supervisor, |this, _, event: &ScreenEvent, cx| match event {
             // A project named by the Head of Product opens here, on its page.
             ScreenEvent::Open {
@@ -144,14 +157,39 @@ impl ProjectsScreen {
             event => cx.emit(event.clone()),
         })
         .detach();
+        screen.load_tasks(cx);
+        if screen.on(DetailTab::Environments) {
+            screen.load_environments(cx);
+        }
+        screen
+    }
+
+    /// The Settings tab of the Planning view: the settings pages of the
+    /// project in scope (see [`ProjectsScreen::set_scope`]).
+    pub fn settings(client: ApiClient, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::assemble(client, None, Home::default(), None, None, cx);
+        screen.settings_only = true;
+        screen.tab = ProjectPage::General;
+        screen
+    }
+
+    fn assemble(
+        client: ApiClient,
+        supervisor: Option<Entity<SupervisorScreen>>,
+        home: Home,
+        open: Option<String>,
+        tab: Option<ProjectPage>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let query = cx.new(|cx| TextInput::new("Find a project or repository…", cx));
         let observe = cx.observe(&query, |_, _, cx| cx.notify());
         let default_ci = cx.new(|_| autopilot_kit::project_ci::ProjectCiPanel::new(client.clone()));
-        let mut screen = Self {
+        Self {
             client,
             pm_group_open: true,
             home,
             supervisor,
+            settings_only: false,
             default_ci,
             projects: Vec::new(),
             workstreams: Vec::new(),
@@ -182,6 +220,9 @@ impl ProjectsScreen {
             routing_key: None,
             _routing_key_events: None,
             reorder: WriteStatus::default(),
+            application_field: None,
+            applications: WriteStatus::default(),
+            virtual_desktop: WriteStatus::default(),
             dialog: None,
             agents: None,
             tools: None,
@@ -194,12 +235,7 @@ impl ProjectsScreen {
             focus: cx.focus_handle(),
             focus_requested: false,
             _query: observe,
-        };
-        screen.load_tasks(cx);
-        if screen.on(DetailTab::Environments) {
-            screen.load_environments(cx);
         }
-        screen
     }
 
     /// The open project page, for the host's state file.
@@ -220,7 +256,7 @@ impl ProjectsScreen {
     /// The Head of Product's last turn, for the status bar, while it shows.
     pub fn chat_turn(&self, cx: &gpui::App) -> Option<autopilot_shared::chat::ChatTurnState> {
         (self.open.is_none() && self.home == Home::HeadOfProduct)
-            .then(|| self.supervisor.read(cx).turn(cx))
+            .then(|| self.supervisor.as_ref()?.read(cx).turn(cx))
             .flatten()
     }
 
@@ -264,8 +300,9 @@ impl ProjectsScreen {
 
     pub fn on_stream(&mut self, message: &StreamMessage, cx: &mut Context<Self>) {
         self.others.on_stream(message, cx);
-        self.supervisor
-            .update(cx, |screen, cx| screen.on_stream(message, cx));
+        if let Some(supervisor) = &self.supervisor {
+            supervisor.update(cx, |screen, cx| screen.on_stream(message, cx));
+        }
         if matches!(message, StreamMessage::Other(kind) if kind == "board" || kind == "projects") {
             self.load_tasks(cx);
             if self.on(DetailTab::Environments) {
@@ -310,6 +347,7 @@ impl ProjectsScreen {
 
     /// Open a project directly on one page (the status bar's "Project settings").
     pub fn open_project_tab(&mut self, id: String, tab: ProjectPage, cx: &mut Context<Self>) {
+        let tab = self.page_here(tab);
         self.others.close();
         self.open = Some(id);
         self.tab = tab;
@@ -321,6 +359,21 @@ impl ProjectsScreen {
         }
         self.focus_requested = true;
         cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    /// The project whose settings the Settings tab shows: the one in scope.
+    pub fn set_scope(&mut self, project: Option<String>, cx: &mut Context<Self>) {
+        if self.open == project {
+            return;
+        }
+        self.open = project;
+        self.reorder = WriteStatus::default();
+        self.environments = None;
+        self.environments_error = None;
+        if self.on(DetailTab::Environments) {
+            self.load_environments(cx);
+        }
         cx.notify();
     }
 
@@ -361,7 +414,18 @@ impl ProjectsScreen {
         }
     }
 
+    /// `page` as this screen shows it: the settings pages belong to the
+    /// Settings tab, so the project page shows the Overview for one.
+    fn page_here(&self, page: ProjectPage) -> ProjectPage {
+        if !self.settings_only && page.area() == Area::Settings {
+            ProjectPage::default()
+        } else {
+            page
+        }
+    }
+
     fn set_tab(&mut self, tab: ProjectPage, cx: &mut Context<Self>) {
+        let tab = self.page_here(tab);
         self.others.close();
         self.tab = tab;
         if tab == ProjectPage::Tab(DetailTab::Environments) {
@@ -385,15 +449,15 @@ impl ProjectsScreen {
         });
     }
 
-    /// The project dialog: `None` creates, `Some(id)` manages that project.
+    /// The project dialog: create a project, or edit one's details or repositories.
     fn show_dialog(
         &mut self,
-        managing: Option<String>,
+        mode: DialogMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (client, projects) = (self.client.clone(), self.projects.clone());
-        let dialog = cx.new(|cx| ProjectDialog::new(client, projects, managing, window, cx));
+        let dialog = cx.new(|cx| ProjectDialog::new(client, projects, mode, window, cx));
         let subscription = cx.subscribe(&dialog, |this, _, event: &DialogEvent, cx| match event {
             DialogEvent::Close => {
                 this.dialog = None;
@@ -419,6 +483,7 @@ impl ProjectsScreen {
                 this.new_task = None;
                 cx.notify();
             }
+            NewTaskEvent::Submitted => cx.notify(),
             NewTaskEvent::Created {
                 project,
                 workstream,
@@ -532,7 +597,7 @@ impl ProjectsScreen {
                     .primary()
                     .full_width()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.show_dialog(None, window, cx)
+                        this.show_dialog(DialogMode::Create, window, cx)
                     })),
             )
             .into_any_element();
@@ -581,17 +646,23 @@ impl Render for ProjectsScreen {
             window.focus(&self.focus);
         }
         let project = self.open.clone().map(|id| self.project(&id).cloned());
+        if self.settings_only {
+            return self.render_settings_tab(project.flatten(), window, cx);
+        }
         // The Head of Product fills the pane and scrolls inside its own
         // conversation; every other page scrolls as one.
         let page = match project {
             None if self.home == Home::HeadOfProduct => {
-                return self.frame(self.supervisor.clone().into_any_element(), cx);
+                if let Some(supervisor) = self.supervisor.clone() {
+                    return self.frame(supervisor.into_any_element(), cx);
+                }
+                div().into_any_element()
             }
             _ if !self.loaded => div()
                 .p(px(18.))
                 .child(empty("Loading projects…"))
                 .into_any_element(),
-            Some(Some(project)) => self.render_detail(&project, window, cx),
+            Some(Some(project)) => self.render_detail(&project, cx),
             Some(None) => self.render_missing(cx),
             None => self.render_overview(window, cx),
         };
@@ -609,6 +680,29 @@ impl Render for ProjectsScreen {
 }
 
 impl ProjectsScreen {
+    /// The Settings tab: the settings of the project in scope, or a note
+    /// when there is none to show.
+    fn render_settings_tab(
+        &mut self,
+        project: Option<Project>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let body = match project {
+            _ if !self.loaded => empty("Loading projects…").into_any_element(),
+            Some(project) => self.render_settings(&project, window, cx),
+            None => empty("Pick a project to see its settings.").into_any_element(),
+        };
+        let page = div()
+            .id("project-settings-screen")
+            .size_full()
+            .min_w_0()
+            .overflow_y_scroll()
+            .child(div().px(px(18.)).pt(px(14.)).pb(px(22.)).child(body))
+            .into_any_element();
+        self.frame(page, cx)
+    }
+
     /// The sidebar beside `page`, with the dialogs over both.
     fn frame(&self, page: AnyElement, cx: &mut Context<Self>) -> gpui::Div {
         div()
@@ -635,7 +729,7 @@ impl ProjectsScreen {
                     .min_h_0()
                     .min_w_0()
                     .flex()
-                    .child(self.render_sidebar(cx))
+                    .children((!self.settings_only).then(|| self.render_sidebar(cx)))
                     .child(
                         div()
                             .flex_1()

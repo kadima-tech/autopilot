@@ -61,6 +61,54 @@ pub async fn app_settings_view(db: &PgPool) -> sqlx::Result<AppSettings> {
     Ok(settings)
 }
 
+/// Validate and store the settings a client changed, then answer with the
+/// settings as a client reads them. Port of `saveAppSettings`.
+pub async fn save_app_settings(
+    db: &PgPool,
+    input: &autopilot_contracts::commands::AppSettingsUpdate,
+) -> anyhow::Result<Result<AppSettings, String>> {
+    if let Some(key) = &input.jev_api_key {
+        if let Err(message) = crate::domain::jev_routing::save_install_jev_api_key(db, key.as_deref()).await {
+            return Ok(Err(message.to_string()));
+        }
+        let only_key = input.auto_update.is_none() && input.harness_fallback_order.is_none() && input.harness_defaults.is_none();
+        if only_key {
+            return Ok(Ok(app_settings_view(db).await?));
+        }
+    }
+    let mut entries: Vec<(&str, Value)> = Vec::new();
+    if let Some(on) = input.auto_update {
+        entries.push(("autoUpdate", Value::Bool(on)));
+    }
+    if let Some(order) = &input.harness_fallback_order {
+        let value = Value::from(order.clone());
+        let Some(order) = harness_order(&value) else {
+            return Ok(Err("harnessFallbackOrder must be a list of harness ids".into()));
+        };
+        entries.push(("harnessFallbackOrder", Value::from(order)));
+    }
+    if let Some(defaults) = &input.harness_defaults {
+        match parse_harness_defaults(&Value::Object(defaults.clone())) {
+            Ok(parsed) => entries.push(("harnessDefaults", serde_json::to_value(parsed)?)),
+            Err(message) => return Ok(Err(message)),
+        }
+    }
+    if entries.is_empty() {
+        return Ok(Err("No settings provided".into()));
+    }
+    for (key, value) in entries {
+        sqlx::query(
+            "insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
+             on conflict (key) do update set value = excluded.value, updated_at = now()",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(db)
+        .await?;
+    }
+    Ok(Ok(app_settings_view(db).await?))
+}
+
 /// A project's configuration with its harness settings resolved against the
 /// global defaults. Every surface that reads a project's harness setup goes
 /// through here, so no reader sees the stored overrides alone.

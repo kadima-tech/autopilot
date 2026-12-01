@@ -46,13 +46,14 @@ import {
   type ReportedRunUsage,
   type RepositoryInput,
 } from "@autopilot/contracts";
-import { PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
+import { APPLICATIONS_MAX, newApplicationId, projectApplication, projectApplications, type ProjectApplication, PERMISSION_WORKER_EXECUTE, projectAllowsHarness, repositoryNameFromRemote, unapprovedPermissions, type SealedBoxEnvelope } from "@autopilot/contracts";
 import type { ExecCheckout, WorkspaceCheckout } from "@autopilot/contracts";
 import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/command-payload";
+import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
-import { DISCOVERY_ACCESS_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import {
   authorizeWrite,
   completeWrite,
@@ -65,6 +66,7 @@ import {
   type AccessRun,
 } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
+import { desktopTool, type DesktopHub } from "./virtual-desktop";
 import { configuredAccounts, noteCredentialOutcome } from "./accounts";
 import {
   revokeConfigurationValue,
@@ -75,6 +77,7 @@ import {
   attachmentRefs,
   insertAttachments,
   attachmentDigest,
+  attachmentPayloads,
   linkAttachments,
   prepareAttachments,
   type PreparedAttachment,
@@ -87,7 +90,7 @@ import {
   syncConductorWorkspaces,
 } from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
-import { archivedChangeComment, continuedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
+import { archivedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { closeSupersededChangeRequest } from "./change-sync";
 import { withDesignReference } from "./design-handoff";
 import { runSuppliedDesign } from "./run-task-snapshot";
@@ -99,7 +102,6 @@ import {
   saveCredential,
   saveVault,
 } from "./harness-credentials";
-import { registerClientDevice } from "./client-devices";
 import {
   checkHarnessAccess,
   harnessAvailability,
@@ -114,6 +116,7 @@ import { HARNESS_SPECS, withFallbackOrder } from "./chat/specs";
 import { resolvePolicyRoute } from "./routing";
 import type { ChatEngine } from "./chat/engine";
 import { newId } from "./ids";
+import { InitiativeRefusal, applyInitiativeOperation } from "./initiatives";
 import {
   autoContinueEnabled,
   decideRunPause,
@@ -153,6 +156,7 @@ import {
 import {
   decideDesignDirection,
   decideDesignGate,
+  designHarnessFields,
   pickDesignOption,
   runDesignPrototype,
   runDesignStage,
@@ -164,9 +168,13 @@ import {
 import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesignGate, requestDesignTicket, skipDesignGate } from "./design-tickets";
 import {
   decideDiscovery,
+  chooseDiscoveryOption,
   discoveryAccessAnswer,
   discoveryAccessRequest,
   discoveryAccessWaiting,
+  discoveryChoiceAnswer,
+  discoveryChoiceRequest,
+  discoveryChoiceWaiting,
   discoveryFromRow,
   accessRequestLine,
   discoveryStartBlock,
@@ -175,6 +183,10 @@ import {
   recordDiscovery,
   reopenDiscovery,
 } from "./discovery";
+import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
+import "./discovery-lead";
+import { ticketAccessChanged } from "./discovery-requests";
+import { ENGINEERING_AGENT, ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
   investigationDue,
@@ -195,10 +207,11 @@ import {
 import { loadWorkstreamState, workstreamStateLines } from "./workstream-brief";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
-import { getProjectNoteView, projectNoteTitle } from "./project-notes";
-import { transferProjectNote } from "./note-transfer";
+import { getProjectNoteView } from "./project-notes";
 import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews, mergeColumnOrder } from "./project-tasks";
+import { disconnectProjectMcpOAuth, removeProjectMcp, requestProjectMcpCredential, saveProjectMcp } from "./project-mcps";
+import { startMcpOAuth } from "./mcp-oauth";
 import {
   activeProjectTaskWork,
   boardStartRequiresApproval,
@@ -270,6 +283,11 @@ export interface ProjectTaskStartOverrides {
    * takes that worker's slot instead of asking for another one.
    */
   replacesWorker?: boolean;
+  /**
+   * The workflow already delivered `ticket.ready` for this start. Set when
+   * discovery judged the package ready, so the start does not offer it again.
+   */
+  fromWorkflow?: boolean;
 }
 
 interface ProjectTaskStartOutcome {
@@ -474,6 +492,22 @@ function verifyStateOf(result: { ok: boolean; detail: string; checkout?: ExecChe
   }
 }
 
+let activeCommands: CommandService | null = null;
+
+/** A discovery turn that finished ready starts engineering once, on the live command service. Shares the engineering container's `ticket.ready` handler with the CI fix node. */
+function registerEngineeringStart(): void {
+  setDiscoveryEngineeringStart(async (ctx) => {
+    if (!activeCommands) return null;
+    const taskId = typeof ctx.payload.taskId === "string" ? ctx.payload.taskId : "";
+    if (!taskId) return null;
+    const repoId = typeof ctx.payload.repoId === "string" ? ctx.payload.repoId : undefined;
+    const actorId = typeof ctx.payload.actorId === "string" ? ctx.payload.actorId : "discovery";
+    const trigger = typeof ctx.payload.trigger === "string" ? ctx.payload.trigger : "discovery";
+    return activeCommands.startProjectTask(taskId, actorId, trigger, { fromWorkflow: true, ...(repoId ? { repoId } : {}) });
+  });
+  ensureEngineeringHandler();
+}
+
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
   private interrupted = new Set<string>();
@@ -581,6 +615,8 @@ export class CommandService {
       const hub = this.hub as (RuntimeSink & Partial<InvestigateHub>) | null;
       return hub && typeof hub.investigateExec === "function" ? (hub as unknown as InvestigateHub) : null;
     });
+    activeCommands = this;
+    registerEngineeringStart();
   }
 
   /** Investigation targets, rules and watches (`autopilot investigate`, Settings › Access). */
@@ -686,6 +722,7 @@ export class CommandService {
             input.payload.remember === true,
             input.payload.autoApprove === true,
             input.payload.reach,
+            input.payload.option,
           );
         case "workstream.integrate":
           return await this.integrate(input.payload.workstreamId, actorId);
@@ -780,55 +817,30 @@ export class CommandService {
         }
         case "projectTask.decideDiscovery":
           return await this.decideProjectTaskDiscovery(input.payload, actorId);
+        case "projectTask.chooseDiscoveryOption":
+          return await this.chooseProjectTaskDiscoveryOption(input.payload, actorId);
         case "projectTask.worker":
           return await this.setProjectTaskWorker(input.payload);
         case "projectTask.assign":
           return await this.assignProjectTask(input.payload);
         case "projectTask.ignore":
           return await this.setProjectTaskIgnored(input.payload);
-        case "projectNote.create": {
-          const result = await this.createProjectNote(input.payload);
-          if (result.ok) this.notesChanged(String(input.payload.projectId));
-          return result;
-        }
-        case "projectNote.update": {
-          const result = await this.updateProjectNote(input.payload, "update");
-          if (result.ok) this.notesChanged(String(input.payload.projectId));
-          return result;
-        }
-        case "projectNote.shape": {
-          const result = await this.updateProjectNote(input.payload, "shape");
-          if (result.ok) this.notesChanged(String(input.payload.projectId));
-          return result;
-        }
-        case "projectNote.archive": {
-          const result = await this.updateProjectNote(input.payload, "archive");
-          if (result.ok) this.notesChanged(String(input.payload.projectId));
-          return result;
-        }
-        case "projectNote.restore": {
-          const result = await this.updateProjectNote(input.payload, "restore");
-          if (result.ok) this.notesChanged(String(input.payload.projectId));
-          return result;
-        }
-        case "projectNote.transfer": {
-          const result = await transferProjectNote(this.db, {
-            noteId: String(input.payload.noteId),
-            fromProjectId: String(input.payload.projectId),
-            targetProjectId: String(input.payload.targetProjectId),
-            expectedRevision:
-              input.payload.expectedRevision == null
-                ? null
-                : Number(input.payload.expectedRevision),
-            actorId,
-          });
-          if (result.ok) {
-            this.notesChanged(result.fromProjectId);
-            this.notesChanged(result.targetProjectId);
-            // The capture tray points at this note too; its destination moved.
-            this.store.bus.emit("message", { kind: "note-captures" });
+        case "initiative.edit": {
+          // A person edits the same record the PM keeps, under the same rules.
+          try {
+            const projectId = String(input.payload.projectId);
+            const result = await applyInitiativeOperation(this.db, projectId, input.payload.change, {
+              kind: "user",
+              id: actorId,
+              // A single-user install: the person at this app is "You".
+              name: actorId === "local-user" ? "You" : actorId,
+            });
+            this.store.bus.emit("message", { kind: "planning", projectId, conversationId: "" });
+            return { ok: true, result: { message: result.message, initiative: result.initiative } };
+          } catch (err) {
+            if (err instanceof InitiativeRefusal) return { ok: false, error: err.message };
+            throw err;
           }
-          return result;
         }
         case "note.capture": {
           if (!this.noteCaptures) return { ok: false, error: "Note capture is not available." };
@@ -923,12 +935,24 @@ export class CommandService {
         }
         case "project.integration.sync":
           return await this.syncProjectIntegrations(input.payload);
+        case "project.application.save":
+          return await this.saveProjectApplication(input.payload);
         case "project.routing.save":
           return await this.saveProjectRouting(input.payload);
         case "config.value.save":
           return await this.storeConfigurationValue(input.payload.requestId, input.payload.value, input.payload.scope, actorId);
         case "config.value.revoke":
           return await this.revokeConfigurationValue(input.payload.requestId);
+        case "project.mcp.save":
+          return await this.saveProjectMcp(input.payload);
+        case "project.mcp.remove":
+          return await this.removeProjectMcp(input.payload);
+        case "project.mcp.credential":
+          return await this.requestProjectMcpCredential(input.payload);
+        case "project.mcp.oauth.start":
+          return await this.startProjectMcpOAuth(input.payload);
+        case "project.mcp.oauth.disconnect":
+          return await this.disconnectProjectMcpOAuth(input.payload);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -1005,6 +1029,7 @@ export class CommandService {
             if (stage) {
               const continued = await runDesignStage(this.db, {
                 reviewId: review.id, stage,
+                ...designHarnessFields(input.payload),
                 notes: input.payload.decision === "rejected" ? input.payload.note : "",
               }, this.designStageExecution());
               if (continued.ok) review = continued.review;
@@ -1107,20 +1132,6 @@ export class CommandService {
           return rotated.ok
             ? { ok: true, result: { vault: rotated.vault } }
             : { ok: false, error: rotated.error };
-        }
-        case "device.register": {
-          const registered = await registerClientDevice(this.db, {
-            name: input.payload.name,
-            host: input.payload.host,
-            os: input.payload.os,
-            arch: input.payload.arch,
-            machineId: input.payload.machineId,
-            publicKey: input.payload.publicKey,
-            actorId: "local-user",
-          });
-          return registered.ok
-            ? { ok: true, result: { device: registered.device } }
-            : { ok: false, error: registered.error };
         }
         case "harness.install": {
           if (!this.hub) return { ok: false, error: "No runtime is attached to install the harness on" };
@@ -1521,6 +1532,10 @@ export class CommandService {
         result = await inv.request(who, body);
         if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine(body, result));
         break;
+      case "propose":
+        result = await inv.propose(who, body);
+        if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine({ ...body, kind: "identity" }, result));
+        break;
       case "status":
         result = await inv.status(who, String(body.approvalId ?? ""));
         break;
@@ -1547,6 +1562,26 @@ export class CommandService {
     if (!result.ok) return { ok: false, error: result.error, ...(result.needsYou ? { needsYou: result.needsYou } : {}) };
     const { ok: _ok, ...rest } = result;
     return { ok: true, result: rest };
+  }
+
+  /**
+   * `autopilot desktop <op>`: the run's virtual desktop, on the computer the
+   * run is on. Offered only when the project turned it on (opt-in, off by default).
+   */
+  async desktopTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
+    const access = await this.activeRunForToken(input.token, "The run has already finished; its virtual desktop was deleted with it");
+    if (!access.ok) return access;
+    const { lease, run, ws } = access;
+    const denied = await this.verifyRunToolAccess(lease, "desktop", String(ws.project_id));
+    if (denied) return denied;
+    const hub = this.hub as (RuntimeSink & Partial<DesktopHub>) | null;
+    return desktopTool(
+      this.db,
+      hub && typeof hub.desktopExec === "function" ? (hub as unknown as DesktopHub) : null,
+      { projectId: String(ws.project_id), runId: String(run.id), runtimeId: lease.runtime_id ? String(lease.runtime_id) : null },
+      input.op,
+      input.body,
+    );
   }
 
   /**
@@ -1620,9 +1655,10 @@ export class CommandService {
    * It lands on the ticket and in the run's conversation. A split leaves the
    * ticket waiting on the user and the agent is told to stop; the
    * pull-request tool refuses while the decision is open. A block asks the
-   * user for the access it names: it opens an access request on the run and
-   * answers "pending", and the agent's command waits on
-   * `discoveryAccessStatus` with the run still open.
+   * user for the access it names, and options ask them to choose an
+   * approach: either opens an approval on the run and answers "pending", and
+   * the agent's command waits on `discoveryAccessStatus` with the run still
+   * open.
    */
   async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
     const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
@@ -1637,20 +1673,26 @@ export class CommandService {
     const projectTaskId = String(ws.project_task_id);
     const events: EventInput[] = [];
     let approvalId: string | null = null;
-    if (recorded.discovery.status === "blocked") {
+    const asks =
+      recorded.discovery.status === "blocked"
+        ? { action: DISCOVERY_ACCESS_ACTION, request: discoveryAccessRequest(projectTaskId, recorded.discovery), waiting: discoveryAccessWaiting }
+        : recorded.discovery.status === "options_proposed"
+          ? { action: DISCOVERY_CHOICE_ACTION, request: discoveryChoiceRequest(projectTaskId, recorded.discovery), waiting: discoveryChoiceWaiting }
+          : null;
+    if (asks) {
       approvalId = newId("apv");
-      const request = discoveryAccessRequest(projectTaskId, recorded.discovery);
+      const { request } = asks;
       await this.db.rows(
         `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
          values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
-        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), DISCOVERY_ACCESS_ACTION, JSON.stringify(request.scope)],
+        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), asks.action, JSON.stringify(request.scope)],
       );
       events.push({
         type: "approval.requested",
         payload: {
           approvalId,
           runId: String(run.id),
-          action: DISCOVERY_ACCESS_ACTION,
+          action: asks.action,
           title: request.title,
           detail: request.detail,
           severity: "normal",
@@ -1669,14 +1711,14 @@ export class CommandService {
     });
     await this.store.append(String(ws.id), events, "worker");
     this.boardChanged();
-    if (approvalId) {
+    if (approvalId && asks) {
       return {
         ok: true,
         result: {
           status: recorded.discovery.status,
           decision: "pending",
           approvalId,
-          message: `${recorded.next} ${discoveryAccessWaiting(approvalId)}`,
+          message: `${recorded.next} ${asks.waiting(approvalId)}`,
         },
       };
     }
@@ -1685,32 +1727,136 @@ export class CommandService {
 
   /**
    * `autopilot discovery wait`: the user's answer to the run's access
-   * request, for the agent's command that holds the run open on it.
-   * `decision` speaks the tool-approval words (pending, allow, deny) and
-   * `message` is what the agent reads.
+   * request or choice of approach, for the agent's command that holds the run
+   * open on it. `decision` speaks the tool-approval words (pending, allow,
+   * deny) and `message` is what the agent reads.
    */
   async discoveryAccessStatus(input: { token?: string; approvalId?: unknown }): Promise<CommandResult> {
     const access = await this.activeRunForToken(input.token, "The run has already finished");
     if (!access.ok) return access;
     const approval = await this.db.one<Row>(
-      `select status, note from approvals where id = $1 and run_id = $2 and action = $3`,
-      [String(input.approvalId ?? ""), String(access.run.id), DISCOVERY_ACCESS_ACTION],
+      `select status, note, action, scope->>'projectTaskId' as project_task_id from approvals
+        where id = $1 and run_id = $2 and action in ($3, $4)`,
+      [String(input.approvalId ?? ""), String(access.run.id), DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION],
     );
     if (!approval) return { ok: false, error: "Unknown access request" };
     const approvalId = String(input.approvalId);
+    const choice = approval.action === DISCOVERY_CHOICE_ACTION;
     if (approval.status === "pending") {
-      return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId, message: discoveryAccessWaiting(approvalId) } };
+      const message = choice ? discoveryChoiceWaiting(approvalId) : discoveryAccessWaiting(approvalId);
+      return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId, message } };
     }
     const decided = approval.status === "approved" ? "approved" : "denied";
+    const task = choice && approval.project_task_id
+      ? await this.db.one<Row>(`select * from project_tasks where id = $1`, [approval.project_task_id])
+      : null;
     return {
       ok: true,
       result: {
         decision: (decided === "approved" ? "allow" : "deny") satisfies ToolApprovalDecision,
         approvalId,
         note: approval.note ?? undefined,
-        message: discoveryAccessAnswer(decided, approval.note),
+        message: choice
+          ? discoveryChoiceAnswer(task ? discoveryFromRow(task) : null, decided, approval.note)
+          : discoveryAccessAnswer(decided, approval.note),
       },
     };
+  }
+
+  /**
+   * The user chose among discovery's options (or wrote their own approach).
+   * The choice settles discovery on the ticket; while the run waits, its
+   * command prints it to the agent. When the run has ended without it, the
+   * choice is sent to the workstream as the user's message, which continues
+   * the work on it.
+   */
+  private async answerDiscoveryChoice(
+    approval: Row,
+    decision: "approved" | "denied",
+    note: string | undefined,
+    option: number | undefined,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const approvalId = String(approval.id);
+    const workstreamId = String(approval.workstream_id);
+    const scope = (typeof approval.scope === "string" ? JSON.parse(approval.scope) : approval.scope) ?? {};
+    const projectTaskId = typeof scope.projectTaskId === "string" ? scope.projectTaskId : null;
+    if (!projectTaskId) return { ok: false, error: "This choice names no ticket" };
+    const text = note?.trim() || undefined;
+    const events: EventInput[] = [];
+    let chosen: string | null = null;
+    if (decision === "approved") {
+      const result = await chooseDiscoveryOption(this.db, projectTaskId, { option: option ?? null, text: text ?? null }, actorId);
+      if (!result.ok) return result;
+      chosen = discoveryChoiceAnswer(result.discovery, "approved", text);
+      events.push({ type: "discovery.recorded", payload: { projectTaskId, status: result.discovery.status, message: result.message } });
+    }
+    await this.db.rows(
+      `update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1`,
+      [approvalId, decision, text ?? null, actorId],
+    );
+    events.unshift({
+      type: "approval.resolved",
+      payload: { approvalId, decision, ...(text ? { note: text } : {}), ...(option ? { option } : {}) },
+    });
+    await this.store.append(workstreamId, events, actorId);
+    this.boardChanged();
+    const run = approval.run_id ? await this.db.one<Row>(`select status from runs where id = $1`, [approval.run_id]) : null;
+    if (!runIsLive(run?.status) && chosen) {
+      const sent = await this.messageToWorkstream(workstreamId, chosen, actorId);
+      if (!sent.ok) return sent;
+    }
+    return { ok: true };
+  }
+
+  /**
+   * The user chose an approach on the ticket page. Wherever discovery ran,
+   * the choice lands where the workstream's card would have sent it:
+   *
+   * - A run that recorded the options waits on its choice approval: the choice
+   *   resolves that approval, so it reaches the same run (or, once that run
+   *   ended, its workstream as the user's message).
+   * - The separate Discovery step has no run waiting: the choice settles
+   *   discovery on the ticket and engineering starts through the board's own
+   *   start path, briefed with the chosen approach.
+   */
+  private async chooseProjectTaskDiscoveryOption(
+    payload: CommandPayload<"projectTask.chooseDiscoveryOption">,
+    actorId: string,
+  ): Promise<CommandResult> {
+    const text = payload.text?.trim() || undefined;
+    const waiting = await this.db.one<Row>(
+      `select * from approvals
+        where action = $1 and status = 'pending' and scope->>'projectTaskId' = $2
+        order by requested_at desc limit 1`,
+      [DISCOVERY_CHOICE_ACTION, payload.taskId],
+    );
+    if (waiting) {
+      const answered = await this.answerDiscoveryChoice(waiting, "approved", text, payload.option, actorId);
+      return answered.ok ? { ok: true, result: { taskId: payload.taskId, workstreamId: String(waiting.workstream_id) } } : answered;
+    }
+    const chosen = await chooseDiscoveryOption(this.db, payload.taskId, { option: payload.option ?? null, text: text ?? null }, actorId);
+    if (!chosen.ok) return chosen;
+    const workstreamId = chosen.discovery.workstreamId;
+    if (workstreamId) {
+      // A run recorded these options but nothing waits on them any more: the
+      // choice continues the work in that workstream, as the card would.
+      await this.store.append(
+        workstreamId,
+        [{ type: "discovery.recorded", payload: { projectTaskId: payload.taskId, status: chosen.discovery.status, message: chosen.message } }],
+        actorId,
+      );
+      this.boardChanged();
+      const sent = await this.messageToWorkstream(workstreamId, discoveryChoiceAnswer(chosen.discovery, "approved", text), actorId);
+      return sent.ok ? { ok: true, result: { taskId: payload.taskId, workstreamId } } : sent;
+    }
+    this.boardChanged();
+    this.projectsChanged();
+    // The person chose on discovery's result: the start goes straight to
+    // engineering rather than offering the ticket to discovery again, which
+    // would replace the choice with a fresh judgement.
+    const start = await this.startProjectTask(payload.taskId, actorId, "discovery", { fromWorkflow: true });
+    return { ok: true, result: { taskId: payload.taskId, ...(start.ok ? start.result : { startError: start.error }) } };
   }
 
   /**
@@ -1954,10 +2100,26 @@ export class CommandService {
         await this.setArchived(decided.workstreamId, true, actorId, "closed after its discovery decision");
       }
     }
+    // Any other workstream on the ticket that showed the open decision (a run
+    // briefed while it waited) no longer needs the user for it.
+    const others = await this.db.rows<Row>(`select id from workstreams where project_task_id = $1 and id <> $2`, [
+      payload.taskId,
+      decided.workstreamId ?? "",
+    ]);
+    for (const other of others) {
+      await this.store.append(
+        String(other.id),
+        [{ type: "attention.resolved", payload: { dedupeKey: `discovery:${payload.taskId}` } }],
+        actorId,
+      );
+    }
     this.boardChanged();
     this.projectsChanged();
     if (decided.kind === "split") return { ok: true, result: { taskId: payload.taskId } };
-    const start = await this.startProjectTask(payload.taskId, actorId, "discovery");
+    // The person decided on discovery's result: the start goes straight to
+    // engineering rather than offering the ticket to discovery again, which
+    // would replace the decision with a fresh judgement.
+    const start = await this.startProjectTask(payload.taskId, actorId, "discovery", { fromWorkflow: true });
     return {
       ok: true,
       result: { taskId: payload.taskId, ...(start.ok ? start.result : { startError: start.error }) },
@@ -1997,6 +2159,8 @@ export class CommandService {
     description?: string;
     draft?: boolean;
     reproduced?: string;
+    /** Optional recommendations beyond this change; shown on the task, never blocking. */
+    followUps?: unknown;
   }): Promise<CommandResult> {
     const access = await this.activeRunForToken(
       input.token,
@@ -2048,6 +2212,7 @@ export class CommandService {
     const described = String(input.body ?? input.description ?? "").trim();
     const body = proof.section ? [described, proof.section].filter(Boolean).join("\n\n") : described;
     const draft = Boolean(input.draft);
+    const followUps = cleanFollowUps(input.followUps);
 
     await this.store.append(
       ws.id,
@@ -2057,14 +2222,14 @@ export class CommandService {
           payload: {
             runId: run.id,
             name: "open_pull_request",
-            args: { title, body, draft },
+            args: { title, body, draft, ...(followUps.length ? { followUps } : {}) },
             ok: true,
             output: "queued — the platform pushes the branch and opens it when the run finishes",
           },
         },
         {
           type: "change.requested",
-          payload: { runId: run.id, title, body, draft },
+          payload: { runId: run.id, title, body, draft, followUps },
         },
       ],
       "worker",
@@ -2077,6 +2242,7 @@ export class CommandService {
         provider: provider.id,
         title,
         draft,
+        followUps,
         message: "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
       },
     };
@@ -2677,7 +2843,7 @@ export class CommandService {
     return openShellAvailable(runtimes) ? null : OPENSHELL_UNAVAILABLE;
   }
 
-  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string): Promise<CommandResult> {
+  private async createTask(payload: CommandPayloadInput<"task.create">, actorId: string, continuing?: Continuing): Promise<CommandResult> {
     let projectId = String(payload.projectId);
     let title = String(payload.title ?? "");
     let objective = String(payload.objective ?? "");
@@ -2790,7 +2956,10 @@ export class CommandService {
     }
     const attachments = attachmentRefs(prepared);
 
-    const { repo, error: repoError } = await this.repoFor(projectId, payload.repoId);
+    // Work on a ticket that belongs to an application goes to that
+    // application's repository unless the start names one.
+    const applicationRepoId = !payload.repoId && linkedTask ? (await ticketApplication(this.db, String(linkedTask.id)))?.repo?.id : undefined;
+    const { repo, error: repoError } = await this.repoFor(projectId, payload.repoId ?? applicationRepoId);
     if (repoError || !repo) {
       return { ok: false, error: repoError ?? "Could not resolve a repository for this task" };
     }
@@ -2802,7 +2971,7 @@ export class CommandService {
     const link = linkedTask ? taskTracker?.workLink?.(linkedTask, title, workstreamId) : null;
     const workLink: (TrackerWorkLink & { provider: string }) | null =
       taskTracker && link ? { ...link, provider: taskTracker.provider } : null;
-    const branch = workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
+    const branch = continuing?.branch ?? workLink?.branch ?? `agent/${slugify(title)}-${workstreamId.slice(-5)}`;
     const baseBranch = repo?.default_branch ?? "main";
     // Apply the selected policy through the same harness resolver automatic
     // routing uses: this re-checks that the routed harness is online, still
@@ -2965,6 +3134,7 @@ export class CommandService {
         type: "workstream.created",
         payload: { projectId, title, goal: objective, branch, baseBranch, repoId: repo?.id ?? "" },
       },
+      ...(continuing?.change ? [{ type: "change.opened" as const, payload: continuing.change }] : []),
       {
         type: "task.created",
         payload: {
@@ -3319,7 +3489,7 @@ export class CommandService {
     }
     const due = await this.db.rows<Row>(
       `select r.id, r.workstream_id, r.continues, w.project_id from runs r join workstreams w on w.id = r.workstream_id
-        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1`,
+        where r.status = 'paused' and r.paused_until is not null and r.paused_until <= $1 and not w.archived`,
       [now.toISOString()],
     );
     let continued = 0;
@@ -3353,7 +3523,7 @@ export class CommandService {
     return continued;
   }
 
-  private async cancelRun(runId: string, actorId: string): Promise<CommandResult> {
+  private async cancelRun(runId: string, actorId: string, reason = "cancelled by user"): Promise<CommandResult> {
     const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
     if (!run) return { ok: false, error: "Unknown run" };
     await this.store.transact(String(run.workstream_id), actorId, async (tx, append) => {
@@ -3361,10 +3531,34 @@ export class CommandService {
         `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
         [runId],
       );
-      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason: "cancelled by user" } }]);
+      if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason } }]);
     });
     this.hub?.cancelRun(runId);
     return { ok: true };
+  }
+
+  /**
+   * Stop a run for a steering message, keeping the work it produced. Only the
+   * stop request is recorded here: the worker's completion (or
+   * `reconcileEndedRuns` after a restart) appends run.cancelled, so the
+   * timeline shows one cancellation with the real reason instead of two.
+   */
+  private async stopForSteering(workstreamId: string, runId: string, actorId: string): Promise<void> {
+    this.interrupted.add(runId);
+    this.hub?.cancelRun(runId);
+    await this.store.transact(workstreamId, actorId, async (tx, append) => {
+      const stopping = await tx.one<Row>(
+        `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
+        [runId],
+      );
+      if (stopping) append([{ type: "run.stop.requested", payload: { runId } }]);
+    });
+  }
+
+  /** A steering message stops the running turn; the chat engine delivers the message when it ends. */
+  async interruptWorkstreamRun(workstreamId: string, runId: string, actorId: string): Promise<CommandResult> {
+    await this.stopForSteering(workstreamId, runId, actorId);
+    return { ok: true, result: { interrupted: true, workstreamId, runId } };
   }
 
   /**
@@ -3412,12 +3606,22 @@ export class CommandService {
       [workstreamId],
     );
     const imported = parseImportedSession(ws.imported_session);
+    // The images the source was given (pasted into its chat, or the ticket's)
+    // come along, within the limits a start accepts; the ticket's own are
+    // fetched again by createTask and are not added twice.
+    const sourceImages = await attachmentPayloads(
+      this.db,
+      (await this.db.rows<Row>(`select id from attachments where workstream_id = $1 order by created_at asc`, [workstreamId])).map(
+        (row) => String(row.id),
+      ),
+    );
 
     const transcript = [
       `# Continuing from "${ws.title}"`,
       "",
-      "The previous workstream was closed without a resumable harness session. This is",
-      "what happened there, so you do not have to rediscover it.",
+      `This continues workstream \`${workstreamId}\`${ws.pr_url ? ` (pull request ${ws.pr_url})` : ""}. It was closed`,
+      "without a resumable harness session. This is what happened there, so you do not have to",
+      "rediscover it.",
       "",
       "## Original objective",
       ws.objective || "(none recorded)",
@@ -3431,7 +3635,7 @@ export class CommandService {
       commits.length ? "## Commits on the branch" : "",
       ...commits.slice(-20).map((line) => `- ${line}`),
       "",
-      `The previous branch was \`${ws.branch}\`, targeting \`${ws.base_branch}\`.`,
+      `This workstream continues on the same branch, \`${ws.branch}\` (targeting \`${ws.base_branch}\`): your checkout starts from everything pushed there${ws.pr_url ? `, and its pull request (${ws.pr_url}) stays this workstream's` : ""}.`,
       "Continue the work from here.",
     ]
       .filter((line) => line !== "")
@@ -3463,6 +3667,7 @@ export class CommandService {
         title,
         objective: transcript,
         risk: "low",
+        attachments: withTicketImages([], sourceImages.map(({ name, mimeType, data }) => ({ name, mimeType, data }))),
         adapter,
         model,
         // An account belongs to one harness, so the last run's only carries
@@ -3470,11 +3675,13 @@ export class CommandService {
         profileId: payload.profileId ?? (adapter === lastRun?.adapter ? lastRun?.profile_id : undefined) ?? undefined,
       },
       actorId,
+      // The work is on the branch, not in the transcript: continue there, with its pull request.
+      archiveSource ? continuationOf(ws) : undefined,
     );
     if (!created.ok) return created;
 
     if (archiveSource) {
-      await this.setArchived(workstreamId, true, actorId, "archived by user", continuedChangeComment(title));
+      await this.setArchived(workstreamId, true, actorId, "archived by user", undefined, false);
     }
 
     return {
@@ -3505,6 +3712,8 @@ export class CommandService {
     actorId: string,
     interrupt = false,
     mode = "work",
+    /** More on the stored message: an agent's question carries its author and thread (agent-threads.ts). */
+    annotation: Record<string, unknown> = {},
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
@@ -3533,7 +3742,7 @@ export class CommandService {
 
     await this.store.append(
       workstreamId,
-      [{ type: "user.message", payload: { runId: latest?.id, text, attachments } }],
+      [{ type: "user.message", payload: { ...annotation, runId: latest?.id, text, attachments } }],
       actorId,
     );
 
@@ -3555,15 +3764,7 @@ export class CommandService {
       // Only the stop request is recorded here: the worker's completion (or
       // `reconcileEndedRuns` after a restart) appends run.cancelled, so the
       // timeline shows one cancellation with the real reason instead of two.
-      this.interrupted.add(String(latest.id));
-      this.hub?.cancelRun(String(latest.id));
-      await this.store.transact(workstreamId, actorId, async (tx, append) => {
-        const stopping = await tx.one<Row>(
-          `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,
-          [latest.id],
-        );
-        if (stopping) append([{ type: "run.stop.requested", payload: { runId: String(latest.id) } }]);
-      });
+      await this.stopForSteering(workstreamId, String(latest.id), actorId);
       return {
         ok: true,
         result: { interrupted: true, workstreamId, runId: latest.id, attachmentCount: attachments.length },
@@ -3780,6 +3981,7 @@ export class CommandService {
     remember = false,
     autoApprove = false,
     reach?: "computer" | "project",
+    option?: number,
   ): Promise<CommandResult> {
     const approval = await this.db.one<Row>(`select * from approvals where id = $1`, [approvalId]);
     if (!approval) return { ok: false, error: "Unknown approval" };
@@ -3790,6 +3992,10 @@ export class CommandService {
     if (approval.action === DISCOVERY_ACCESS_ACTION) {
       if (autoApprove || remember) return { ok: false, error: "An access request is answered by the user each time" };
       return this.answerDiscoveryAccess(approval, decision, note, actorId);
+    }
+    if (approval.action === DISCOVERY_CHOICE_ACTION) {
+      if (autoApprove || remember) return { ok: false, error: "A choice of approach is the user's each time" };
+      return this.answerDiscoveryChoice(approval, decision, note, option, actorId);
     }
 
     if (isInvestigateApprovalAction(approval.action)) {
@@ -3973,10 +4179,19 @@ export class CommandService {
     actorId: string,
     archiveReason = "archived by user",
     closeComment?: string,
+    closeChange = true,
   ): Promise<CommandResult> {
     const ws = await this.db.one<Row>(`select * from workstreams where id = $1`, [workstreamId]);
     if (!ws) return { ok: false, error: "Unknown workstream" };
-    if (archived) await this.releaseCheckouts(ws);
+    if (archived) {
+      // Nothing of an archived workstream runs on: not a queued run, and not a paused one continuing by itself.
+      const unfinished = await this.db.rows<Row>(
+        `select id from runs where workstream_id = $1 and status not in ('completed','failed','cancelled')`,
+        [workstreamId],
+      );
+      for (const run of unfinished) await this.cancelRun(String(run.id), actorId, `the workstream was ${archiveReason}`);
+      await this.releaseCheckouts(ws);
+    }
 
     await this.store.append(
       workstreamId,
@@ -3988,7 +4203,7 @@ export class CommandService {
       ],
       actorId,
     );
-    const closedChange = archived
+    const closedChange = archived && closeChange
       ? await this.closeArchivedChange(ws, closeComment ?? archivedChangeComment(String(ws.title ?? workstreamId)), actorId)
       : null;
 
@@ -4073,6 +4288,7 @@ export class CommandService {
     title?: string;
     body?: string;
     draft?: boolean;
+    followUps: string[];
   } | null> {
     const row = await this.db.one<Row>(
       `select payload from events
@@ -4086,6 +4302,7 @@ export class CommandService {
       title: typeof payload.title === "string" ? payload.title : undefined,
       body: typeof payload.body === "string" ? payload.body : undefined,
       draft: Boolean(payload.draft),
+      followUps: cleanFollowUps(payload.followUps),
     };
   }
 
@@ -4255,6 +4472,13 @@ export class CommandService {
       this.boardChanged();
     }
 
+    await this.publishChangeEvent("pr.opened", run, ws, repo, {
+      number: change.number,
+      url: change.url,
+      title: draft.title,
+      base: ws.base_branch,
+    });
+
     return {
       ok: true,
       result: { provider: change.provider, number: change.number, url: change.url, branch: ws.branch },
@@ -4276,6 +4500,58 @@ export class CommandService {
     const ahead = await this.repos.commitsAhead(repoPath, base.ref, branch);
     if (ahead === 0) return 0;
     return (await this.repos.hasMergeConflict(repoPath, base.ref, branch)) === true ? "conflict" : ahead;
+  }
+
+  /**
+   * Tell the project's workflow a change request was opened or updated, so a
+   * Review node linked to it runs. The Engineering node is the source. A
+   * delivery problem is recorded on the workstream and never fails the push.
+   */
+  private async publishChangeEvent(
+    type: "pr.opened" | "pr.updated",
+    run: Row,
+    ws: Row,
+    repo: Row,
+    change: { number: number | null; url: string; base: string | null; title?: string },
+  ): Promise<void> {
+    try {
+      let paths: string[] = [];
+      try {
+        // Read from the forge, so a forge workspace needs no mirror to answer.
+        const provider = await providerForRemote(repo.remote_url, ws.pr_provider ?? repo.provider ?? null);
+        const compared =
+          change.number != null && provider.changeRequestDiff
+            ? await provider.changeRequestDiff(repo.remote_url, change.number)
+            : await provider.compare(repo.remote_url, change.base ?? "main", ws.branch);
+        paths = compared.files.map((file) => file.path);
+      } catch {
+        // Unreadable paths reach Review as an empty list, which it treats as high risk.
+      }
+      const sourceNodeId = await workflowNodeIdForAgent(this.db, String(ws.project_id), ENGINEERING_AGENT);
+      await deliverWorkflowEvent(this.db, {
+        projectId: String(ws.project_id),
+        type,
+        ...(sourceNodeId ? { sourceNodeId } : {}),
+        payload: {
+          id: String(ws.id),
+          workstreamId: String(ws.id),
+          ...(ws.project_task_id ? { taskId: String(ws.project_task_id) } : {}),
+          title: change.title ?? String(ws.title ?? ""),
+          number: change.number,
+          url: change.url,
+          head: ws.branch,
+          base: change.base ?? "main",
+          remoteUrl: repo.remote_url,
+          paths,
+        },
+      });
+    } catch (err) {
+      await this.store.append(
+        ws.id,
+        [{ type: "change.failed", payload: { runId: run.id, error: `${type} could not be delivered to the workflow: ${err instanceof Error ? err.message : String(err)}`, automatic: true } }],
+        "worker",
+      );
+    }
   }
 
   /** Record a failure without turning a completed run into a failed one. */
@@ -4337,11 +4613,10 @@ export class CommandService {
     const repoPath = this.repos.mirrorPath(repo.id);
     if (ws.pr_url) {
       // The worker's own push already moved a forge workspace's review head.
-      if (ws.workspace_mode === "forge") return;
       // Keep the existing review current after a follow-up turn. A push failure
       // is reported but never rewrites the run outcome.
       try {
-        await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
+        if (ws.workspace_mode !== "forge") await provider.push(repoPath, ws.branch, repo.remote_url, ws.branch);
       } catch (err) {
         await this.recordChangeFailure(
           run,
@@ -4349,7 +4624,13 @@ export class CommandService {
           `Could not update ${ws.pr_url}: ${err instanceof Error ? err.message : String(err)}`,
           false,
         );
+        return;
       }
+      await this.publishChangeEvent("pr.updated", run, ws, repo, {
+        number: changeRequestNumber(ws.pr_number, ws.pr_url),
+        url: ws.pr_url,
+        base: ws.base_branch,
+      });
       return;
     }
 
@@ -4926,176 +5207,6 @@ export class CommandService {
     };
   }
 
-  private noteLifecycleError(status: string): CommandResult {
-    if (status === "promoted") {
-      return { ok: false, error: "This note was promoted and is read-only. Open its ticket instead." };
-    }
-    if (status === "archived") {
-      return { ok: false, error: "This note is archived. Restore it before editing." };
-    }
-    if (status === "dismissed") {
-      return {
-        ok: false,
-        error: "This note was dismissed from a refinement session. Restore it before editing.",
-      };
-    }
-    return { ok: false, error: "This note cannot be changed in its current state." };
-  }
-
-  private async createProjectNote(payload: CommandPayload<"projectNote.create">): Promise<CommandResult> {
-    const projectId = String(payload.projectId);
-    const project = await this.db.one<Row>(`select id from projects where id = $1`, [projectId]);
-    if (!project) return { ok: false, error: "Unknown project" };
-    const title = String(payload.title ?? "");
-    const body = String(payload.body ?? "");
-    if (!title.trim() && !body.trim()) {
-      return { ok: false, error: "Add a title or some text before saving a note." };
-    }
-    if (title.length > MAX_PROJECT_NOTE_TITLE) {
-      return { ok: false, error: `A note title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
-    }
-    if (body.length > MAX_PROJECT_NOTE_BODY) {
-      return { ok: false, error: `A note body can be at most ${MAX_PROJECT_NOTE_BODY} characters.` };
-    }
-    const noteId = newId("pnote");
-    await this.db.rows(
-      `insert into project_notes (id, project_id, title, body, status)
-       values ($1,$2,$3,$4,'raw')`,
-      [noteId, projectId, projectNoteTitle(title, body), body],
-    );
-    return {
-      ok: true,
-      result: { noteId, projectId, note: await getProjectNoteView(this.db, projectId, noteId) },
-    };
-  }
-
-  /**
-   * All non-promotion lifecycle writes share one locked read-modify-write.
-   *
-   * The row lock plus the revision/status guard is what stops two windows from
-   * silently overwriting each other or racing a transition.
-   */
-  private async updateProjectNote(
-    payload: CommandPayload<"projectNote.update">,
-    action: "update" | "shape" | "archive" | "restore",
-  ): Promise<CommandResult> {
-    const projectId = String(payload.projectId);
-    const noteId = String(payload.noteId);
-    const expectedRevision =
-      payload.expectedRevision == null ? null : Number(payload.expectedRevision);
-
-    return await this.db.tx(async (tx) => {
-      const note = await tx.one<Row>(
-        `select * from project_notes where id = $1 and project_id = $2 for update`,
-        [noteId, projectId],
-      );
-      if (!note) return { ok: false, error: "Unknown note" };
-      const status = String(note.status);
-      const revision = Number(note.revision ?? 1);
-      if (expectedRevision != null && expectedRevision !== revision) {
-        return this.noteRevisionConflict();
-      }
-
-      if (action === "update") {
-        if (status !== "raw" && status !== "shaping") return this.noteLifecycleError(status);
-        const title = payload.title === undefined ? String(note.title ?? "") : String(payload.title);
-        const body = payload.body === undefined ? String(note.body ?? "") : String(payload.body);
-        if (!title.trim() && !body.trim()) {
-          return { ok: false, error: "Keep a title or some text in the note." };
-        }
-        if (title.length > MAX_PROJECT_NOTE_TITLE) {
-          return { ok: false, error: `A note title can be at most ${MAX_PROJECT_NOTE_TITLE} characters.` };
-        }
-        if (body.length > MAX_PROJECT_NOTE_BODY) {
-          return { ok: false, error: `A note body can be at most ${MAX_PROJECT_NOTE_BODY} characters.` };
-        }
-        const updated = await tx.rows<Row>(
-          `update project_notes
-              set title = $3, body = $4, revision = revision + 1, updated_at = now()
-            where id = $1 and project_id = $2 and status in ('raw','shaping') and revision = $5
-            returning id`,
-          [noteId, projectId, projectNoteTitle(title, body), body, revision],
-        );
-        if (updated.length === 0) return this.noteRevisionConflict();
-      } else if (action === "shape") {
-        if (status === "shaping") return { ok: false, error: "This note is already being shaped." };
-        if (status !== "raw") return this.noteLifecycleError(status);
-        if (!String(note.title ?? "").trim()) {
-          return { ok: false, error: "Give the note a title before shaping it." };
-        }
-        const updated = await tx.rows<Row>(
-          `update project_notes
-              set status = 'shaping', revision = revision + 1, updated_at = now()
-            where id = $1 and project_id = $2 and status = 'raw' and revision = $3
-            returning id`,
-          [noteId, projectId, revision],
-        );
-        if (updated.length === 0) return this.noteRevisionConflict();
-      } else if (action === "archive") {
-        if (status !== "raw" && status !== "shaping") return this.noteLifecycleError(status);
-        const updated = await tx.rows<Row>(
-          `update project_notes
-              set status = 'archived', archived_from = $3, archived_at = now(),
-                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
-                  revision = revision + 1, updated_at = now()
-            where id = $1 and project_id = $2 and status in ('raw','shaping') and revision = $4
-            returning id`,
-          [noteId, projectId, status, revision],
-        );
-        if (updated.length === 0) return this.noteRevisionConflict();
-      } else {
-        if (status !== "archived" && status !== "dismissed") {
-          return {
-            ok: false,
-            error: "Only an archived or dismissed note can be restored.",
-          };
-        }
-        if (status === "archived" && note.archived_from == null) {
-          return {
-            ok: false,
-            error:
-              "This note was promoted and keeps its ticket links. Refine it to update the linked ticket.",
-          };
-        }
-        const from =
-          status === "dismissed"
-            ? note.dismissed_from === "shaping"
-              ? "shaping"
-              : "raw"
-            : note.archived_from === "shaping"
-              ? "shaping"
-              : "raw";
-        const updated = await tx.rows<Row>(
-          `update project_notes
-              set status = $3, archived_from = null, archived_at = null,
-                  dismissed_at = null, dismissed_reason = null, dismissed_from = null,
-                  revision = revision + 1, updated_at = now()
-            where id = $1 and project_id = $2 and status = $4 and revision = $5
-            returning id`,
-          [noteId, projectId, from, status, revision],
-        );
-        if (updated.length === 0) return this.noteRevisionConflict();
-        if (status === "dismissed") {
-          await tx.rows(
-            `update note_refinement_items
-                set state = 'proposed', reason = '', updated_at = now()
-              where note_id = $1 and state = 'dismissed'`,
-            [noteId],
-          );
-        }
-      }
-
-      return {
-        ok: true,
-        result: {
-          noteId,
-          projectId,
-          note: await getProjectNoteView(tx, projectId, noteId),
-        },
-      };
-    });
-  }
-
   /**
    * Promote one shaping note into one new planning task from the notes UI.
    *
@@ -5480,14 +5591,16 @@ export class CommandService {
     const assigneeId = payload.assigneeId?.trim() || null;
     const assigneeName = payload.assigneeName?.trim() || null;
     const assigneeEmail = payload.assigneeEmail?.trim() || null;
+    const applicationRefused = await this.applicationRefusal(payload.projectId, payload.applicationId);
+    if (applicationRefused) return { ok: false, error: applicationRefused };
 
     try {
       await this.db.rows(
         `insert into project_tasks
            (id, project_id, title, objective, status, sort_order, kind, external_source, external_id,
             external_identifier, external_number, external_url,
-            assignee_id, assignee_name, assignee_email)
-         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14)`,
+            assignee_id, assignee_name, assignee_email, application_id)
+         values ($1,$2,$3,$4,$5,$6,'feature',$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           taskId,
           payload.projectId,
@@ -5503,6 +5616,7 @@ export class CommandService {
           assigneeId,
           assigneeName,
           assigneeEmail,
+          payload.applicationId ?? null,
         ],
       );
     } catch (err) {
@@ -5590,6 +5704,15 @@ export class CommandService {
     const assigneeEmail =
       payload.assigneeEmail === undefined ? task.assignee_email : payload.assigneeEmail?.trim() || null;
 
+    // An application is the project's own, so a ticket moved to another project loses it.
+    const applicationId = payload.applicationId === undefined
+      ? projectId === task.project_id ? task.application_id ?? null : null
+      : payload.applicationId;
+    if (payload.applicationId) {
+      const refused = await this.applicationRefusal(String(projectId), payload.applicationId);
+      if (refused) return { ok: false, error: refused };
+    }
+
     const kind = String(task.kind ?? "feature");
     const nextNeedsDesign =
       payload.needsDesign === undefined ? task.needs_design === true : payload.needsDesign === true;
@@ -5650,7 +5773,7 @@ export class CommandService {
                 external_source = $7, external_id = $8, external_url = $9,
                 external_identifier = $10, external_number = $11,
                 assignee_id = $12, assignee_name = $13, assignee_email = $14,
-                needs_design = $15, updated_at = now()
+                needs_design = $15, application_id = $16, updated_at = now()
           where id = $1`,
         [
           payload.taskId,
@@ -5668,6 +5791,7 @@ export class CommandService {
           assigneeName,
           assigneeEmail,
           nextNeedsDesign,
+          applicationId,
         ],
       );
     } catch (err) {
@@ -5868,6 +5992,30 @@ export class CommandService {
     }
 
     const settings = await this.projectStartSettings(projectId);
+
+    // A saved workflow offers the ticket at its entry before a worker exists.
+    // A node with capability `discovery` judges it; the worker starts only
+    // when that judgement is ready and a link carries `ticket.ready` on to
+    // engineering. Unset projects, and workflows that do not route the event
+    // to discovery, keep today's start.
+    if (kind === "feature" && !overrides.fromWorkflow) {
+      const sourceNodeId = await workflowEntryNodeId(this.db, projectId);
+      const offered = await deliverWorkflowEvent(this.db, {
+        projectId,
+        type: "ticket.ready",
+        sourceNodeId,
+        payload: {
+          taskId,
+          actorId,
+          trigger,
+          ...(overrides.repoId ? { repoId: overrides.repoId } : {}),
+          ...(overrides.objective ? { objective: overrides.objective } : {}),
+        },
+      });
+      const gate = discoveryGate(offered);
+      if (gate.action === "stop") return this.refuseProjectTaskStart(task, { actorId, trigger, kind, error: gate.error });
+      if (gate.action === "start") overrides = { ...overrides, fromWorkflow: true, ...(gate.repoId ? { repoId: gate.repoId } : {}) };
+    }
 
     // Design owns its runtime jobs and artifacts; it never enters Engineering.
     if (kind === "design") {
@@ -6261,6 +6409,63 @@ export class CommandService {
    * response only says whether a credential is now available. A `null` or
    * empty key revokes it without touching saved model choices.
    */
+  /**
+   * Add, rename, relink or remove a project application; the list lives in the
+   * project configuration. `repoId` must name one of the project's
+   * repositories (null unlinks). Removing one clears it from the tickets that
+   * named it, so they fall back to the project's only application.
+   */
+  private async saveProjectApplication(payload: CommandPayload<"project.application.save">): Promise<CommandResult> {
+    const projectId = String(payload.projectId);
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    if (!project) return { ok: false, error: "Unknown project" };
+    const raw = parseJson(project.configuration);
+    const configuration: Record<string, unknown> = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    if (payload.repoId && !(await this.db.one(`select id from repos where id = $1 and project_id = $2`, [payload.repoId, projectId]))) {
+      return { ok: false, error: "That repository is not linked to this project. Link it to the project first." };
+    }
+    const withRepo = (app: ProjectApplication): ProjectApplication => {
+      if (payload.repoId === undefined) return app;
+      const { repoId: _previous, ...rest } = app;
+      return payload.repoId ? { ...rest, repoId: payload.repoId } : rest;
+    };
+    let applications = projectApplications(configuration);
+    let removed: string | null = null;
+    if (payload.applicationId) {
+      const index = applications.findIndex((app) => app.id === payload.applicationId);
+      if (index < 0) return { ok: false, error: "Unknown application" };
+      if (payload.remove) {
+        removed = applications[index]!.id;
+        applications = applications.filter((_, i) => i !== index);
+      } else {
+        if (payload.name && applications.some((app, i) => i !== index && app.name.toLowerCase() === payload.name!.toLowerCase())) {
+          return { ok: false, error: "The project already has an application with that name." };
+        }
+        applications = applications.map((app, i) => i === index ? withRepo(payload.name ? { ...app, name: payload.name } : app) : app);
+      }
+    } else {
+      if (!payload.name) return { ok: false, error: "Name the application." };
+      if (applications.length >= APPLICATIONS_MAX) return { ok: false, error: `A project holds at most ${APPLICATIONS_MAX} applications.` };
+      if (applications.some((app) => app.name.toLowerCase() === payload.name!.toLowerCase())) return { ok: false, error: "The project already has an application with that name." };
+      applications = [...applications, withRepo({ id: newApplicationId(payload.name, applications), name: payload.name })];
+    }
+    await this.db.rows(
+      `update projects set configuration = $2::jsonb, updated_at = now() where id = $1`,
+      [projectId, JSON.stringify({ ...configuration, applications })],
+    );
+    if (removed) await this.db.rows(`update project_tasks set application_id = null where project_id = $1 and application_id = $2`, [projectId, removed]);
+    this.projectsChanged();
+    return { ok: true, result: { applications } };
+  }
+
+  /** Null when `applicationId` is absent or one of the project's applications; otherwise the refusal. */
+  private async applicationRefusal(projectId: string, applicationId: string | null | undefined): Promise<string | null> {
+    if (!applicationId) return null;
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
+    if (projectApplication(parseJson(project?.configuration), applicationId)) return null;
+    return `"${applicationId}" is not one of this project's applications.`;
+  }
+
   private async saveProjectRouting(payload: CommandPayload<"project.routing.save">): Promise<CommandResult> {
     const projectId = String(payload.projectId);
     const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [projectId]);
@@ -6306,6 +6511,8 @@ export class CommandService {
     const saved = await saveConfigurationValue(this.db, input);
     if (!saved.ok) return saved;
     await this.publishConfigurationUpdate(saved.request);
+    // A ticket discovery blocked on this value starts now.
+    await ticketAccessChanged(saved.request.projectId).catch(() => {});
     return { ok: true, result: { request: saved.request } };
   }
 
@@ -6314,6 +6521,58 @@ export class CommandService {
     if (!revoked.ok) return revoked;
     await this.publishConfigurationUpdate(revoked.request);
     return { ok: true, result: { request: revoked.request } };
+  }
+
+  /**
+   * Add or change one of the project's MCP servers, exactly as an applied PM
+   * `save_mcp` does. A new server's missing credentials are not asked for
+   * here: the tab asks for each through the protected reply itself.
+   */
+  private async saveProjectMcp(payload: CommandPayload<"project.mcp.save">): Promise<CommandResult> {
+    const { projectId, mcpId, ...fields } = payload;
+    const saved = await saveProjectMcp(this.db, String(projectId), mcpId ? String(mcpId) : undefined, fields);
+    if (!saved.ok) return saved;
+    this.projectsChanged();
+    return { ok: true, result: { mcp: saved.mcp, created: saved.created } };
+  }
+
+  private async removeProjectMcp(payload: CommandPayload<"project.mcp.remove">): Promise<CommandResult> {
+    const removed = await removeProjectMcp(this.db, String(payload.projectId), String(payload.mcpId));
+    if (!removed.ok) return removed;
+    this.projectsChanged();
+    return { ok: true, result: { mcpId: payload.mcpId, name: removed.name } };
+  }
+
+  /** The configuration request the protected reply fills; never a value. */
+  private async requestProjectMcpCredential(payload: CommandPayload<"project.mcp.credential">): Promise<CommandResult> {
+    const requested = await requestProjectMcpCredential(this.db, String(payload.projectId), String(payload.mcpId), payload.envVar);
+    if (!requested.ok) return requested;
+    return { ok: true, result: { request: requested.request } };
+  }
+
+  /**
+   * Begin an OAuth server's browser sign-in. The answer is the URL to open;
+   * the tokens arrive at the callback, never through a command.
+   */
+  private async startProjectMcpOAuth(payload: CommandPayload<"project.mcp.oauth.start">): Promise<CommandResult> {
+    const started = await startMcpOAuth(this.db, {
+      projectId: String(payload.projectId),
+      mcpId: String(payload.mcpId),
+      apiUrl: payload.apiUrl,
+      redirectUri: payload.redirectUri ?? null,
+    });
+    if (!started.ok) {
+      this.projectsChanged();
+      return started;
+    }
+    return { ok: true, result: { authorizationUrl: started.authorizationUrl } };
+  }
+
+  private async disconnectProjectMcpOAuth(payload: CommandPayload<"project.mcp.oauth.disconnect">): Promise<CommandResult> {
+    const disconnected = await disconnectProjectMcpOAuth(this.db, String(payload.projectId), String(payload.mcpId));
+    if (!disconnected.ok) return disconnected;
+    this.projectsChanged();
+    return { ok: true, result: { mcp: disconnected.mcp } };
   }
 
   /** One event per write, so an open card and its transcript fold the latest state. */
@@ -6752,7 +7011,43 @@ export class CommandService {
     if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
       this.boardChanged();
     }
+    await this.publishMergedEvent(ws, sha);
     await this.releaseCheckouts(ws);
+  }
+
+  /**
+   * Tell the project's workflow the workstream's change request merged, so a
+   * node linked to `pr.merged` (such as technical debt) can follow it. The
+   * merge is already recorded: a delivery problem is written to the
+   * workstream and never fails or undoes the merge.
+   */
+  private async publishMergedEvent(ws: Row, sha: string): Promise<void> {
+    try {
+      const repo = ws.repo_id ? await this.db.one<Row>(`select remote_url from repos where id = $1`, [ws.repo_id]) : null;
+      const sourceNodeId = await workflowNodeIdForAgent(this.db, String(ws.project_id), ENGINEERING_AGENT);
+      await deliverWorkflowEvent(this.db, {
+        projectId: String(ws.project_id),
+        type: "pr.merged",
+        ...(sourceNodeId ? { sourceNodeId } : {}),
+        payload: {
+          id: String(ws.id),
+          workstreamId: String(ws.id),
+          ...(ws.project_task_id ? { taskId: String(ws.project_task_id) } : {}),
+          title: String(ws.title ?? ""),
+          number: changeRequestNumber(ws.pr_number, ws.pr_url),
+          url: ws.pr_url ?? null,
+          head: ws.branch,
+          base: ws.base_branch ?? "main",
+          remoteUrl: repo?.remote_url ?? null,
+          sha,
+        },
+      });
+    } catch (err) {
+      const last = await this.db.one<Row>(`select id from runs where workstream_id = $1 order by created_at desc limit 1`, [ws.id]);
+      if (last) {
+        await this.recordChangeFailure(last, ws, `pr.merged could not be delivered to the workflow: ${err instanceof Error ? err.message : String(err)}`, true);
+      }
+    }
   }
 
   /**
@@ -7340,12 +7635,13 @@ export class CommandService {
       imageRows.map((row) => ({ type: String(row.type ?? ""), payload: row.payload })),
     );
     const { images, visualEvidence } = await this.completionVisuals(runId, published, changedPaths);
+    const followUps = (await this.requestedChange(runId))?.followUps ?? [];
 
     const events: EventInput[] = [];
     if (finalStatus === "completed") {
       events.push({
         type: "run.completed",
-        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}) },
+        payload: { runId, summary: summary ?? "", diffstat, branchDiffstat, images, ...(visualEvidence ? { visualEvidence } : {}), ...(followUps.length ? { followUps } : {}) },
       });
     } else if (pause) {
       events.push({ type: "run.paused", payload: { runId, ...pause.payload } });
@@ -7410,6 +7706,8 @@ export class CommandService {
     // Messages sent while the agent was working become the next turn, so a
     // steering comment is never silently dropped.
     await this.applyQueuedMessages(run);
+    // Messages the chat holds above the composer go next, or wait for the user after a failure.
+    await this.chat?.turnEnded({ surface: "workstream", id: String(run.workstream_id) }, finalStatus).catch(() => undefined);
   }
 
   /**
@@ -7608,4 +7906,18 @@ export class CommandService {
   async touch(iso: unknown): Promise<string | null> {
     return toIso(iso);
   }
+}
+
+/** A new workstream that carries on another's branch and pull request. */
+interface Continuing {
+  branch: string;
+  change: { provider: string; number: number; url: string; head: string; base: string } | null;
+}
+
+function continuationOf(ws: Row): Continuing {
+  const change =
+    ws.pr_number != null && ws.pr_url
+      ? { provider: String(ws.pr_provider ?? "github"), number: Number(ws.pr_number), url: String(ws.pr_url), head: String(ws.branch), base: String(ws.base_branch) }
+      : null;
+  return { branch: String(ws.branch), change };
 }

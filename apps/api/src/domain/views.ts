@@ -10,6 +10,7 @@ import {
   workstreamPresentation,
   type CiObservation,
 } from "@autopilot/contracts";
+import { projectApplications } from "@autopilot/contracts";
 import { loadHarnessDefaults } from "./app-settings";
 import { ACTIVE_WORKSTREAM_SQL } from "./workstream-activity";
 import {
@@ -541,6 +542,7 @@ export async function listProjectViews(db: Db, projectIds: string[] = []): Promi
         activeWorkstreams: Number(r.active_workstreams ?? 0),
         taskCount: tasksByProject.get(String(r.id)) ?? 0,
         configuration,
+        applications: projectApplications(configuration),
         effectiveConfiguration: effective.configuration,
         configurationSources: effective.sources,
         routing: await projectRoutingView(db, String(r.id), effective.configuration),

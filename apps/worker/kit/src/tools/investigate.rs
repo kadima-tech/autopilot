@@ -13,16 +13,20 @@ use serde_json::{json, Map, Value};
 use super::{await_decision, json_text as text, post, Auth, ToolConfig, ToolOutcome, Waited};
 use crate::process::APPROVAL_WAIT_MS;
 
-const OPS: &[&str] = &["targets", "request", "status", "read", "run", "watch", "output", "stop", "note"];
+const OPS: &[&str] = &["targets", "request", "propose", "status", "read", "run", "watch", "output", "stop", "note"];
+
+/// How `propose` sets the identity up, as the control plane names it.
+const SETUP_MODES: &[&str] = &["manual", "pull_request", "both"];
 
 /// The operation and its body, from the words after `investigate`.
 pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
     let Some(op) = args.first().filter(|op| OPS.contains(&op.as_str())) else {
-        return Err("investigate supports targets, request, read, run, watch, output, stop and note".into());
+        return Err("investigate supports targets, request, propose, read, run, watch, output, stop and note".into());
     };
     let mut body = Map::new();
     let mut logs: Vec<Value> = Vec::new();
     let mut evidence: Vec<Value> = Vec::new();
+    let mut steps: Vec<Value> = Vec::new();
     let mut positional: Vec<String> = Vec::new();
     let mut i = 1;
     while i < args.len() {
@@ -56,6 +60,11 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
             "--grant" => "grant",
             "--env" => "envVar",
             "--login" => "login",
+            "--environment" => "environment",
+            "--identity" => "identity",
+            "--setup" => "setupMode",
+            "--step" => "step",
+            "--found" => "discovery",
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 positional.push(other.to_owned());
@@ -69,6 +78,11 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
         match key {
             "log" => logs.push(json!(value)),
             "evidence" => evidence.push(json!(value)),
+            // "<owner>: <what they do>"; without an owner the step is the user's.
+            "step" => steps.push(match value.split_once(':') {
+                Some((owner, step)) if !owner.trim().is_empty() && !step.trim().is_empty() => json!({ "owner": owner.trim(), "text": step.trim() }),
+                _ => json!({ "owner": "You", "text": value.trim() }),
+            }),
             "port" | "lines" | "seconds" | "since" => {
                 let number: i64 = value.parse().map_err(|_| format!("{arg} needs a number"))?;
                 body.insert(key.into(), json!(number));
@@ -87,6 +101,18 @@ pub(super) fn parse(args: &[String]) -> Result<(String, Value), String> {
             if !logs.is_empty() {
                 body.insert("logs".into(), Value::Array(logs));
             }
+        }
+        "propose" => {
+            for (field, flag) in [("environment", "--environment"), ("kind", "--kind"), ("identity", "--identity"), ("setupMode", "--setup")] {
+                if !body.contains_key(field) {
+                    return Err(format!("propose needs {flag}"));
+                }
+            }
+            let mode = body["setupMode"].as_str().unwrap_or_default();
+            if !SETUP_MODES.contains(&mode) {
+                return Err(format!("--setup is one of {}", SETUP_MODES.join(", ")));
+            }
+            body.insert("steps".into(), Value::Array(steps));
         }
         "read" => {
             let Some(path) = positional.first() else { return Err("read needs a path or URL".into()) };
@@ -253,6 +279,20 @@ mod tests {
         assert_eq!(body, json!({ "why": "The fix ran in the wrong process", "evidence": ["log line 1", "ps output"] }));
         let (_, body) = parse(&words(&["note", "--missing-access", "the MacBook is offline"])).unwrap();
         assert_eq!(body, json!({ "missingAccess": "the MacBook is offline", "evidence": [] }));
+        let (op, body) = parse(&words(&[
+            "propose", "--environment", "Acme / staging", "--kind", "a Postgres database", "--identity", "autopilot-reader", "--setup", "manual",
+            "--step", "DBA: create a read-only role", "--step", "share the connection string", "--found", "roles are managed in Terraform",
+        ]))
+        .unwrap();
+        assert_eq!(op, "propose");
+        assert_eq!(
+            body,
+            json!({
+                "environment": "Acme / staging", "kind": "a Postgres database", "identity": "autopilot-reader", "setupMode": "manual",
+                "discovery": "roles are managed in Terraform",
+                "steps": [{ "owner": "DBA", "text": "create a read-only role" }, { "owner": "You", "text": "share the connection string" }],
+            })
+        );
     }
 
     #[test]
@@ -262,6 +302,8 @@ mod tests {
         assert!(parse(&words(&["watch", "--target", "MyApp"])).is_err());
         assert!(parse(&words(&["read", "--target"])).is_err());
         assert!(parse(&words(&["note", "--evidence", "x"])).is_err());
+        assert!(parse(&words(&["propose", "--environment", "Acme", "--kind", "db", "--setup", "manual"])).is_err());
+        assert!(parse(&words(&["propose", "--environment", "Acme", "--kind", "db", "--identity", "bot", "--setup", "later"])).is_err());
     }
 
     #[test]

@@ -1,32 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
+import { memoryStorage } from "../../apps/api/src/plugins/testing";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
-import { agentAppliesDirectly, applyOps, CanvasError, CanvasOp, describeOps, emptyCanvas, nextSlot, roomStamp } from "./canvas";
+import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
+import { designRoot } from "./design";
 import { CanvasStore, StaleChangeError } from "./store";
+import { APPROVED_CLOSED, canvasProject, handoffBlocked, proposalKey, proposalSpec, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
 import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
 import Fastify from "fastify";
 import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { registerCanvasRoutes } from "./routes";
-
-function memoryStorage(): PluginStorage {
-  const data = new Map<string, unknown>();
-  const key = (collection: string, id: string) => `${collection}/${id}`;
-  return {
-    async get(collection, id) {
-      return structuredClone(data.get(key(collection, id)) ?? null);
-    },
-    async put(collection, id, value) {
-      data.set(key(collection, id), structuredClone(value));
-    },
-    async delete(collection, id) {
-      data.delete(key(collection, id));
-    },
-    async list(collection) {
-      return [...data].filter(([k]) => k.startsWith(`${collection}/`)).map(([k, value]) => ({ key: k.slice(collection.length + 1), value }));
-    },
-  };
-}
+import { canvasTarget, registerCanvasRoutes } from "./routes";
 
 /** Storage that refuses what the host refuses: a value over 256 KB. */
 function limitedStorage(): PluginStorage & { keys(): string[] } {
@@ -157,6 +141,64 @@ test("the frame after the last one wraps to a new row", () => {
   const frames = Array.from({ length: 4 }, (_, i) => ({ ...applyOps(emptyCanvas("p"), app, "user").frames[0]!, id: `f${i}`, x: 60 + i * 255, y: 120 }));
   const slot = nextSlot(frames, "app");
   assert.deepEqual(slot, { x: 60, y: 383 });
+});
+
+/** Whether any two frames are drawn over each other, as the Canvas view draws them. */
+function overlapping(frames: CanvasFrame[]): string[] {
+  const found: string[] = [];
+  frames.forEach((a, i) => frames.slice(i + 1).forEach((b) => {
+    const [sa, sb] = [frameSize(a), frameSize(b)];
+    if (a.x < b.x + sb.width && b.x < a.x + sa.width && a.y < b.y + sb.height && b.y < a.y + sa.height) found.push(`${a.id}/${b.id}`);
+  }));
+  return found;
+}
+
+const page = (height = 860) => ({ type: "box" as const, width: 1320, height, children: [{ type: "text" as const, text: "Hi" }] });
+
+test("an agent's proposals sent to one spot are set side by side, not on top of each other", () => {
+  // What the design agent sent for #683: every proposal of every round at the same x,y.
+  const rounds: CanvasOp[] = [1, 2, 3].flatMap((round) => [
+    { op: "room.add", id: `round_${round}`, title: `Round ${round}`, feature: "Widgets" } as CanvasOp,
+    ...[1, 2, 3, 4].map((n): CanvasOp => ({ op: "frame.add", id: `r${round}p${n}`, room: `round_${round}`, name: `Proposal ${n}`, x: 0, y: 0, design: page() })),
+  ]);
+  const doc = applyOps(emptyCanvas("p"), rounds, "agent");
+  assert.deepEqual(overlapping(doc.frames), []);
+  assert.ok(doc.frames.every((frame) => frame.y === 0), "each stays on the row it was put on");
+});
+
+test("the agent places frames freely; only one that would land on another moves, just clear of it", () => {
+  const doc = applyOps(emptyCanvas("p"), [
+    { op: "room.add", id: "round_1", title: "Round 1" },
+    { op: "frame.add", id: "a", room: "round_1", name: "A", x: 900, y: 40, design: page() },
+    { op: "frame.add", id: "b", room: "round_1", name: "B", x: 100, y: 700, design: page() },
+    { op: "frame.add", id: "c", room: "round_1", name: "C", x: 950, y: 60, design: page() },
+  ], "agent");
+  const at = (id: string) => doc.frames.find((frame) => frame.id === id)!;
+  assert.deepEqual([at("a").x, at("a").y], [900, 40]);
+  assert.deepEqual([at("b").x, at("b").y], [100, 700]);
+  assert.deepEqual([at("c").x, at("c").y], [900 + FRAME_WIDTH + FRAME_GAP, 60]);
+  // Moving one onto another moves it clear too.
+  const moved = applyOps(doc, [{ op: "frame.update", frame: "b", x: 900, y: 40 }], "agent");
+  assert.deepEqual(overlapping(moved.frames), []);
+});
+
+test("the user's own drop is kept where they put it", () => {
+  const doc = applyOps(emptyCanvas("p"), app, "user");
+  const dropped = applyOps(doc, [{ op: "frame.update", frame: "signin", x: doc.frames[0]!.x, y: doc.frames[0]!.y }], "user");
+  assert.deepEqual([dropped.frames[1]!.x, dropped.frames[1]!.y], [doc.frames[0]!.x, doc.frames[0]!.y]);
+});
+
+test("a frame is as tall on the canvas as its design at the view's width", () => {
+  assert.deepEqual(frameSize({ kind: "design", design: designRoot(page(860)) }), { width: FRAME_WIDTH, height: FRAME_HEIGHT });
+  assert.equal(frameSize({ kind: "design", design: designRoot(page(2640)) }).height, 26 + 480);
+  assert.equal(frameSize({ kind: "screen", design: null }).height, FRAME_HEIGHT);
+  // A long page added after a tall one in the same row does not cover the row below.
+  const doc = applyOps(emptyCanvas("p"), [
+    { op: "room.add", id: "r", title: "R" },
+    { op: "frame.add", id: "long", room: "r", name: "Long", x: 0, y: 0, design: page(2640) },
+    { op: "frame.add", id: "under", room: "r", name: "Under", x: 0, y: 263, design: page() },
+  ], "agent");
+  assert.deepEqual(overlapping(doc.frames), []);
 });
 
 test("a change is described in a line", () => {
@@ -451,4 +493,301 @@ test("the canvas opens only the project's canvas-kind agent conversation, never 
 
   await db.rows(`insert into planning_conversations (id, project_id, title, kind) values ('pconv_canvas', 'p1', 'Design canvas', 'canvas')`);
   assert.equal(await linked(), "pconv_canvas");
+});
+
+test("a design ticket's isolated canvas takes the agent's rounds at once and never holds or merges into the app", async () => {
+  const store = new CanvasStore(memoryStorage());
+  const key = ticketCanvasKey("p1", "task_d");
+  const round = (n: number): CanvasOp[] => [
+    { op: "room.add", id: `round_${n}`, title: `Round ${n}`, feature: "Ticket detail" },
+    { op: "frame.add", id: `r${n}p1`, room: `round_${n}`, name: "Split" },
+    { op: "frame.add", id: `r${n}p2`, room: `round_${n}`, name: "Tabs" },
+  ];
+  assert.equal((await store.apply(key, round(1), "agent", "Round 1", false, true)).state, "applied");
+  // Round 1 is current (the first of its feature), yet the agent's edits still apply.
+  assert.equal((await store.apply(key, [{ op: "frame.update", frame: "r1p1", detail: "Two panes" }], "agent", undefined, false, true)).state, "applied");
+  assert.equal((await store.apply(key, round(2), "agent", "Round 2", false, true)).state, "applied");
+  const rounds = roundsOf(await store.read(key));
+  assert.deepEqual(rounds.map((r) => [r.number, r.proposals.map((u) => u.key)]), [[1, ["r1p1", "r1p2"]], [2, ["r2p1", "r2p2"]]]);
+  await assert.rejects(store.apply(key, [{ op: "room.add", id: "app", title: "Application", role: "app" }], "agent", undefined, false, true), /no app room/);
+  await assert.rejects(store.apply(key, [{ op: "room.merge", room: "round_1" }], "user", undefined, false, true), /design gate/);
+  assert.equal((await store.read("p1")).revision, 0, "the application canvas is unchanged");
+  assert.equal(canvasProject(key), "p1");
+});
+
+test("a ticket's view is the one it was picked up for, else the app frame its design context names", () => {
+  const doc = applyOps(emptyCanvas("p1"), [...app, { op: "frame.add", id: "detail", room: "app", name: "Ticket detail" }], "user");
+  const frames = doc.frames;
+  assert.equal(ticketView(frames, { view: "signin", chosen: null, approved: null, pickedAt: "" }, ["Ticket detail"])?.id, "signin");
+  assert.equal(ticketView(frames, { view: "gone", chosen: null, approved: null, pickedAt: "" }, ["/ticket-detail"])?.id, "detail");
+  assert.equal(ticketView(frames, null, ["Redesign the ticket detail page"])?.id, "detail");
+  assert.equal(ticketView(frames, null, ["Billing"]), null);
+});
+
+test("a design ticket's sub-agent reads and changes its isolated canvas through the same tools", async () => {
+  const store = new CanvasStore(memoryStorage());
+  await store.apply("p1", app, "user");
+  const target = async (context: { projectId: string; conversationId?: string | null }) =>
+    context.conversationId === "pconv_t"
+      ? { key: ticketCanvasKey(context.projectId, "task_d"), ticket: { id: "task_d", title: "Redesign ticket detail" } }
+      : { key: context.projectId, ticket: null };
+  const [read, apply] = canvasTools(() => store, noRenderer, () => {}, Date.now, target);
+  const context = { ...toolContext, conversationId: "pconv_t" };
+  assert.deepEqual(
+    await apply!.handler({ ops: [{ op: "room.add", id: "round_1", title: "Round 1" }, { op: "frame.add", id: "p1", room: "round_1", name: "Split" }] }, context),
+    { state: "applied", revision: 1 },
+  );
+  const shown = (await read!.handler({}, context)) as ReturnType<typeof readable>;
+  assert.equal(shown.ticket?.id, "task_d");
+  assert.deepEqual(shown.rounds, [{ room: "round_1", number: 1, proposals: [{ proposal: "p1", frames: ["p1"] }] }]);
+  assert.match(String(((await apply!.handler({ ops: [{ op: "room.merge", room: "round_1" }] }, context)) as { error: string }).error), /design gate/);
+  const project = (await read!.handler({}, toolContext)) as ReturnType<typeof readable>;
+  assert.equal(project.ticket, undefined);
+  assert.deepEqual(project.frames.map((f) => f.id), ["home", "signin"], "the project's canvas is untouched");
+  assert.match(String(shown.ticket?.note), /Round N/);
+});
+
+test("design tickets are listed on the canvas, picked up for a view, and a proposal is chosen", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  registerCanvasRoutes(server, db, () => store);
+  // The core's planning route, as the canvas calls it.
+  const opened: unknown[] = [];
+  server.post("/api/projects/:projectId/planning/canvas", async (req) => {
+    opened.push(req.body);
+    return { ok: true, conversation: { id: "pconv_t" } };
+  });
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'Ticket detail v2', 'feature', 'backlog')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog', 'task_f')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_old', 'p1', 'Old design', 'design', 'done')`);
+  await store.apply("p1", [...app, { op: "frame.add", id: "detail", room: "app", name: "Inbox" }], "user");
+  const list = async () => (await server.inject({ method: "GET", url: "/api/canvas/p1" })).json().tickets;
+
+  const [listed] = await list();
+  assert.equal((await list()).length, 1, "done tickets are not offered");
+  assert.equal(listed.title, "Redesign ticket detail");
+  assert.equal(listed.feature, "Ticket detail v2");
+  assert.equal(listed.picked, false);
+  assert.equal(listed.view, null);
+
+  const refused = await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/pickup", payload: { view: "nope" } });
+  assert.equal(refused.statusCode, 400);
+  const picked = await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/pickup", payload: { view: "detail" } });
+  assert.deepEqual(picked.json(), { ok: true, conversationId: "pconv_t", firstPickup: true });
+  assert.deepEqual(opened, [{ title: "Design: Redesign ticket detail", designTaskId: "task_d" }]);
+
+  const edited = await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/ops", payload: { ops: [{ op: "room.add", id: "round_1", title: "Round 1" }, { op: "frame.add", id: "r1p1", room: "round_1", name: "Split" }, { op: "frame.add", id: "r1p2", room: "round_1", name: "Tabs" }] } });
+  assert.equal(edited.statusCode, 200);
+  assert.equal((await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/ops", payload: { ops: [{ op: "room.merge", room: "round_1" }] } })).statusCode, 400);
+  const [after] = await list();
+  assert.deepEqual([after.picked, after.view, after.viewName, after.rounds, after.proposals], [true, "detail", "Inbox", 1, 2]);
+
+  const page = (await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_d" })).json();
+  assert.deepEqual(page.canvas.frames.map((f: { id: string }) => f.id), ["r1p1", "r1p2"]);
+  assert.equal(page.ticket.id, "task_d");
+
+  assert.equal((await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/choose", payload: { frame: "zz" } })).statusCode, 400);
+  const chosen = await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/choose", payload: { frame: "r1p2" } });
+  assert.equal(chosen.json().link.chosen, "r1p2");
+  assert.equal((await list())[0].chosen, "r1p2");
+  assert.equal((await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_old_missing" })).statusCode, 404);
+});
+
+test("a design ticket's sub-agent is grounded in the app screens the ticket affects and can read any other", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  registerCanvasRoutes(server, db, () => store);
+  server.post("/api/projects/:projectId/planning/canvas", async () => ({ ok: true, conversation: { id: "pconv_t" } }));
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog')`);
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind, design_task_id) values ('pconv_t', 'p1', 'Design: Redesign ticket detail', 'canvas', 'task_d')`);
+  // The planner named a second screen the ticket touches in its design context.
+  await db.rows(`insert into design_reviews (id, project_id, project_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', '{"screens":["Sign in"]}', 'Ticket detail', 'b', 'm')`);
+  await store.apply("p1", [...app, { op: "frame.add", id: "detail", room: "app", name: "Inbox", design: { type: "box", children: [{ type: "text", text: "Inbox" }] } }], "user");
+  assert.equal((await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/pickup", payload: { view: "detail" } })).statusCode, 200);
+
+  const [read] = canvasTools(() => store, noRenderer, () => {}, Date.now, canvasTarget(db));
+  const context = { ...toolContext, conversationId: "pconv_t" };
+  const shown = (await read!.handler({}, context)) as ReturnType<typeof readable>;
+  assert.deepEqual(shown.app?.grounding, ["detail", "signin"], "the picked view first, then the screens its design context names");
+  assert.deepEqual(shown.app?.screens.map((f) => f.id), ["detail", "signin"]);
+  assert.equal(shown.app?.screens[0]?.design?.children?.[0]?.text, "Inbox", "grounding screens come whole, with their elements");
+  assert.deepEqual(shown.app?.more, [{ id: "home", name: "Home" }], "every other app screen is listed to read on request");
+  assert.deepEqual(shown.frames, [], "the isolated canvas itself holds no app screens");
+
+  const more = (await read!.handler({ screens: ["home"] }, context)) as ReturnType<typeof readable>;
+  assert.deepEqual(more.app?.screens.map((f) => f.id), ["detail", "signin", "home"]);
+  assert.deepEqual(more.app?.more, []);
+  assert.match(String(shown.ticket?.note), /grounding/);
+  assert.equal(((await read!.handler({}, toolContext)) as ReturnType<typeof readable>).app, undefined, "the project's canvas agent reads the app room itself");
+});
+
+test("a design ticket's proposals are reset to zero and its agent starts over in a fresh conversation, leaving other canvases alone", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const storage = memoryStorage();
+  const store = new CanvasStore(storage);
+  registerCanvasRoutes(server, db, () => store);
+  // The core's routes, as the canvas calls them.
+  const calls: string[] = [];
+  server.post<{ Params: { id: string } }>("/api/planning/conversations/:id/stop", async (req) => {
+    calls.push(`stop ${req.params.id}`);
+    return { ok: true };
+  });
+  server.post<{ Body: { designTaskId: string; fresh?: boolean } }>("/api/projects/:projectId/planning/canvas", async (req) => {
+    calls.push(`open ${req.body.designTaskId}${req.body.fresh ? " fresh" : ""}`);
+    if (req.body.fresh) await db.rows(`update planning_conversations set id='pconv_new' where design_task_id=$1`, [req.body.designTaskId]);
+    return { ok: true, conversation: { id: req.body.fresh ? "pconv_new" : "pconv_t" } };
+  });
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  for (const id of ["task_d", "task_e"]) await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ($1, 'p1', $1, 'design', 'backlog')`, [id]);
+  await db.rows(`insert into planning_conversations (id, project_id, title, kind, design_task_id) values ('pconv_t', 'p1', 'Design: task_d', 'canvas', 'task_d')`);
+  await store.apply("p1", app, "user");
+  const reset = (ticket: string) => server.inject({ method: "POST", url: `/api/canvas/p1/tickets/${ticket}/reset` });
+
+  assert.equal((await reset("task_d")).statusCode, 400, "a ticket not picked up has nothing to reset");
+  for (const id of ["task_d", "task_e"]) await server.inject({ method: "POST", url: `/api/canvas/p1/tickets/${id}/pickup`, payload: {} });
+  const round: CanvasOp[] = [{ op: "room.add", id: "round_1", title: "Round 1" }, { op: "frame.add", id: "r1p1", room: "round_1", name: "Split" }];
+  for (const id of ["task_d", "task_e"]) await store.apply(ticketCanvasKey("p1", id), round, "agent", "Round 1", false, true);
+  await server.inject({ method: "POST", url: "/api/canvas/p1/tickets/task_d/choose", payload: { frame: "r1p1" } });
+  calls.length = 0;
+
+  const done = await reset("task_d");
+  assert.equal(done.statusCode, 200);
+  assert.equal(done.json().conversationId, "pconv_new");
+  assert.deepEqual(calls, ["stop pconv_t", "open task_d fresh"], "the running turn is stopped before the conversation is replaced");
+  const page = (await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_d" })).json();
+  assert.deepEqual([page.canvas.rooms, page.canvas.frames, page.ticket.rounds, page.ticket.proposals, page.ticket.chosen], [[], [], 0, 0, null]);
+  assert.equal(page.ticket.picked, true, "the ticket stays picked up, ready for a fresh round");
+  assert.equal((await store.history(ticketCanvasKey("p1", "task_d"))).at(-1)?.title, "Reset the proposals to start over", "history keeps what was there");
+
+  assert.equal(roundsOf(await store.read(ticketCanvasKey("p1", "task_e"))).length, 1, "another ticket's canvas is not affected");
+  assert.deepEqual((await store.read("p1")).frames.map((f) => f.id), ["home", "signin"], "the application canvas is not affected");
+
+  // A canvas whose stored parts are broken is recovered by a reset too.
+  const key = ticketCanvasKey("p1", "task_e");
+  await storage.put("canvas", key, { parts: 2 });
+  await assert.rejects(store.read(key));
+  assert.equal((await reset("task_e")).statusCode, 200);
+  assert.deepEqual((await store.read(key)).rooms, []);
+});
+
+test("an approved proposal has somewhere to go, or the user is told what to connect", () => {
+  const nodes = [
+    { id: "planning", plugin: "autopilot.planning", title: "Planning" },
+    { id: "canvas", plugin: "autopilot.canvas", title: "Canvas" },
+  ];
+  assert.equal(handoffBlocked(nodes, "autopilot.canvas", () => true), null);
+  assert.match(String(handoffBlocked(nodes, "autopilot.canvas", () => false)), /Canvas node .* not connected to Engineering.*connect Canvas's Approved designs \(design\.approved\) to Engineering, then approve again/);
+  assert.match(String(handoffBlocked(nodes.slice(0, 1), "autopilot.canvas", () => true)), /has no Canvas node.*then approve again/);
+});
+
+test("a proposal becomes the spec engineering builds from: its page, or its elements written out", () => {
+  const frame = (over: Partial<CanvasFrame>) => applyOps(emptyCanvas("k"), [{ op: "room.add", id: "r", title: "Round 1", role: "proposal" }, { op: "frame.add", id: "f", room: "r", name: "Split", heading: "Inbox", ...over } as CanvasOp], "agent").frames[0]!;
+  const html = proposalSpec(frame({ kind: "html", html: "<h1>Split</h1>" }), "Design: Inbox", "P1 · r2");
+  assert.deepEqual([html.kind, html.format, html.body, html.title], ["spec", "html", "<h1>Split</h1>", "Design: Inbox · P1 · r2 Split"]);
+  assert.deepEqual(html.annotations, [{ id: "a1", target: "Heading", note: "Inbox" }]);
+  const design = proposalSpec(frame({ kind: "design", design: { type: "box", children: [{ type: "text", text: "Rows" }] } }), "Design: Inbox", "P2 · r1");
+  assert.equal(design.format, "markdown");
+  assert.match(design.body, /^# Split/);
+  assert.match(design.body, /- \*\*Heading:\*\* Inbox/);
+  assert.match(design.body, /"text": "Rows"/);
+});
+
+test("frames sharing a proposal id are one proposal, and its spec carries every screen", () => {
+  const doc = applyOps(emptyCanvas("k"), [
+    { op: "room.add", id: "r", title: "Round 1", role: "proposal" },
+    { op: "frame.add", id: "a1", room: "r", name: "List", proposal: "a", next: "a2" },
+    { op: "frame.add", id: "b", room: "r", name: "Solo" },
+    { op: "frame.add", id: "a2", room: "r", name: "Detail", proposal: "a" },
+  ] as CanvasOp[], "agent");
+  const [round] = roundsOf(doc);
+  assert.deepEqual(round!.proposals.map((u) => [u.key, u.frames.map((f) => f.id)]), [["a", ["a1", "a2"]], ["b", ["b"]]]);
+  assert.equal(proposalKey(doc.frames[1]!), "b");
+  const spec = proposalSpec(round!.proposals[0]!.frames, "Inbox", "P1 · r1");
+  assert.match(spec.body, /2 screens/);
+  assert.match(spec.body, /## Screen: List/);
+  assert.match(spec.body, /## Screen: Detail/);
+  assert.match(spec.body, /Leads to:\*\* Detail/);
+});
+
+test("approving the chosen proposal pins it for engineering, and a workflow that cannot carry it is refused until fixed", async (t) => {
+  const db = await openMemoryDb();
+  const server = Fastify({ logger: false });
+  const store = new CanvasStore(memoryStorage());
+  let announced = 0;
+  registerCanvasRoutes(server, db, () => store, () => announced++);
+  server.post("/api/projects/:projectId/planning/canvas", async () => ({ ok: true, conversation: { id: "pconv_t" } }));
+  t.after(async () => { await server.close(); await db.close(); });
+  await db.rows(`insert into projects (id, name, slug) values ('p1', 'One', 'one')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status) values ('task_f', 'p1', 'Ticket detail v2', 'feature', 'backlog')`);
+  await db.rows(`insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values ('task_d', 'p1', 'Redesign ticket detail', 'design', 'backlog', 'task_f')`);
+  await db.rows(`insert into design_reviews (id, project_id, project_task_id, design_for_task_id, context, title, brief, mode) values ('dr1', 'p1', 'task_d', 'task_f', '{}', 'Ticket detail', 'b', 'annotated-spec')`);
+  await store.apply("p1", app, "user");
+  const post = (action: string, payload: unknown = {}) => server.inject({ method: "POST", url: `/api/canvas/p1/tickets/task_d/${action}`, payload: payload as object });
+  await post("pickup");
+  await store.apply(ticketCanvasKey("p1", "task_d"), [{ op: "room.add", id: "round_1", title: "Round 1", role: "proposal" }, { op: "frame.add", id: "r1p1", room: "round_1", name: "Split", kind: "html", html: "<h1>Split</h1>" }], "agent", "Round 1", false, true);
+
+  assert.match((await post("approve")).json().error, /Choose a proposal before approving it/);
+  await post("choose", { frame: "r1p1" });
+
+  // The project saved a workflow whose Canvas node sends nothing on: refused, nothing written.
+  const unlinked = {
+    version: 1, name: "Mine", entry: "planning",
+    nodes: [
+      { id: "planning", title: "Planning", plugin: "autopilot.planning", view: "autopilot.planning/view", agent: "autopilot.planning/pm", order: 0, lead: true },
+      { id: "engineering", title: "Engineering", plugin: "autopilot.engineering", view: "autopilot.engineering/view", agent: "autopilot.engineering/agent", order: 1 },
+      { id: "canvas", title: "Canvas", plugin: "autopilot.canvas", view: "autopilot.canvas/view", agent: "autopilot.canvas/agent", order: 2 },
+    ],
+    links: [{ from: "planning", to: "engineering", trigger: "ticket.ready" }, { from: "planning", to: "canvas", trigger: "design.requested" }],
+  };
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'p1'`, [JSON.stringify({ workflow: unlinked })]);
+  const refused = await post("approve");
+  assert.equal(refused.statusCode, 400);
+  assert.match(refused.json().error, /Canvas node in this project's workflow is not connected to Engineering.*then approve again/);
+  assert.equal((await db.one<{ status: string }>(`select status from design_reviews where id = 'dr1'`))?.status !== "handed_off", true);
+  assert.equal((await db.one<{ design_spec_version_id: string | null }>(`select design_spec_version_id from project_tasks where id = 'task_f'`))?.design_spec_version_id, null);
+  const waiting = (await server.inject({ method: "GET", url: "/api/canvas/p1/tickets/task_d" })).json().ticket;
+  assert.deepEqual([waiting.chosen, waiting.approved], ["r1p1", null], "the choice stays, ready to approve again");
+
+  // Connected, the same approval goes through.
+  unlinked.links.push({ from: "canvas", to: "engineering", trigger: "design.approved" });
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'p1'`, [JSON.stringify({ workflow: unlinked })]);
+  const approved = await post("approve");
+  assert.equal(approved.statusCode, 200, approved.body);
+  assert.equal(approved.json().ticket.approved, "r1p1");
+  assert.equal(announced, 1, "the board is told the tickets changed");
+  const feature = await db.one<{ design_spec_version_id: string; objective: string }>(`select design_spec_version_id, objective from project_tasks where id = 'task_f'`);
+  const pinned = await db.one<{ stage: string; status: string; artifact: { format: string; body: string } }>(`select stage, status, artifact from design_versions where id = $1`, [feature!.design_spec_version_id]);
+  assert.deepEqual([pinned?.stage, pinned?.status, pinned?.artifact.format, pinned?.artifact.body], ["spec", "approved", "html", "<h1>Split</h1>"]);
+  assert.match(feature!.objective, /Pinned design spec/);
+  assert.equal((await db.one<{ status: string }>(`select status from design_reviews where id = 'dr1'`))?.status, "handed_off");
+  assert.equal((await db.one<{ status: string }>(`select status from project_tasks where id = 'task_d'`))?.status, "done");
+
+  // Approved, the choice is closed.
+  for (const action of ["choose", "approve", "reset"]) assert.equal((await post(action, { frame: "r1p1" })).json().error, APPROVED_CLOSED);
+});
+
+test("a project can hold several apps and a proposal is merged into the app it is for", () => {
+  let doc = emptyCanvas("p");
+  doc = applyOps(doc, [
+    { op: "room.add", id: "web", title: "Web", role: "app" },
+    { op: "room.add", id: "mobile", title: "Mobile", role: "app" },
+    { op: "room.add", id: "pm", title: "Mobile login", feature: "Login", app: "mobile" },
+    { op: "room.add", id: "pw", title: "Plain login", feature: "Plain" },
+    { op: "frame.add", id: "fm", room: "pm", name: "Login" },
+    { op: "frame.add", id: "fw", room: "pw", name: "Login" },
+  ], "user");
+  assert.equal(doc.rooms.filter((room) => room.role === "app").length, 2);
+  assert.throws(() => applyOps(doc, [{ op: "room.add", id: "x", title: "X", app: "pm" }], "user"), CanvasError);
+  doc = applyOps(doc, [{ op: "room.merge", room: "pm" }, { op: "room.merge", room: "pw" }], "user");
+  const inRoom = (room: string) => doc.frames.filter((frame) => frame.room === room).length;
+  assert.equal(inRoom("mobile"), 1);
+  assert.equal(inRoom("web"), 1, "a proposal naming no app goes to the first app");
 });

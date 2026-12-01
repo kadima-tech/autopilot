@@ -4,7 +4,7 @@
 //! drill-downs.
 mod backend;
 
-use autopilot_kit::cards::{card, dim, hint, row, title};
+use autopilot_kit::cards::{card, dim, hint, row, title, tone_badge};
 use autopilot_kit::screen::{self, show, ScreenEvent};
 use std::rc::Rc;
 
@@ -31,7 +31,7 @@ pub struct SupervisorScreen {
     routing: Arc<Mutex<Routing>>,
     overview: Option<Overview>,
     tab: usize,
-    tab_focus: [gpui::FocusHandle; 3],
+    tab_focus: [gpui::FocusHandle; supervisor::TABS.len()],
     selected: Option<String>,
     loading: bool,
     error: Option<String>,
@@ -150,7 +150,8 @@ impl SupervisorScreen {
             },
         );
     }
-    fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+    /// Show one of [`supervisor::TABS`]; the conversation is the first.
+    pub fn set_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
         self.tab = tab;
         self.chat.update(cx, |chat, cx| {
             chat.set_transcript(
@@ -225,16 +226,66 @@ impl SupervisorScreen {
             )
             .into_any_element()
     }
+    /// What a tab shows while there is no portfolio to read.
+    fn unavailable(&self) -> EmptyNote {
+        EmptyNote::new(if self.loading {
+            "Loading PM reports…"
+        } else {
+            "Portfolio unavailable. Refresh to try again."
+        })
+    }
+    /// Each project's major initiatives, one level above its PM's account:
+    /// the outcome and where it stands, never the items or evidence.
+    fn render_initiatives(&self, cx: &mut Context<Self>) -> AnyElement {
+        let body = screen::tab_body("supervisor-initiatives");
+        let Some(overview) = &self.overview else {
+            return body.child(self.unavailable()).into_any_element();
+        };
+        let (tracked, open) = supervisor::with_initiatives(&overview.projects);
+        let mut body = body
+            .child(title(format!(
+                "{open} open initiative{} across {} project{}",
+                if open == 1 { "" } else { "s" },
+                tracked.len(),
+                if tracked.len() == 1 { "" } else { "s" }
+            )))
+            .child(hint("The outcomes each PM tracks. Tickets and technical detail stay with the project."));
+        if tracked.is_empty() {
+            body = body.child(EmptyNote::new(
+                "No project tracks an initiative yet. Ask me to have a PM set out its project's major initiatives.",
+            ));
+        }
+        for project in tracked {
+            let mut group = card()
+                .child(title(project.name.clone()))
+                .child(hint(supervisor::initiatives_summary(project)));
+            for initiative in &project.initiatives {
+                group = group.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .py(px(6.))
+                        .child(
+                            row()
+                                .child(div().flex_1().min_w_0().child(dim(initiative.title.clone())))
+                                .child(tone_badge(&initiative.status_label, &initiative.tone)),
+                        )
+                        .when(!initiative.headline.is_empty(), |el| el.child(hint(initiative.headline.clone())))
+                        // Without open items the headline is the summary; say it once.
+                        .when(!initiative.summary.is_empty() && initiative.summary != initiative.headline, |el| {
+                            el.child(hint(initiative.summary.clone()))
+                        }),
+                );
+            }
+            body = body.child(group.child(self.project_actions(project, project.conversation_id.as_deref(), cx)));
+        }
+        body.into_any_element()
+    }
     fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut body = screen::tab_body("supervisor-overview");
         let Some(overview) = &self.overview else {
-            return body
-                .child(EmptyNote::new(if self.loading {
-                    "Loading PM reports…"
-                } else {
-                    "Portfolio unavailable. Refresh to try again."
-                }))
-                .into_any_element();
+            return body.child(self.unavailable()).into_any_element();
         };
         body = body
             .child(title(format!(
@@ -429,7 +480,8 @@ impl Render for SupervisorScreen {
         drop(routing);
         let body = match self.tab {
             1 => Some(self.render_overview(cx)),
-            2 => Some(self.render_delegations(cx)),
+            2 => Some(self.render_initiatives(cx)),
+            3 => Some(self.render_delegations(cx)),
             _ => None,
         };
         div().flex_1().min_h_0().min_w_0().h_full().flex().flex_col()

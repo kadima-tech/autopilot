@@ -30,6 +30,8 @@ pub enum ScreenEvent {
         project: String,
         conversation: Option<String>,
     },
+    /// Show this project's settings, a tab of its Planning view.
+    OpenSettings(String),
     /// Show this workstream on the Engineering view.
     OpenWorkstream(String),
     /// The selection changed; the host saves its state.
@@ -71,6 +73,11 @@ impl ScreenEvent {
                     None => intent,
                 })
             }
+            Self::OpenSettings(project) => HostRequest::Intent(
+                Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                    .with("id", project.clone())
+                    .in_project(project.clone()),
+            ),
             Self::OpenWorkstream(id) => {
                 HostRequest::Intent(Intent::new(intents::WORKSTREAM_OPEN).with("id", id.clone()))
             }
