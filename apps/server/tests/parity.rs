@@ -30,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -241,6 +241,9 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(client_devices(&server, &db).await);
     failures.extend(usage(&server, &db).await);
     failures.extend(note_commands(&server, &db).await);
+    failures.extend(runtimes(&server, &db).await);
+    failures.extend(investigations(&server, &db).await);
+    failures.extend(vault(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -1090,5 +1093,187 @@ async fn note_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     }
     let capture: Option<String> = sqlx::query_scalar("select project_id from note_captures where id = 'ncap_1'").fetch_one(db).await.unwrap();
     check.observe("capture project after the move", None, (200, json!(capture)));
+    check.finish()
+}
+
+/// The worker computers: the list (with the runs each holds leases for),
+/// approving, limiting, rejecting and removing one, with the audit entries
+/// and the wrapped vault key a refusal deletes.
+async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "runtimes");
+    for statement in [
+        "insert into runtimes (id, name, token, host, os, arch, machine_id, status, public_key, fingerprint, approval_state, max_concurrent, capabilities, created_at)
+         values ('rt_pending', 'Studio', 'tok', 'studio.local', 'darwin', 'arm64', 'm_studio', 'offline',
+                 'x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM', 'rtfp-0123-4567', 'pending', null,
+                 '{\"harnesses\": [{\"id\": \"claude\", \"name\": \"Claude Code\"}, {\"id\": \"ghost\"}], \"adapters\": [\"claude\", \"ghost\"], \"maxConcurrent\": 5}'::jsonb,
+                 now() + interval '1 second'),
+                ('rt_named', '', 'tok2', null, null, null, '', 'offline', null, null, 'approved', 2, '{}'::jsonb, now() + interval '2 seconds')",
+        "insert into leases (id, run_id, runtime_id, epoch, expires_at, status) values ('lease_rt', 'run_mem', 'rt_parity', 1, now() + interval '1 hour', 'active'),
+                ('lease_old', 'run_bare', 'rt_parity', 1, now() - interval '1 hour', 'released')",
+        "insert into credential_vaults (id, recovery_wrap) values ('vault_parity', '{}'::jsonb) on conflict do nothing",
+        "insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, envelope) values ('vault_parity', 'runtime', 'rt_pending', '{}'::jsonb)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/runtimes", None).await;
+    check.same("POST", "/api/runtimes/rt_pending/approve", None).await;
+    for body in [
+        Some(json!({ "maxConcurrent": 3 })),
+        Some(json!({ "maxConcurrent": "4" })),
+        Some(json!({ "maxConcurrent": 0 })),
+        Some(json!({ "maxConcurrent": 2.5 })),
+        Some(json!({ "maxConcurrent": 65 })),
+        Some(json!({ "maxConcurrent": "many" })),
+        Some(json!({ "maxConcurrent": null })),
+        Some(json!({})),
+    ] {
+        check.same("POST", "/api/runtimes/rt_pending/limit", body).await;
+    }
+    check.same("POST", "/api/runtimes/rt_missing/limit", Some(json!({ "maxConcurrent": 2 }))).await;
+    for decision in ["reject", "approve", "remove"] {
+        check.same("POST", &format!("/api/runtimes/rt_named/{decision}"), None).await;
+    }
+    check.same("POST", "/api/runtimes/rt_pending/reject", None).await;
+    let wrapped: i64 = sqlx::query_scalar("select count(*) from credential_vault_recipients where recipient_kind = 'runtime'").fetch_one(db).await.unwrap();
+    check.observe("wrapped runtime keys after the refusal", None, (200, json!(wrapped)));
+    for decision in ["approve", "reject", "remove"] {
+        check.same("POST", &format!("/api/runtimes/rt_missing/{decision}"), None).await;
+    }
+    let audit: Vec<(String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_id, subject_label, actor_id, detail from settings_audit where subject_kind = 'runtime' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4])).collect());
+    check.observe("runtime audit entries", None, (200, audit));
+    check.finish()
+}
+
+/// Settings › Access: the targets agents asked for, the rules, each
+/// project's mode, and the audit entries every change writes.
+async fn investigations(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "investigations");
+    for statement in [
+        // No worker is connected here, so none is online (the hub keeps `status` in step with its connections).
+        "update runtimes set approval_state = 'approved', removed_at = null, status = 'offline' where id in ('rt_parity', 'rt_pending')",
+        "insert into investigation_targets (id, project_id, name, name_key, kind, runtime_id, scope, details, reach, state, approved_by, approved_at, created_at) values
+           ('itg_logs', 'proj_notes', 'API logs', 'api logs', 'app', 'rt_parity', 'Why requests fail',
+            '{\"logs\": [\"/var/log/api/*.log\", \"  \"], \"process\": \" api \", \"port\": \"8080\", \"dataDir\": \"\"}'::jsonb,
+            'computer', 'approved', 'local-user', now() - interval '1 day', now() - interval '3 hours'),
+           ('itg_db', 'proj_other', 'Database', 'database', 'system', 'rt_gone', '', '{\"grantId\": \"agr_1\", \"environment\": \"prod\", \"envVar\": \"DATABASE_URL\", \"port\": 70000}'::jsonb,
+            'project', 'awaiting_approval', null, null, now() - interval '2 hours'),
+           ('itg_cp', 'proj_notes', 'Control plane', 'control plane', 'control_plane', 'rt_parity', '', '{\"cwd\": \"/srv\"}'::jsonb,
+            'weird', 'declined', null, null, now() - interval '1 hour'),
+           ('itg_old', 'proj_notes', 'Old', 'old', 'mystery', 'rt_parity', '', '\"not an object\"'::jsonb, 'computer', 'revoked', null, null, now())",
+        "insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id, source, created_by, created_at) values
+           ('irl_user', 'user', 'allow', 'Run(git status)', null, null, null, 'settings', 'local-user', now() - interval '2 days'),
+           ('irl_proj', 'project', 'deny', 'Read(~/.ssh/**)', 'proj_notes', 'rt_parity', 'rt_parity', 'approval', 'local-user', now() - interval '1 day'),
+           ('irl_comp', 'computer', 'ask', 'Fetch(https://example.com)', null, 'rt_gone', 'rt_gone', 'settings', null, now() - interval '1 hour')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/investigations", None).await;
+    for (path, body) in [
+        ("/api/investigations/targets/itg_logs", json!({ "reach": "project" })),
+        ("/api/investigations/targets/itg_logs", json!({ "reach": "everywhere" })),
+        ("/api/investigations/targets/itg_logs", json!({})),
+        ("/api/investigations/targets/itg_old", json!({ "reach": "computer" })),
+        ("/api/investigations/targets/itg_missing", json!({ "reach": "computer" })),
+    ] {
+        check.same("POST", path, Some(body)).await;
+    }
+    check.same("POST", "/api/investigations/targets/itg_db/revoke", None).await;
+    check.same("POST", "/api/investigations/targets/itg_missing/revoke", None).await;
+    let added = check
+        .same("POST", "/api/investigations/rules", Some(json!({ "level": "project", "behavior": "allow", "pattern": "  Run(npm test)  ", "projectId": "proj_notes", "runtimeId": "rt_parity" })))
+        .await;
+    for body in [
+        json!({ "level": "user", "behavior": "ask", "pattern": "Read(/tmp/**)" }),
+        json!({ "level": "project", "behavior": "allow", "pattern": "Run(ls)" }),
+        json!({ "level": "computer", "behavior": "allow", "pattern": "Run(ls)", "projectId": "proj_notes" }),
+        json!({ "level": "team", "behavior": "allow", "pattern": "Run(ls)" }),
+        json!({ "level": "user", "behavior": "maybe", "pattern": "Run(ls)" }),
+        json!({ "level": "user", "behavior": "allow", "pattern": "rm -rf /" }),
+        json!({}),
+    ] {
+        check.same("POST", "/api/investigations/rules", Some(body)).await;
+    }
+    let new_rule = added["id"].as_str().map(str::to_string).unwrap_or_default();
+    for (id, reach) in [
+        (new_rule.as_str(), "project"),
+        (new_rule.as_str(), "computer"),
+        ("irl_user", "computer"),
+        ("irl_comp", "project"),
+        ("irl_proj", "project"),
+        ("irl_proj", "planet"),
+        ("irl_missing", "project"),
+    ] {
+        check.same("POST", &format!("/api/investigations/rules/{id}"), Some(json!({ "reach": reach }))).await;
+    }
+    check.same("POST", "/api/investigations/rules/irl_user/revoke", None).await;
+    check.same("POST", "/api/investigations/rules/irl_user/revoke", None).await;
+    for body in [
+        json!({ "projectId": "proj_notes", "mode": "acceptReads" }),
+        json!({ "projectId": "proj_notes", "mode": "yolo" }),
+        json!({ "projectId": "nope", "mode": "bypass" }),
+        json!({ "mode": "ask" }),
+    ] {
+        check.same("POST", "/api/investigations/mode", Some(body)).await;
+    }
+    check.same("GET", "/api/investigations", None).await;
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where action like 'investigation.%' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("investigation audit entries", None, (200, audit));
+    check.finish()
+}
+
+/// Settings reads: the accounts across harnesses, the vault, and the vault
+/// settings screen with its devices, computers and audit ledger.
+async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "vault");
+    check.same("GET", "/api/vault", None).await;
+    check.same("GET", "/api/accounts", None).await;
+    let wrap = "{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}";
+    for statement in [
+        format!("insert into credential_vaults (id, recovery_wrap, created_at, updated_at) values ('vault_install', '{wrap}'::jsonb, now() - interval '1 day', now())"),
+        "insert into harness_profiles (id, harness_id, name, source_path, credential_rejected_at, created_at) values
+           ('prof_claude', 'claude', 'Work', null, null, now() - interval '3 days'),
+           ('prof_refused', 'claude', 'Personal', null, now() - interval '1 hour', now() - interval '4 days'),
+           ('prof_local', 'codex', 'Imported', '/Users/me/.codex', null, now() - interval '2 days'),
+           ('prof_empty', 'opencode', 'Nothing yet', '', null, now() - interval '1 day'),
+           ('prof_sub', 'codex', 'Subscription', null, null, now())".to_string(),
+        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext, created_at, updated_at, last_used_at) values
+           ('hcred_1', 'prof_claude', 'claude', 'claude_code_oauth_token', 'vault_install', '{}'::jsonb, now() - interval '3 days', now() - interval '2 days', now() - interval '1 hour'),
+           ('hcred_2', 'prof_refused', 'claude', 'claude_code_oauth_token', 'vault_install', '{}'::jsonb, now() - interval '4 days', now() - interval '4 days', null),
+           ('hcred_odd', 'prof_local', 'codex', 'not_a_known_kind', 'vault_install', '{}'::jsonb, now(), now(), null)".to_string(),
+        "insert into broker_accounts (id, harness_id, display_name, account_id, plan_type, status, vault_id, token_endpoint, client_id, profile_id, revoked_at, created_at) values
+           ('brk_sub', 'codex', 'Me', 'acct_1', 'plus', 'active', 'vault_install', 'https://x', 'c', 'prof_sub', null, now() - interval '2 days'),
+           ('brk_old', 'codex', '', 'acct_2', null, 'needs_reconnect', 'vault_install', 'https://x', 'c', null, null, now() - interval '1 day'),
+           ('brk_gone', 'grok', 'Gone', 'acct_3', null, 'revoked', 'vault_install', 'https://x', 'c', null, now() - interval '1 day', now()),
+           ('brk_ancient', 'grok', 'Ancient', 'acct_4', null, 'revoked', 'vault_install', 'https://x', 'c', null, now() - interval '30 days', now())".to_string(),
+        "update runtimes set status = 'offline', host = 'studio.home', machine_id = 'mach_studio',
+                capabilities = '{\"harnesses\": [{\"id\": \"claude\", \"name\": \"Claude Code\", \"installed\": true, \"status\": \"ready\", \"signedIn\": false},
+                                                {\"id\": \"codex\", \"name\": \"Codex CLI\", \"installed\": true, \"status\": \"ready\", \"signedIn\": false},
+                                                {\"id\": \"opencode\", \"name\": \"OpenCode\", \"installed\": true, \"status\": \"broken\"}]}'::jsonb
+          where id = 'rt_pending'".to_string(),
+        "update client_devices set last_seen = now() - interval '1 minute', host = 'Studio.local', machine_id = 'mach_studio'".to_string(),
+        "insert into client_devices (id, name, public_key, fingerprint, approval_state, last_seen, created_at)
+           values ('cdev_old', '', 'x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc', 'rtfp-old', 'approved', now() - interval '1 hour', now() - interval '1 day')".to_string(),
+        "insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, recipient_fingerprint, envelope) values
+           ('vault_install', 'runtime', 'rt_pending', 'rtfp-0123-4567', '{}'::jsonb),
+           ('vault_install', 'device', 'cdev_old', 'rtfp-stale', '{}'::jsonb)".to_string(),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/vault", None).await;
+    check.same("GET", "/api/accounts", None).await;
+    check.same("GET", "/api/vault/settings", None).await;
     check.finish()
 }

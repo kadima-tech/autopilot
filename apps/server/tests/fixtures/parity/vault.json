@@ -1,0 +1,842 @@
+[
+  {
+    "step": "GET /api/vault",
+    "request": null,
+    "status": 200,
+    "response": {
+      "vault": null
+    }
+  },
+  {
+    "step": "GET /api/accounts",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accounts": []
+    }
+  },
+  {
+    "step": "GET /api/vault",
+    "request": null,
+    "status": 200,
+    "response": {
+      "vault": {
+        "createdAt": "<generated>",
+        "id": "vault_install",
+        "recipients": [
+          {
+            "fingerprint": "rtfp-stale",
+            "id": "cdev_old",
+            "kind": "device"
+          },
+          {
+            "fingerprint": "rtfp-0123-4567",
+            "id": "rt_pending",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "bm9uY2U",
+          "salt": "c2FsdA",
+          "v": 1.0
+        },
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/accounts",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accounts": [
+        {
+          "billing": "subscription",
+          "brokerAccountId": null,
+          "detail": "Claude refused this credential. Rotate it; until then it is passed over when another account can run the turn.",
+          "harnessId": "claude",
+          "harnessName": "Claude Code",
+          "kind": "vault",
+          "methodId": "claude-subscription",
+          "methodLabel": "Claude subscription",
+          "name": "Personal",
+          "plan": null,
+          "profileId": "prof_refused",
+          "sourcePath": null,
+          "status": "ready"
+        },
+        {
+          "billing": "subscription",
+          "brokerAccountId": null,
+          "detail": null,
+          "harnessId": "claude",
+          "harnessName": "Claude Code",
+          "kind": "vault",
+          "methodId": "claude-subscription",
+          "methodLabel": "Claude subscription",
+          "name": "Work",
+          "plan": null,
+          "profileId": "prof_claude",
+          "sourcePath": null,
+          "status": "ready"
+        },
+        {
+          "billing": null,
+          "brokerAccountId": null,
+          "detail": "Imported from /Users/me/.codex on one computer. It has no credential of its own, so nothing runs on it until you add one.",
+          "harnessId": "codex",
+          "harnessName": "Codex CLI",
+          "kind": "local",
+          "methodId": null,
+          "methodLabel": null,
+          "name": "Imported",
+          "plan": null,
+          "profileId": "prof_local",
+          "sourcePath": "/Users/me/.codex",
+          "status": "ready"
+        },
+        {
+          "billing": "subscription",
+          "brokerAccountId": "brk_sub",
+          "detail": null,
+          "harnessId": "codex",
+          "harnessName": "Codex CLI",
+          "kind": "broker",
+          "methodId": "chatgpt-subscription",
+          "methodLabel": "ChatGPT sign-in",
+          "name": "Subscription",
+          "plan": "plus",
+          "profileId": "prof_sub",
+          "sourcePath": null,
+          "status": "ready"
+        },
+        {
+          "billing": null,
+          "brokerAccountId": null,
+          "detail": "No credential yet, so nothing runs on it. Add one so every computer can use it.",
+          "harnessId": "opencode",
+          "harnessName": "OpenCode",
+          "kind": "local",
+          "methodId": null,
+          "methodLabel": null,
+          "name": "Nothing yet",
+          "plan": null,
+          "profileId": "prof_empty",
+          "sourcePath": null,
+          "status": "no_credential"
+        },
+        {
+          "billing": "subscription",
+          "brokerAccountId": "brk_old",
+          "detail": "Sign in to Codex again to reconnect this account.",
+          "harnessId": "codex",
+          "harnessName": "Codex CLI",
+          "kind": "broker",
+          "methodId": "chatgpt-subscription",
+          "methodLabel": "ChatGPT sign-in",
+          "name": "Codex",
+          "plan": null,
+          "profileId": null,
+          "sourcePath": null,
+          "status": "needs_reconnect"
+        },
+        {
+          "billing": "subscription",
+          "brokerAccountId": "brk_gone",
+          "detail": "Revoked; runs on it stop until you add it again.",
+          "harnessId": "grok",
+          "harnessName": "Grok Build",
+          "kind": "broker",
+          "methodId": "supergrok-subscription",
+          "methodLabel": "SuperGrok sign-in",
+          "name": "Gone",
+          "plan": null,
+          "profileId": null,
+          "sourcePath": null,
+          "status": "revoked"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/vault/settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "audit": [
+        {
+          "action": "investigation.mode",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "mode": "acceptReads"
+          },
+          "id": "<generated>",
+          "subjectId": "proj_notes",
+          "subjectKind": "project",
+          "subjectLabel": "Notes API"
+        },
+        {
+          "action": "investigation.rule.revoke",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "level": "user"
+          },
+          "id": "<generated>",
+          "subjectId": "irl_user",
+          "subjectKind": "investigation_rule",
+          "subjectLabel": "allow Run(git status)"
+        },
+        {
+          "action": "investigation.rule.reach",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "reach": "project"
+          },
+          "id": "<generated>",
+          "subjectId": "irl_proj",
+          "subjectKind": "investigation_rule",
+          "subjectLabel": "deny Read(~/.ssh/**)"
+        },
+        {
+          "action": "investigation.rule.reach",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "reach": "computer"
+          },
+          "id": "<generated>",
+          "subjectId": "<generated>",
+          "subjectKind": "investigation_rule",
+          "subjectLabel": "allow Run(npm test)"
+        },
+        {
+          "action": "investigation.rule.reach",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "reach": "project"
+          },
+          "id": "<generated>",
+          "subjectId": "<generated>",
+          "subjectKind": "investigation_rule",
+          "subjectLabel": "allow Run(npm test)"
+        },
+        {
+          "action": "investigation.rule.add",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "level": "user",
+            "projectId": null,
+            "runtimeId": null
+          },
+          "id": "<generated>",
+          "subjectId": "<generated>",
+          "subjectKind": "investigation_rule",
+          "subjectLabel": "ask Read(/tmp/**)"
+        },
+        {
+          "action": "investigation.rule.add",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "level": "project",
+            "projectId": "proj_notes",
+            "runtimeId": "rt_parity"
+          },
+          "id": "<generated>",
+          "subjectId": "<generated>",
+          "subjectKind": "investigation_rule",
+          "subjectLabel": "allow Run(npm test)"
+        },
+        {
+          "action": "investigation.target.revoke",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {},
+          "id": "<generated>",
+          "subjectId": "itg_db",
+          "subjectKind": "investigation_target",
+          "subjectLabel": "Database"
+        },
+        {
+          "action": "investigation.target.reach",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "reach": "project"
+          },
+          "id": "<generated>",
+          "subjectId": "itg_logs",
+          "subjectKind": "investigation_target",
+          "subjectLabel": "API logs"
+        },
+        {
+          "action": "runtime.reject",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": "rtfp-0123-4567"
+          },
+          "id": "<generated>",
+          "subjectId": "rt_pending",
+          "subjectKind": "runtime",
+          "subjectLabel": "Studio"
+        },
+        {
+          "action": "runtime.revoke",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": null
+          },
+          "id": "<generated>",
+          "subjectId": "rt_named",
+          "subjectKind": "runtime",
+          "subjectLabel": ""
+        },
+        {
+          "action": "runtime.approve",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": null
+          },
+          "id": "<generated>",
+          "subjectId": "rt_named",
+          "subjectKind": "runtime",
+          "subjectLabel": ""
+        },
+        {
+          "action": "runtime.reject",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": null
+          },
+          "id": "<generated>",
+          "subjectId": "rt_named",
+          "subjectKind": "runtime",
+          "subjectLabel": ""
+        },
+        {
+          "action": "runtime.approve",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": "rtfp-0123-4567"
+          },
+          "id": "<generated>",
+          "subjectId": "rt_pending",
+          "subjectKind": "runtime",
+          "subjectLabel": "Studio"
+        },
+        {
+          "action": "device.revoke",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+            "os": "macos"
+          },
+          "id": "<generated>",
+          "subjectId": "cdev_a2e32062e8d39736b0fc",
+          "subjectKind": "device",
+          "subjectLabel": "Studio"
+        },
+        {
+          "action": "device.reject",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+            "os": "macos"
+          },
+          "id": "<generated>",
+          "subjectId": "cdev_a2e32062e8d39736b0fc",
+          "subjectKind": "device",
+          "subjectLabel": "Studio"
+        },
+        {
+          "action": "device.approve",
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "detail": {
+            "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+            "os": "macos"
+          },
+          "id": "<generated>",
+          "subjectId": "cdev_a2e32062e8d39736b0fc",
+          "subjectKind": "device",
+          "subjectLabel": "Studio renamed"
+        }
+      ],
+      "computers": [
+        {
+          "approvalState": "pending",
+          "arch": "arm64",
+          "harnesses": [],
+          "host": "localhost",
+          "id": "key:runtime:rt_local",
+          "installable": [],
+          "keys": [
+            {
+              "approvalState": "pending",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": "arm64",
+              "createdAt": "<generated>",
+              "fingerprint": null,
+              "host": "localhost",
+              "id": "rt_local",
+              "kind": "runtime",
+              "lastSeen": null,
+              "machineId": null,
+              "name": "local-runtime",
+              "online": false,
+              "os": "darwin",
+              "publicKey": null,
+              "removedAt": null,
+              "wrapped": false
+            }
+          ],
+          "lastSeen": null,
+          "name": "local-runtime",
+          "online": false,
+          "os": "darwin",
+          "roles": [
+            "worker"
+          ],
+          "signIn": [],
+          "unavailable": []
+        },
+        {
+          "approvalState": "approved",
+          "arch": null,
+          "harnesses": [],
+          "host": null,
+          "id": "key:runtime:rt_parity",
+          "installable": [
+            {
+              "harnessId": "opencode",
+              "name": "OpenCode",
+              "runtimeId": "rt_parity"
+            },
+            {
+              "harnessId": "claude",
+              "name": "Claude Code",
+              "runtimeId": "rt_parity"
+            },
+            {
+              "harnessId": "codex",
+              "name": "Codex CLI",
+              "runtimeId": "rt_parity"
+            },
+            {
+              "harnessId": "grok",
+              "name": "Grok Build",
+              "runtimeId": "rt_parity"
+            }
+          ],
+          "keys": [
+            {
+              "approvalState": "approved",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": null,
+              "createdAt": "<generated>",
+              "fingerprint": null,
+              "host": null,
+              "id": "rt_parity",
+              "kind": "runtime",
+              "lastSeen": "<generated>",
+              "machineId": null,
+              "name": "parity",
+              "online": false,
+              "os": null,
+              "publicKey": null,
+              "removedAt": null,
+              "wrapped": false
+            }
+          ],
+          "lastSeen": "<generated>",
+          "name": "parity",
+          "online": false,
+          "os": null,
+          "roles": [
+            "worker"
+          ],
+          "signIn": [],
+          "unavailable": []
+        },
+        {
+          "approvalState": "removed",
+          "arch": null,
+          "harnesses": [],
+          "host": null,
+          "id": "key:runtime:rt_named",
+          "installable": [],
+          "keys": [
+            {
+              "approvalState": "removed",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": null,
+              "createdAt": "<generated>",
+              "fingerprint": null,
+              "host": null,
+              "id": "rt_named",
+              "kind": "runtime",
+              "lastSeen": null,
+              "machineId": null,
+              "name": "rt_named",
+              "online": false,
+              "os": null,
+              "publicKey": null,
+              "removedAt": "<generated>",
+              "wrapped": false
+            }
+          ],
+          "lastSeen": null,
+          "name": "rt_named",
+          "online": false,
+          "os": null,
+          "roles": [
+            "worker"
+          ],
+          "signIn": [],
+          "unavailable": []
+        },
+        {
+          "approvalState": "pending",
+          "arch": "arm64",
+          "harnesses": [
+            "Claude Code",
+            "Codex CLI"
+          ],
+          "host": "studio.home",
+          "id": "machine:mach_studio",
+          "installable": [
+            {
+              "harnessId": "opencode",
+              "name": "OpenCode",
+              "runtimeId": "rt_pending"
+            },
+            {
+              "harnessId": "grok",
+              "name": "Grok Build",
+              "runtimeId": "rt_pending"
+            }
+          ],
+          "keys": [
+            {
+              "approvalState": "approved",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": "arm64",
+              "createdAt": "<generated>",
+              "fingerprint": "rtfp-0123-4567",
+              "host": "studio.home",
+              "id": "rt_pending",
+              "kind": "runtime",
+              "lastSeen": null,
+              "machineId": "mach_studio",
+              "name": "Studio",
+              "online": false,
+              "os": "darwin",
+              "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+              "removedAt": null,
+              "wrapped": true
+            },
+            {
+              "approvalState": "pending",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": "arm64",
+              "createdAt": "<generated>",
+              "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+              "host": "Studio.local",
+              "id": "cdev_a2e32062e8d39736b0fc",
+              "kind": "device",
+              "lastSeen": "<generated>",
+              "machineId": "mach_studio",
+              "name": "Studio",
+              "online": true,
+              "os": "macos",
+              "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "removedAt": null,
+              "wrapped": false
+            },
+            {
+              "approvalState": "pending",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": "arm64",
+              "createdAt": "<generated>",
+              "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+              "host": "Studio.local",
+              "id": "cdev_7e39ff088e17f443db98",
+              "kind": "device",
+              "lastSeen": "<generated>",
+              "machineId": "mach_studio",
+              "name": "This device",
+              "online": true,
+              "os": "macos",
+              "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+              "removedAt": null,
+              "wrapped": false
+            }
+          ],
+          "lastSeen": "<generated>",
+          "name": "Studio",
+          "online": true,
+          "os": "darwin",
+          "roles": [
+            "worker",
+            "app"
+          ],
+          "signIn": [],
+          "unavailable": []
+        },
+        {
+          "approvalState": "approved",
+          "arch": null,
+          "harnesses": [],
+          "host": null,
+          "id": "key:device:cdev_old",
+          "installable": [],
+          "keys": [
+            {
+              "approvalState": "approved",
+              "approvedAt": null,
+              "approvedBy": null,
+              "arch": null,
+              "createdAt": "<generated>",
+              "fingerprint": "rtfp-old",
+              "host": null,
+              "id": "cdev_old",
+              "kind": "device",
+              "lastSeen": "<generated>",
+              "machineId": null,
+              "name": "cdev_old",
+              "online": false,
+              "os": null,
+              "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+              "removedAt": null,
+              "wrapped": false
+            }
+          ],
+          "lastSeen": "<generated>",
+          "name": "cdev_old",
+          "online": false,
+          "os": null,
+          "roles": [
+            "app"
+          ],
+          "signIn": [],
+          "unavailable": []
+        }
+      ],
+      "credentials": [
+        {
+          "createdAt": "<generated>",
+          "envVar": "CLAUDE_CODE_OAUTH_TOKEN",
+          "harnessId": "claude",
+          "harnessName": "Claude Code",
+          "id": "hcred_2",
+          "kind": "claude_code_oauth_token",
+          "label": "Claude Code OAuth token",
+          "lastUsedAt": null,
+          "profiles": [
+            {
+              "id": "prof_refused",
+              "name": "Personal"
+            }
+          ],
+          "updatedAt": "<generated>"
+        },
+        {
+          "createdAt": "<generated>",
+          "envVar": "CLAUDE_CODE_OAUTH_TOKEN",
+          "harnessId": "claude",
+          "harnessName": "Claude Code",
+          "id": "hcred_1",
+          "kind": "claude_code_oauth_token",
+          "label": "Claude Code OAuth token",
+          "lastUsedAt": "<generated>",
+          "profiles": [
+            {
+              "id": "prof_claude",
+              "name": "Work"
+            }
+          ],
+          "updatedAt": "<generated>"
+        }
+      ],
+      "devices": [
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "kind": "runtime",
+          "lastSeen": null,
+          "machineId": null,
+          "name": "local-runtime",
+          "online": false,
+          "os": "darwin",
+          "publicKey": null,
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "kind": "runtime",
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "name": "parity",
+          "online": false,
+          "os": null,
+          "publicKey": null,
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.home",
+          "id": "rt_pending",
+          "kind": "runtime",
+          "lastSeen": null,
+          "machineId": "mach_studio",
+          "name": "Studio",
+          "online": false,
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "removedAt": null,
+          "wrapped": true
+        },
+        {
+          "approvalState": "removed",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "kind": "runtime",
+          "lastSeen": null,
+          "machineId": null,
+          "name": "rt_named",
+          "online": false,
+          "os": null,
+          "publicKey": null,
+          "removedAt": "<generated>",
+          "wrapped": false
+        },
+        {
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-old",
+          "host": null,
+          "id": "cdev_old",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "name": "cdev_old",
+          "online": false,
+          "os": null,
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "Studio.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "mach_studio",
+          "name": "Studio",
+          "online": true,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+          "host": "Studio.local",
+          "id": "cdev_7e39ff088e17f443db98",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "mach_studio",
+          "name": "This device",
+          "online": true,
+          "os": "macos",
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        }
+      ],
+      "vault": {
+        "createdAt": "<generated>",
+        "id": "vault_install",
+        "recipients": [
+          {
+            "fingerprint": "rtfp-stale",
+            "id": "cdev_old",
+            "kind": "device"
+          },
+          {
+            "fingerprint": "rtfp-0123-4567",
+            "id": "rt_pending",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "bm9uY2U",
+          "salt": "c2FsdA",
+          "v": 1.0
+        },
+        "updatedAt": "<generated>"
+      }
+    }
+  }
+]

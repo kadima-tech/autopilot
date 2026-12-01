@@ -6,6 +6,10 @@
 //! stay small (Postgres caps them at 8000 bytes): a stored chat row travels as
 //! a pointer to its `seq`, and a refresh hint as it is. This side builds them;
 //! the TypeScript API, which still serves the stream, reads them.
+//!
+//! A `runtime-control` message is not for clients: it tells the worker hub,
+//! which holds the runtimes' live connections in the TypeScript API, about a
+//! decision this server made about one of them.
 
 use serde_json::{json, Map, Value};
 
@@ -42,6 +46,29 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     Value::Object(message)
 }
 
+/// What the worker hub does about one runtime after this server decided about it.
+#[contract]
+pub enum RuntimeControlAction {
+    /// Trust the open connection.
+    Approved,
+    /// Reread its agent limit.
+    Limit,
+    /// Close it.
+    Disconnect,
+}
+
+pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
+
+/// A runtime decision for the worker hub; `close` is the WebSocket close code and reason of a disconnect.
+pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Option<(u16, &str)>) -> Value {
+    let mut message = json!({ "kind": "runtime-control", "runtimeId": runtime_id, "action": action.as_str() });
+    if let Some((code, reason)) = close {
+        message["code"] = json!(code);
+        message["reason"] = json!(reason);
+    }
+    message
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +83,10 @@ mod tests {
             json!({ "kind": "planning", "projectId": "p1", "conversationId": "c1" })
         );
         assert_eq!(StreamHintKind::NoteCaptures.as_str(), "note-captures");
+        assert_eq!(
+            runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "runtime rejected"))),
+            json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "disconnect", "code": 4003, "reason": "runtime rejected" })
+        );
+        assert_eq!(runtime_control("rt_1", RuntimeControlAction::Approved, None), json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "approved" }));
     }
 }

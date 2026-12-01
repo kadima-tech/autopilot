@@ -455,6 +455,7 @@ constants! {
     "REFRESH_TOKEN_REFUSAL" => harness_credentials::REFRESH_TOKEN_REFUSAL,
     "RELEASE_STATUS_LABELS" => labels(environments::ReleaseStatus::ALL, environments::ReleaseStatus::as_str, |v| v.label().into()),
     "RUNTIME_APPROVAL_STATES" => runtime_identity::RUNTIME_APPROVAL_STATES,
+    "RUNTIME_CONTROL_ACTIONS" => stream::RUNTIME_CONTROL_ACTIONS,
     "RUNTIME_FINGERPRINT_BYTES" => runtime_identity::RUNTIME_FINGERPRINT_BYTES,
     "RUNTIME_FINGERPRINT_DOMAIN" => runtime_identity::RUNTIME_FINGERPRINT_DOMAIN,
     "RUNTIME_FINGERPRINT_GROUP_SIZE" => runtime_identity::RUNTIME_FINGERPRINT_GROUP_SIZE,

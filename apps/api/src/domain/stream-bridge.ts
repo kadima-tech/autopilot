@@ -1,5 +1,5 @@
 import pg from "pg";
-import { STREAM_NOTIFY_CHANNEL, readBridgedMessage } from "@autopilot/contracts";
+import { STREAM_NOTIFY_CHANNEL, readBridgedMessage, type RuntimeControlMessage } from "@autopilot/contracts";
 import type { EventStore, StreamMessage } from "./store";
 
 /**
@@ -10,9 +10,16 @@ import type { EventStore, StreamMessage } from "./store";
  * API still serves `/api/stream`, so it listens and publishes each message on
  * its bus like its own. See `packages/contracts/src/stream.ts`.
  */
-export async function publishBridged(store: EventStore, payload: string): Promise<boolean> {
+export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
+
+export async function publishBridged(store: EventStore, payload: string, runtimeControl?: RuntimeControlHandler): Promise<boolean> {
   const message = readBridgedMessage(payload);
   if (!message) return false;
+  if (message.kind === "runtime-control") {
+    if (!runtimeControl) return false;
+    await runtimeControl(message);
+    return true;
+  }
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
   store.bus.emit("message", message as StreamMessage);
   return true;
@@ -27,8 +34,10 @@ export function listenForBridgedMessages(
   url: string,
   store: EventStore,
   log: (message: string) => void = (message) => console.warn(message),
-): { stop(): void } {
+): { stop(): void; onRuntimeControl(handler: RuntimeControlHandler): void } {
   let stopped = false;
+  // Set once the worker hub exists; a runtime decision before then has no live connection to act on.
+  let runtimeControl: RuntimeControlHandler | undefined;
   let client: pg.Client | null = null;
   let retry: NodeJS.Timeout | null = null;
   let delay = 500;
@@ -57,7 +66,7 @@ export function listenForBridgedMessages(
       const payload = notification.payload;
       if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
       queue = queue
-        .then(() => publishBridged(store, payload))
+        .then(() => publishBridged(store, payload, runtimeControl))
         .catch((error) =>
           log(`[api] stream bridge: could not publish a message: ${error instanceof Error ? error.message : String(error)}`),
         );
@@ -81,6 +90,9 @@ export function listenForBridgedMessages(
 
   void connect();
   return {
+    onRuntimeControl(handler) {
+      runtimeControl = handler;
+    },
     stop() {
       stopped = true;
       if (retry) clearTimeout(retry);

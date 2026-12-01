@@ -119,17 +119,25 @@ export async function storeClientDevice(
   return id;
 }
 
-/** The operator's decision; a removed device loses its wrapped copy of the vault key. */
-export async function decideClientDevice(db: Db, id: string, state: "approved" | "removed") {
+/**
+ * The operator's decision about a runtime or a client device, as the Rust
+ * server's approvals store it (apps/server/src/domain/approvals.rs). A
+ * refused or removed key loses its wrapped copy of the vault key.
+ */
+export async function decideApproval(db: Db, kind: "runtime" | "device", id: string, state: "approved" | "rejected" | "removed") {
+  const table = kind === "runtime" ? "runtimes" : "client_devices";
+  const runtimeOnly = kind === "runtime" ? ", legacy_unclaimed = false" : "";
   if (state === "approved") {
     await db.rows(
-      `update client_devices set approval_state = 'approved', approved_by = 'local-user', approved_at = now(), removed_at = null where id = $1`,
+      `update ${table} set approval_state = 'approved', approved_by = 'local-user', approved_at = now(), rejected_at = null, removed_at = null
+         ${kind === "runtime" ? ", key_changed_at = null" : ""}${runtimeOnly} where id = $1`,
       [id],
     );
     return;
   }
-  await db.rows(`update client_devices set approval_state = 'removed', approved_by = null, approved_at = null, removed_at = now() where id = $1`, [id]);
-  await db.rows(`delete from credential_vault_recipients where recipient_kind = 'device' and recipient_id = $1`, [id]);
+  const at = state === "rejected" ? "rejected_at = now()" : "removed_at = now()";
+  await db.rows(`update ${table} set approval_state = $2, approved_by = null, approved_at = null, ${at}${runtimeOnly} where id = $1`, [id, state]);
+  await db.rows(`delete from credential_vault_recipients where recipient_kind = $1 and recipient_id = $2`, [kind, id]);
 }
 
 /*
@@ -157,4 +165,36 @@ export async function storeProjectNote(
   const note = await getProjectNoteView(db, projectId, id);
   if (!note) throw new Error("the note was not stored");
   return note;
+}
+
+/*
+ * Settings › Access, written as the Rust server's investigation routes write
+ * it (apps/server/src/domain/investigations.rs). This API still runs the
+ * agent's investigation tool, which reads these rows.
+ */
+
+export async function addInvestigationRule(
+  db: Db,
+  rule: { level: "user" | "project" | "computer"; behavior: "allow" | "ask" | "deny"; pattern: string; projectId?: string | null; runtimeId?: string | null },
+): Promise<string> {
+  const id = newId("irl");
+  await db.rows(
+    `insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id, source, created_by)
+     values ($1, $2, $3, $4, $5, $6, $6, 'settings', 'local-user')`,
+    [id, rule.level, rule.behavior, rule.pattern, rule.projectId ?? null, rule.runtimeId ?? null],
+  );
+  return id;
+}
+
+/** A target's reach, or its revocation (the next read asks again). */
+export async function setInvestigationTarget(db: Db, id: string, change: { reach: "computer" | "project" } | "revoked") {
+  if (change === "revoked") await db.rows(`update investigation_targets set state = 'revoked', revoked_at = now() where id = $1`, [id]);
+  else await db.rows(`update investigation_targets set reach = $2 where id = $1`, [id, change.reach]);
+}
+
+export async function setInvestigationMode(db: Db, projectId: string, mode: "ask" | "acceptReads" | "bypass") {
+  await db.rows(
+    `update projects set configuration = coalesce(configuration, '{}'::jsonb) || jsonb_build_object('investigateMode', $2::text), updated_at = now() where id = $1`,
+    [projectId, mode],
+  );
 }

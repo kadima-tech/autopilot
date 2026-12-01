@@ -27,10 +27,19 @@ import {
   saveVault,
   vaultEnvelopeForRuntime,
 } from "./harness-credentials";
-import { decideClientDevice, storeClientDevice } from "./testing";
+import { decideApproval, storeClientDevice } from "./testing";
 import { importProfile, listProfiles } from "./harness-profiles";
-import { getVaultRotation, getVaultSettings } from "./vault-settings";
-import { removeRuntime } from "./runtime-identity";
+import { getVaultRotation } from "./vault-settings";
+
+/** Whether the vault holds a wrapped copy of its key for this runtime or device. */
+async function holdsWrap(db: Db, kind: "runtime" | "device", id: string): Promise<boolean> {
+  return Boolean(await db.one(`select 1 from credential_vault_recipients where recipient_kind = $1 and recipient_id = $2`, [kind, id]));
+}
+
+/** Whether the audit ledger has an entry for this action (and actor). */
+async function audited(db: Db, action: string, actorId?: string): Promise<boolean> {
+  return Boolean(await db.one(`select 1 from settings_audit where action = $1 and ($2::text is null or actor_id = $2)`, [action, actorId ?? null]));
+}
 
 interface Recipient {
   publicKey: string;
@@ -402,10 +411,10 @@ test("rotating a credential changes every next lease while the in-flight lease k
   assert.deepEqual(next.credential?.ciphertext, newCiphertext, "the next lease on every approved runtime uses the new value");
   assert.equal(await decryptHarnessCredential(vaultKey, next.credential!.ciphertext), "sk-ant-oat01-new-value");
 
-  const settings = await getVaultSettings(db);
-  assert.equal(settings.credentials.length, 1);
-  assert.notEqual(settings.credentials[0]?.lastUsedAt, null);
-  assert.ok(settings.audit.some((entry) => entry.action === "credential.rotate" && entry.actorId === "local-user"));
+  const used = await db.rows<any>(`select last_used_at from harness_credentials`);
+  assert.equal(used.length, 1);
+  assert.notEqual(used[0].last_used_at, null);
+  assert.ok(await audited(db, "credential.rotate", "local-user"));
   await db.close();
 });
 
@@ -434,7 +443,7 @@ test("revoking a runtime deletes its wrap, refuses leases and keeps the remainin
   const ciphertext = await encryptHarnessCredential(vaultKey, "sk-ant-oat01-revoke");
   assert.equal((await saveCredential(db, { profileId: "prof_test", kind: "claude_code_oauth_token", ciphertext })).ok, true);
 
-  assert.equal(await removeRuntime(db, "rt_test", "local-user"), true);
+  await decideApproval(db, "runtime", "rt_test", "removed");
   assert.equal(await vaultEnvelopeForRuntime(db, "rt_test", removed.fingerprint), null);
   assert.deepEqual(await credentialProbesForRuntime(db, "rt_test", removed.fingerprint), []);
   const refused = await leaseCredentialFor(db, "rt_test", "prof_test");
@@ -445,11 +454,7 @@ test("revoking a runtime deletes its wrap, refuses leases and keeps the remainin
   assert.equal(survivorLease.ok, true);
   if (survivorLease.ok) assert.deepEqual(survivorLease.credential?.ciphertext, ciphertext);
 
-  const settings = await getVaultSettings(db);
-  const revoked = settings.devices.find((device) => device.id === "rt_test");
-  assert.equal(revoked?.approvalState, "removed");
-  assert.equal(revoked?.wrapped, false);
-  assert.ok(settings.audit.some((entry) => entry.action === "runtime.revoke" && entry.subjectId === "rt_test"));
+  assert.equal(await holdsWrap(db, "runtime", "rt_test"), false);
   await db.close();
 });
 
@@ -465,7 +470,7 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
   );
   const deviceKey = recipient();
   const deviceId = await storeClientDevice(db, { name: "Studio Mac", os: "darwin", arch: "arm64", publicKey: deviceKey.publicKey });
-  await decideClientDevice(db, deviceId, "approved");
+  await decideApproval(db, "device", deviceId, "approved");
 
   const oldVaultKey = await createVaultKey();
   const recoveryKey = await createRecoveryKey();
@@ -487,7 +492,7 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
 
   // Revoke one runtime before rotating. Its wrap is gone, and it must never
   // receive the new one.
-  assert.equal(await removeRuntime(db, "rt_revoked", "local-user"), true);
+  await decideApproval(db, "runtime", "rt_revoked", "removed");
   const rotationRead = await getVaultRotation(db);
   assert.equal(rotationRead.credentials.length, 1);
   const rowId = rotationRead.credentials[0]!.id;
@@ -529,11 +534,10 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
   // The user's recovery key still restores the new vault key.
   assert.equal(await restoreVaultKey(newRecoveryWrap, recoveryKey), newVaultKey);
 
-  const settings = await getVaultSettings(db);
-  assert.equal(settings.devices.find((device) => device.id === "rt_test")?.wrapped, true);
-  assert.equal(settings.devices.find((device) => device.id === deviceId)?.wrapped, true);
-  assert.equal(settings.devices.find((device) => device.id === "rt_revoked")?.wrapped, false);
-  assert.ok(settings.audit.some((entry) => entry.action === "vault.rotate"));
+  assert.equal(await holdsWrap(db, "runtime", "rt_test"), true);
+  assert.equal(await holdsWrap(db, "device", deviceId), true);
+  assert.equal(await holdsWrap(db, "runtime", "rt_revoked"), false);
+  assert.ok(await audited(db, "vault.rotate"));
 
   // A partial rotation is refused and changes nothing.
   const before = await db.one<any>(`select ciphertext::text as text from harness_credentials where id=$1`, [rowId]);
@@ -557,7 +561,7 @@ test("revoking a client device deletes its wrapped copy and records who did it",
   const device = recipient();
   const deviceId = await storeClientDevice(db, { name: "MacBook Air", os: "darwin", publicKey: device.publicKey });
   assert.equal((await saveVault(db, { recoveryWrap, recipients: [await vaultFor(key, vaultKey)] })).ok, true);
-  await decideClientDevice(db, deviceId, "approved");
+  await decideApproval(db, "device", deviceId, "approved");
   assert.equal(
     (await rewrapVault(db, {
       recipients: [
@@ -567,45 +571,8 @@ test("revoking a client device deletes its wrapped copy and records who did it",
     })).ok,
     true,
   );
-  assert.equal((await getVaultSettings(db)).devices.find((row) => row.id === deviceId)?.wrapped, true);
-
-  await decideClientDevice(db, deviceId, "removed");
-  const settings = await getVaultSettings(db);
-  const revoked = settings.devices.find((row) => row.id === deviceId);
-  assert.equal(revoked?.approvalState, "removed");
-  assert.equal(revoked?.wrapped, false);
+  assert.equal(await holdsWrap(db, "device", deviceId), true);
+  await decideApproval(db, "device", deviceId, "removed");
+  assert.equal(await holdsWrap(db, "device", deviceId), false);
   await db.close();
-});
-
-test("Settings lists a computer once when its app and its worker report the same machine", async (t) => {
-  const db = await openMemoryDb();
-  t.after(() => db.close());
-  await seed(db);
-  await db.rows(
-    `update runtimes set name = 'runtime-mbp.home', host = 'mbp.home', machine_id = 'mach_same',
-       capabilities = $1::jsonb where id = 'rt_test'`,
-    [JSON.stringify({ harnesses: [{ id: "codex", name: "Codex CLI", installed: true, status: "ready" }, { id: "grok", name: "Grok Build", installed: false, status: "missing" }] })],
-  );
-  const app = recipient();
-  await storeClientDevice(db, {
-    name: "Sjaak's MacBook Pro",
-    host: "MBP.local",
-    os: "macos",
-    arch: "aarch64",
-    machineId: "mach_same",
-    publicKey: app.publicKey,
-  });
-  const other = recipient();
-  await storeClientDevice(db, { name: "Studio", machineId: "mach_other", publicKey: other.publicKey });
-
-  const settings = await getVaultSettings(db);
-  assert.equal(settings.devices.length, 3, "the keys are still listed individually");
-  const macbook = settings.computers.find((computer) => computer.id === "machine:mach_same");
-  assert.ok(macbook);
-  assert.equal(macbook.name, "Sjaak's MacBook Pro", "the person's name for the machine wins over a generated one");
-  assert.deepEqual(macbook.roles, ["worker", "app"]);
-  assert.deepEqual(macbook.harnesses, ["Codex CLI"], "only harnesses the worker reported ready");
-  assert.equal(macbook.approvalState, "pending", "the app's new key still needs approval");
-  assert.deepEqual(macbook.keys.map((key) => key.kind).sort(), ["device", "runtime"]);
-  assert.equal(settings.computers.length, 2);
 });
