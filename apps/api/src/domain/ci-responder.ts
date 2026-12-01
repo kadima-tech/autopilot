@@ -603,7 +603,7 @@ export class CiResponder {
             reason: opened.message || "The engineer could not be started.",
           });
         }
-        this.ports.log(`${target.repositoryName}: the fix was not started`);
+        this.ports.log(`${target.repositoryName}: the fix was not started: ${opened.message || "no reason given"}`);
         return watch;
       }
       this.ports.log(`${target.repositoryName}: ${target.branch} is red at ${signal.sha.slice(0, 12)}; a fix ${opened.state}`);
@@ -625,7 +625,7 @@ interface DispatchCommands {
     taskId: string,
     actorId: string,
     trigger: string,
-    overrides?: { repoId?: string; objective?: string },
+    overrides?: { repoId?: string; objective?: string; fromWorkflow?: boolean },
   ): Promise<CommandResult>;
 }
 
@@ -693,7 +693,12 @@ export function engineeringDispatch(db: DispatchDb, commands: DispatchCommands):
       const taskId = taskIdOf(created);
       if (!taskId) return { taskId: null, workstreamId: null, state: "refused", message: "The ticket could not be created." };
       try {
-        const started = await commands.startProjectTask(taskId, CI_RESPONDER_ACTOR, "ci", { repoId: work.repoId, objective: work.objective });
+        // The workflow already carried this to Engineering; offering it at the entry again would hand a red main branch to Discovery.
+        const started = await commands.startProjectTask(taskId, CI_RESPONDER_ACTOR, "ci", {
+          repoId: work.repoId,
+          objective: work.objective,
+          fromWorkflow: true,
+        });
         return await startImmediately(commands, taskId, started);
       } catch (err) {
         return { taskId, workstreamId: null, state: "refused", message: errorMessage(err) };
