@@ -404,12 +404,14 @@ paths:
       summary: List a project's MCP servers
       description: |
         The project's own MCP servers for its MCPs tab: each one's state
-        (`configured`, `missing_credentials` or `unavailable`), which of its
-        credentials are stored (never a value) and the agents granted it,
+        (`configured`, `missing_credentials`, `needs_sign_in` or
+        `unavailable`), which of its credentials are stored (never a value),
+        an OAuth server's sign-in (never a token) and the agents granted it,
         plus the agents the project can grant. Writes are the
-        `project.mcp.save`, `project.mcp.remove` and `project.mcp.credential`
-        commands; an agent started in the project is leased only the servers
-        granted to it.
+        `project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`,
+        `project.mcp.oauth.start` and `project.mcp.oauth.disconnect` commands;
+        an agent started in the project is leased only the servers granted to
+        it.
       parameters:
         - $ref: "#/components/parameters/ProjectsProjectId"
       responses:
@@ -435,10 +437,27 @@ paths:
                       type: object
                       properties:
                         id: { type: string }
+                        projectId: { type: string }
                         name: { type: string }
                         description: { type: string }
                         transport: { type: string, enum: [stdio, http] }
-                        status: { type: string, enum: [configured, missing_credentials, unavailable] }
+                        command: { type: [string, "null"], description: A stdio server's command. }
+                        args: { type: array, items: { type: string } }
+                        url: { type: [string, "null"], description: An HTTP server's URL. }
+                        status: { type: string, enum: [configured, missing_credentials, needs_sign_in, unavailable] }
+                        lastError: { type: [string, "null"], description: Why the last run that loaded it could not reach it. }
+                        lastCheckedAt: { type: [string, "null"] }
+                        createdAt: { type: string }
+                        updatedAt: { type: string }
+                        auth: { type: string, enum: [credentials, oauth] }
+                        oauthClientId: { type: [string, "null"] }
+                        oauth:
+                          type: [object, "null"]
+                          properties:
+                            connected: { type: boolean }
+                            expiresAt: { type: [string, "null"] }
+                            error: { type: [string, "null"] }
+                          required: [connected, expiresAt, error]
                         credentials:
                           type: array
                           items:
@@ -449,7 +468,7 @@ paths:
                               stored: { type: boolean }
                             required: [envVar, label, stored]
                         access: { type: array, items: { type: string } }
-                      required: [id, name, transport, status, credentials, access]
+                      required: [id, projectId, name, description, transport, command, args, url, status, credentials, auth, oauthClientId, oauth, access, lastError, lastCheckedAt, createdAt, updatedAt]
                 required: [projectId, agents, servers]
         "404":
           description: No project has that id.
@@ -457,6 +476,35 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
               example: { ok: false, error: Unknown project }
+  /api/mcp-oauth/callback:
+    get:
+      summary: Finish signing in to an OAuth MCP server
+      description: |
+        Where the browser returns after the sign-in `project.mcp.oauth.start`
+        opened. The single-use `state` names the sign-in; its `code` is
+        exchanged (with the PKCE verifier) for tokens that go straight to the
+        project credential store, and the server shows as connected. Needs no
+        operator token: the state is the proof. The answer is a page for the
+        browser, never a token.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string }, description: The sign-in this return is for. }
+        - { name: code, in: query, schema: { type: string }, description: The authorization code. }
+        - { name: error, in: query, schema: { type: string }, description: Why the authorization server did not sign in. }
+        - { name: error_description, in: query, schema: { type: string }, description: The authorization server's explanation. }
+      responses:
+        "200":
+          description: The server is signed in.
+          content:
+            text/html:
+              schema: { type: string }
+        "400":
+          description: |
+            The state is missing, expired or already used, the sign-in was
+            cancelled, or the code could not be exchanged. The page says which.
+          content:
+            text/html:
+              schema: { type: string }
   /api/projects/{id}/ci:
     get:
       summary: Get a project's default-branch CI

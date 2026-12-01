@@ -148,6 +148,8 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         // The broker mint carries its own lease-bound capability, checked on every call.
         || (pathname == "/api/broker/mint" && method == Method::POST)
         || pathname == "/api/mcp"
+        // The browser returning from an MCP server's OAuth sign-in; its single-use state is the proof.
+        || (pathname == "/api/mcp-oauth/callback" && method == Method::GET)
         || pathname.starts_with("/api/git/")
         // Forge CI hooks sign the body. They do not carry the operator token.
         || (pathname == "/api/hooks/ci" && method == Method::POST)
