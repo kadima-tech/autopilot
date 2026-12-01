@@ -177,6 +177,7 @@ export class NodeTurnSource implements TurnSource {
       try {
         const billed = await billChatTurn(this.db, {
           turnId: String(turn.id),
+          turnTable: "node_turns",
           leaseId,
           adapter: String(turn.adapter),
           profileId: account.profileId,
