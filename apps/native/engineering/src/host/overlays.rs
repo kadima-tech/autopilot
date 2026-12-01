@@ -140,6 +140,10 @@ impl AppWindow {
                     window.focus(&this.focus);
                     cx.notify();
                 }
+                NewTaskEvent::Submitted => {
+                    window.focus(&this.focus);
+                    cx.notify();
+                }
                 NewTaskEvent::Created { workstream, .. } => {
                     this.overlays.new_task = None;
                     window.focus(&this.focus);

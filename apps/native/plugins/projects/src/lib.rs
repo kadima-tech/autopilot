@@ -429,6 +429,7 @@ impl ProjectsScreen {
                 this.new_task = None;
                 cx.notify();
             }
+            NewTaskEvent::Submitted => cx.notify(),
             NewTaskEvent::Created {
                 project,
                 workstream,
