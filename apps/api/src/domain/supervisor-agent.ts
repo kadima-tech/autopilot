@@ -1,7 +1,7 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import {
-  leaseChat, projectHarnessAccount, projectHarnessPolicy, SUPERVISOR_ID, VOICE_CHAT_ID,
+  AGENT_REPLY_EVENT, leaseChat, projectHarnessAccount, projectHarnessPolicy, SUPERVISOR_ID, VOICE_CHAT_ID,
   type ChatRef, type LeaseToolGrant, type SupervisorOverview, type VoiceVia,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -21,6 +21,7 @@ import { ChatError, type ChatSendInput } from "./chat/engine";
 import { toIso } from "../db";
 import { agentStreamRows } from "./chat/agent-stream";
 import { effectiveConfiguration } from "./app-settings";
+import type { AgentThreads } from "./agent-threads";
 
 type Row = Record<string, any>;
 const SURFACES = ["supervisor"] as const;
@@ -28,10 +29,16 @@ const SURFACES = ["supervisor"] as const;
 /** The chats on the supervisor surface: the Head of Product's and the voice agent's. */
 export const SUPERVISOR_CHAT_IDS: readonly string[] = [SUPERVISOR_ID, VOICE_CHAT_ID];
 export const supervisorRef = (id: string): ChatRef => ({ surface: "supervisor", id });
-/** The latest user message of a Head of Product turn, for the prompt beside its context file. */
+/**
+ * The latest message of a Head of Product turn, for the prompt beside its
+ * context file: the user's, or a PM's reply to a question it asked.
+ */
 export function headOfProductMessage(transcript: Row[]): { message?: string } {
   const latest = transcript.at(-1);
-  return latest?.type === "user.message" && latest.text ? { message: `The user's message:\n${String(latest.text)}` } : {};
+  if (!latest?.text) return {};
+  if (latest.type === "user.message") return { message: `The user's message:\n${String(latest.text)}` };
+  if (latest.type === AGENT_REPLY_EVENT) return { message: `A reply to a question you asked (from an agent, not the user):\n${String(latest.text)}\n\nCarry on with what you asked it for, and tell the user what it means for them.` };
+  return {};
 }
 export const supervisorBusyMessage = (voice: boolean) =>
   `${voice ? "The voice agent" : "The Head of Product"} is still responding. Wait or stop this turn before sending.`;
@@ -63,7 +70,7 @@ export class SupervisorAgent implements TurnSource {
   readonly handles = SURFACES;
   private active = new ActiveTurns();
   private voice: VoiceTurns | null = null;
-  constructor(private db: Db, private store: EventStore, private overview: () => Promise<SupervisorOverview>, private dataDir: string) {}
+  constructor(private db: Db, private store: EventStore, private overview: () => Promise<SupervisorOverview>, private dataDir: string, private threads?: AgentThreads) {}
   attachVoice(voice: VoiceTurns) { this.voice = voice; }
   get voiceTurns() { return this.voice; }
   get activeCount() { return this.active.size; }
@@ -158,9 +165,11 @@ export class SupervisorAgent implements TurnSource {
         if ((turn.data?.projectIds??[]).some((id:string)=>!ids.includes(id))) {
           throw new Error("Project access changed while this question was queued. Ask again.");
         }
+        // Every reply to the Head of Product's questions written so far is in what this turn reads.
+        await this.threads?.markRead(supervisorRef(String(turn.chat_id)));
         // A streamed draft (`final:false`) is never part of the conversation the next turn reads.
         const transcript = (await this.db.rows<Row>(`select type,payload->>'text' as text,payload->>'origin' as origin from events e
-          where e.chat_surface='supervisor' and e.chat_id=$1 and e.type in ('user.message','agent.message')
+          where e.chat_surface='supervisor' and e.chat_id=$1 and e.type in ('user.message','agent.message','${AGENT_REPLY_EVENT}')
             and coalesce(e.payload->>'final','true')<>'false'
             and not exists(select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scope(id) where not (scope.id=any($2::text[])))
           order by e.seq desc limit 80`,[turn.chat_id,ids])).reverse();
@@ -223,6 +232,31 @@ export class SupervisorAgent implements TurnSource {
     const said = status === "completed" ? summary : status === "failed" && via ? spokenTurnFailure(String(turn.adapter), error) : null;
     if (said) await this.event(id,"agent.message",{text:said,final:true,...(via?{via}:{})});
     await this.event(id,"turn.status",{status,error:error??null});
+    // A PM's reply that arrived while this turn ran starts the next one.
+    await this.threads?.wake(supervisorRef(String(turn.chat_id)));
+  }
+  /**
+   * Start a Head of Product turn for the PMs' replies it has not read, unless
+   * one is running. It runs on the harness of its latest turn and starts from
+   * no message of the user's; the replies are in what it reads.
+   */
+  async continueWithReplies(ref: ChatRef) {
+    if (ref.id !== SUPERVISOR_ID || !this.threads) return;
+    const reply = await this.threads.unread(ref);
+    if (!reply) return;
+    const latest = await this.db.one<Row>(`select adapter,model,profile_id from chat_turns where surface='supervisor' and chat_id=$1 order by created_at desc, id desc limit 1`,[ref.id]);
+    if (!latest) return;
+    const projectIds = (await this.overview()).projects.map(p=>p.id);
+    const turnId = newId("sturn");
+    const events = await this.db.tx(async db => {
+      // The partial unique index refuses a second live turn: a running one reads the reply when it ends.
+      const inserted = await db.one(`insert into chat_turns(id,surface,chat_id,request_key,adapter,model,profile_id,data)
+        values($1,'supervisor',$2,$3,$4,$5,$6,$7::jsonb) on conflict do nothing returning id`,
+        [turnId,ref.id,`agent-reply:${reply}`,latest.adapter,latest.model??"",latest.profile_id??null,JSON.stringify({projectIds,continuation:"agent_reply"})]);
+      if (!inserted) return [];
+      return [await this.store.appendChat(ref,turnId,"turn.status",{status:"queued",projectIds},{db})];
+    });
+    this.store.publishChat(events);
   }
   async cancel(id: string) {
     const turn = await this.db.one<Row>(`select runtime_id from chat_turns where id=$1 and surface='supervisor' and status in ('queued','running')`,[id]);

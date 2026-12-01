@@ -58,6 +58,7 @@
 //!   and testable without a window.
 
 pub mod access_inventory;
+pub mod agent_thread;
 pub mod investigate;
 pub mod actions;
 pub mod api;

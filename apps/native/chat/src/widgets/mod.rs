@@ -5,6 +5,7 @@
 
 mod a2ui;
 mod activity;
+mod agent_thread;
 mod agent_stream;
 mod approval;
 mod card;
@@ -17,6 +18,7 @@ mod tool;
 
 pub use a2ui::{A2uiStore, Reply, SurfaceView};
 pub use activity::Activity;
+pub use agent_thread::AgentThread;
 pub use agent_stream::{GitCommit, RunProgress, TestResult};
 pub use tool::ToolCallRow;
 pub use approval::{
@@ -44,6 +46,7 @@ pub fn builtins() -> WidgetRegistry {
         .with(Line)
         .with(Thinking)
         .with(Activity)
+        .with(AgentThread)
         .with(Approval)
         .with(ConfigurationRequest)
         .with(RunStatus)

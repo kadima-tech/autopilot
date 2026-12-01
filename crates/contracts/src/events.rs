@@ -4,6 +4,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::agent_threads::{AgentAuthorInput, AgentThreadRef};
 use crate::attachments::{AttachmentRef, ImageOutput};
 use crate::domain::{PushRefusalKind, Risk, Severity, WorkspaceMode, WorkstreamStatus};
 use crate::visual_evidence::VisualEvidence;
@@ -525,6 +526,10 @@ pub struct UserMessage {
     pub text: String,
     #[contract(default)]
     pub attachments: Vec<AttachmentRef>,
+    /// Another agent wrote it (`agent_threads`), not the user.
+    pub from: Option<AgentAuthorInput>,
+    /// It is that agent's question in an agent-to-agent thread; the transcript shows one line for it.
+    pub agent_thread: Option<AgentThreadRef>,
 }
 
 #[contract]

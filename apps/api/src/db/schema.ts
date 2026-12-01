@@ -1160,6 +1160,49 @@ create table if not exists planning_breakouts (
 create index if not exists planning_breakouts_project_idx on planning_breakouts (project_id, updated_at desc);
 create index if not exists planning_breakouts_parent_idx on planning_breakouts (parent_conversation_id, updated_at desc);
 
+-- Agent threads (agent-threads.ts): one per pair of agents, the asking chat
+-- and the agent it asks (a project's PM, or a workstream's worker). The
+-- answerer's chat is where it answers: the PM's hidden thread conversation,
+-- or the workstream itself.
+create table if not exists agent_threads (
+ id text primary key,
+ project_id text not null references projects(id) on delete cascade,
+ asker_kind text not null,
+ asker_surface text not null,
+ asker_chat_id text not null,
+ asker_name text not null,
+ answerer_kind text not null,
+ answerer_id text not null,
+ answerer_surface text not null,
+ answerer_chat_id text not null,
+ answerer_name text not null,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ unique (asker_surface, asker_chat_id, answerer_kind, answerer_id),
+ check (asker_kind in ('head_of_product','pm')),
+ check (answerer_kind in ('pm','workstream'))
+);
+create index if not exists agent_threads_answerer_idx on agent_threads (answerer_surface, answerer_chat_id);
+-- One question and its reply. delivered_at is when the asking agent's turn
+-- took the reply; until then a turn of its own is started for it.
+create table if not exists agent_exchanges (
+ id text primary key,
+ thread_id text not null references agent_threads(id) on delete cascade,
+ request_key text not null,
+ asked_turn_id text,
+ question text not null,
+ status text not null default 'waiting',
+ answer text,
+ answer_turn_id text,
+ error text,
+ created_at timestamptz not null default now(),
+ answered_at timestamptz,
+ delivered_at timestamptz,
+ unique (thread_id, request_key),
+ check (status in ('waiting','asked','answered','failed'))
+);
+create index if not exists agent_exchanges_thread_idx on agent_exchanges (thread_id, created_at);
+
 -- One row per reported worker event; the primary key is the dedupe rule.
 -- The report itself is the pm.report row in the PM conversation.
 create table if not exists pm_reports (

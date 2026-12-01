@@ -12,6 +12,7 @@ use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
+use crate::agent_threads::{agent_author, AGENT_THREAD_EVENT};
 use crate::attachments::parse_image_output;
 use crate::design_review::{design_gates, DesignConversationEntry, DesignConversationKind, DesignConversationRole, DesignReviewView, DesignStage, DesignVersionView, DesignVisualOption};
 use crate::domain::ChatDeliveryMode;
@@ -61,6 +62,8 @@ pub enum ToolGrantId {
     PlanningMemory,
     #[contract(rename = "planning.initiative")]
     PlanningInitiative,
+    #[contract(rename = "planning.ask")]
+    PlanningAsk,
     #[contract(rename = "memory.propose")]
     MemoryPropose,
 }
@@ -101,6 +104,8 @@ pub enum WidgetKind {
     ConfigRequest,
     #[contract(rename = "pm.report")]
     PmReport,
+    #[contract(rename = "agent.thread")]
+    AgentThread,
     #[contract(rename = "design.brief")]
     DesignBrief,
     #[contract(rename = "design.stage")]
@@ -277,6 +282,10 @@ pub struct ChatEntry {
     /// A user message that waited behind a running turn.
     #[contract(optional)]
     pub delivery: Option<ChatDelivery>,
+    /// The agent that wrote a user-role message (the Head of Product or a PM
+    /// instructing another agent), by name. Absent on the user's own messages.
+    #[contract(optional)]
+    pub author: Option<String>,
 }
 
 impl ChatEntry {
@@ -294,6 +303,7 @@ impl ChatEntry {
             activity: None,
             widget: None,
             delivery: None,
+            author: None,
         }
     }
 }
@@ -850,6 +860,22 @@ fn widget_entry(row: &ChatEventRow, role: ChatRole, kind: WidgetKind, data: Valu
     entry
 }
 
+/// A message sent into a chat: the user's, or another agent's under its name (`agent_threads`).
+fn message_entry(row: &ChatEventRow) -> ChatEntry {
+    let p = &row.payload;
+    let mut entry = text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"));
+    entry.author = agent_author(p).map(|author| author.name);
+    entry
+}
+
+/// One agent-to-agent exchange's line in a main conversation. The row names
+/// only the thread and exchange; the API fills in the two agents, where the
+/// exchange stands and the thread behind it (`AgentThreadView`).
+fn agent_thread_entry(row: &ChatEventRow) -> ChatEntry {
+    let p = &row.payload;
+    widget_entry(row, ChatRole::System, WidgetKind::AgentThread, json!({ "threadId": s(p.get("threadId")), "exchangeId": s(p.get("exchangeId")) }), None)
+}
+
 fn thinking_entry(row: &ChatEventRow) -> ChatEntry {
     let mut entry = base(row, ChatRole::Agent, ChatEntryKind::Thinking, None);
     entry.text = Some(s(row.payload.get("text")));
@@ -1004,7 +1030,8 @@ fn workstream_entries(row: &ChatEventRow, state: &WorkstreamState) -> Vec<ChatEn
         return Vec::new();
     }
     vec![match kind {
-        "user.message" => text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments")),
+        "user.message" => message_entry(row),
+        AGENT_THREAD_EVENT => agent_thread_entry(row),
         "task.created" => {
             let objective = crate::js::trim(&s(p.get("objective"))).to_string();
             let prompt = if objective.is_empty() { crate::js::trim(&s(p.get("title"))).to_string() } else { objective };
@@ -1112,6 +1139,7 @@ pub const PLANNING_TRANSCRIPT_TYPES: &[&str] = &[
     "approval.requested",
     "approval.resolved",
     PM_REPORT_EVENT,
+    AGENT_THREAD_EVENT,
 ];
 
 /// What an intent-only surface folds into its activity burst: the control
@@ -1237,7 +1265,7 @@ impl ChatProjection for PlanningProjection {
         let p = &row.payload;
         match row.kind.as_str() {
             "user.message" => {
-                let mut entry = text_entry(row, ChatRole::User, s(p.get("text")), p.get("attachments"));
+                let mut entry = message_entry(row);
                 entry.delivery = chat_delivery(Some(p));
                 vec![entry]
             }
@@ -1297,6 +1325,7 @@ impl ChatProjection for PlanningProjection {
                 )]
             }
             PM_REPORT_EVENT => vec![widget_entry(row, ChatRole::System, WidgetKind::PmReport, json!({ "report": p }), None)],
+            AGENT_THREAD_EVENT => vec![agent_thread_entry(row)],
             "refinement.started" => {
                 let session = context.refinements.iter().find(|item| p.get("sessionId") == Some(&Value::String(item.id.clone())));
                 match session {

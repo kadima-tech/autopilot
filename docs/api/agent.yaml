@@ -1338,9 +1338,12 @@ paths:
         that turn's bearer token: `context` (read the project, one ticket or
         workstream, or search tickets), `focus` (the context panel), `action`
         (propose a board change or a worker start), `plan`, `refine`, `note`,
-        `memory` and `config` (ask the user for a setting). A breakout gets a
-        narrower set: it cannot rewrite the plan or start workers, and only a PM
-        conversation assesses memory or asks for configuration. A tool whose
+        `memory`, `config` (ask the user for a setting), `initiative` and
+        `ask` (ask one of the project's workers a question in an agent-to-agent
+        thread). A breakout gets a narrower set: it cannot rewrite the plan,
+        start workers or ask them, and only a PM conversation assesses memory
+        or asks for configuration. A PM answering another agent's question in
+        a thread may only read context and ask. A tool whose
         grant was revoked is refused on the next call. The body is checked
         before the token.
       security:
@@ -1352,7 +1355,7 @@ paths:
             schema:
               type: object
               properties:
-                tool: { type: string, enum: [context, focus, action, plan, refine, note, memory, config] }
+                tool: { type: string, enum: [context, focus, action, plan, refine, note, memory, config, initiative, ask] }
                 input: { description: "The tool's input. For `context`: one of `taskId`, `workstreamId`, `query`, or `turn: full`." }
               required: [tool]
             example: { tool: context, input: { query: tags } }
@@ -1395,8 +1398,10 @@ paths:
       description: |
         One tool call from a running voice or Head of Product turn, authorised
         only by that turn's bearer token. A Head of Product turn may call only
-        `status`, `pending` and `instruct_pm`: it reads projects and directs
-        their PMs, who act within their project's autonomy and approval rules. `start_work`, `stop_work` and `decide` act only on a spoken
+        `status`, `pending`, `instruct_pm` and `ask_pm`: it reads projects,
+        directs their PMs, who act within their project's autonomy and approval
+        rules, and asks a PM a question in an agent-to-agent thread whose reply
+        starts its next turn. `ask_pm` is the Head of Product's alone. `start_work`, `stop_work` and `decide` act only on a spoken
         confirmation: called without `confirmationKey` they perform nothing and
         answer `status: confirm` with what to ask and a key; called with the key
         in a later turn, after the user answered, they act. Only text crosses
@@ -1408,7 +1413,7 @@ paths:
           in: path
           required: true
           description: The tool. Checked after the token.
-          schema: { type: string, enum: [status, pending, show, instruct_pm, start_work, stop_work, decide] }
+          schema: { type: string, enum: [status, pending, show, instruct_pm, ask_pm, start_work, stop_work, decide] }
           example: status
       requestBody:
         content:

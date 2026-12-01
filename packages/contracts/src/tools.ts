@@ -45,6 +45,7 @@ export const CORE_TOOL_HANDLERS = [
   "planning.config",
   "planning.memory",
   "planning.initiative",
+  "planning.ask",
   "memory.propose",
   "discovery.record",
   "playbook.record",
