@@ -6,6 +6,7 @@
 
 - **Moved, then deleted from TypeScript:** `projectNote.create`, `update`, `shape`, `archive`, `restore` and `transfer`, with `apps/api/src/domain/note-transfer.ts`. Recorded from TypeScript (`PARITY_RECORD_GROUPS=note-commands`), matched by Rust on the first run. Each write announces `{ kind: "notes", projectId }` (both projects for a move, plus `note-captures`) in its transaction; the parity test's stream check sees them, and fails when the capture-tray hint is dropped.
 - **Kept in TypeScript:** promotion, refinement and capture, and the notes read model they and the MCP endpoint use.
+- **Re-recorded after merging main:** `tools` (`PARITY_RECORD=rust PARITY_RECORD_GROUPS=tools`), because main added the built-in `planning.ask` tool; the fixture diff only adds that tool, executable. This is the case the "Moving an API route to Rust" pattern's **Watch** line describes.
 - **Tests:** TypeScript tests of promotion, refinement and capture set their notes up in SQL (`storeProjectNote` in `apps/api/src/domain/testing.ts`); the tests of the moved lifecycle are covered by the recording instead.
 - **Verified:** `cargo test -p autopilot-server`, clippy; `pnpm --filter @autopilot/api test` 1127 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
 
@@ -32,6 +33,7 @@
 - **Contract tests run the deployed shape:** the developer portal's contract tests (`tools/dev-portal/src/contract`) start `autopilot-server`, with the TypeScript API behind it, instead of the TypeScript API alone, so a Rust-only route is held to `docs/api` like any other. The Docs workflow now installs Rust to build it.
 - **Fixed, found by that switch:** a proposal made through MCP `propose_work` could never be applied or dismissed on Postgres ("This task changed after the proposal"). It stored the task's `updated_at` through a JS `Date`, which drops Postgres' microseconds; the WASM PGlite the tests used to run on has a millisecond clock, so it never showed. It now reads the timestamp in SQL, as the other proposals do.
 - **Verified:** both images built locally (arm64) and passed the smoke test; server tests and clippy; `pnpm typecheck`; `pnpm docs:check`; `pnpm --filter @autopilot/dev-portal test` 34/34; the API's planning and MCP tests.
+
 ### 2026-12-01 — CI timing breakdown and a second round of speed-ups (#366)
 
 - **Measured** (Images workflow, job and step durations from `gh api …/actions/runs/<id>/jobs`):

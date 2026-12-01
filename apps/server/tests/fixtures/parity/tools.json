@@ -8,6 +8,82 @@
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
+          "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_planning_ask",
+              "toolKey": "planning.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_planning_ask",
+          "key": "planning.ask",
+          "name": "Ask a worker a question",
+          "parameters": [
+            {
+              "description": "A stable key; a retry with it returns the same question.",
+              "name": "requestKey",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The workstream to ask (from context.workstreams).",
+              "name": "workstreamId",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "One question the worker can answer from its work.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "planning:write",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+              "name": "Ask a worker a question",
+              "parameters": [
+                {
+                  "description": "A stable key; a retry with it returns the same question.",
+                  "name": "requestKey",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The workstream to ask (from context.workstreams).",
+                  "name": "workstreamId",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "One question the worker can answer from its work.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
           "description": "Capture a rough note in the project without creating a ticket, or read one note in full with operation \"read\" and its noteId (the planning context carries only an excerpt).",
           "executable": true,
           "grants": [
@@ -1971,6 +2047,82 @@
     "status": 200,
     "response": {
       "tools": [
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_planning_ask",
+              "toolKey": "planning.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_planning_ask",
+          "key": "planning.ask",
+          "name": "Ask a worker a question",
+          "parameters": [
+            {
+              "description": "A stable key; a retry with it returns the same question.",
+              "name": "requestKey",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The workstream to ask (from context.workstreams).",
+              "name": "workstreamId",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "One question the worker can answer from its work.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "planning:write",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+              "name": "Ask a worker a question",
+              "parameters": [
+                {
+                  "description": "A stable key; a retry with it returns the same question.",
+                  "name": "requestKey",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The workstream to ask (from context.workstreams).",
+                  "name": "workstreamId",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "One question the worker can answer from its work.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
@@ -4114,6 +4266,19 @@
           "version": 1.0
         },
         {
+          "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+          "grantId": "<generated>",
+          "handler": "planning.ask",
+          "key": "planning.ask",
+          "name": "Ask a worker a question",
+          "permission": "planning:write",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_planning_ask",
+          "version": 1.0
+        },
+        {
           "description": "Ask the user for one named credential or configuration value in the conversation. The value is entered in a protected reply, written to the existing credential store and never returned to the agent.",
           "grantId": "<generated>",
           "handler": "planning.config",
@@ -4752,6 +4917,19 @@
           "version": 1.0
         },
         {
+          "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+          "grantId": "<generated>",
+          "handler": "planning.ask",
+          "key": "planning.ask",
+          "name": "Ask a worker a question",
+          "permission": "planning:write",
+          "scopeId": "pm",
+          "scopeKind": "role",
+          "secretRef": null,
+          "toolId": "tool_planning_ask",
+          "version": 1.0
+        },
+        {
           "description": "Ask the user for one named credential or configuration value in the conversation. The value is entered in a protected reply, written to the existing credential store and never returned to the agent.",
           "grantId": "<generated>",
           "handler": "planning.config",
@@ -4911,6 +5089,82 @@
     "status": 200,
     "response": {
       "tools": [
+        {
+          "createdAt": "<generated>",
+          "currentVersion": 1.0,
+          "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+          "executable": true,
+          "grants": [
+            {
+              "grantedAt": "<generated>",
+              "id": "<generated>",
+              "revokedAt": null,
+              "scopeId": "pm",
+              "scopeKind": "role",
+              "scopeLabel": "PM",
+              "toolId": "tool_planning_ask",
+              "toolKey": "planning.ask",
+              "version": 1.0
+            }
+          ],
+          "id": "tool_planning_ask",
+          "key": "planning.ask",
+          "name": "Ask a worker a question",
+          "parameters": [
+            {
+              "description": "A stable key; a retry with it returns the same question.",
+              "name": "requestKey",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "The workstream to ask (from context.workstreams).",
+              "name": "workstreamId",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "description": "One question the worker can answer from its work.",
+              "name": "question",
+              "required": true,
+              "type": "string"
+            }
+          ],
+          "permission": "planning:write",
+          "secretAvailable": false,
+          "secretRef": null,
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "createdAt": "<generated>",
+              "description": "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+              "name": "Ask a worker a question",
+              "parameters": [
+                {
+                  "description": "A stable key; a retry with it returns the same question.",
+                  "name": "requestKey",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "The workstream to ask (from context.workstreams).",
+                  "name": "workstreamId",
+                  "required": true,
+                  "type": "string"
+                },
+                {
+                  "description": "One question the worker can answer from its work.",
+                  "name": "question",
+                  "required": true,
+                  "type": "string"
+                }
+              ],
+              "permission": "planning:write",
+              "secretRef": null,
+              "version": 1.0
+            }
+          ]
+        },
         {
           "createdAt": "<generated>",
           "currentVersion": 1.0,
