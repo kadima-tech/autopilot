@@ -3465,6 +3465,10 @@
               }
             ],
             "description": "A user message that waited behind a running turn: how and when it was sent."
+          },
+          "author": {
+            "type": "string",
+            "description": "The agent that wrote a user-role message (the Head of Product or a PM instructing another agent), by name. Absent on the user's own messages."
           }
         },
         "required": [
@@ -4452,14 +4456,21 @@
             "items": {
               "type": "string"
             },
-            "description": "Harness names a worker on this computer can run right now."
+            "description": "Harness names a worker on this computer can run right now: installed, and signed in here or through an account."
           },
           "installable": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InstallableHarness"
             },
-            "description": "Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage`)."
+            "description": "Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage` or `installScript`)."
+          },
+          "signIn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstallableHarness"
+            },
+            "description": "Harnesses installed here that cannot run yet: the CLI has no sign-in on this computer and no account in Settings → Accounts covers it. Never in `harnesses`."
           },
           "unavailable": {
             "type": "array",
@@ -4488,6 +4499,7 @@
           "approvalState",
           "harnesses",
           "installable",
+          "signIn",
           "unavailable",
           "keys"
         ],
@@ -8666,7 +8678,11 @@
           },
           "npmPackage": {
             "type": "string",
-            "description": "npm package that installs the CLI (`npm install -g <package>`), when the vendor publishes one. Settings offers \"Install\" on a computer only for these; the others link to `homepage`. The worker image installs the same packages (deploy/docker/Dockerfile)."
+            "description": "npm package that installs the CLI (`npm install -g <package>`), when the vendor publishes one. Settings offers \"Install\" on a computer for these and for an `installScript`; the others link to `homepage`. The worker image installs the same packages (deploy/docker/Dockerfile)."
+          },
+          "installScript": {
+            "type": "string",
+            "description": "The vendor's own installer script (an https URL), for a CLI that is not on npm. The worker downloads it, checks it is a shell script and runs it with only the user's environment and toolchain, never the runtime's credentials. `npmPackage` wins when a harness declares both."
           },
           "settings": {
             "type": "array",
@@ -9133,6 +9149,10 @@
           "terminal": {
             "type": "boolean",
             "description": "The CLI needs a terminal (it draws an interactive prompt)."
+          },
+          "verificationUrlPattern": {
+            "type": "string",
+            "description": "A device-code sign-in: a regular expression over the CLI's output that finds the page where the user approves it (the code is in the URL or printed beside it). The app opens that page and shows the code; the CLI needs no browser or terminal of its own, so it suits headless machines."
           }
         },
         "required": [
@@ -9403,6 +9423,10 @@
               }
             ],
             "description": "Live models this installation currently supports. Optional so a runtime running an older build still parses. The control plane treats a missing catalog as `unavailable`, never as an empty success."
+          },
+          "signedIn": {
+            "type": "boolean",
+            "description": "Whether the CLI has its own sign-in on this machine (a login file or an API key in the worker's environment). Absent when the harness cannot tell, which reads as signed in. A harness that is installed but not signed in still runs with an account from Settings → Accounts, since its credential travels with each run."
           }
         },
         "required": [
@@ -13484,6 +13508,7 @@
             "enum": [
               "breakout",
               "canvas",
+              "agent",
               "pm",
               "mcp"
             ]
@@ -21302,6 +21327,7 @@
           "planning.config",
           "planning.memory",
           "planning.initiative",
+          "planning.ask",
           "memory.propose"
         ],
         "x-generated": "typescript"
@@ -22615,6 +22641,7 @@
           "planning.breakout",
           "config.request",
           "pm.report",
+          "agent.thread",
           "design.brief",
           "design.stage",
           "design.question",
@@ -35355,7 +35382,7 @@
     "/api/planning/tools": {
       "post": {
         "summary": "Run a PM tool",
-        "description": "One tool call from a running PM, breakout or canvas turn, authorised by\nthat turn's bearer token: `context` (read the project, one ticket or\nworkstream, or search tickets), `focus` (the context panel), `action`\n(propose a board change or a worker start), `plan`, `refine`, `note`,\n`memory` and `config` (ask the user for a setting). A breakout gets a\nnarrower set: it cannot rewrite the plan or start workers, and only a PM\nconversation assesses memory or asks for configuration. A tool whose\ngrant was revoked is refused on the next call. The body is checked\nbefore the token.\n",
+        "description": "One tool call from a running PM, breakout or canvas turn, authorised by\nthat turn's bearer token: `context` (read the project, one ticket or\nworkstream, or search tickets), `focus` (the context panel), `action`\n(propose a board change or a worker start), `plan`, `refine`, `note`,\n`memory`, `config` (ask the user for a setting), `initiative` and\n`ask` (ask one of the project's workers a question in an agent-to-agent\nthread). A breakout gets a narrower set: it cannot rewrite the plan,\nstart workers or ask them, and only a PM conversation assesses memory\nor asks for configuration. A PM answering another agent's question in\na thread may only read context and ask. A tool whose\ngrant was revoked is refused on the next call. The body is checked\nbefore the token.\n",
         "security": [
           {
             "leaseToken": []
@@ -35378,7 +35405,9 @@
                       "refine",
                       "note",
                       "memory",
-                      "config"
+                      "config",
+                      "initiative",
+                      "ask"
                     ]
                   },
                   "input": {
@@ -42424,7 +42453,7 @@
     "/api/voice/tools/{key}": {
       "post": {
         "summary": "Run a voice or Head of Product tool",
-        "description": "One tool call from a running voice or Head of Product turn, authorised\nonly by that turn's bearer token. A Head of Product turn may call only\n`status`, `pending` and `instruct_pm`: it reads projects and directs\ntheir PMs, who act within their project's autonomy and approval rules. `start_work`, `stop_work` and `decide` act only on a spoken\nconfirmation: called without `confirmationKey` they perform nothing and\nanswer `status: confirm` with what to ask and a key; called with the key\nin a later turn, after the user answered, they act. Only text crosses\nthis boundary, never audio.\n",
+        "description": "One tool call from a running voice or Head of Product turn, authorised\nonly by that turn's bearer token. A Head of Product turn may call only\n`status`, `pending`, `instruct_pm` and `ask_pm`: it reads projects,\ndirects their PMs, who act within their project's autonomy and approval\nrules, and asks a PM a question in an agent-to-agent thread whose reply\nstarts its next turn. `ask_pm` is the Head of Product's alone. `start_work`, `stop_work` and `decide` act only on a spoken\nconfirmation: called without `confirmationKey` they perform nothing and\nanswer `status: confirm` with what to ask and a key; called with the key\nin a later turn, after the user answered, they act. Only text crosses\nthis boundary, never audio.\n",
         "security": [
           {
             "leaseToken": []
@@ -42443,6 +42472,7 @@
                 "pending",
                 "show",
                 "instruct_pm",
+                "ask_pm",
                 "start_work",
                 "stop_work",
                 "decide"

@@ -7,6 +7,7 @@ import { DESIGN_GATES, DESIGN_STAGE_LABELS } from "./design-review";
 import type { PromptPartId } from "./prompt-parts";
 import type { ConfigurationRequestView } from "./configuration";
 import { PM_REPORT_EVENT } from "./pm-reports";
+import { AGENT_THREAD_EVENT, agentAuthor } from "./agent-threads";
 import { investigationWatchLabel, investigationWatchStoppedLabel } from "./investigate";
 
 /*
@@ -37,6 +38,7 @@ export type ToolGrantId =
   | "planning.config"
   | "planning.memory"
   | "planning.initiative"
+  | "planning.ask"
   | "memory.propose";
 
 export type { PromptPartId };
@@ -59,6 +61,7 @@ export type WidgetKind =
   | "planning.focus"
   | "config.request"
   | "pm.report"
+  | "agent.thread"
   | "design.brief"
   | "design.stage"
   | "design.question"
@@ -148,6 +151,11 @@ export interface ChatEntry {
   widget?: { type: WidgetKind; data: unknown };
   /** A user message that waited behind a running turn: how and when it was sent. */
   delivery?: ChatDelivery;
+  /**
+   * The agent that wrote a user-role message (the Head of Product or a PM
+   * instructing another agent), by name. Absent on the user's own messages.
+   */
+  author?: string;
 }
 
 /** A tool call as its `tool.call` entry carries it: the call's events folded by `callId`. */
@@ -637,6 +645,22 @@ function widgetEntry(row: ChatEventRow, role: ChatEntry["role"], type: WidgetKin
   return { ...base(row, role, "widget", key), widget: { type, data } };
 }
 
+/** A message sent into a chat: the user's, or another agent's under its name (agent-threads.ts). */
+function messageEntry(row: ChatEventRow): ChatEntry {
+  const entry = textEntry(row, "user", str(row.payload.text), row.payload.attachments);
+  const author = agentAuthor(row.payload);
+  return author ? { ...entry, author: author.name } : entry;
+}
+
+/**
+ * One agent-to-agent exchange's line in a main conversation. The row names
+ * only the thread and exchange; the API fills in the two agents, where the
+ * exchange stands and the thread behind it (`AgentThreadView`).
+ */
+function agentThreadEntry(row: ChatEventRow): ChatEntry {
+  return widgetEntry(row, "system", "agent.thread", { threadId: str(row.payload.threadId), exchangeId: str(row.payload.exchangeId) });
+}
+
 /* ------------------------------------------------------------------ */
 /* Workstream                                                          */
 /* ------------------------------------------------------------------ */
@@ -760,7 +784,9 @@ function workstreamEntries(row: ChatEventRow, state: WorkstreamState): ChatEntry
   const p = row.payload;
   switch (row.type) {
     case "user.message":
-      return [textEntry(row, "user", str(p.text), p.attachments)];
+      return [messageEntry(row)];
+    case AGENT_THREAD_EVENT:
+      return [agentThreadEntry(row)];
     case "task.created": {
       const prompt = str(p.objective).trim() || str(p.title).trim();
       if (row.seq === state.firstTaskSeq && prompt) return [textEntry(row, "user", prompt, p.attachments)];
@@ -868,6 +894,7 @@ export const PLANNING_TRANSCRIPT_TYPES: ReadonlySet<string> = new Set([
   "approval.requested",
   "approval.resolved",
   PM_REPORT_EVENT,
+  AGENT_THREAD_EVENT,
 ]);
 
 /**
@@ -965,7 +992,7 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
   const p = row.payload;
   switch (row.type) {
     case "user.message": {
-      const entry = textEntry(row, "user", str(p.text), p.attachments);
+      const entry = messageEntry(row);
       const delivery = chatDelivery(p);
       return [delivery ? { ...entry, delivery } : entry];
     }
@@ -1010,6 +1037,8 @@ function planningEntries(row: ChatEventRow, { context, superseded, configuration
     }
     case PM_REPORT_EVENT:
       return [widgetEntry(row, "system", "pm.report", { report: p })];
+    case AGENT_THREAD_EVENT:
+      return [agentThreadEntry(row)];
     case "refinement.started": {
       const session = context.refinements.find((item) => item.id === p.sessionId);
       return session ? [widgetEntry(row, "agent", "planning.refinement", refinementData(session, context.actions, context.breakout !== null))] : [];

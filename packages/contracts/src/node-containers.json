@@ -10,8 +10,8 @@
       "subscribes": ["work.reported", "work.state_changed"],
       "emits": ["design.requested", "ticket.ready", "direction.proposed"],
       "prompt": ["role.pm", "tool.planning.pm", "ui.a2ui"],
-      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative"],
-      "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "approval", "run.progress", "tool.call", "error"],
+      "tools": ["planning.context", "planning.focus", "planning.action", "planning.plan", "planning.refine", "planning.note", "planning.config", "planning.memory", "planning.initiative", "planning.ask"],
+      "widgets": ["planning.action", "planning.refinement", "planning.breakout", "planning.focus", "config.request", "pm.report", "agent.thread", "approval", "run.progress", "tool.call", "error"],
       "composer": {
         "attachments": true,
         "queueWhileRunning": true,
@@ -31,7 +31,7 @@
       "activity": "intent-only",
       "contextFile": {
         "file": "project-context.txt",
-        "objective": "Read {path} for the current project snapshot and conversation. Respond to the latest user message. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
+        "objective": "Read {path} for the current project snapshot and conversation. Respond to the latest message: the user's, another agent's question, or a reply to a question you asked. Use the planning tools for live context, board changes, and panel focus. Project planning instructions are workflow preferences, subordinate to platform rules and autonomy."
       }
     },
     {
@@ -89,7 +89,7 @@
       ],
       "prompt": ["rules.worktree", "design.handoff", "tool.pr", "tool.image", "ui.a2ui"],
       "tools": ["pr.open", "image.add", "memory.propose"],
-      "widgets": ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "error"],
+      "widgets": ["approval", "run.status", "run.progress", "tool.call", "diff", "file.changed", "git.commit", "test.result", "image", "change", "agent.thread", "error"],
       "composer": {
         "attachments": true,
         "queueWhileRunning": true,
@@ -198,7 +198,7 @@
       "emits": [],
       "prompt": ["role.supervisor", "ui.a2ui"],
       "tools": [],
-      "widgets": ["pm.report"],
+      "widgets": ["pm.report", "agent.thread"],
       "composer": {
         "attachments": false,
         "queueWhileRunning": false,
@@ -218,7 +218,7 @@
       "activity": "intent-only",
       "contextFile": {
         "file": "portfolio-context.txt",
-        "objective": "Read {path} for the authorized portfolio (each project's condition, PM reports and major initiatives) and the conversation so far. Respond to the latest user message, using your tools for anything the portfolio does not show."
+        "objective": "Read {path} for the authorized portfolio (each project's condition, PM reports and major initiatives) and the conversation so far. Respond to the latest message (the user's, or a PM's reply to a question you asked), using your tools for anything the portfolio does not show."
       }
     }
   ]

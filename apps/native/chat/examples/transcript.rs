@@ -24,6 +24,10 @@
 //! run waits, and `discovery-answer` shows the composer answering it.
 //! `discovery-choice` pins discovery's choice of approach: the options it
 //! found, each with what it leaves by hand, while the run waits for the user.
+//! `agent-thread` is the Head of Product's conversation after it asked two
+//! PMs a question: one line per exchange, the answered one opened on its
+//! agent-to-agent thread, and the Head of Product's instruction as a PM's
+//! conversation shows it, labelled with its sender.
 
 use autopilot_chat::ChatView;
 use autopilot_chat::{
@@ -549,7 +553,56 @@ fn short_approval() -> ChatEntry {
     }
 }
 
+/// One agent-to-agent exchange's line, as the API fills it in.
+fn agent_line(key: &str, minutes: i64, answerer: &str, status: &str, messages: Value) -> ChatEntry {
+    ChatEntry {
+        key: key.into(),
+        created_at: ago(minutes * 60),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::AgentThread,
+            data: json!({
+                "threadId": format!("athread_{key}"), "exchangeId": format!("aex_{key}"), "status": status,
+                "asker": { "kind": "head_of_product", "name": "Head of Product" },
+                "answerer": { "kind": "pm", "name": answerer },
+                "messages": messages,
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
+/// The Head of Product's conversation with two questions out to PMs.
+fn agent_thread_model() -> ChatViewModel {
+    let hop = json!({ "kind": "head_of_product", "name": "Head of Product" });
+    let pm = json!({ "kind": "pm", "name": "Atlas PM" });
+    let entries = vec![
+        text("u1", ChatRole::User, "Where are we on the Atlas login loop, and is Beacon's billing rework on track?", 9),
+        agent_line("atlas", 8, "Atlas PM", "answered", json!([
+            { "exchangeId": "aex_atlas", "role": "question", "from": hop, "at": ago(8 * 60), "failed": false,
+              "text": "What is the brief for the login redirect fix, and who is on it?" },
+            { "exchangeId": "aex_atlas", "role": "reply", "from": pm, "at": ago(5 * 60), "failed": false,
+              "text": "Users bounce between login and home because the return URL is dropped on refresh. The fix keeps it in the session; **COR-4262** is in progress with one worker, PR expected today." },
+        ])),
+        agent_line("beacon", 8, "Beacon PM", "asked", json!([
+            { "exchangeId": "aex_beacon", "role": "question", "from": hop, "at": ago(8 * 60), "failed": false,
+              "text": "Is the billing page rework still on track for Friday?" },
+        ])),
+        text("a1", ChatRole::Agent, "Atlas's PM says the login loop fix keeps the return URL in the session; COR-4262 is in progress and a PR is expected today. I asked Beacon's PM about the billing rework and will tell you when it replies.", 4),
+        ChatEntry {
+            author: Some("Head of Product".into()),
+            ..text("u2", ChatRole::User, "Plan the login redirect fix for this week and keep the return URL in the session.", 2)
+        },
+    ];
+    let turn = ChatTurnState { id: TURN.into(), status: "completed".into(), adapter: "claude".into(), ..Default::default() };
+    ChatViewModel { turn_status: turn_status(&turn, &entries, false), entries, turn: Some(turn), ..Default::default() }
+}
+
 fn model(state: &str) -> ChatViewModel {
+    if state == "agent-thread" {
+        return agent_thread_model();
+    }
     if matches!(state, "empty" | "loading" | "error") {
         return ChatViewModel {
             loading: state == "loading",
@@ -783,7 +836,9 @@ fn main() {
                     };
                     chat.update(cx, |chat, cx| chat.set_policy(Some(policy), cx));
                 }
-                if !collapsed {
+                if state == "agent-thread" {
+                    chat.update(cx, |chat, cx| chat.expand(["atlas".to_owned()], cx));
+                } else if !collapsed {
                     let open = [BURST, "bash", "read", "write", "missing", "failed", "running"];
                     chat.update(cx, |chat, cx| {
                         chat.expand(open.iter().map(|key| (*key).to_owned()), cx)

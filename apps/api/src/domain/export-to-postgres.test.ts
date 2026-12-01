@@ -127,6 +127,9 @@ insert into note_refinement_revisions (id, session_id, action_id, kind, reason) 
 insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values
   ('pmr_1', 'proj_1', 'pconv_1', 'ws_1', 1, 'run_completed', 'noted');
 insert into pm_report_cursor (id, seq) values ('default', 1);
+insert into agent_threads (id, project_id, asker_kind, asker_surface, asker_chat_id, asker_name, answerer_kind, answerer_id, answerer_surface, answerer_chat_id, answerer_name) values
+  ('athread_1', 'proj_1', 'head_of_product', 'supervisor', 'head-of-product', 'Head of Product', 'pm', 'proj_1', 'planning', 'pconv_2', 'Autopilot PM');
+insert into agent_exchanges (id, thread_id, request_key, question, status, answer) values ('aex_1', 'athread_1', 'k1', 'What is the brief?', 'answered', 'Ship it');
 insert into repository_readings (workstream_id, kind, attempted_at, checked_at, error) values ('ws_1', 'ci', now(), now(), null);
 insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1', 'proj_1', 'Look', 'Make it nice', 'full');
 insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason) values

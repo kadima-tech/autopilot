@@ -116,6 +116,10 @@ pub struct DetectedHarness {
     /// Optional so an older runtime still parses; missing is `unavailable`.
     #[contract(optional)]
     pub models: Option<HarnessModelCatalog>,
+    /// Whether the CLI has its own sign-in on this machine; absent when the
+    /// harness cannot tell, which reads as signed in.
+    #[contract(optional)]
+    pub signed_in: Option<bool>,
 }
 
 #[crate::contract]

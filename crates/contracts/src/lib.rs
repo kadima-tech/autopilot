@@ -23,6 +23,7 @@ pub mod constants;
 pub mod registry;
 
 pub mod accounts;
+pub mod agent_threads;
 pub mod attachments;
 pub mod bug_report;
 pub mod change_request;

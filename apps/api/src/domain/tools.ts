@@ -208,6 +208,19 @@ const BUILTIN_TOOLS: BuildinTool[] = [
     roles: ["pm"],
   },
   {
+    key: "planning.ask",
+    name: "Ask a worker a question",
+    description:
+      "Ask one of the project's workstreams a question in an agent-to-agent thread, apart from the PM conversation. The worker answers from its work so far without changing anything, and its reply comes back to the PM's next turn. The PM conversation shows one line that they communicated; the user can open the thread. It never gives work, approves a permission or starts anything the project's rules do not allow.",
+    permission: "planning:write",
+    parameters: [
+      param("requestKey", "string", "A stable key; a retry with it returns the same question.", true),
+      param("workstreamId", "string", "The workstream to ask (from context.workstreams).", true),
+      param("question", "string", "One question the worker can answer from its work.", true),
+    ],
+    roles: ["pm"],
+  },
+  {
     key: "memory.propose",
     name: "Propose project learning",
     description:
@@ -314,7 +327,7 @@ const BUILTIN_TOOLS: BuildinTool[] = [
  * at all. A revoked grant keeps its row, so an upgrade never resurrects it; a
  * grant that was never seeded has no row, so an upgrade can add it.
  */
-export const SEED_VERSION = 12;
+export const SEED_VERSION = 13;
 
 /** Each built-in tool as `key:role,role`, sorted: what a seed version installs. */
 export function builtinToolSeed(): string[] {

@@ -26,7 +26,7 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
   t.after(f.close);
 
   const count = await f.db.one<{ n: number }>(`select count(*)::int as n from tool_definitions`);
-  assert.equal(count?.n, 18);
+  assert.equal(count?.n, 19);
   const pr = await storedTool(f.db, "pr.open");
   assert.equal(pr.currentVersion, 1);
   assert.equal(pr.versions, 1);
@@ -34,6 +34,8 @@ test("the seeded catalog keeps the tools each role already had", async (t) => {
 
   // The initiative record is the PM thread's alone.
   assert.deepEqual(await liveToolGrants(f.db, "planning.initiative"), ["role:pm"]);
+  // Only the PM asks its workers questions; a breakout does not.
+  assert.deepEqual(await liveToolGrants(f.db, "planning.ask"), ["role:pm"]);
 
   const plan = await liveToolGrants(f.db, "planning.plan");
   assert.ok(plan.includes("role:pm"));
@@ -230,7 +232,7 @@ test("the built-in tools are pinned to the seed version that installs them", () 
   assert.deepEqual(
     { version: SEED_VERSION, tools: builtinToolSeed() },
     {
-      version: 12,
+      version: 13,
       tools: [
         "desktop:engineering",
         "discovery.record:engineering",
@@ -238,6 +240,7 @@ test("the built-in tools are pinned to the seed version that installs them", () 
         "investigate:engineering",
         "memory.propose:engineering",
         "planning.action:breakout,pm",
+        "planning.ask:pm",
         "planning.config:pm",
         "planning.context:breakout,pm",
         "planning.focus:breakout,pm",

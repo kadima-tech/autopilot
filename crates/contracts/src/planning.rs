@@ -441,6 +441,8 @@ pub enum PlanningConversationKind {
     Breakout,
     /// The design canvas's own agent: a project conversation outside the PM's threads.
     Canvas,
+    /// Where the PM answers another agent's questions (`agent_threads`); never listed.
+    Agent,
 }
 
 #[view]

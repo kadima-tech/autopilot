@@ -59,6 +59,9 @@ pub struct HarnessSpec {
     /// npm package that installs the CLI, when the vendor publishes one.
     #[contract(optional)]
     pub npm_package: Option<String>,
+    /// The vendor's own installer script (an https URL), for a CLI not on npm.
+    #[contract(optional)]
+    pub install_script: Option<String>,
     /// Harness-specific settings, on top of [`common_harness_settings`].
     #[contract(optional)]
     pub settings: Option<Vec<HarnessSettingField>>,
@@ -126,6 +129,12 @@ pub struct HarnessSignInSpec {
     pub output_pattern: Option<String>,
     #[contract(optional)]
     pub terminal: Option<bool>,
+    /// A device-code sign-in: a regular expression over the CLI's output that
+    /// finds the page where the user approves it (the code is in the URL or
+    /// printed beside it). The app opens that page and shows the code; the CLI
+    /// needs no browser or terminal of its own.
+    #[contract(optional)]
+    pub verification_url_pattern: Option<String>,
 }
 
 /// Where a refreshed id token names the account and plan: a claim holding an
