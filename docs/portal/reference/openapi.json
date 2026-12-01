@@ -20833,7 +20833,15 @@
             "type": "string"
           },
           "workstreamId": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty for a shell in a repository's main-branch checkout."
+          },
+          "repositoryId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The repository whose main-branch checkout the shell works in; null for a workstream's."
           },
           "name": {
             "type": "string"
@@ -20873,6 +20881,7 @@
         "required": [
           "id",
           "workstreamId",
+          "repositoryId",
           "name",
           "cwd",
           "shell",
@@ -38518,6 +38527,201 @@
         ]
       }
     },
+    "/api/repositories/{id}/terminals": {
+      "get": {
+        "summary": "List a repository's terminals",
+        "description": "The terminals open in the repository's main-branch checkout (the\nPlanning view's), in the order they were opened. They are separate from\nevery workstream's terminals.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The repository id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The terminals.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "terminals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TerminalView"
+                      }
+                    }
+                  },
+                  "required": [
+                    "terminals"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No repository has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "not found"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Open a terminal on a repository's main branch",
+        "description": "Starts a login shell in the repository's main-branch checkout\n(`<data dir>/main/<repository id>`, a detached worktree of its mirror\nthat follows the default branch while it is clean), so a session never\ntouches a running workstream's worktree. Several can be open at once,\none or more per repository. Follow and type as for a workstream's\nterminal.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The repository id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "description": "The tab's name; trimmed, cut to 80 characters. Default `Terminal <n>`."
+                  },
+                  "cols": {
+                    "type": "number",
+                    "description": "Columns",
+                    "clamped to 20 to 400. Default 100.": null
+                  },
+                  "rows": {
+                    "type": "number",
+                    "description": "Rows",
+                    "clamped to 6 to 200. Default 30.": null
+                  }
+                }
+              },
+              "example": {
+                "cols": 120,
+                "rows": 32
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The terminal, running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "terminal": {
+                      "$ref": "#/components/schemas/TerminalView"
+                    }
+                  },
+                  "required": [
+                    "terminal"
+                  ]
+                },
+                "example": {
+                  "terminal": {
+                    "id": "term_5c1e0a7b93d24f68",
+                    "workstreamId": "",
+                    "repositoryId": "repo_9a1c3e5f70",
+                    "name": "Terminal 1",
+                    "cwd": "/Users/me/.autopilot/data/main/repo_9a1c3e5f70",
+                    "shell": "/bin/zsh",
+                    "status": "running",
+                    "exitCode": null,
+                    "cols": 120,
+                    "rows": 32,
+                    "createdAt": "2026-11-27T02:23:20.211Z",
+                    "updatedAt": "2026-11-27T02:23:20.211Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The main branch is not available in the repository's mirror, or the shell could not start.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The default branch main is not available in this repository's mirror."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No repository has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "not found"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
     "/api/routing/catalog": {
       "get": {
         "summary": "Read the live model catalog",
@@ -40579,7 +40783,7 @@
                   "type": "string",
                   "description": "`data: <json>` messages, each one of\n`{ \"type\": \"snapshot\", \"terminal\": TerminalView, \"data\": string }`,\n`{ \"type\": \"output\", \"data\": string }` or\n`{ \"type\": \"exit\", \"code\": number | null }`.\n"
                 },
-                "example": "data: {\"type\":\"snapshot\",\"terminal\":{\"id\":\"term_29ef349fb6f04fd1\",\"workstreamId\":\"ws_e828fe22a1\",\"name\":\"Tests\",\"cwd\":\"/Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home\",\"shell\":\"/bin/zsh\",\"status\":\"running\",\"exitCode\":null,\"cols\":120,\"rows\":32,\"createdAt\":\"2026-11-27T02:23:20.211Z\",\"updatedAt\":\"2026-11-27T02:23:20.226Z\"},\"data\":\"$ \"}\n\ndata: {\"type\":\"output\",\"data\":\"echo hi\\r\\nhi\\r\\n\"}\n"
+                "example": "data: {\"type\":\"snapshot\",\"terminal\":{\"id\":\"term_29ef349fb6f04fd1\",\"workstreamId\":\"ws_e828fe22a1\",\"repositoryId\":null,\"name\":\"Tests\",\"cwd\":\"/Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home\",\"shell\":\"/bin/zsh\",\"status\":\"running\",\"exitCode\":null,\"cols\":120,\"rows\":32,\"createdAt\":\"2026-11-27T02:23:20.211Z\",\"updatedAt\":\"2026-11-27T02:23:20.226Z\"},\"data\":\"$ \"}\n\ndata: {\"type\":\"output\",\"data\":\"echo hi\\r\\nhi\\r\\n\"}\n"
               }
             }
           },
@@ -40589,6 +40793,85 @@
           },
           "404": {
             "description": "No terminal has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "not found"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Workstreams and runs"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/terminals/{id}/resize": {
+      "post": {
+        "summary": "Resize a terminal",
+        "description": "Tells a running shell its viewport changed, so full-screen programs\nredraw to the new size. Sizes are clamped like the ones given when the\nterminal is opened.\n",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkstreamsTerminalId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cols": {
+                    "type": "number",
+                    "description": "Columns",
+                    "clamped to 20 to 400.": null
+                  },
+                  "rows": {
+                    "type": "number",
+                    "description": "Rows",
+                    "clamped to 6 to 200.": null
+                  }
+                }
+              },
+              "example": {
+                "cols": 132,
+                "rows": 40
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "No terminal has that id, or its shell has exited or cannot be resized.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43427,6 +43710,7 @@
                   "terminal": {
                     "id": "term_29ef349fb6f04fd1",
                     "workstreamId": "ws_e828fe22a1",
+                    "repositoryId": null,
                     "name": "Tests",
                     "cwd": "/Users/me/.autopilot/data/worktrees/ws_e828fe22a1/home",
                     "shell": "/bin/zsh",

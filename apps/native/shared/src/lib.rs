@@ -105,6 +105,7 @@ pub mod stages;
 pub mod stream;
 pub mod surface;
 pub mod task_snapshot;
+pub mod terminal;
 pub mod text;
 pub mod theme;
 pub mod usage;
