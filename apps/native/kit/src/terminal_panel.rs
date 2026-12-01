@@ -49,7 +49,8 @@ struct Session {
     ended: Option<Option<i64>>,
     /// The output stream dropped and is being retried.
     reconnecting: Option<String>,
-    _stream: TerminalStream,
+    /// `None` for a fixture, which has no shell behind it.
+    _stream: Option<TerminalStream>,
     _task: Task<()>,
 }
 
@@ -113,6 +114,34 @@ impl TerminalPanel {
         if let Some((scope, _)) = self.scopes.get(self.scope).cloned() {
             self.adopt_existing(scope, cx);
         }
+        cx.notify();
+    }
+
+    /// Show shells with their screens as given, without a control plane
+    /// behind them, for a fixture rendering of the panel.
+    pub fn show_fixture(
+        &mut self,
+        scopes: Vec<(TerminalScope, String)>,
+        sessions: Vec<(TerminalScope, TerminalInfo, Screen)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.listed.extend(scopes.iter().map(|(scope, _)| scope.clone()));
+        self.scopes = scopes;
+        self.scope = 0;
+        self.sessions = sessions
+            .into_iter()
+            .map(|(scope, info, screen)| Session {
+                writer: Writer::start(&self.client, &info.id),
+                scope,
+                info,
+                screen,
+                ended: None,
+                reconnecting: None,
+                _stream: None,
+                _task: Task::ready(()),
+            })
+            .collect();
+        self.active = None;
         cx.notify();
     }
 
@@ -246,7 +275,7 @@ impl TerminalPanel {
             writer,
             ended: None,
             reconnecting: None,
-            _stream: stream,
+            _stream: Some(stream),
             _task: task,
         });
         if self.active.is_none() {
