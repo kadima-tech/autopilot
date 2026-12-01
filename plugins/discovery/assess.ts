@@ -47,7 +47,9 @@ Record what you inspected, which repositories the work touches, dependencies on 
 
 A split lists at least two packages. Each one names the repository it targets and the risk it removes. You do not create those packages.
 
-When there are materially different ways to solve the package, list them as \`options\` so the user chooses; you do not choose. Materially different means one leaves manual steps for a person (database operations, console clicks, a runbook) where another does not, or they carry clearly different risk or scope. Each option is \`{"title","changes","manualSteps":[every step a person still does by hand],"repositories":[every repository it touches],"size":"small|medium|large","risk","violates":[a constraint the ticket states that it breaks, quoted exactly]}\`. List at least two, or none: a single clear approach is no option.`;
+When there are materially different ways to solve the package, list them as \`options\` so the user chooses; you do not choose. Materially different means one leaves manual steps for a person (database operations, console clicks, a runbook) where another does not, or they carry clearly different risk or scope. Each option is \`{"title","changes","manualSteps":[every step a person still does by hand],"repositories":[every repository it touches],"size":"small|medium|large","risk","violates":[a constraint the ticket states that it breaks, quoted exactly]}\`. List at least two, or none: a single clear approach is no option.
+
+When the work needs a repository the project does not have, or a credential or access you lack, record it as a gap and attach what the user can grant, so it is requested before work starts: \`{"kind":"repository","summary","unblock","request":{"kind":"repository","forge":"github","fullName":"owner/name"}}\` for a repository, or \`{"kind":"credential","summary","unblock","request":{"kind":"config","key":"STRIPE_API_KEY","name":"Stripe API key","purpose":"why","scope":"project","secret":true}}\` for a value.`;
 
 const CI = ["green", "red", "pending", "none", "unknown"] as const;
 const CONTRACTS = ["ok", "broken", "none", "unknown"] as const;
@@ -83,6 +85,22 @@ export interface DiscoveryProposalPackage {
   dependsOn: string[];
 }
 
+/**
+ * What the user can grant from the app, so the request reaches them before
+ * the work starts: a repository to link (the existing add-repository
+ * approval) or a named value to supply (the existing configuration request).
+ */
+export type DiscoveryRequest =
+  | { kind: "repository"; forge: string; fullName: string }
+  | { kind: "config"; key: string; name: string; purpose: string; scope: "project" | "account"; secret: boolean };
+
+export interface DiscoveryGap {
+  kind: "credential" | "access" | "repository" | "decision";
+  summary: string;
+  unblock: string | null;
+  request?: DiscoveryRequest;
+}
+
 export interface DiscoverySnapshot {
   package: {
     id: string;
@@ -101,7 +119,7 @@ export interface DiscoverySnapshot {
   questions: string[];
   dependencies: Array<{ id: string; title: string; kind: "ticket" | "work"; blocks: boolean; repoId: string | null }>;
   conflicts: Array<{ id: string; title: string; kind: "same_ticket" | "overlapping_paths" | "same_repo"; repoId: string | null; summary: string }>;
-  gaps: Array<{ kind: "credential" | "access" | "repository" | "decision"; summary: string; unblock: string | null }>;
+  gaps: DiscoveryGap[];
   touches: DiscoveryTouch[];
   proposal: { reason: string; packages: DiscoveryProposalPackage[] } | null;
   design:
@@ -118,6 +136,8 @@ export interface DiscoveryFinding {
   /** What clears a blocker. Null when the finding is only a note or the verdict itself. */
   unblock: string | null;
   effect: "blocked" | "needs_human" | "note";
+  /** What to ask the user for, when the blocker is something they can grant. */
+  request?: DiscoveryRequest;
 }
 
 export interface DiscoveryChild {
@@ -378,9 +398,40 @@ function parseGaps(value: unknown): DiscoverySnapshot["gaps"] | string {
     }
     const unblock = row.unblock == null || row.unblock === "" ? null : asText(row.unblock, "unblock", DISCOVERY_ITEM_MAX);
     if (row.unblock != null && row.unblock !== "" && !unblock) return "A gap's unblock text is too long.";
-    items.push({ kind: row.kind, summary, unblock });
+    const request = parseRequest(row.request, row.kind);
+    if (typeof request === "string") return request;
+    items.push({ kind: row.kind, summary, unblock, ...(request ? { request } : {}) });
   }
   return items;
+}
+
+const REQUEST_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,79}$/;
+
+/** A gap's optional request: a repository gap names one to link, a credential or access gap names the value it needs. */
+function parseRequest(value: unknown, gapKind: string): DiscoveryRequest | null | string {
+  if (value == null) return null;
+  const row = asRecord(value, "A gap's request");
+  if (typeof row === "string") return row;
+  if (row.kind === "repository" && gapKind === "repository") {
+    const forge = asText(row.forge, "forge", 80);
+    const fullName = asText(row.fullName, "fullName", 200);
+    if (!forge || !fullName) return "A repository request needs a forge and a fullName (owner/name).";
+    return { kind: "repository", forge, fullName };
+  }
+  if (row.kind === "config" && (gapKind === "credential" || gapKind === "access")) {
+    const key = asText(row.key, "key", 80);
+    const name = asText(row.name, "name", 120);
+    if (!key || !REQUEST_KEY.test(key) || !name) return "A config request needs a key (letters, digits, _ . -) and a name.";
+    return {
+      kind: "config",
+      key,
+      name,
+      purpose: asText(row.purpose ?? "", "purpose", 2000, true) ?? "",
+      scope: row.scope === "account" ? "account" : "project",
+      secret: row.secret !== false,
+    };
+  }
+  return "A gap's request must be a repository request on a repository gap, or a config request on a credential or access gap.";
 }
 
 function parseTouches(value: unknown): DiscoveryTouch[] | string {
@@ -760,7 +811,10 @@ function decide(snapshot: DiscoverySnapshot): DiscoveryOutcome {
     if (gap.kind === "decision" || !gap.unblock) {
       reasons.push(finding("decision", gap.summary, "needs_human"));
     } else {
-      reasons.push(finding(gap.kind === "credential" ? "credential" : "access_missing", gap.summary, "blocked", gap.unblock));
+      reasons.push({
+        ...finding(gap.kind === "credential" ? "credential" : "access_missing", gap.summary, "blocked", gap.unblock),
+        ...(gap.request ? { request: gap.request } : {}),
+      });
     }
   }
   for (const conflict of snapshot.conflicts) {

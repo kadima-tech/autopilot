@@ -1806,6 +1806,8 @@ export const MIGRATIONS: string[] = [
   `update planning_actions set project_task_id = action->>'taskId'
      where project_task_id is null and action ? 'taskId'`,
   `create index if not exists planning_actions_task_idx on planning_actions (project_task_id, status)`,
+  // The ticket a request was raised for before its work starts (discovery's missing credentials).
+  `alter table configuration_requests add column if not exists project_task_id text`,
   // Normalize duplicates that predate the supersession rule. A later read
   // reconciliation repeats this for rows inserted by an older build.
   `update planning_actions a set status = 'superseded',

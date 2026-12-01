@@ -186,6 +186,7 @@ import {
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
 import "./discovery-lead";
+import { ticketAccessChanged } from "./discovery-requests";
 import { ENGINEERING_AGENT, ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
@@ -6733,6 +6734,8 @@ export class CommandService {
     const saved = await saveConfigurationValue(this.db, input);
     if (!saved.ok) return saved;
     await this.publishConfigurationUpdate(saved.request);
+    // A ticket discovery blocked on this value starts now.
+    await ticketAccessChanged(saved.request.projectId).catch(() => {});
     return { ok: true, result: { request: saved.request } };
   }
 
