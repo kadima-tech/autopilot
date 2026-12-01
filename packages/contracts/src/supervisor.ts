@@ -19,6 +19,25 @@ export interface SupervisorReport {
   /** Derived from current work/attention, rather than the historical report's disposition. */
   unresolved: boolean;
 }
+/**
+ * One of a project's major initiatives as the Head of Product tracks it: the
+ * outcome and where it stands, one level above the PM's view. Items, phases
+ * and evidence (the technical detail) stay with the project's PM.
+ */
+export interface SupervisorInitiative {
+  id: string;
+  title: string;
+  summary: string;
+  owner: string;
+  status: string;
+  statusLabel: string;
+  tone: string;
+  /** One line on what is still open. */
+  headline: string;
+  updatedAt: string;
+}
+/** How long an initiative's summary is in the portfolio; the PM holds the whole text. */
+export const SUPERVISOR_INITIATIVE_SUMMARY_MAX = 280;
 export interface SupervisorProject {
   id: string;
   name: string;
@@ -29,6 +48,10 @@ export interface SupervisorProject {
   activeWork: number;
   sourceAt: string | null;
   coverage: "current" | "older" | "missing" | "partial";
+  /** Open major initiatives, most recently changed first. */
+  initiatives: SupervisorInitiative[];
+  /** How many initiatives were signed off; they are not listed. */
+  initiativesSignedOff: number;
 }
 export interface SupervisorDelegation {
   seq: number;
@@ -70,7 +93,8 @@ export function supervisorStatusText(overview: SupervisorOverview): string {
   if (!overview.projects.length) return "No projects are visible in this control plane yet. Create a project to begin.";
   const lines = overview.projects.map(p => {
     const reports = p.reports.map(r => `  PM: ${r.report.text} (source ${r.report.occurredAt})`).join("\n");
-    return `${p.name} — ${p.conditions.join(", ").replaceAll("_", " ")} · stage ${p.stage} · ${p.activeWork} active · ${p.coverage} source coverage\n${reports || "  No PM report yet; health is unknown."}`;
+    const initiatives = p.initiatives.map(i => `  Initiative: ${i.title} — ${i.statusLabel}${i.headline ? ` (${i.headline})` : ""}`).join("\n");
+    return `${p.name} — ${p.conditions.join(", ").replaceAll("_", " ")} · stage ${p.stage} · ${p.activeWork} active · ${p.coverage} source coverage\n${reports || "  No PM report yet; health is unknown."}${initiatives ? `\n${initiatives}` : ""}`;
   });
   return `${overview.attentionCount} project(s) need attention. Read at ${overview.readAt}. These are the latest source reports, not a claim of real-time health.\n\n${lines.join("\n\n")}\n\n${SUPERVISOR_LIMITS}\nChoose a project destination to delegate a task or reply to a PM escalation. Portfolio messages request a consolidated report; they do not broadcast instructions.`;
 }

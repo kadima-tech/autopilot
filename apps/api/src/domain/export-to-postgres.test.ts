@@ -44,6 +44,7 @@ insert into project_note_tickets (id, project_id, note_id, task_id) values ('nt_
 insert into project_integrations (id, project_id, provider) values ('int_1', 'proj_1', 'github');
 insert into routing_policies (id, project_id, name, definition) values ('rpol_1', 'proj_1', 'Default', '{}');
 insert into project_mcp_servers (id, project_id, name) values ('pmcp_1', 'proj_1', 'GitHub');
+insert into project_mcp_oauth_flows (state, project_id, mcp_id, verifier, redirect_uri, client, expires_at) values ('st_1', 'proj_1', 'pmcp_1', 'v', 'http://127.0.0.1/cb', '{}', now());
 insert into project_environments (id, project_id, name, kind, provider, required_checks) values
   ('env_1', 'proj_1', 'Production', 'production', 'none', '[]');
 insert into environment_observations (id, environment_id, health, version, commit_sha) values

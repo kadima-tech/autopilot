@@ -7,7 +7,9 @@
  * each is a configuration request in the project's PM conversation, entered
  * through the protected reply and stored in the project credential store
  * (`configuration.ts`). This module only reports whether each one is stored,
- * except to seal the values for a run, to that runtime's key alone.
+ * except to seal the values for a run, to that runtime's key alone. An HTTP
+ * server can instead sign in with OAuth (`mcp-oauth.ts`): its tokens are kept
+ * in the same store, renewed before a run gets them, and sealed the same way.
  */
 
 import {
@@ -22,6 +24,7 @@ import {
   type LeaseMcp,
   type LeaseMcpServer,
   type ProjectMcpAgentView,
+  type ProjectMcpAuth,
   type ProjectMcpCredential,
   type ProjectMcpFields,
   type ProjectMcpTransport,
@@ -30,8 +33,9 @@ import {
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import { CONFIG_PROVIDER, createConfigurationRequest, loadConfigurationValue } from "./configuration";
+import { CONFIG_PROVIDER, createConfigurationRequest, deleteProjectValue, loadConfigurationValue } from "./configuration";
 import { newId } from "./ids";
+import { forgetMcpOAuth, mcpAccessToken, type OAuthFetch } from "./mcp-oauth";
 
 type Row = Record<string, any>;
 
@@ -99,6 +103,15 @@ function serverView(row: Row, stored: Set<string>): ProjectMcpView {
     stored: stored.has(projectMcpCredentialKey(id, credential.envVar)),
   }));
   const lastError = row.last_error == null ? null : String(row.last_error);
+  const auth: ProjectMcpAuth = row.auth === "oauth" ? "oauth" : "credentials";
+  const oauth =
+    auth === "oauth"
+      ? {
+          connected: row.oauth_connected === true,
+          expiresAt: toIso(row.oauth_expires_at),
+          error: row.oauth_error == null ? null : String(row.oauth_error),
+        }
+      : null;
   return {
     id,
     projectId: String(row.project_id),
@@ -109,8 +122,15 @@ function serverView(row: Row, stored: Set<string>): ProjectMcpView {
     args: strings(row.args),
     url: row.url == null ? null : String(row.url),
     credentials,
+    auth,
+    oauthClientId: row.oauth_client_id == null ? null : String(row.oauth_client_id),
+    oauth,
     access: strings(row.access),
-    status: projectMcpStatus({ missingCredentials: credentials.filter((c) => !c.stored).length, lastError }),
+    status: projectMcpStatus({
+      missingCredentials: credentials.filter((c) => !c.stored).length,
+      needsSignIn: oauth !== null && !oauth.connected,
+      lastError,
+    }),
     lastError,
     lastCheckedAt: toIso(row.last_checked_at),
     createdAt: toIso(row.created_at) ?? new Date().toISOString(),
@@ -169,21 +189,26 @@ export async function saveProjectMcp(
     fields.transport === "http" ? fields.url!.trim() : null,
     JSON.stringify(fields.credentials),
     JSON.stringify(fields.access),
+    fields.auth,
+    fields.auth === "oauth" ? fields.oauthClientId?.trim() || null : null,
   ];
   if (mcpId) {
     const before = await db.one<Row>(`select * from project_mcp_servers where id = $1 and project_id = $2`, [mcpId, projectId]);
     if (!before) return { ok: false, error: "Unknown MCP server" };
     // A changed way to reach it clears the last run's report, which was about the old one.
     const reached = before.transport !== fields.transport || before.command !== values[3] || before.url !== values[5];
+    // A sign-in belongs to one server, client and way of signing in; any change asks for a new one.
+    const signIn = reached || before.auth !== fields.auth || (before.oauth_client_id ?? null) !== values[9];
     await db.rows(
       `update project_mcp_servers
           set name = $3, description = $4, transport = $5, command = $6, args = $7::jsonb, url = $8,
-              credentials = $9::jsonb, access = $10::jsonb, updated_at = now(),
-              last_error = case when $11 then null else last_error end,
-              last_checked_at = case when $11 then null else last_checked_at end
+              credentials = $9::jsonb, access = $10::jsonb, auth = $11, oauth_client_id = $12, updated_at = now(),
+              last_error = case when $13 then null else last_error end,
+              last_checked_at = case when $13 then null else last_checked_at end
         where id = $1 and project_id = $2`,
       [mcpId, projectId, ...values, reached],
     );
+    if (signIn && before.auth === "oauth") await forgetMcpOAuth(db, projectId, mcpId);
     // Credentials it no longer reads leave the store with it.
     const kept = new Set(fields.credentials.map((credential) => credential.envVar));
     for (const old of credentialsOf(before.credentials)) {
@@ -193,8 +218,8 @@ export async function saveProjectMcp(
   }
   const id = newId("pmcp");
   await db.rows(
-    `insert into project_mcp_servers (id, project_id, name, description, transport, command, args, url, credentials, access)
-     values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10::jsonb)`,
+    `insert into project_mcp_servers (id, project_id, name, description, transport, command, args, url, credentials, access, auth, oauth_client_id)
+     values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10::jsonb,$11,$12)`,
     [id, projectId, ...values],
   );
   return { ok: true, mcp: (await loadProjectMcp(db, projectId, id))!, created: true };
@@ -202,7 +227,7 @@ export async function saveProjectMcp(
 
 async function forgetCredential(db: Db, projectId: string, mcpId: string, envVar: string): Promise<void> {
   const key = projectMcpCredentialKey(mcpId, envVar);
-  await db.rows(`delete from project_integrations where project_id = $1 and provider = $2 and name = $3`, [projectId, CONFIG_PROVIDER, key]);
+  await deleteProjectValue(db, projectId, key);
   await db.rows(
     `update configuration_requests set status = 'revoked', value_scope = null, set_by = null, set_at = null, updated_at = now()
       where project_id = $1 and request_key = $2 and status <> 'revoked'`,
@@ -210,13 +235,23 @@ async function forgetCredential(db: Db, projectId: string, mcpId: string, envVar
   );
 }
 
-/** Remove a server and every credential stored for it. */
+/** Remove a server and every credential and token stored for it. */
 export async function removeProjectMcp(db: Db, projectId: string, mcpId: string): Promise<McpResult<{ name: string }>> {
   const row = await db.one<Row>(`select * from project_mcp_servers where id = $1 and project_id = $2`, [mcpId, projectId]);
   if (!row) return { ok: false, error: "Unknown MCP server" };
   for (const credential of credentialsOf(row.credentials)) await forgetCredential(db, projectId, mcpId, credential.envVar);
+  await forgetMcpOAuth(db, projectId, mcpId);
   await db.rows(`delete from project_mcp_servers where id = $1`, [mcpId]);
   return { ok: true, name: String(row.name) };
+}
+
+/** Disconnect an OAuth server: its tokens leave the credential store and it waits for a new sign-in. */
+export async function disconnectProjectMcpOAuth(db: Db, projectId: string, mcpId: string): Promise<McpResult<{ mcp: ProjectMcpView }>> {
+  const mcp = await loadProjectMcp(db, projectId, mcpId);
+  if (!mcp) return { ok: false, error: "Unknown MCP server" };
+  if (mcp.auth !== "oauth") return { ok: false, error: `${mcp.name} does not sign in with OAuth.` };
+  await forgetMcpOAuth(db, projectId, mcpId);
+  return { ok: true, mcp: (await loadProjectMcp(db, projectId, mcpId))! };
 }
 
 /** The project's PM conversation, which holds its credential requests; opened when it has none yet. */
@@ -266,7 +301,8 @@ async function managesMcps(db: Db, projectId: string): Promise<boolean> {
 
 /**
  * The servers one run may start: those granted to its agent with every
- * credential stored, credentials sealed to the runtime that claimed it.
+ * credential stored (or, for an OAuth server, a valid token, renewed first
+ * when close to expiry), credentials sealed to the runtime that claimed it.
  * Undefined when the project manages no servers, so the harness keeps its own
  * configuration. A server whose credentials cannot reach this runtime is left
  * out rather than started without them.
@@ -276,16 +312,25 @@ export async function leaseProjectMcp(
   projectId: string | null | undefined,
   agent: string,
   runtimePublicKey: string | null,
+  fetchImpl?: OAuthFetch,
 ): Promise<LeaseMcp | undefined> {
   if (!projectId || !(await managesMcps(db, projectId))) return undefined;
   const view = await listProjectMcps(db, projectId);
   const servers: LeaseMcpServer[] = [];
   const secrets: Record<string, string> = {};
   for (const [index, mcp] of (view?.servers ?? []).entries()) {
-    if (!mcp.access.includes(agent) || mcp.status === "missing_credentials") continue;
-    if (mcp.credentials.length > 0 && !runtimePublicKey) continue;
+    if (!mcp.access.includes(agent) || mcp.status === "missing_credentials" || mcp.status === "needs_sign_in") continue;
+    if ((mcp.credentials.length > 0 || mcp.auth === "oauth") && !runtimePublicKey) continue;
     const env: LeaseMcpServer["env"] = [];
     let complete = true;
+    if (mcp.auth === "oauth") {
+      // The worker sends an HTTP server's first variable as its bearer token.
+      const token = await mcpAccessToken(db, projectId, mcp.id, fetchImpl);
+      if (!token.ok) continue;
+      const secret = `AUTOPILOT_MCP_${index + 1}_OAUTH_TOKEN`;
+      secrets[secret] = token.token;
+      env.push({ name: secret, secret });
+    }
     for (const credential of mcp.credentials) {
       const value = await loadConfigurationValue(db, projectId, projectMcpCredentialKey(mcp.id, credential.envVar));
       if (!value) {

@@ -48,6 +48,7 @@ import {
 import { listHarnessViews, loadProjectView, listWorkstreamViews, loadWorkstreamView } from "./views";
 import { createPmNotes } from "./pm-notes";
 import { createConfigurationRequest } from "./configuration";
+import { recordDeclined, setTicketRequester, type TicketRequest } from "./discovery-requests";
 import { leaseProjectMcp, listProjectMcps, loadProjectMcp, mcpReportsFrom, recordProjectMcpReport, requestProjectMcpCredential } from "./project-mcps";
 import { projectMcpAgent, projectMcpProblem, type ProjectMcpView, type ProjectMcpsView } from "@autopilot/contracts";
 import type { MemoryService } from "./memory";
@@ -534,7 +535,66 @@ export class PlanningService {
   private actionBusy = new Set<string>();
   private actionQueue: Promise<void> = Promise.resolve();
   private proposalQueue: Promise<void> = Promise.resolve();
-  constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string, private memory?: MemoryService) {}
+  constructor(private db: Db, private store: EventStore, private commands: CommandService, private dataDir: string, private apiUrl: string, private memory?: MemoryService) {
+    setTicketRequester({ request: (projectId, taskId, requests) => this.requestForTicket(projectId, taskId, requests), resume: projectId => this.resumeRequestedTickets(projectId) });
+  }
+  /**
+   * Ask the user, in the PM conversation, for what discovery found a ticket
+   * needs before it can start: a repository (the add-repository approval, never
+   * applied automatically) and values (the configuration request). Both are
+   * linked to the ticket so `resumeRequestedTickets` can start it once granted.
+   */
+  private async requestForTicket(projectId: string, taskId: string, requests: TicketRequest[]): Promise<string[]> {
+    const c = await this.db.one<Row>(`select * from planning_conversations where project_id=$1 and kind='pm' order by created_at limit 1`, [projectId]);
+    if (!c) return [];
+    const asked: string[] = [];
+    for (const request of requests) {
+      if (request.kind === "config") {
+        const created = await createConfigurationRequest(this.db, { projectId, conversationId: String(c.id), turnId: null, requestKey: request.key, name: request.name, purpose: request.purpose, destination: request.name, secret: request.secret, required: true, scope: request.scope });
+        if (!created.ok) { asked.push(`Could not ask for ${request.name}: ${created.error}`); continue; }
+        if (created.request.status === "set") continue;
+        await this.db.rows(`update configuration_requests set project_task_id=$2 where id=$1`, [created.request.id, taskId]);
+        if (created.created) await this.event(c, null, "config.requested", { request: created.request });
+        asked.push(`Value requested: ${request.name}`);
+        continue;
+      }
+      const label = `Link repository ${request.fullName}`;
+      const live = await this.db.one<Row>(`select id from planning_actions where project_task_id=$1 and status in ('pending','applying') and action->>'kind'='add_repository' and lower(action->>'fullName')=lower($2)`, [taskId, request.fullName]);
+      if (live) { asked.push(label); continue; }
+      try {
+        const action = await this.resolveRepositoryProposal(projectId, { kind: "add_repository", forge: request.forge, fullName: request.fullName });
+        const actionId = newId("paction");
+        const reason = `Discovery found this ticket needs ${request.fullName}, which the project does not have. The ticket starts once it is linked.`;
+        await this.db.rows(`insert into planning_actions(id,conversation_id,turn_id,request_key,action,reason,project_task_id) values($1,$2,$3,$4,$5::jsonb,$6,$7)`, [actionId, c.id, `discovery:${taskId}`, `discovery-${taskId}-${newId("repo")}`, JSON.stringify(action), reason, taskId]);
+        await this.event(c, null, "action.proposed", { actionId, reason, action });
+        await this.event(c, null, "panel.focus", { panel: "decision", actionId, reason: "Discovery needs this repository before the ticket starts" });
+        asked.push(label);
+      } catch (err) {
+        asked.push(`Could not ask for ${request.fullName}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    this.changed(projectId, String(c.id));
+    return asked;
+  }
+  /**
+   * Start the blocked tickets whose requests are all granted: every
+   * repository linked and every value set. A ticket with a declined or failed
+   * request stays blocked. Its requests are detached first, so a later grant
+   * never restarts it a second time.
+   */
+  private async resumeRequestedTickets(projectId: string): Promise<void> {
+    const tasks = await this.db.rows<Row>(`select id from project_tasks where project_id=$1 and discovery->>'status'='blocked'`, [projectId]);
+    for (const task of tasks) {
+      const id = String(task.id);
+      const actions = await this.db.rows<Row>(`select status from planning_actions where project_task_id=$1 and action->>'kind'='add_repository'`, [id]);
+      const configs = await this.db.rows<Row>(`select status from configuration_requests where project_task_id=$1`, [id]);
+      if (actions.length + configs.length === 0) continue;
+      if (actions.some(a => a.status !== "applied") || configs.some(r => r.status !== "set")) continue;
+      await this.db.rows(`update planning_actions set project_task_id=null where project_task_id=$1 and action->>'kind'='add_repository'`, [id]);
+      await this.db.rows(`update configuration_requests set project_task_id=null where project_task_id=$1`, [id]);
+      await this.commands.startProjectTask(id, "discovery", "access_granted");
+    }
+  }
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
   private changed(projectId: string, conversationId: string) { this.store.bus.emit("message", { kind: "planning", projectId, conversationId }); }
@@ -2831,6 +2891,7 @@ export class PlanningService {
         await refreshRefinementSessionState(this.db, action.sessionId);
       }
       if(action.kind==="save_mcp" && result.ok) await this.askForMcpCredentials(c,a.turn_id,a.project_id,(result.result as {mcp?:ProjectMcpView})?.mcp);
+      if(action.kind==="add_repository" && result.ok) await this.resumeRequestedTickets(String(a.project_id)).catch(()=>{});
       this.changed(a.project_id,c.id);
       if(c.kind==="breakout" && result.ok) await this.continueQuietly(String(c.id));
       return result;
@@ -2948,11 +3009,12 @@ export class PlanningService {
     const current=await this.db.one<Row>(`select status,result from planning_actions where id=$1`,[id]);
     if(!current)throw new Error("Pending action not found");
     if(current.status!=="pending")throw this.actionNotLiveError(current.status,current.result);
-    const a=await this.db.one<Row>(`update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id,action,reason`,[id]);
+    const a=await this.db.one<Row>(`update planning_actions set status='dismissed' where id=$1 and status='pending' returning conversation_id,turn_id,action,reason,project_task_id`,[id]);
     if(!a)throw new Error("Pending action not found");
     const c=await this.conversation(a.conversation_id);
     const dismissed=object(a.action);
     await this.event(c,a.turn_id,"action.dismissed",{actionId:id,action:dismissed,reason:a.reason});
+    if(dismissed.kind==="add_repository" && a.project_task_id) await recordDeclined(this.db,String(a.project_task_id),`linking ${dismissed.fullName}`);
     if(dismissed.kind==="refine_note") {
       await refreshRefinementSessionState(this.db,String(dismissed.sessionId));
       await this.event(c,a.turn_id,"refinement.proposal_rejected",{sessionId:dismissed.sessionId,noteId:dismissed.noteId,actionId:id});

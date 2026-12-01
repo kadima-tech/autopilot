@@ -3,12 +3,14 @@
 //! the `project.mcp.*` commands, the same configuration the PM's `save_mcp`
 //! applies. A credential is never typed here: asking for one opens the
 //! protected reply in the PM conversation, and this tab only shows whether it
-//! is stored.
+//! is stored. An OAuth server signs in through the browser: the tab opens
+//! the authorization page and the server keeps the tokens.
 
 use super::tabs::note;
 use super::{Loaded, PlanningScreen};
 use autopilot_kit::cards::{card, hint, row, title};
 use autopilot_kit::screen::{self, section_head, tab_body};
+use autopilot_shared::mcp_oauth_relay::{client_id_hint, SIGN_IN_NOTE};
 use autopilot_shared::planning::PlanningTab;
 use autopilot_shared::project_mcps::{
     access_line, access_payload, toggled, McpForm, ProjectMcp, ProjectMcps,
@@ -36,11 +38,13 @@ pub(super) struct McpTab {
     draft_for: Option<String>,
     adding: bool,
     http: bool,
+    oauth: bool,
     name: Entity<TextInput>,
     description: Entity<TextInput>,
     command: Entity<TextInput>,
     url: Entity<TextInput>,
     credentials: Entity<TextInput>,
+    client_id: Entity<TextInput>,
     /// A removal waits for a second click.
     confirm_remove: bool,
     busy: bool,
@@ -60,6 +64,7 @@ impl McpTab {
             draft_for: None,
             adding: false,
             http: false,
+            oauth: false,
             name: cx.new(|cx| TextInput::new("Name, e.g. GitHub", cx)),
             description: cx.new(|cx| TextInput::new("What it is for (optional)", cx)),
             command: cx.new(|cx| TextInput::new("Command, e.g. npx -y @modelcontextprotocol/server-github", cx)),
@@ -67,6 +72,7 @@ impl McpTab {
             credentials: cx.new(|cx| {
                 TextInput::new("Credential variables, e.g. GITHUB_TOKEN=Token (optional)", cx)
             }),
+            client_id: cx.new(|cx| TextInput::new("Client ID (only if the server has no dynamic registration)", cx)),
             confirm_remove: false,
             busy: false,
             error: None,
@@ -90,6 +96,8 @@ impl McpTab {
             name: self.name.read(cx).text().to_owned(),
             description: self.description.read(cx).text().to_owned(),
             http: self.http,
+            oauth: self.oauth,
+            client_id: self.client_id.read(cx).text().to_owned(),
             command: self.command.read(cx).text().to_owned(),
             url: self.url.read(cx).text().to_owned(),
             credentials: self.credentials.read(cx).text().to_owned(),
@@ -209,18 +217,30 @@ impl PlanningScreen {
             move |client| {
                 let saved = client.save_project_mcp(payload)?;
                 let mut asked = 0;
+                let mut sign_in = None;
                 if let Some(mcp) = &saved.mcp {
                     for credential in mcp.credentials.iter().filter(|c| !c.stored) {
                         client.request_mcp_credential(&project, &mcp.id, &credential.env_var)?;
                         asked += 1;
                     }
+                    // An OAuth server goes straight to its sign-in; a refusal
+                    // there leaves the server saved, showing why in its drawer.
+                    if mcp.is_oauth() {
+                        sign_in = Some(client.start_mcp_oauth(&project, &mcp.id));
+                    }
                 }
-                Ok((saved, asked))
+                Ok((saved, asked, sign_in))
             },
             |this, result, cx| {
                 this.mcps.busy = false;
                 match result {
-                    Ok((saved, asked)) => {
+                    Ok((saved, asked, sign_in)) => {
+                        // A refused sign-in says why in the tab; no browser opens.
+                        match sign_in {
+                            Some(Ok(url)) => cx.open_url(&url),
+                            Some(Err(error)) => this.mcps.error = Some(error.message()),
+                            None => {}
+                        }
                         this.mcps.adding = false;
                         for input in [
                             &this.mcps.name,
@@ -228,6 +248,7 @@ impl PlanningScreen {
                             &this.mcps.command,
                             &this.mcps.url,
                             &this.mcps.credentials,
+                            &this.mcps.client_id,
                         ] {
                             input.update(cx, |input, cx| input.set_text("", cx));
                         }
@@ -292,6 +313,60 @@ impl PlanningScreen {
                 this.mcps.busy = false;
                 match result {
                     Ok(()) => this.set_tab(PlanningTab::Conversation, cx),
+                    Err(error) => this.mcps.error = Some(error.message()),
+                }
+            },
+        );
+    }
+
+    /// Open the server's sign-in page in the browser. The tab refreshes when
+    /// the browser comes back, since the callback announces the change.
+    fn sign_in_mcp(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(server)) = (self.project.clone(), self.mcps.open_server().cloned())
+        else {
+            return;
+        };
+        if self.mcps.busy {
+            return;
+        }
+        self.mcps.busy = true;
+        self.mcps.error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.start_mcp_oauth(&project, &server.id),
+            |this, result, cx| {
+                this.mcps.busy = false;
+                match result {
+                    Ok(url) => cx.open_url(&url),
+                    Err(error) => {
+                        this.mcps.error = Some(error.message());
+                        this.load_mcps(cx);
+                    }
+                }
+            },
+        );
+    }
+
+    /// Forget the server's tokens; it then waits for a new sign-in.
+    fn disconnect_mcp(&mut self, cx: &mut Context<Self>) {
+        let (Some(project), Some(server)) = (self.project.clone(), self.mcps.open_server().cloned())
+        else {
+            return;
+        };
+        if self.mcps.busy {
+            return;
+        }
+        self.mcps.busy = true;
+        self.mcps.error = None;
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| client.disconnect_mcp_oauth(&project, &server.id),
+            |this, result, cx| {
+                this.mcps.busy = false;
+                match result {
+                    Ok(()) => this.load_mcps(cx),
                     Err(error) => this.mcps.error = Some(error.message()),
                 }
             },
@@ -453,11 +528,24 @@ impl PlanningScreen {
             } else {
                 Field::new("Command", tab.command.clone())
             })
-            .child(
+            .when(tab.http, |el| {
+                el.child(
+                    Segmented::new("mcp-auth")
+                        .items(["Token or none", "OAuth sign-in"])
+                        .selected(usize::from(tab.oauth))
+                        .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                            this.mcps.oauth = *ix == 1;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(if tab.http && tab.oauth {
+                Field::new("Client ID", tab.client_id.clone()).hint(client_id_hint())
+            } else {
                 Field::new("Credentials", tab.credentials.clone()).hint(
                     "Only the variable names. After saving, each value is requested through the protected reply in the PM conversation.",
-                ),
-            )
+                )
+            })
             .when_some(tab.error.clone(), |el, error| el.child(Banner::error(error)))
             .child(
                 row()
@@ -604,6 +692,7 @@ impl PlanningScreen {
             draft.sort();
             saved != draft
         };
+        let sign_in = server.is_oauth().then(|| self.render_mcp_sign_in(server, cx));
         let agents = view.agents.clone();
         let toggles = view.agents.iter().map(|agent| {
             let key = agent.key.clone();
@@ -687,14 +776,20 @@ impl PlanningScreen {
                 server.name
             )))
             .child(div().flex().flex_col().gap(px(8.)).children(toggles))
-            .child(section_head("Credentials", None))
-            .children(credentials)
-            .when(server.credentials.is_empty(), |el| {
-                el.child(hint("This server needs no credentials."))
+            .map(|el| {
+                if let Some(sign_in) = sign_in {
+                    el.child(sign_in)
+                } else {
+                    el.child(section_head("Credentials", None))
+                        .children(credentials)
+                        .when(server.credentials.is_empty(), |el| {
+                            el.child(hint("This server needs no credentials."))
+                        })
+                        .child(hint(
+                            "Replacing opens the protected credential prompt. The value is never shown here or in chat.",
+                        ))
+                }
             })
-            .child(hint(
-                "Replacing opens the protected credential prompt. The value is never shown here or in chat.",
-            ))
             .child(hint(
                 "Changes follow this project’s autonomy rules: under “Ask first” they wait for your approval.",
             ))
@@ -720,6 +815,37 @@ impl PlanningScreen {
                             })),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// An OAuth server's sign-in: its state and the buttons that change it.
+    fn render_mcp_sign_in(&self, server: &ProjectMcp, cx: &mut Context<Self>) -> AnyElement {
+        let tab = &self.mcps;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(section_head("Sign-in", None))
+            .child(hint(server.sign_in_line()))
+            .child(
+                row()
+                    .child(
+                        Button::new("mcp-sign-in", server.sign_in_label())
+                            .when(!server.signed_in(), |button| button.primary())
+                            .pending(tab.busy)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in_mcp(cx))),
+                    )
+                    .when(server.signed_in(), |el| {
+                        el.child(
+                            Button::new("mcp-disconnect", "Disconnect")
+                                .pending(tab.busy)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.disconnect_mcp(cx)
+                                })),
+                        )
+                    }),
+            )
+            .child(hint(SIGN_IN_NOTE))
             .into_any_element()
     }
 }

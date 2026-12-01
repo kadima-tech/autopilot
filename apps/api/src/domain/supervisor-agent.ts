@@ -28,12 +28,22 @@ const SURFACES = ["supervisor"] as const;
 /** The chats on the supervisor surface: the Head of Product's and the voice agent's. */
 export const SUPERVISOR_CHAT_IDS: readonly string[] = [SUPERVISOR_ID, VOICE_CHAT_ID];
 export const supervisorRef = (id: string): ChatRef => ({ surface: "supervisor", id });
+/** The latest user message of a Head of Product turn, for the prompt beside its context file. */
+export function headOfProductMessage(transcript: Row[]): { message?: string } {
+  const latest = transcript.at(-1);
+  return latest?.type === "user.message" && latest.text ? { message: `The user's message:\n${String(latest.text)}` } : {};
+}
 export const supervisorBusyMessage = (voice: boolean) =>
   `${voice ? "The voice agent" : "The Head of Product"} is still responding. Wait or stop this turn before sending.`;
 
-/** What the voice chat adds to a supervisor turn. Without it a voice message gets the sourced fallback. */
+/**
+ * What the voice chat adds to a supervisor turn, and the tools both of the
+ * surface's chats call. Without it a voice message gets the sourced fallback
+ * and the Head of Product answers from its context alone.
+ */
 export interface VoiceTurns {
-  grants(): LeaseToolGrant[];
+  /** The tool grants of one chat on the surface; the voice chat's by default. */
+  grants(chatId?: string): LeaseToolGrant[];
   /** What a voice turn's agent is given: the instruction, then the message, what it is about and the conversation. */
   objective(turn: Row, transcript: Row[], overview: SupervisorOverview): Promise<string>;
   /** Answer a message without the agent when a fast tier can; otherwise the turn data for the agent's turn. */
@@ -45,8 +55,9 @@ export interface VoiceTurns {
 }
 
 /** Conversation turns on the supervisor surface, using the shared harness resolver, runner,
- * turn store and lease fence. A Head of Product turn is read-only and holds no tool token;
- * a voice turn works through the grants its lease carries. */
+ * turn store and lease fence. Both chats work through the grants their lease carries: the
+ * Head of Product reads projects and instructs their PMs, the voice agent also acts on
+ * the user's spoken confirmation. */
 export class SupervisorAgent implements TurnSource {
   readonly surface = "supervisor" as const;
   readonly handles = SURFACES;
@@ -129,7 +140,9 @@ export class SupervisorAgent implements TurnSource {
         continue;
       }
       const leaseId = newId("slease");
-      const token = voice ? randomBytes(32).toString("hex") : null;
+      // The Head of Product's tools are served by the same service as the voice chat's.
+      const grants = voice ? voice.grants() : this.voice?.grants(SUPERVISOR_ID) ?? [];
+      const token = grants.length ? randomBytes(32).toString("hex") : null;
       const claimed = await claimTurn(this.db,turn.id,runtimeId,leaseId,{token});
       if (!claimed) continue;
       this.active.set(turn.id,runtimeId);
@@ -160,8 +173,10 @@ export class SupervisorAgent implements TurnSource {
           ...(voice&&token
             ? {chat:leaseChat("supervisor",{voice:true,toolGrants:voice.grants()}),tools:{openChangeUrl:null,imageUrl:"",token},
                task:{title:"Voice",risk:"low" as const,objective:await voice.objective(turn,transcript,overview)}}
-            : {chat:leaseChat("supervisor",{}),tools:null,
-               task:{title:"Head of Product",risk:"low" as const,objective:JSON.stringify({portfolio:overview,transcript:transcript.map(({type,text})=>({type,text}))})}}),
+            : {chat:leaseChat("supervisor",grants.length?{toolGrants:grants}:{}),tools:token?{openChangeUrl:null,imageUrl:"",token}:null,
+               task:{title:"Head of Product",risk:"low" as const,objective:JSON.stringify({portfolio:overview,transcript:transcript.map(({type,text})=>({type,text}))}),
+                 // The portfolio goes to a file; what the user just asked is in the prompt itself.
+                 ...headOfProductMessage(transcript)}}),
           workspace:{path:path.resolve(this.dataDir,"supervisor",turn.id),branch:"",baseBranch:"",baseRef:"",repoPath:""}};
       } catch(error) { await this.finish(turn.id,"failed","",String(error)); throw error; }
     }

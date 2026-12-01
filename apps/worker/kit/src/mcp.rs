@@ -307,6 +307,30 @@ mod tests {
     }
 
     #[test]
+    fn an_http_server_given_a_token_sends_it_as_a_bearer_to_both_harnesses() {
+        // An OAuth server's lease: one variable holding the access token.
+        let (secret, public) = keys(7);
+        let lease = LeaseMcp {
+            servers: vec![LeaseMcpServer {
+                id: "pmcp_3".into(),
+                name: "Tracker".into(),
+                transport: ProjectMcpTransport::Http,
+                command: None,
+                args: vec![],
+                url: Some("https://mcp.example/mcp".into()),
+                env: vec![LeaseMcpEnv { name: "AUTOPILOT_MCP_1_OAUTH_TOKEN".into(), secret: "AUTOPILOT_MCP_1_OAUTH_TOKEN".into() }],
+            }],
+            secrets: Some(seal_bytes_for_recipient(br#"{"AUTOPILOT_MCP_1_OAUTH_TOKEN":"at_1"}"#, &public, None).unwrap()),
+        };
+        let run = RunMcp::open(&lease, &secret);
+        assert_eq!(run.claude_config()["mcpServers"]["tracker"]["headers"]["Authorization"], "Bearer at_1");
+        let args = run.codex_args();
+        assert!(args.contains(&"mcp_servers.tracker.bearer_token_env_var=\"AUTOPILOT_MCP_1_OAUTH_TOKEN\"".to_owned()));
+        assert!(!args.iter().any(|arg| arg.contains("at_1")));
+        assert_eq!(run.secrets().collect::<Vec<_>>(), ["at_1"]);
+    }
+
+    #[test]
     fn claude_init_reports_which_servers_started() {
         let (secret, public) = keys(7);
         let run = RunMcp::open(&lease(Some(sealed(&public))), &secret);

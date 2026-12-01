@@ -206,8 +206,8 @@
         "stop": true,
         "harnessPicker": true,
         "placeholder": {
-          "idle": "Ask for a portfolio report, or choose a PM destination",
-          "running": "Routing…",
+          "idle": "Ask about any project, or tell me what a PM should do",
+          "running": "Working…",
           "locked": "Portfolio unavailable"
         }
       },
@@ -218,7 +218,7 @@
       "activity": "intent-only",
       "contextFile": {
         "file": "portfolio-context.txt",
-        "objective": "Answer the user's question using only the authorized portfolio context and transcript below."
+        "objective": "Read {path} for the authorized portfolio (each project's condition, PM reports and major initiatives) and the conversation so far. Respond to the latest user message, using your tools for anything the portfolio does not show."
       }
     }
   ]

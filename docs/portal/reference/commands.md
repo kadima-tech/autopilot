@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-101 command types, 10 of them served by Rust.
+103 command types, 10 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -13,7 +13,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | [workstream](#workstream) | `workstream.forkTranscript`, `workstream.message`, `workstream.integrate`, `workstream.verify`, `workstream.markReady`, `workstream.fixConflicts`, `workstream.archive`, `workstream.unarchive`, `workstream.unpushed.discard`, `workstream.unpushed.retry`, `workstream.openChange` |
 | [approval](#approval) | `approval.resolve` |
 | [harness](#harness) | `harness.profile.import`, `harness.profile.delete`, `harness.models.refresh`, `harness.install`, `harness.profile.create`, `harness.profile.update`, `harness.vault.save`, `harness.vault.rewrap`, `harness.credential.save`, `harness.vault.rotate` |
-| [project](#project) | `project.vault.file.save`, `project.vault.file.remove`, `project.repository.linkCheckout`, `project.create`, `project.update`, `project.addRepository`, `project.assignRepository`, `project.removeRepository`, `project.reorder`, `project.integration.save`, `project.integration.delete`, `project.application.save`, `project.routing.save`, `project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`, `project.integration.sync`, `project.importConductor`, `project.syncConductor` |
+| [project](#project) | `project.vault.file.save`, `project.vault.file.remove`, `project.repository.linkCheckout`, `project.create`, `project.update`, `project.addRepository`, `project.assignRepository`, `project.removeRepository`, `project.reorder`, `project.integration.save`, `project.integration.delete`, `project.application.save`, `project.routing.save`, `project.mcp.save`, `project.mcp.remove`, `project.mcp.credential`, `project.mcp.oauth.start`, `project.mcp.oauth.disconnect`, `project.integration.sync`, `project.importConductor`, `project.syncConductor` |
 | [forge](#forge) | `forge.repository.create` |
 | [device](#device) | `device.register` |
 | [projectTask](#projecttask) | `projectTask.create`, `projectTask.update`, `projectTask.worker`, `projectTask.assign`, `projectTask.ignore`, `projectTask.reorder`, `projectTask.delete`, `projectTask.skipDesign`, `projectTask.reenableDesign`, `projectTask.decideDiscovery`, `projectTask.chooseDiscoveryOption` |
@@ -572,6 +572,8 @@ Served by the TypeScript API.
 | `credentials` | array of object |  | `[]` | At most 8 items. |
 | `credentials[].envVar` | string | yes |  | 1–64 characters, matches `^[A-Za-z_][A-Za-z0-9_]*$`. |
 | `credentials[].label` | string | yes |  | 1–80 characters. |
+| `auth` | "credentials" \| "oauth" |  | `"credentials"` |  |
+| `oauthClientId` | string |  |  | At most 200 characters. |
 | `access` | array of string |  | `[]` | At most 20 items. |
 
 ### project.mcp.remove
@@ -596,6 +598,30 @@ Served by the TypeScript API.
 | `projectId` | string | yes |  | Not empty. |
 | `mcpId` | string | yes |  | Not empty. |
 | `envVar` | string | yes |  | 1–64 characters, matches `^[A-Za-z_][A-Za-z0-9_]*$`. |
+
+### project.mcp.oauth.start
+
+Begin signing in to an OAuth MCP server through the browser. The answer is `{ authorizationUrl }` to open; the browser returns to `GET /api/mcp-oauth/callback`, which stores the tokens in the project credential store. No token is ever returned.
+
+Served by the TypeScript API.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `projectId` | string | yes |  | Not empty. |
+| `mcpId` | string | yes |  | Not empty. |
+| `apiUrl` | string | yes |  | 1–1000 characters. |
+| `redirectUri` | string |  |  | 1–1000 characters. |
+
+### project.mcp.oauth.disconnect
+
+Forget an OAuth MCP server's tokens; it then shows that it needs a sign-in.
+
+Served by the TypeScript API.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `projectId` | string | yes |  | Not empty. |
+| `mcpId` | string | yes |  | Not empty. |
 
 ### project.integration.sync
 

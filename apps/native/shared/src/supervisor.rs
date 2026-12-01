@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub const ID: &str = "head-of-product";
-pub const TABS: [&str; 3] = ["Conversation", "Project overview", "Delegations"];
+pub const TABS: [&str; 4] = ["Conversation", "Project overview", "Initiatives", "Delegations"];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,6 +29,23 @@ pub struct Project {
     pub active_work: usize,
     pub source_at: Option<String>,
     pub coverage: String,
+    pub initiatives: Vec<Initiative>,
+    pub initiatives_signed_off: usize,
+}
+/// A project's major initiative as the Head of Product tracks it: the outcome
+/// and its standing, without the PM's items, phases or evidence.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Initiative {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub owner: String,
+    pub status: String,
+    pub status_label: String,
+    pub tone: String,
+    pub headline: String,
+    pub updated_at: String,
 }
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -152,6 +169,22 @@ pub fn condition_status(condition: &str) -> &'static str {
         _ => "unknown",
     }
 }
+/// The projects that track initiatives, in portfolio order, and how many
+/// initiatives are open across them.
+pub fn with_initiatives(projects: &[Project]) -> (Vec<&Project>, usize) {
+    let tracked: Vec<&Project> = projects.iter().filter(|p| !p.initiatives.is_empty()).collect();
+    let open = tracked.iter().map(|p| p.initiatives.len()).sum();
+    (tracked, open)
+}
+/// The line under a project's name on the Initiatives tab.
+pub fn initiatives_summary(project: &Project) -> String {
+    let open = project.initiatives.len();
+    let mut text = format!("{open} open initiative{}", if open == 1 { "" } else { "s" });
+    if project.initiatives_signed_off > 0 {
+        text.push_str(&format!(" · {} signed off", project.initiatives_signed_off));
+    }
+    text
+}
 pub fn delivery_label(state: &str) -> &str {
     match state {
         "acknowledged" => "PM acknowledged · in progress",
@@ -167,8 +200,8 @@ pub fn composer() -> ComposerSpec {
         // `CHAT_SPECS.supervisor.composer`: any harness and model the app allows.
         harness_picker: true,
         placeholder: ComposerPlaceholder {
-            idle: "Ask for a portfolio report, or choose a PM destination".into(),
-            running: "Routing…".into(),
+            idle: "Ask about any project, or tell me what a PM should do".into(),
+            running: "Working…".into(),
             locked: "Portfolio unavailable".into(),
         },
         ..Default::default()
@@ -229,6 +262,18 @@ mod tests {
         r.bind(Some(destination("removed"))).unwrap();
         r.access_changed(&[]);
         assert!(r.destination.is_none());
+    }
+    #[test]
+    fn initiatives_are_listed_per_project_with_what_was_signed_off() {
+        let overview: Overview = serde_json::from_value(json!({ "projects": [
+            { "id": "a", "name": "A", "initiatives": [{ "id": "i1", "title": "Checkout", "statusLabel": "In progress", "tone": "info" }], "initiativesSignedOff": 2 },
+            { "id": "b", "name": "B" },
+        ] }))
+        .unwrap();
+        let (tracked, open) = with_initiatives(&overview.projects);
+        assert_eq!(tracked.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(open, 1);
+        assert_eq!(initiatives_summary(tracked[0]), "1 open initiative · 2 signed off");
     }
     #[test]
     fn head_of_product_composer_offers_the_harness_picker() {

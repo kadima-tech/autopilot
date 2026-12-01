@@ -6,7 +6,7 @@ import { registerAuth } from "./auth";
 import { registerChatRoutes } from "../chat-routes";
 import { registerVoiceRoutes } from "../voice-routes";
 import type { StreamMessage } from "./store";
-import { VOICE_TOOLS } from "./voice";
+import { HEAD_OF_PRODUCT_TOOLS, VOICE_TOOLS } from "./voice";
 import { voiceMatchScore } from "./voice-fast";
 import { voiceContext, voiceFixture } from "./voice.fixture";
 
@@ -35,14 +35,19 @@ test("the voice chat and the Head of Product keep separate transcripts and separ
   await assert.rejects(f.engine.view({ surface: "supervisor", id: "someone-else" }), /not found/);
 });
 
-test("a voice lease carries the token, the grants with usage and the voice prompt; a Head of Product lease carries none", async t => {
+test("a voice lease carries the token, the grants with usage and the voice prompt; a Head of Product lease carries its own tools", async t => {
   const f = await fixture(t);
   await f.engine.send(HEAD, { text: "Report", requestKey: "h1" });
   const head = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
   assert.deepEqual(head.chat!.promptParts, ["role.supervisor", "ui.a2ui"]);
-  assert.deepEqual(head.chat!.toolGrants, []);
-  assert.equal(head.tools, null);
-  assert.equal((await f.db.one<any>(`select token from chat_turns where id=$1`, [head.runId]))!.token, null);
+  assert.deepEqual(head.chat!.toolGrants.map(grant => grant.id), HEAD_OF_PRODUCT_TOOLS.map(tool => `supervisor.${tool}`));
+  for (const grant of head.chat!.toolGrants) assert.equal(grant.url, `http://cp/api/voice/tools/${grant.id.slice("supervisor.".length)}`);
+  assert.match(head.tools!.token, /^[0-9a-f]{64}$/);
+  assert.equal((await f.db.one<any>(`select token from chat_turns where id=$1`, [head.runId]))!.token, head.tools!.token);
+  // #764: the portfolio goes to a file the agent is told to read, and what the user asked is in the prompt itself.
+  assert.match(head.chat!.contextFile!.objective, /\{path\}/);
+  assert.equal(head.task.message, "The user's message:\nReport");
+  assert.deepEqual(JSON.parse(head.task.objective).transcript, [{ type: "user.message", text: "Report" }]);
 
   const { lease } = await f.turn("What is going on today?");
   assert.equal(lease.purpose, "supervisor");
@@ -63,7 +68,7 @@ test("a voice lease carries the token, the grants with usage and the voice promp
   assert.match(VOICE_RULES, /confirmationKey/);
 });
 
-test("a tool call needs the token of a running voice turn", async t => {
+test("a tool call needs the token of a running voice or Head of Product turn", async t => {
   const f = await fixture(t);
   await f.engine.send(HEAD, { text: "Report", requestKey: "h1" });
   const head = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
@@ -80,8 +85,11 @@ test("a tool call needs the token of a running voice turn", async t => {
 
   assert.equal((await call(live.token)).statusCode, 200);
   assert.equal((await call(live.token)).json().ok, true);
-  for (const token of ["", "wrong", "head-token", "run-token", OPERATOR]) assert.equal((await call(token)).statusCode, 401, token);
+  for (const token of ["", "wrong", "run-token", OPERATOR]) assert.equal((await call(token)).statusCode, 401, token);
   assert.equal((await call(live.token, "merge_everything")).statusCode, 404);
+  // The Head of Product reads and directs PMs; it never starts, stops or approves work itself.
+  assert.equal((await call("head-token")).statusCode, 200);
+  for (const tool of ["start_work", "stop_work", "decide", "show"]) assert.equal((await call("head-token", tool)).statusCode, 404, tool);
   await live.end();
   assert.equal((await call(live.token)).statusCode, 401, "a finished turn's token stops working");
 
@@ -203,6 +211,24 @@ test("instruct_pm queues one PM turn for that project and returns the receipt", 
   const receipts = await f.db.rows<any>(`select turn_id from events where chat_surface='supervisor' and chat_id=$1 and type='supervisor.delegated'`, [VOICE_CHAT_ID]);
   assert.deepEqual(receipts.map(row => row.turn_id), [lease.runId]);
   await assert.rejects(call("instruct_pm", { projectId: "gone", text: "Hello" }), /no longer available/);
+});
+
+test("the Head of Product directs a PM: one PM turn in that project, its receipt in the Head of Product's chat", async t => {
+  const f = await fixture(t);
+  await f.engine.send(HEAD, { text: "Ask Atlas's PM to plan the login fix", requestKey: "h1" });
+  const head = (await f.supervisor.agent.claimNext("runtime", ["codex"]))!;
+  const call = async (tool: string, input: unknown) => (await f.voice.tool(head.tools!.token, tool, { input })).result as any;
+  const status = await call("status", { projectId: "atlas" });
+  assert.equal(status.project.name, "Atlas");
+  const receipt = await call("instruct_pm", { projectId: "atlas", text: "Plan the login redirect fix for this week" });
+  assert.equal(receipt.status, "queued");
+  assert.equal(receipt.conversationId, f.conversation);
+  const delivered = await f.db.rows<any>(`select payload from events where chat_surface='planning' and chat_id=$1 and type='user.message'`, [f.conversation]);
+  assert.deepEqual(delivered.map(row => row.payload.text), ["Plan the login redirect fix for this week"]);
+  const receipts = await f.db.rows<any>(`select chat_id,turn_id from events where chat_surface='supervisor' and type='supervisor.delegated'`);
+  assert.deepEqual(receipts.map(row => [row.chat_id, row.turn_id]), [[SUPERVISOR_ID, head.runId]]);
+  assert.deepEqual((await f.supervisor.overview()).delegations.map(d => [d.projectId, d.state]), [["atlas", "queued"]]);
+  await assert.rejects(call("decide", { target: { kind: "approval", workstreamId: "ws_1", approvalId: f.approvalId }, decision: "approve" }), /Unknown voice tool/);
 });
 
 test("the confirmation protocol: nothing runs until the user answers in a later turn", async t => {

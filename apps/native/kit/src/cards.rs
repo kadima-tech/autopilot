@@ -83,3 +83,24 @@ pub fn decide(ctx: &WidgetCx, target: &str, decision: &'static str, label: &str)
 pub fn buttons(items: Vec<AnyElement>) -> Div {
     div().flex().flex_wrap().gap(px(6.)).children(items)
 }
+
+/// A status in its tone: `attention` waits on someone, `good` is settled.
+pub fn tone_badge(label: &str, tone: &str) -> AnyElement {
+    let base = theme().base;
+    let fg = match tone {
+        "attention" => base.amber,
+        "good" => base.green,
+        _ => base.accent,
+    };
+    div()
+        .flex_none()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .bg(color(base.panel_3))
+        .text_size(text::small())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color(fg))
+        .child(label.to_owned())
+        .into_any_element()
+}

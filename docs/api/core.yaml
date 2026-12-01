@@ -192,6 +192,11 @@ paths:
                   - project.routing.save
                   - config.value.save
                   - config.value.revoke
+                  - project.mcp.save
+                  - project.mcp.remove
+                  - project.mcp.credential
+                  - project.mcp.oauth.start
+                  - project.mcp.oauth.disconnect
                   - project.integration.sync
                   - project.importConductor
                   - project.syncConductor

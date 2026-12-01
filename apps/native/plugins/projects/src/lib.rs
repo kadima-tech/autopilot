@@ -30,6 +30,8 @@ mod vault;
 mod virtual_desktop;
 
 pub use plugin::ProjectsPlugin;
+/// For the fixture example; the host reaches it through the Projects view.
+pub use supervisor::SupervisorScreen;
 
 pub use autopilot_kit::tracker_panel::TrackerPanels;
 use autopilot_kit::panel::{columns, empty, panel, prose};
@@ -56,7 +58,6 @@ use gpui::{
     div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     MouseButton, MouseDownEvent, ScrollHandle, Subscription, Window,
 };
-use supervisor::SupervisorScreen;
 use new_task::{NewTaskDialog, NewTaskEvent};
 use std::rc::Rc;
 
