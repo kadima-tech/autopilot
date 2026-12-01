@@ -50,6 +50,37 @@ test("a verified package in one repository is ready for that repository", () => 
   assert.equal(judged.children, null);
 });
 
+test("a repository the project lacks blocks with the request to link it", () => {
+  const judged = outcome(
+    snap({
+      gaps: [
+        {
+          kind: "repository",
+          summary: "The work needs kadima-tech/autopilot-web.",
+          unblock: "Link kadima-tech/autopilot-web.",
+          request: { kind: "repository", forge: "github", fullName: "kadima-tech/autopilot-web" },
+        },
+      ],
+    }),
+  );
+  assert.equal(judged.verdict, "blocked");
+  assert.deepEqual(judged.blockers[0]?.request, { kind: "repository", forge: "github", fullName: "kadima-tech/autopilot-web" });
+});
+
+test("a missing credential blocks with the value to request", () => {
+  const request = { kind: "config", key: "STRIPE_API_KEY", name: "Stripe API key", purpose: "Charge cards", scope: "project", secret: true } as const;
+  const judged = outcome(snap({ gaps: [{ kind: "credential", summary: "No Stripe key.", unblock: "Supply the key.", request }] }));
+  assert.equal(judged.verdict, "blocked");
+  assert.deepEqual(judged.blockers[0]?.request, request);
+});
+
+test("a request that does not fit its gap is refused", () => {
+  const judged = assessDiscovery(
+    snap({ gaps: [{ kind: "decision", summary: "Which one?", unblock: null, request: { kind: "repository", forge: "github", fullName: "a/b" } }] }),
+  );
+  assert.equal(judged.ok, false);
+});
+
 test("the only repository is the target when the package names none", () => {
   const judged = outcome(snap({ package: { ...snap().package, repoId: null } }));
   assert.equal(judged.verdict, "ready");

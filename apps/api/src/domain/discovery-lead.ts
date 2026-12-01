@@ -3,13 +3,16 @@
  *
  * `work.state_changed` with verdict `split` is the proposal. This handler
  * runs for the planning container. It creates the child tickets and does not
- * start them. It does not name the plugin that emitted the event.
+ * start them. With verdict `blocked` it asks the user for what the blockers
+ * name (a repository to link, a value to supply) before the ticket starts.
+ * It does not name the plugin that emitted the event.
  */
 
 import { builtinNodeContainers } from "@autopilot/contracts";
 import type { DiscoveryPackage } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
 import { decideDiscovery } from "./discovery";
+import { requestForTicket, requestsOf } from "./discovery-requests";
 import { newId } from "./ids";
 import { registerWorkflowHandler } from "./workflow-hooks";
 
@@ -60,7 +63,11 @@ registerWorkflowHandler({
   capability: "planning",
   event: "work.state_changed",
   handle: async (ctx) => {
-    if (ctx.payload.verdict !== "split" || typeof ctx.payload.taskId !== "string") return null;
+    if (typeof ctx.payload.taskId !== "string") return null;
+    if (ctx.payload.verdict === "blocked") {
+      return requestForTicket(ctx.db, ctx.projectId, ctx.payload.taskId, requestsOf(ctx.payload.blockers));
+    }
+    if (ctx.payload.verdict !== "split") return null;
     const packages = packagesOf(ctx.payload.children ?? ctx.payload.packages);
     if (packages.length < 2) return null;
     return decideDiscovery(ctx.db, { taskId: ctx.payload.taskId, decision: "split", packages }, "Project lead", (task, pkg) =>

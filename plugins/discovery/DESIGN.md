@@ -60,6 +60,12 @@ the worker finishes, `onDiscoveryResult` judges the JSON (`assess.ts`):
 | `blocked` | `blocked`, with what unblocks it | `work.state_changed` |
 | `needs_human` | `needs_human` | `work.state_changed` |
 
+A `blocked` gap can carry a `request`: a repository to link or a value to
+supply. The lead (`discovery-requests.ts`) raises it through the PM's own
+flows before the ticket starts: the add-repository approval card and the
+configuration request. When every request is granted the ticket starts again;
+declining a repository leaves it blocked, with the reason on its discovery.
+
 The built-in planning container subscribes to `work.state_changed`, so a link
 from discovery to the lead delivers the split, the block and the question.
 A target that does not subscribe does not receive it.
