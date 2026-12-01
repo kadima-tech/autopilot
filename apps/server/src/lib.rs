@@ -35,6 +35,7 @@ pub fn app(state: AppState) -> Router {
         .route_layer(from_fn_with_state(state.clone(), auth::require_operator))
         // Outside auth, so a refusal carries the CORS headers too.
         .route_layer(from_fn_with_state(state.clone(), proxy::cors))
+        .route_layer(axum::middleware::from_fn(proxy::served_by_rust))
         .fallback(proxy::forward)
         .method_not_allowed_fallback(proxy::forward)
         .layer(from_fn_with_state(state.clone(), proxy::parity))

@@ -36,8 +36,15 @@ autopilot-server ── ported routes ──────────────
 The Docker image's API target runs `autopilot-server` the same way: it finds
 the checkout at `AUTOPILOT_REPO_ROOT=/app` and starts the TypeScript API from
 it. Its base is Debian 13, since the embedded PGlite engine needs glibc 2.38
-or later; the smoke test (`deploy/docker/smoke-test.sh`) checks a Rust-only
-route answers.
+or later. A route that exists only in Rust therefore answers on the cluster
+too and needs no TypeScript copy.
+
+Every response carries `x-autopilot-served-by: rust` or `typescript`, so a
+failing request on a deployed control plane says which side answered it. Both
+log to the container: `[server]` lines are Rust's, `[api]` lines
+TypeScript's. The smoke test (`deploy/docker/smoke-test.sh`) checks that both
+started, that health is answered by Rust and an unported route by TypeScript,
+and that a Rust-only route answers.
 
 ## The database
 

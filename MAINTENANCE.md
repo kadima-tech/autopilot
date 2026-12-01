@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-12-01 — Each response says whether Rust or TypeScript answered; the contract tests run the Rust server; the TypeScript copy of the workflow route is gone
+
+- **Why:** with the API image running `autopilot-server` (above), a request that fails on the cluster could come from a broken port or from the TypeScript fallback, and nothing showed which. Before that change, a TypeScript copy of the Rust-only `GET`/`PUT /api/projects/:id/workflow` had been added so the Workflow Canvas would not 404 on the cluster (19794b59). It is no longer needed, and keeping it means two implementations of one route.
+- **Changed:** every response carries `x-autopilot-served-by: rust` (a route the server owns) or `typescript` (forwarded, including WebSocket upgrades). The smoke test now requires both servers' `listening` lines, health answered by Rust, and an unported route (`/api/snapshot`) answered by TypeScript. The TypeScript workflow route, its test and its parity section are removed; the Rust route and `tests/project_workflow.rs` stay.
+- **Contract tests run the deployed shape:** the developer portal's contract tests (`tools/dev-portal/src/contract`) start `autopilot-server`, with the TypeScript API behind it, instead of the TypeScript API alone, so a Rust-only route is held to `docs/api` like any other. The Docs workflow now installs Rust to build it.
+- **Fixed, found by that switch:** a proposal made through MCP `propose_work` could never be applied or dismissed on Postgres ("This task changed after the proposal"). It stored the task's `updated_at` through a JS `Date`, which drops Postgres' microseconds; the WASM PGlite the tests used to run on has a millisecond clock, so it never showed. It now reads the timestamp in SQL, as the other proposals do.
+- **Verified:** both images built locally (arm64) and passed the smoke test; server tests and clippy; `pnpm typecheck`; `pnpm docs:check`; `pnpm --filter @autopilot/dev-portal test` 34/34; the API's planning and MCP tests.
 ### 2026-12-01 — CI timing breakdown and a second round of speed-ups (#366)
 
 - **Measured** (Images workflow, job and step durations from `gh api …/actions/runs/<id>/jobs`):
