@@ -21,6 +21,7 @@ pub const WORKFLOW_EVENT_TYPES: &[&str] = &[
     "ci.failed",
     "pr.opened",
     "pr.updated",
+    "pr.merged",
     "work.state_changed",
     "work.reported",
     "ticket.ready",

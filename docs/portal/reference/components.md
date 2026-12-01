@@ -2,7 +2,7 @@
 
 # Components
 
-Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 49 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
+Every crate, package and plugin in the repository, with the description its own manifest (`Cargo.toml`, `package.json`, `plugin.json`) gives it. 50 components in 7 areas. A new one must have a description and belong to an area in [`docs/portal/areas.json`](../areas.json), or `pnpm docs:check` fails.
 
 ## Control plane
 
@@ -84,6 +84,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | [`plugins/harness-opencode`](../../../plugins/harness-opencode/plugin.json) | `autopilot.harness-opencode` | Plugin | Runs OpenCode as a harness. |
 | [`plugins/linear`](../../../plugins/linear/plugin.json) | `autopilot.linear` | Plugin | Keeps a project's board in step with a Linear team. |
 | [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. |
+| [`plugins/tech-debt`](../../../plugins/tech-debt/plugin.json) | `autopilot.tech-debt` | Plugin | Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge. |
 
 ## Example plugins
 

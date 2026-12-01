@@ -184,8 +184,8 @@ paths:
     get:
       summary: Get the workstream's stages
       description: |
-        The Discovery, implementation and Review stages of the workstream, in
-        the order the work passes them, each with its state worded by the
+        The Discovery, implementation, Review and Technical debt stages of the
+        workstream, in the order the work passes them, each with its state worded by the
         server, its log and what it concluded. Served by the Rust server only.
       parameters:
         - $ref: "#/components/parameters/WorkstreamsId"
@@ -1077,8 +1077,8 @@ components:
     WorkStage:
       type: object
       properties:
-        kind: { type: string, enum: [discovery, implementation, review] }
-        title: { type: string, description: '"Discovery", "Implementation", "Review".' }
+        kind: { type: string, enum: [discovery, implementation, review, tech_debt] }
+        title: { type: string, description: '"Discovery", "Implementation", "Review", "Technical debt".' }
         state: { type: string, enum: [pending, running, complete, needs_you, failed], description: "`needs_you`: stopped on a person's decision." }
         stateLabel: { type: string, description: "`state` in words." }
         headline: { type: string, description: What it concluded, as a heading. }
