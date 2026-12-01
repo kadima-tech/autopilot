@@ -127,6 +127,9 @@ impl View for PlanningView {
                     screen.show_pm(intent.text("conversation").map(str::to_owned), cx)
                 }
                 intents::BOARD_OPEN => screen.show_board(cx),
+                intents::PROJECT_SETTINGS_OPEN => {
+                    screen.show_other(intents::PROJECT_SETTINGS_TAB, window, cx)
+                }
                 intents::TAB_SHOW => {
                     if let Some(tab) = intent.tab(&screen.tabs, PlanningTab::key) {
                         screen.set_tab(tab, cx);

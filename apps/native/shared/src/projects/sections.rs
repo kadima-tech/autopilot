@@ -1,5 +1,6 @@
 //! Where everything about a project lives: the project page's areas
-//! (Overview, Design, Settings), the settings pages grouped by what they
+//! (Overview, Design), the settings pages (the Settings tab of the Planning
+//! view) grouped by what they
 //! affect, and the scope each page writes to. The Projects view renders
 //! this; it decides nothing about the structure itself.
 //!
@@ -267,18 +268,19 @@ impl Scope {
     }
 }
 
-/// The areas a project page shows for the tabs the layout lists. Settings is
-/// always there: its General page belongs to every project.
+/// The areas the Projects view's project page shows for the tabs the layout
+/// lists. Overview is always there. Settings is not one of them: it is the
+/// Settings tab of the Planning view.
 pub fn areas(tabs: &[DetailTab]) -> Vec<Area> {
-    let mut areas: Vec<Area> = [Area::Overview, Area::Design]
+    [Area::Overview, Area::Design]
         .into_iter()
         .filter(|area| {
-            tabs.iter()
-                .any(|tab| ProjectPage::Tab(*tab).area() == *area)
+            *area == Area::Overview
+                || tabs
+                    .iter()
+                    .any(|tab| ProjectPage::Tab(*tab).area() == *area)
         })
-        .collect();
-    areas.push(Area::Settings);
-    areas
+        .collect()
 }
 
 /// The settings pages for the tabs the layout lists, grouped and in group
@@ -313,18 +315,18 @@ pub fn area_page(area: Area, current: ProjectPage, tabs: &[DetailTab]) -> Projec
         Area::Design => DetailTab::Design.into(),
         Area::Settings => ProjectPage::General,
     };
-    // A tab the layout does not list gives way to General, always present.
+    // A tab the layout does not list gives way to Overview, always present.
     if is_listed(first, tabs) {
         first
     } else {
-        ProjectPage::General
+        ProjectPage::default()
     }
 }
 
 /// Whether a page is on show for the tabs the layout lists.
 pub fn is_listed(page: ProjectPage, tabs: &[DetailTab]) -> bool {
     match page {
-        ProjectPage::General => true,
+        ProjectPage::General | ProjectPage::Tab(DetailTab::Overview) => true,
         ProjectPage::Tab(tab) => tabs.contains(&tab),
     }
 }
@@ -383,11 +385,12 @@ mod tests {
         let groups = settings_pages(&[DetailTab::Overview]);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].1, vec![ProjectPage::General]);
+        assert_eq!(areas(&[DetailTab::Overview]), vec![Area::Overview]);
         assert_eq!(
-            areas(&[DetailTab::Overview]),
-            vec![Area::Overview, Area::Settings]
+            areas(&[DetailTab::Design]),
+            vec![Area::Overview, Area::Design]
         );
-        assert_eq!(areas(&[]), vec![Area::Settings]);
+        assert_eq!(areas(&[]), vec![Area::Overview], "Overview is always there");
     }
 
     #[test]
@@ -405,7 +408,7 @@ mod tests {
         );
         assert_eq!(
             area_page(Area::Design, harnesses, &[DetailTab::Overview]),
-            ProjectPage::General
+            ProjectPage::default()
         );
     }
 

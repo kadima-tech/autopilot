@@ -33,6 +33,15 @@ impl Plugin for ProjectsPlugin {
         registrar.command("portfolio", |host| {
             host.intent(Intent::new(intents::PROJECT_CLOSE))
         });
+        // A project's settings are a tab of its Planning view.
+        registrar.tab("settings", |context, _, cx| {
+            let client = context.client.clone();
+            let trackers = TrackerPanels::new(context.clone(), PLUGIN, crate::integrations::SLOT);
+            let screen = screen::mount(&context, cx, sync_settings, |cx| {
+                ProjectsScreen::settings(client, cx).with_trackers(trackers)
+            });
+            Box::new(SettingsTab { screen })
+        });
         registrar.view("view", |context, _, cx| {
             let saved: ProjectsState = context.saved();
             let (client, links) = (context.client.clone(), context.links.clone());
@@ -68,13 +77,24 @@ impl Plugin for ProjectsPlugin {
 
 /// The portfolio is drawn from the snapshot, so no data is shown before it.
 fn sync(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsScreen>) {
+    sync_pages(screen, app, cx);
+    screen.sync_other_tabs(&app.config, cx);
+}
+
+/// The Settings tab shows the project in scope.
+fn sync_settings(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsScreen>) {
+    sync_pages(screen, app, cx);
+    screen.set_scope(app.scope.project_id().map(str::to_owned), cx);
+}
+
+/// What both screens read from the workspace: the pages and the snapshot.
+fn sync_pages(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsScreen>) {
     screen.set_tabs(
         app.config
             .resolved
             .slot_tabs(PLUGIN, DETAIL_SLOT, &DetailTab::ALL, DetailTab::key),
         cx,
     );
-    screen.sync_other_tabs(&app.config, cx);
     if app.loaded {
         screen.set_data(
             app.projects.clone(),
@@ -83,6 +103,24 @@ fn sync(screen: &mut ProjectsScreen, app: &Workspace, cx: &mut Context<ProjectsS
             app.providers.clone(),
             cx,
         );
+    }
+}
+
+/// The Settings tab as Planning's tab row hosts it.
+struct SettingsTab {
+    screen: Entity<ProjectsScreen>,
+}
+
+impl View for SettingsTab {
+    fn element(&self) -> AnyView {
+        self.screen.clone().into()
+    }
+
+    fn on_stream(&self, message: &StreamMessage, cx: &mut App) {
+        if screen::is_hint(message) {
+            self.screen
+                .update(cx, |screen, cx| screen.on_stream(message, cx));
+        }
     }
 }
 
@@ -119,11 +157,8 @@ impl View for ProjectsView {
             let id = intent.text("id").map(str::to_owned);
             match (intent.name.as_str(), id) {
                 (intents::PROJECT_OPEN, Some(id)) => screen.open_project(id, cx),
-                (intents::PROJECT_SETTINGS_OPEN, Some(id)) => {
-                    screen.open_project_tab(id, DetailTab::Harnesses.into(), cx)
-                }
                 (intents::SUPERVISOR_OPEN, _) => screen.show_supervisor(cx),
-                (intents::PROJECT_OPEN | intents::PROJECT_SETTINGS_OPEN, None) => {}
+                (intents::PROJECT_OPEN, None) => {}
                 (intents::PROJECT_CLOSE, _) => screen.close_project(cx),
                 (intents::PROJECT_IMPORT, _) => screen.show_import(cx),
                 // The tabs are a project's pages, so there is one to show only while a project is open.

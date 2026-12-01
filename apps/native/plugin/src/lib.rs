@@ -67,8 +67,12 @@ pub mod intents {
     pub const PROJECT_OPEN: &str = "project.open";
     /// Back to the portfolio.
     pub const PROJECT_CLOSE: &str = "project.close";
-    /// Show a project's harness settings: `{ "id" }`.
+    /// Show a project's settings, the Settings tab of its Planning view:
+    /// `{ "id" }`, scoped to the project.
     pub const PROJECT_SETTINGS_OPEN: &str = "project.settings.open";
+    /// The tab contribution that holds a project's settings; the view that
+    /// handles [`PROJECT_SETTINGS_OPEN`] shows it.
+    pub const PROJECT_SETTINGS_TAB: &str = "autopilot.projects/settings";
     pub const PROJECT_IMPORT: &str = "project.import";
     /// Show a section of Settings: `{ "section" }`, by its layout id.
     pub const SETTINGS_SECTION_OPEN: &str = "settings.section.open";

@@ -41,7 +41,7 @@ test("a view target names a screen the layout has, and a tab of it", () => {
   assert.deepEqual(screens.map((screen) => screen.id), ["engineering", "design", "planning", "projects", "settings"]);
   const planning = screens[2]!;
   assert.deepEqual([planning.title, planning.placement, planning.description], ["Planning", "main", "The PM, the board, notes and memory."]);
-  assert.deepEqual(planning.tabs.map((tab) => tab.id), ["conversation", "breakouts", "board", "notes", "memory", "mcps", "terminal"]);
+  assert.deepEqual(planning.tabs.map((tab) => tab.id), ["conversation", "breakouts", "board", "notes", "memory", "mcps", "terminal", "settings"]);
   assert.equal(screens[4]!.tabs.at(-1)!.title, "Plugins", "a tab another plugin adds to the view's slot counts");
 
   assert.equal(voiceScreenProblem(screens, { screen: "planning", tab: "board" }), null);

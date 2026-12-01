@@ -1089,7 +1089,9 @@ impl EngineeringScreen {
             Button::new("run-project-instructions", "Edit in project settings").on_click(
                 cx.listener(move |this, _: &ClickEvent, _, _| {
                     this.host.intent(
-                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                            .with("id", project.clone())
+                            .in_project(project.clone()),
                     );
                 }),
             )
@@ -1540,7 +1542,9 @@ impl EngineeringScreen {
             Button::new("run-project-tools", "Manage tools in project settings").on_click(
                 cx.listener(move |this, _: &ClickEvent, _, _| {
                     this.host.intent(
-                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                            .with("id", project.clone())
+                            .in_project(project.clone()),
                     );
                 }),
             )
@@ -1840,7 +1844,9 @@ impl EngineeringScreen {
             Button::new("run-project-settings", "Open project settings").on_click(cx.listener(
                 move |this, _: &ClickEvent, _, _| {
                     this.host.intent(
-                        Intent::new(intents::PROJECT_SETTINGS_OPEN).with("id", project.clone()),
+                        Intent::new(intents::PROJECT_SETTINGS_OPEN)
+                            .with("id", project.clone())
+                            .in_project(project.clone()),
                     );
                 },
             ))

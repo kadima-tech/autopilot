@@ -261,7 +261,8 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open"
+            "board.open",
+            "project.settings.open"
           ]
         },
         {
@@ -272,7 +273,8 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open"
+            "board.open",
+            "project.settings.open"
           ],
           "view": "autopilot.planning/view"
         },
@@ -352,7 +354,6 @@
           "handles": [
             "project.open",
             "project.close",
-            "project.settings.open",
             "project.import",
             "supervisor.open"
           ]
@@ -440,6 +441,13 @@
           "kind": "tab",
           "title": "Skills",
           "slot": "autopilot.projects/detail",
+          "handles": []
+        },
+        {
+          "id": "settings",
+          "kind": "tab",
+          "title": "Project settings",
+          "slot": "autopilot.planning/tabs",
           "handles": []
         },
         {
@@ -719,7 +727,8 @@
         "autopilot.planning/notes",
         "autopilot.planning/memory",
         "autopilot.planning/mcps",
-        "autopilot.planning/terminal"
+        "autopilot.planning/terminal",
+        "autopilot.projects/settings"
       ],
       "autopilot.projects/detail": [
         "autopilot.projects/overview",
@@ -760,7 +769,7 @@
       "supervisor.open": "projects",
       "project.open": "projects",
       "project.close": "projects",
-      "project.settings.open": "projects",
+      "project.settings.open": "planning",
       "project.import": "projects"
     }
   },
