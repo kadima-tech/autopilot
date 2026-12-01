@@ -453,6 +453,10 @@ paths:
                 required: [projectId, agents, servers]
         "404":
           description: No project has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Unknown project }
   /api/projects/{id}/ci:
     get:
       summary: Get a project's default-branch CI

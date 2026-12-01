@@ -2,6 +2,18 @@
 
 ## Maintenance Log
 
+### 2026-12-01 — CI timing breakdown and a second round of speed-ups (#366)
+
+- **Measured** (Images workflow, job and step durations from `gh api …/actions/runs/<id>/jobs`):
+  - Self-hosted runners (runs 46410406371, 46411121709, 46412475162, 46417641489, 46428798566, 46430516120, 46437647474): wall-clock 9.5–23 min, of which 2–10 min was queueing for a runner. Jobs ran 90–560 s; `worker-windows` (350–560 s), `server-rust` (about 300–385 s) and `worker-rust` (about 260–390 s) were slowest, and the `Swatinem/rust-cache` restore alone took about 200 s in each of those three (slow cache fetch from the home network).
+  - Blacksmith 2 vCPU (run 46545576588, the `CI_RUNNER` variable): no queueing; `smoke` 370 s (api image build 244 s, then worker 79 s, one after the other), `api-tests` shards 256 s and 304 s, `worker-rust` 270 s (210 s of it compiling for `cargo test`), `check` 150 s (typecheck 87 s), `worker-windows` 167 s.
+- **Changes** (`.github/workflows/images.yml`, `deploy/docker/docker-bake.hcl`):
+  - `smoke` builds both images with one `docker buildx bake` (`docker/bake-action`): they build in parallel and the shared `rust-build` stage compiles once, instead of the worker image waiting for the api build.
+  - The API suite runs in four shards instead of two.
+  - Rust caches are saved by main only (`save-if`); pull requests restore main's and skip the upload.
+- **Unchanged on purpose:** every job and step still runs, and `publish` still needs all of them. The commands are the same as `package.json` and the developer docs.
+- **Watch:** compare the `smoke` and `api-tests` durations of the first main run after this lands with the numbers above; if shards finish unevenly, raise the count or split by file.
+
 ### 2026-11-30 — The API image runs the Rust server on Debian 13; new default tabs reach saved layouts
 
 - **Why:** the Stages tab (#700) merged but never showed on the cluster. Its route exists only in `autopilot-server`, while the API image ran the TypeScript API alone (404), and a saved layout never gained a tab added after it was saved.

@@ -36567,7 +36567,18 @@
             "x-from-code": true
           },
           "404": {
-            "description": "No project has that id."
+            "description": "No project has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Unknown project"
+                }
+              }
+            }
           }
         },
         "tags": [
