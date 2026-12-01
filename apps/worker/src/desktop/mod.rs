@@ -78,7 +78,7 @@ struct Desktop {
 /// How the worker reaches inside a desktop, by kind.
 enum Guest {
     /// A macOS guest: `tart run` (killed with the desktop) and its address for SSH.
-    Mac { ip: String, process: Child },
+    Mac { ip: String, process: Box<Child> },
     /// A Linux container or micro VM, and this computer's address as seen from inside it.
     Linux { runtime: Runtime, host: String },
 }
@@ -517,7 +517,7 @@ async fn boot_mac(tart: &Tart, name: &str, image: &str, worktree: Option<&Path>)
         vnc,
         started: Instant::now(),
         shots: 0,
-        guest: Guest::Mac { ip, process },
+        guest: Guest::Mac { ip, process: Box::new(process) },
     })
 }
 
