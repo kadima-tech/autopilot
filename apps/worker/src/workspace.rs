@@ -1743,8 +1743,8 @@ mod tests {
         ForgeCredential::leased(Some(access))
     }
 
-    /// The git commands the worker started against the forge, oldest first,
-    /// leaving out the helpers git starts itself; the log starts over.
+    /// The git commands that reached the forge, oldest first; local ones, from
+    /// git itself or a git wrapper on the PATH, don't count. The log starts over.
     async fn forge_commands(log: &Path) -> Vec<String> {
         let text = tokio::fs::read_to_string(log).await.unwrap_or_default();
         let _ = tokio::fs::remove_file(log).await;
@@ -1752,6 +1752,7 @@ mod tests {
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|event| event["event"] == "start" && !event["sid"].as_str().unwrap_or("/").contains('/'))
             .filter_map(|event| event["argv"].get(1).and_then(|arg| arg.as_str()).map(str::to_owned))
+            .filter(|command| ["ls-remote", "fetch", "push", "clone"].contains(&command.as_str()))
             .collect()
     }
 
