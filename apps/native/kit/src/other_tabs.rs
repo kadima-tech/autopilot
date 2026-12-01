@@ -75,6 +75,16 @@ impl OtherTabs {
         self.tabs.iter().position(|tab| &tab.reference == open)
     }
 
+    /// Show the contributed tab `reference` when the layout lists it.
+    /// Returns whether it did.
+    pub fn open_reference(&mut self, reference: &str, window: &mut Window, cx: &mut App) -> bool {
+        let Some(index) = self.tabs.iter().position(|tab| tab.reference == reference) else {
+            return false;
+        };
+        self.open(index, window, cx);
+        self.selected() == Some(index)
+    }
+
     /// Show the contributed tab at `index`, creating it on first use.
     pub fn open(&mut self, index: usize, window: &mut Window, cx: &mut App) {
         let (Some(tab), Some(context)) = (self.tabs.get(index), &self.context) else {

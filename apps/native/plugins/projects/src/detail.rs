@@ -1,7 +1,7 @@
 //! A project's page: the header (stage, organisation, description, the next
-//! actions, figures), the area strip, Overview (what is happening and the
-//! setup at a glance), Design's way into the Design screen, and the
-//! Repositories, Rules and Skills settings pages.
+//! actions, figures), the area strip, Overview (what is happening) and
+//! Design's way into the Design screen, and the Repositories, Rules and
+//! Skills settings pages (shown by the Settings tab of the Planning view).
 
 use super::playbook::PlaybookEditor;
 use super::{columns, empty, panel, prose, ProjectsScreen};
@@ -114,7 +114,7 @@ enum AreaItem {
 
 impl ProjectsScreen {
     /// A project's page: who it is and the next action, the area strip
-    /// (Overview, Design, other plugins' tabs, Settings), then the area.
+    /// (Overview, Design, other plugins' tabs), then the area.
     pub(super) fn render_detail(
         &mut self,
         project: &Project,
@@ -132,7 +132,9 @@ impl ProjectsScreen {
         let body = match other {
             Some(other) => other.into_any_element(),
             None => match self.tab.area() {
-                Area::Overview => self.overview_tab(project, cx),
+                // Settings are the Planning view's Settings tab; a page
+                // that names one shows the Overview.
+                Area::Overview | Area::Settings => self.overview_tab(project, cx),
                 Area::Design => {
                     let id = project.id.clone();
                     handoff(
@@ -146,7 +148,6 @@ impl ProjectsScreen {
                             .into_any_element(),
                     )
                 }
-                Area::Settings => self.render_settings(project, window, cx),
             },
         };
 
@@ -165,15 +166,12 @@ impl ProjectsScreen {
     }
 
     /// The strip's places in order: Overview and Design where the layout
-    /// lists them, other plugins' tabs, and Settings last.
+    /// lists them, then other plugins' tabs.
     fn area_items(&self) -> Vec<AreaItem> {
-        let areas = sections::areas(&self.tabs);
-        let (settings, rest): (Vec<Area>, Vec<Area>) =
-            areas.into_iter().partition(|area| *area == Area::Settings);
-        rest.into_iter()
+        sections::areas(&self.tabs)
+            .into_iter()
             .map(AreaItem::Area)
             .chain((0..self.others.len()).map(AreaItem::Other))
-            .chain(settings.into_iter().map(AreaItem::Area))
             .collect()
     }
 
@@ -238,7 +236,8 @@ impl ProjectsScreen {
             )
         });
 
-        let (pm, board, engineering, new_task) = (id.clone(), id.clone(), id.clone(), id);
+        let (pm, board, engineering, new_task, settings) =
+            (id.clone(), id.clone(), id.clone(), id.clone(), id);
         let actions = div()
             .flex()
             .flex_wrap()
@@ -261,6 +260,13 @@ impl ProjectsScreen {
             .child(
                 Button::new("project-open-board", "Board").on_click(cx.listener(
                     move |_, _: &ClickEvent, _, cx| cx.emit(ScreenEvent::OpenBoard(board.clone())),
+                )),
+            )
+            .child(
+                Button::new("project-open-settings", "Settings").on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(ScreenEvent::OpenSettings(settings.clone()))
+                    },
                 )),
             )
             .child(
@@ -323,7 +329,7 @@ impl ProjectsScreen {
                             .line_height(px(18.))
                             .text_color(color(base.dim))
                             .child(description(project).map(str::to_owned).unwrap_or_else(|| {
-                                "No description yet. Add one in Settings › General.".to_owned()
+                                "No description yet. Add one in Planning › Settings › General.".to_owned()
                             })),
                     )
                     .child(actions),
@@ -344,8 +350,7 @@ impl ProjectsScreen {
             .into_any_element()
     }
 
-    /// What is happening (active work and planning) and the project's
-    /// setup at a glance, each line a way into its settings page.
+    /// What is happening: active work, planning and the default branch's CI.
     fn overview_tab(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let tasks = match (&self.tasks, &self.tasks_error) {
             (Some(tasks), _) => project_tasks(tasks, &project.id),
@@ -435,69 +440,7 @@ impl ProjectsScreen {
             vec![self.default_ci.clone().into_any_element()],
             vec![recent.into_any_element(), planning.into_any_element()],
         )
-        .child(self.setup_panel(cx))
         .into_any_element()
-    }
-
-    /// Every settings page with what it covers and whom it reaches: the
-    /// map of Settings, one click from each page.
-    fn setup_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let base = theme().base;
-        let groups = sections::settings_pages(&self.tabs);
-        panel("Setup", None, Vec::new())
-            .children(groups.into_iter().map(|(group, pages)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .child(
-                        div()
-                            .px(px(7.))
-                            .pt(px(4.))
-                            .text_size(px(10.))
-                            .text_color(color(base.faint))
-                            .child(group.label().to_uppercase()),
-                    )
-                    .children(pages.into_iter().map(|page| {
-                        div()
-                            .id(SharedString::from(format!("project-setup-{}", page.key())))
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(7.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .hover(move |el| el.bg(color(base.panel_2)))
-                            .child(
-                                div()
-                                    .w(px(130.))
-                                    .flex_none()
-                                    .text_size(text::control())
-                                    .child(page.label()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(160.))
-                                    .text_size(text::small())
-                                    .text_color(color(base.dim))
-                                    .child(page.summary()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .text_color(color(base.faint))
-                                    .child(page.scope().label()),
-                            )
-                            .child(div().text_color(color(base.faint)).child("›"))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.set_tab(page, cx)
-                            }))
-                    }))
-            }))
-            .into_any_element()
     }
 
     /// The playbook editor for `project`, created once per opened project so

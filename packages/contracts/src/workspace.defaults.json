@@ -167,7 +167,8 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open"
+            "board.open",
+            "project.settings.open"
           ]
         },
         {
@@ -179,7 +180,8 @@
             "task.open",
             "notes.open",
             "pm.open",
-            "board.open"
+            "board.open",
+            "project.settings.open"
           ]
         },
         {
@@ -249,7 +251,6 @@
           "handles": [
             "project.open",
             "project.close",
-            "project.settings.open",
             "project.import",
             "supervisor.open"
           ]
@@ -327,6 +328,12 @@
           "kind": "tab",
           "title": "Skills",
           "slot": "autopilot.projects/detail"
+        },
+        {
+          "id": "settings",
+          "kind": "tab",
+          "title": "Settings",
+          "slot": "autopilot.planning/tabs"
         },
         {
           "id": "portfolio",
@@ -483,7 +490,8 @@
         "autopilot.planning/notes",
         "autopilot.planning/memory",
         "autopilot.planning/mcps",
-        "autopilot.planning/terminal"
+        "autopilot.planning/terminal",
+        "autopilot.projects/settings"
       ],
       "autopilot.projects/detail": [
         "autopilot.projects/overview",
@@ -524,7 +532,7 @@
       "supervisor.open": "projects",
       "project.open": "projects",
       "project.close": "projects",
-      "project.settings.open": "projects",
+      "project.settings.open": "planning",
       "project.import": "projects"
     }
   }

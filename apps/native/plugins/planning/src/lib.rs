@@ -721,6 +721,14 @@ impl PlanningScreen {
         self.set_tab(PlanningTab::Notes, cx);
     }
 
+    /// Show the contributed tab `reference`, when the layout lists it.
+    pub fn show_other(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.others.open_reference(reference, window, cx) {
+            cx.emit(ScreenEvent::Changed);
+            cx.notify();
+        }
+    }
+
     /// The Board tab with `task`'s card marked, for a task reference click.
     pub fn focus_task(&mut self, task: String, cx: &mut Context<Self>) {
         self.board.focus(task);
