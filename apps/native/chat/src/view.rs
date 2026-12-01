@@ -101,6 +101,8 @@ pub struct ChatView<S: ChatSource> {
     scroll: ScrollHandle,
     filtered_scroll: ScrollHandle,
     shown: usize,
+    /// The rows that arrived while this conversation was open: they fade in.
+    arrivals: crate::arrivals::Arrivals,
     transcript: Transcript,
     /// One ticking elapsed time per activity entry and running tool call. A
     /// tick repaints the clock entity only; the transcript is not rebuilt.
@@ -242,6 +244,7 @@ impl<S: ChatSource> ChatView<S> {
             scroll: ScrollHandle::new(),
             filtered_scroll: ScrollHandle::new(),
             shown: 0,
+            arrivals: Default::default(),
             transcript: Transcript::Full,
             clocks: HashMap::new(),
             status: None,
@@ -370,6 +373,8 @@ impl<S: ChatSource> ChatView<S> {
         }
         self.shown = count;
         let model = self.source.read(cx).view();
+        self.arrivals
+            .update(model.entries.iter().map(|entry| entry.key.as_str()));
         if self.outgoing.as_ref().is_some_and(|o| o.acked && o.arrived(model)) {
             self.outgoing = None;
         }
@@ -1371,6 +1376,7 @@ impl<S: ChatSource> Render for ChatView<S> {
                 &ctx,
                 scroll,
                 self.status.as_ref(),
+                &self.arrivals,
                 timeline::Reads {
                     older: load_older,
                     newest: reload,

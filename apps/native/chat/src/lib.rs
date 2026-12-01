@@ -17,6 +17,7 @@
 //! - [`write`]: one write at a time, outcome inline, never optimistic.
 
 pub mod api_source;
+pub mod arrivals;
 pub mod clock;
 pub mod composer;
 pub mod drafts;

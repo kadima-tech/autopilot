@@ -38,12 +38,13 @@ fn layers(
     on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
     panel: impl IntoElement,
 ) -> [AnyElement; 2] {
+    let id = id.into();
     let viewport = window.viewport_size();
     let backdrop = deferred(
         anchored().position(point(px(0.), px(0.))).child(
             div()
                 .id(ElementId::NamedChild(
-                    Box::new(id.into()),
+                    Box::new(id.clone()),
                     "backdrop".into(),
                 ))
                 .occlude()
@@ -62,6 +63,10 @@ fn layers(
     } else {
         anchored()
     };
+    let panel = crate::motion::fade_in(
+        div().child(panel),
+        ElementId::NamedChild(Box::new(id.clone()), "enter".into()),
+    );
     let panel = deferred(anchor.snap_to_window_with_margin(px(8.)).child(panel)).with_priority(11);
     [backdrop.into_any_element(), panel.into_any_element()]
 }

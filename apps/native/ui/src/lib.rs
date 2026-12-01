@@ -54,6 +54,7 @@ pub mod list;
 pub mod locale;
 pub mod markdown;
 pub mod meter;
+pub mod motion;
 pub mod panel;
 pub mod path_field;
 pub mod resizable;
