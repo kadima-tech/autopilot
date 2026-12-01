@@ -445,6 +445,24 @@ test("a red default-branch workflow_run hook is a failure notice for that commit
   assert.equal(decide({ status: "failed", sha: notice.sha, runs: [notice.run] }, { attempts: 0, flight: null, escalationTaskId: null }).action, "dispatch");
 });
 
+test("a fix starts as already routed, so a Planning → Discovery link does not take it", async () => {
+  const starts: Array<Record<string, unknown> | undefined> = [];
+  const port = engineeringDispatch(
+    { rows: async () => [], one: async () => null },
+    {
+      async execute(): Promise<CommandResult> {
+        return { ok: true, result: { taskId: "task_1" } };
+      },
+      async startProjectTask(_taskId, _actorId, _trigger, overrides) {
+        starts.push(overrides);
+        return { ok: true, result: { taskId: "task_1", workstreamId: "ws_1", startState: "started" } };
+      },
+    },
+  );
+  await port.open({ projectId: "proj_1", repoId: "repo_1", title: "Fix", objective: "Red." });
+  assert.deepEqual(starts, [{ repoId: "repo_1", objective: "Red.", fromWorkflow: true }]);
+});
+
 test("a parked start is refused when its approval cannot be released", async () => {
   const port = engineeringDispatch(
     { rows: async () => [], one: async () => null },
