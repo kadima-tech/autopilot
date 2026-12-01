@@ -59,6 +59,9 @@ pub struct HarnessSpec {
     /// npm package that installs the CLI, when the vendor publishes one.
     #[contract(optional)]
     pub npm_package: Option<String>,
+    /// The vendor's own installer script (an https URL), for a CLI not on npm.
+    #[contract(optional)]
+    pub install_script: Option<String>,
     /// Harness-specific settings, on top of [`common_harness_settings`].
     #[contract(optional)]
     pub settings: Option<Vec<HarnessSettingField>>,

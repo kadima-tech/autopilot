@@ -3662,11 +3662,18 @@ export interface HarnessSpec {
   extraPaths?: string[];
   /**
    * npm package that installs the CLI (`npm install -g <package>`), when the
-   * vendor publishes one. Settings offers "Install" on a computer only for
-   * these; the others link to `homepage`. The worker image installs the same
-   * packages (deploy/docker/Dockerfile).
+   * vendor publishes one. Settings offers "Install" on a computer for these
+   * and for an `installScript`; the others link to `homepage`. The worker
+   * image installs the same packages (deploy/docker/Dockerfile).
    */
   npmPackage?: string;
+  /**
+   * The vendor's own installer script (an https URL), for a CLI that is not
+   * on npm. The worker downloads it, checks it is a shell script and runs it
+   * with only the user's environment and toolchain, never the runtime's
+   * credentials. `npmPackage` wins when a harness declares both.
+   */
+  installScript?: string;
   /**
    * Harness-specific settings, on top of COMMON_HARNESS_SETTINGS.
    *
@@ -3790,6 +3797,14 @@ export interface DetectedHarness {
    * plane treats a missing catalog as `unavailable`, never as an empty success.
    */
   models?: HarnessModelCatalog;
+  /**
+   * Whether the CLI has its own sign-in on this machine (a login file or an
+   * API key in the worker's environment). Absent when the harness cannot tell,
+   * which reads as signed in. A harness that is installed but not signed in
+   * still runs with an account from Settings → Accounts, since its credential
+   * travels with each run.
+   */
+  signedIn?: boolean;
 }
 
 /**
@@ -4522,7 +4537,8 @@ export type ControlToWorker =
   | {
       /**
        * Install one harness CLI on this runtime's machine from its npm package
-       * (`HarnessSpec.npmPackage`). The runtime re-registers before answering,
+       * (`HarnessSpec.npmPackage`) or the vendor's installer script
+       * (`HarnessSpec.installScript`). The runtime re-registers before answering,
        * so the control plane already lists the harness when the result arrives.
        */
       type: "harness.install";

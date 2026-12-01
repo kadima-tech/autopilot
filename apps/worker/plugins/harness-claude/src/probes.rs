@@ -513,6 +513,7 @@ mod tests {
             homepage: String::new(),
             checked_at: String::new(),
             models: None,
+            signed_in: None,
         }
     }
 

@@ -44,6 +44,7 @@ async fn detect_one(spec: HarnessSpec) -> DetectedHarness {
         homepage: spec.homepage.clone(),
         checked_at: autopilot_contracts::js::now_iso(),
         models: None,
+        signed_in: None,
     };
     // Locations a harness may live in without being linked onto PATH (a CLI
     // bundled inside a .app), then every installation on PATH.
@@ -106,7 +107,10 @@ pub async fn detect_harnesses(force: bool) -> Vec<DetectedHarness> {
             }
         }
     }
-    let harnesses = futures::future::join_all(harness_catalog().into_iter().map(detect_one)).await;
+    let mut harnesses = futures::future::join_all(harness_catalog().into_iter().map(detect_one)).await;
+    for harness in harnesses.iter_mut().filter(|h| h.installed && h.status == HarnessStatus::Ready) {
+        harness.signed_in = harness.adapter.as_deref().and_then(crate::registry::harness).and_then(|module| module.signed_in());
+    }
     *CACHE.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), harnesses.clone()));
     harnesses
 }
@@ -130,7 +134,12 @@ pub fn harness_signature(harnesses: &[DetectedHarness]) -> String {
                 ),
                 None => "no-models".into(),
             };
-            format!("{}:{}:{}:{}:{models}", h.id, status_word(&h.status), h.version.as_deref().unwrap_or_default(), h.path.as_deref().unwrap_or_default())
+            let signed_in = match h.signed_in {
+                Some(true) => "signed-in",
+                Some(false) => "signed-out",
+                None => "",
+            };
+            format!("{}:{}:{}:{}:{signed_in}:{models}", h.id, status_word(&h.status), h.version.as_deref().unwrap_or_default(), h.path.as_deref().unwrap_or_default())
         })
         .collect();
     rows.sort();
