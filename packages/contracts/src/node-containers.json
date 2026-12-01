@@ -75,7 +75,7 @@
       "surface": "workstream",
       "capability": "engineering",
       "subscribes": ["ticket.ready", "design.approved", "ci.status_changed", "ci.failed", "pr.opened", "work.state_changed"],
-      "emits": ["ci.failed", "work.reported", "work.state_changed", "pr.opened", "pr.updated"],
+      "emits": ["ci.failed", "work.reported", "work.state_changed", "pr.opened", "pr.updated", "pr.merged"],
       "options": [
         {
           "id": "ci-attempts",

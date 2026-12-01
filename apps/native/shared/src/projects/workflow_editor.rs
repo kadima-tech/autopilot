@@ -164,7 +164,7 @@ pub struct ContainerOffer {
     pub id: String,
     pub plugin: String,
     pub title: String,
-    pub view: String,
+    pub view: Option<String>,
     pub capability: String,
     pub emits: Vec<String>,
     /// The actions it accepts as input.
@@ -203,7 +203,7 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
             id: container.id.clone(),
             plugin: container.plugin.clone(),
             title: container.title.clone(),
-            view: container.view.clone().unwrap_or_else(|| container.id.clone()),
+            view: container.view.clone(),
             capability: container.capability.clone(),
             emits: container.emits.clone(),
             subscribes: container.subscribes.clone(),
@@ -221,7 +221,7 @@ pub fn container_offers(plugins: &[InstalledPlugin]) -> Vec<ContainerOffer> {
                 continue;
             };
             offers.push(ContainerOffer {
-                view: contribution.view.clone().unwrap_or_else(|| id.clone()),
+                view: contribution.view.clone(),
                 id,
                 plugin: plugin.manifest.id.clone(),
                 title: contribution.title.clone(),
@@ -418,6 +418,7 @@ impl WorkflowCanvas {
     pub fn showing(mut workflow: ProjectWorkflow, offers: Vec<ContainerOffer>) -> Self {
         align_lead(&mut workflow);
         fold_return_links(&mut workflow);
+        clear_screenless_views(&mut workflow, &offers);
         let mut canvas = Self { workflow, offers, nodes: Vec::new(), edges: Vec::new(), selection: None };
         canvas.rebuild();
         canvas
@@ -479,6 +480,7 @@ impl WorkflowCanvas {
 
     pub fn set_offers(&mut self, offers: Vec<ContainerOffer>) {
         self.offers = offers;
+        clear_screenless_views(&mut self.workflow, &self.offers);
         self.rebuild();
     }
 
@@ -959,7 +961,7 @@ impl WorkflowCanvas {
             id: id.clone(),
             title: offer.title.clone(),
             plugin: offer.plugin.clone(),
-            view: Some(offer.view.clone()),
+            view: offer.view.clone(),
             agent: Some(offer.id.clone()),
             order,
             lead,
@@ -1042,9 +1044,18 @@ impl WorkflowCanvas {
 /// before that field, the container whose view it opens. A view can be
 /// shared (Discovery opens Planning's view), so it never overrides an agent.
 fn offer_of<'a>(offers: &'a [ContainerOffer], node: &ProjectWorkflowNode) -> Option<&'a ContainerOffer> {
-    match node.agent.as_deref() {
-        Some(agent) => offers.iter().find(|offer| offer.id == agent),
-        None => offers.iter().find(|offer| node.view.as_deref() == Some(offer.view.as_str())),
+    if let Some(agent) = node.agent.as_deref() {
+        return offers.iter().find(|offer| offer.id == agent);
+    }
+    let view = node.view.as_deref()?;
+    offers.iter().find(|offer| offer.view.as_deref() == Some(view) || (offer.view.is_none() && offer.id == view))
+}
+
+fn clear_screenless_views(workflow: &mut ProjectWorkflow, offers: &[ContainerOffer]) {
+    for node in &mut workflow.nodes {
+        if offer_of(offers, node).is_some_and(|offer| offer.view.is_none()) {
+            node.view = None;
+        }
     }
 }
 
@@ -1549,6 +1560,44 @@ mod tests {
         assert!(canvas.can_loop("engineering") && !canvas.can_loop("design"));
         assert_eq!(canvas.connect("design", "design"), Err(EditError::SelfLink));
         round_trips(&canvas);
+    }
+
+    #[test]
+    fn a_container_with_no_screen_is_saved_without_a_view() {
+        let mut canvas = ci_canvas();
+        let main = canvas.add_node("autopilot.ci-responder/main", (0., 300.), None).unwrap();
+        let stored = canvas.workflow().nodes.iter().find(|node| node.id == main).unwrap();
+        assert_eq!(stored.view, None);
+        assert_eq!(stored.agent.as_deref(), Some("autopilot.ci-responder/main"));
+
+        let mut canvas = WorkflowCanvas::showing(preset().clone(), chain_offers());
+        let review = canvas.add_node("autopilot.review/agent", (1., 2.), None).unwrap();
+        assert_eq!(canvas.workflow().nodes.iter().find(|node| node.id == review).unwrap().view, None);
+        let discovery = canvas.add_node("autopilot.discovery/agent", (3., 4.), None).unwrap();
+        assert_eq!(
+            canvas.workflow().nodes.iter().find(|node| node.id == discovery).unwrap().view.as_deref(),
+            Some("autopilot.planning/view")
+        );
+
+        let mut saved = preset().clone();
+        saved.nodes.push(ProjectWorkflowNode {
+            id: "review".into(),
+            title: "Review".into(),
+            plugin: "autopilot.review".into(),
+            view: Some("autopilot.review/agent".into()),
+            agent: Some("autopilot.review/agent".into()),
+            order: 5,
+            lead: false,
+            config: None,
+            harness: None,
+            rest: Map::new(),
+        });
+        let opened = WorkflowCanvas::showing(saved, chain_offers());
+        assert_eq!(opened.workflow().nodes.iter().find(|node| node.id == "review").unwrap().view, None);
+        assert_eq!(
+            opened.workflow().nodes.iter().find(|node| node.id == "planning").unwrap().view.as_deref(),
+            Some("autopilot.planning/view")
+        );
     }
 
     #[test]

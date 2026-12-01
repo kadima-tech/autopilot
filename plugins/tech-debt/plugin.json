@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 1,
+  "id": "autopilot.tech-debt",
+  "name": "Technical debt",
+  "version": "1.0.0",
+  "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+  "source": {
+    "kind": "builtin"
+  },
+  "permissions": [],
+  "server": {
+    "entry": "server.ts",
+    "api": 1
+  },
+  "contributes": [
+    {
+      "id": "post-merge",
+      "kind": "node",
+      "title": "Technical debt after merge",
+      "capability": "debt.post_merge",
+      "subscribes": [
+        "pr.merged"
+      ],
+      "emits": [],
+      "harnessChoice": true,
+      "prompt": [],
+      "workspace": "scratch",
+      "activity": "intent-only",
+      "output": {
+        "kind": "json-file",
+        "file": "debt.json",
+        "maxBytes": 65536
+      }
+    },
+    {
+      "id": "scanner",
+      "kind": "node",
+      "title": "Technical debt scan",
+      "capability": "debt.scan",
+      "subscribes": [
+        "debt.scan_requested"
+      ],
+      "emits": [],
+      "harnessChoice": true,
+      "prompt": [],
+      "workspace": "scratch",
+      "activity": "intent-only",
+      "output": {
+        "kind": "json-file",
+        "file": "debt.json",
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

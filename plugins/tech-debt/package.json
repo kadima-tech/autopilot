@@ -1,0 +1,15 @@
+{
+  "name": "@autopilot/plugin-tech-debt",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --import ../../apps/api/src/plugins/test-setup.ts --test --test-concurrency=2 *.test.ts"
+  },
+  "dependencies": {
+    "@autopilot/contracts": "workspace:*",
+    "@autopilot/plugin-api": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

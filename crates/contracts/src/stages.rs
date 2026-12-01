@@ -1,5 +1,5 @@
 //! A workstream's stages: the Discovery and Review steps either side of its
-//! implementation, as `GET /api/workstreams/:id/stages` answers them.
+//! implementation, and the technical debt check after its merge, as `GET /api/workstreams/:id/stages` answers them.
 //!
 //! The route is the Rust server's own (`apps/server/src/routes/stages.rs`);
 //! the TypeScript API has no twin, so this read model is Rust only. The
@@ -13,6 +13,8 @@ pub enum WorkStageKind {
     Discovery,
     Implementation,
     Review,
+    /// The technical debt check that follows the merge.
+    TechDebt,
 }
 
 /// Where a stage stands. `needs_you` means it stopped on a person's decision.

@@ -7011,7 +7011,43 @@ export class CommandService {
     if (await advanceProjectTaskForDelivery(this.db, ws.project_task_id, "done")) {
       this.boardChanged();
     }
+    await this.publishMergedEvent(ws, sha);
     await this.releaseCheckouts(ws);
+  }
+
+  /**
+   * Tell the project's workflow the workstream's change request merged, so a
+   * node linked to `pr.merged` (such as technical debt) can follow it. The
+   * merge is already recorded: a delivery problem is written to the
+   * workstream and never fails or undoes the merge.
+   */
+  private async publishMergedEvent(ws: Row, sha: string): Promise<void> {
+    try {
+      const repo = ws.repo_id ? await this.db.one<Row>(`select remote_url from repos where id = $1`, [ws.repo_id]) : null;
+      const sourceNodeId = await workflowNodeIdForAgent(this.db, String(ws.project_id), ENGINEERING_AGENT);
+      await deliverWorkflowEvent(this.db, {
+        projectId: String(ws.project_id),
+        type: "pr.merged",
+        ...(sourceNodeId ? { sourceNodeId } : {}),
+        payload: {
+          id: String(ws.id),
+          workstreamId: String(ws.id),
+          ...(ws.project_task_id ? { taskId: String(ws.project_task_id) } : {}),
+          title: String(ws.title ?? ""),
+          number: changeRequestNumber(ws.pr_number, ws.pr_url),
+          url: ws.pr_url ?? null,
+          head: ws.branch,
+          base: ws.base_branch ?? "main",
+          remoteUrl: repo?.remote_url ?? null,
+          sha,
+        },
+      });
+    } catch (err) {
+      const last = await this.db.one<Row>(`select id from runs where workstream_id = $1 order by created_at desc limit 1`, [ws.id]);
+      if (last) {
+        await this.recordChangeFailure(last, ws, `pr.merged could not be delivered to the workflow: ${err instanceof Error ? err.message : String(err)}`, true);
+      }
+    }
   }
 
   /**

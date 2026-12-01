@@ -22865,12 +22865,13 @@
             "enum": [
               "discovery",
               "implementation",
-              "review"
+              "review",
+              "tech_debt"
             ]
           },
           "title": {
             "type": "string",
-            "description": "\"Discovery\", \"Implementation\", \"Review\"."
+            "description": "\"Discovery\", \"Implementation\", \"Review\", \"Technical debt\"."
           },
           "state": {
             "type": "string",
@@ -43727,7 +43728,7 @@
     "/api/workstreams/{id}/stages": {
       "get": {
         "summary": "Get the workstream's stages",
-        "description": "The Discovery, implementation and Review stages of the workstream, in\nthe order the work passes them, each with its state worded by the\nserver, its log and what it concluded. Served by the Rust server only.\n",
+        "description": "The Discovery, implementation, Review and Technical debt stages of the\nworkstream, in the order the work passes them, each with its state worded by the\nserver, its log and what it concluded. Served by the Rust server only.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/WorkstreamsId"
