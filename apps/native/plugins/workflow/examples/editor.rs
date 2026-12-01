@@ -20,18 +20,21 @@
 
 use autopilot_plugin_workflow::{PreviewFixture, PreviewState, WorkflowScreen};
 use autopilot_shared::api::{ApiClient, Harness, Project};
-use autopilot_shared::layout::InstalledPlugin;
+use autopilot_shared::layout::{InstalledPlugin, WorkspaceConfig};
+use autopilot_shared::navigation;
 use autopilot_shared::projects::workflow::{default_project_workflow, ProjectWorkflow};
-use autopilot_ui::{harness, harness_picker};
-use serde_json::{json, Value};
 use autopilot_ui::theme::{color, theme, UI_FONT};
+use autopilot_ui::{harness, harness_picker, ChoiceBuilder, Segmented};
 use gpui::{
     div, prelude::*, px, size, App, Application, Bounds, Context, IntoElement, Render, Window, WindowBounds,
     WindowOptions,
 };
+use serde_json::{json, Value};
 
 struct Preview {
     screen: gpui::Entity<WorkflowScreen>,
+    views: Vec<String>,
+    active: usize,
 }
 
 impl Render for Preview {
@@ -39,11 +42,33 @@ impl Render for Preview {
         let base = theme().base;
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .bg(color(base.bg))
             .text_color(color(base.text))
             .font_family(UI_FONT)
-            .child(self.screen.clone())
+            .child(
+                div()
+                    .h(px(42.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .px(px(14.))
+                    .bg(color(base.panel))
+                    .border_b_1()
+                    .border_color(color(base.line))
+                    .child(Segmented::new("views").items(self.views.iter().cloned()).selected(self.active)),
+            )
+            .child(div().flex_1().min_h_0().child(self.screen.clone()))
     }
+}
+
+fn view_labels(workflow: &ProjectWorkflow, plugins: &[InstalledPlugin]) -> Vec<String> {
+    let mut config = WorkspaceConfig::default();
+    config.plugins.extend(plugins.iter().cloned());
+    let views = navigation::project_views(workflow, &config);
+    views.into_iter().map(|view| view.title).collect()
 }
 
 /// A built-in server plugin as the control plane lists it, from its own manifest.
@@ -58,7 +83,7 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
     let nodes = workflow["nodes"].as_array_mut().expect("nodes");
     nodes.push(json!({ "id": "discovery", "title": "Discovery", "plugin": "autopilot.discovery", "agent": "autopilot.discovery/agent", "order": 4, "lead": false,
         "harness": { "adapter": discovery_harness, "model": "opus", "profileId": "prof_work" } }));
-    nodes.push(json!({ "id": "review", "title": "Review", "plugin": "autopilot.review", "agent": "autopilot.review/agent", "order": 5, "lead": false }));
+    nodes.push(json!({ "id": "review", "title": "Review", "plugin": "autopilot.review", "view": "autopilot.review/agent", "agent": "autopilot.review/agent", "order": 5, "lead": false }));
     let links = workflow["links"].as_array_mut().expect("links");
     links.retain(|link| !(link["from"] == "planning" && link["to"] == "engineering"));
     links.push(json!({ "from": "planning", "to": "discovery", "trigger": "ticket.ready" }));
@@ -72,7 +97,7 @@ fn with_steps(discovery_harness: &str) -> ProjectWorkflow {
 fn with_ci() -> ProjectWorkflow {
     let mut workflow = serde_json::to_value(default_project_workflow()).expect("workflow serialises");
     let nodes = workflow["nodes"].as_array_mut().expect("nodes");
-    nodes.push(json!({ "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "agent": "autopilot.ci-responder/main", "order": 5, "lead": false, "position": { "x": 320., "y": 400. } }));
+    nodes.push(json!({ "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "view": "autopilot.ci-responder/main", "agent": "autopilot.ci-responder/main", "order": 5, "lead": false, "position": { "x": 320., "y": 400. } }));
     let links = workflow["links"].as_array_mut().expect("links");
     links.push(json!({ "from": "main", "to": "engineering", "trigger": "ci.status_changed" }));
     links.push(json!({ "from": "engineering", "to": "engineering", "trigger": "ci.failed" }));
@@ -149,7 +174,12 @@ fn main() {
         } else {
             PreviewFixture::default()
         };
-        let bounds = Bounds::centered(None, size(px(1100.), px(720.)), cx);
+        let views = {
+            let workflow = fixture.workflow.clone().unwrap_or_else(|| default_project_workflow().clone());
+            view_labels(&workflow, &fixture.plugins)
+        };
+        let active = views.iter().position(|title| title == "Workflow").unwrap_or(0);
+        let bounds = Bounds::centered(None, size(px(1280.), px(760.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
@@ -164,7 +194,7 @@ fn main() {
                 if let Some(request) = capture.request() {
                     harness::capture_after(request, window, cx);
                 }
-                Preview { screen }
+                Preview { screen, views: views.clone(), active }
             })
         });
         if window.is_err() {

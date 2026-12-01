@@ -17,7 +17,7 @@
 //! kind serves every project and a view the layout leaves out (Canvas, by
 //! default) still opens.
 
-use crate::layout::{LayoutView, WorkspaceConfig, KIND_NODE};
+use crate::layout::{LayoutView, WorkspaceConfig, KIND_NODE, KIND_VIEW};
 use crate::projects::workflow::{default_project_workflow, ProjectWorkflow};
 use crate::projects::workflow_editor;
 use autopilot_contracts::project_workflow::ProjectWorkflowNode;
@@ -66,6 +66,33 @@ fn disabled(config: &WorkspaceConfig, plugin: &str) -> bool {
         .any(|installed| installed.manifest.id == plugin && !installed.enabled)
 }
 
+fn opened_view<'a>(config: &WorkspaceConfig, node: &'a ProjectWorkflowNode) -> Option<&'a str> {
+    let view = node.view.as_deref().filter(|view| !view.is_empty())?;
+    if config.resolved.main_views().any(|entry| entry.contribution == view) {
+        return Some(view);
+    }
+    let mut known = false;
+    let mut is_view = false;
+    for plugin in &config.plugins {
+        for contribution in &plugin.manifest.contributes {
+            if format!("{}/{}", plugin.manifest.id, contribution.id) != view {
+                continue;
+            }
+            known = true;
+            if contribution.kind == KIND_VIEW {
+                is_view = true;
+            }
+        }
+    }
+    if is_view {
+        return Some(view);
+    }
+    if known || node.agent.as_deref() == Some(view) {
+        return None;
+    }
+    Some(view)
+}
+
 /// A project's sub-views, in the workflow's order. Only nodes the project
 /// listed are shown. A node whose plugin is switched off is left out, and
 /// nothing is added in its place.
@@ -74,7 +101,7 @@ pub fn project_views(workflow: &ProjectWorkflow, config: &WorkspaceConfig) -> Ve
     let lead_id = workflow.entry.as_deref().or_else(|| workflow.lead().map(|node| node.id.as_str()));
     for node in workflow.ordered_nodes() {
         // A container with no screen, such as review, is a step and not a tab.
-        let Some(view) = node.view.as_deref() else {
+        let Some(view) = opened_view(config, node) else {
             continue;
         };
         if disabled(config, &node.plugin) {
@@ -217,7 +244,7 @@ pub type RememberedViews = BTreeMap<String, String>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::InstalledPlugin;
+    use crate::layout::{InstalledPlugin, PluginContribution, PluginManifest, KIND_NODE, KIND_VIEW};
     use crate::projects::workflow::default_project_workflow;
     use serde_json::json;
 
@@ -227,6 +254,23 @@ mod tests {
 
     fn node(id: &str, order: i64, lead: bool) -> serde_json::Value {
         json!({ "id": id, "title": id.to_uppercase(), "plugin": format!("autopilot.{id}"), "view": format!("autopilot.{id}/view"), "order": order, "lead": lead })
+    }
+
+    fn installed_node(plugin: &str, id: &str, title: &str) -> InstalledPlugin {
+        InstalledPlugin {
+            enabled: true,
+            manifest: PluginManifest {
+                id: plugin.into(),
+                contributes: vec![PluginContribution {
+                    id: id.into(),
+                    kind: KIND_NODE.into(),
+                    title: title.into(),
+                    ..PluginContribution::default()
+                }],
+                ..PluginManifest::default()
+            },
+            ..InstalledPlugin::default()
+        }
     }
 
     fn ids(views: &[NavView]) -> Vec<&str> {
@@ -255,6 +299,37 @@ mod tests {
         ]));
         // Review has no view, so it is not a tab. The workflow editor still is.
         assert_eq!(ids(&project_views(&with_review, &config)), ["planning", "workflow"]);
+    }
+
+    #[test]
+    fn main_branch_ci_and_review_are_not_editor_views_even_when_a_view_was_stored() {
+        let mut config = WorkspaceConfig::default();
+        config.plugins.push(installed_node("autopilot.ci-responder", "main", "Main branch CI"));
+        config.plugins.push(installed_node("autopilot.review", "agent", "Review"));
+        config.plugins.push(InstalledPlugin {
+            enabled: true,
+            manifest: PluginManifest {
+                id: "autopilot.canvas".into(),
+                contributes: vec![PluginContribution {
+                    id: "view".into(),
+                    kind: KIND_VIEW.into(),
+                    title: "Canvas".into(),
+                    ..PluginContribution::default()
+                }],
+                ..PluginManifest::default()
+            },
+            ..InstalledPlugin::default()
+        });
+        let saved = workflow(json!([
+            node("planning", 0, true),
+            node("engineering", 1, false),
+            { "id": "canvas", "title": "Canvas", "plugin": "autopilot.canvas", "view": "autopilot.canvas/view", "agent": "autopilot.canvas/agent", "order": 2, "lead": false },
+            { "id": "main", "title": "Main branch CI", "plugin": "autopilot.ci-responder", "view": "autopilot.ci-responder/main", "agent": "autopilot.ci-responder/main", "order": 3, "lead": false },
+            { "id": "review", "title": "Review", "plugin": "autopilot.review", "view": "autopilot.review/agent", "agent": "autopilot.review/agent", "order": 4, "lead": false },
+        ]));
+        let views = project_views(&saved, &config);
+        let titles: Vec<&str> = views.iter().map(|view| view.title.as_str()).collect();
+        assert_eq!(titles, ["PLANNING", "ENGINEERING", "Canvas", "Workflow"]);
     }
 
     #[test]
