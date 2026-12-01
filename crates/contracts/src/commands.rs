@@ -1237,6 +1237,8 @@ payloads! {
         "project.mcp.save" => ProjectMcpSave(crate::project_mcps::ProjectMcpSave),
         "project.mcp.remove" => ProjectMcpRemove(crate::project_mcps::ProjectMcpRemove),
         "project.mcp.credential" => ProjectMcpCredential(crate::project_mcps::ProjectMcpCredentialRequest),
+        "project.mcp.oauth.start" => ProjectMcpOAuthStart(crate::project_mcps::ProjectMcpOAuthStart),
+        "project.mcp.oauth.disconnect" => ProjectMcpOAuthDisconnect(crate::project_mcps::ProjectMcpOAuthDisconnect),
         "project.integration.sync" => ProjectIntegrationSync(ProjectIntegrationSync),
         "project.importConductor" => ProjectImportConductor(ProjectImportConductor),
         "project.syncConductor" => ProjectSyncConductor(ProjectSyncConductor),

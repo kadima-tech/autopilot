@@ -262,9 +262,29 @@ async function deleteStoredValue(
     await db.rows(`delete from app_settings where key = $1`, [accountKey(key)]);
     return;
   }
+  await deleteProjectValue(db, projectId, key);
+}
+
+/** Remove one value from the project credential store. */
+export async function deleteProjectValue(db: Db, projectId: string, key: string): Promise<void> {
   await db.rows(
     `delete from project_integrations where project_id = $1 and provider = $2 and name = $3`,
     [projectId, CONFIG_PROVIDER, key],
+  );
+}
+
+/**
+ * Write one value into the project credential store under `key`, replacing
+ * what was there. Used by a protected reply and by values the platform
+ * obtains itself (an OAuth sign-in), never returned by any read.
+ */
+export async function storeProjectValue(db: Db, projectId: string, key: string, value: string, actorId: string): Promise<void> {
+  await db.rows(
+    `insert into project_integrations (id, project_id, provider, name, enabled, config)
+     values ($1,$2,$3,$4,true,$5::jsonb)
+     on conflict (project_id, provider, name)
+     do update set enabled = true, config = excluded.config, updated_at = now()`,
+    [newId("int"), projectId, CONFIG_PROVIDER, key, JSON.stringify({ value, setBy: actorId, setAt: new Date().toISOString() })],
   );
 }
 
@@ -284,19 +304,7 @@ async function writeStoredValue(
     );
     return;
   }
-  await db.rows(
-    `insert into project_integrations (id, project_id, provider, name, enabled, config)
-     values ($1,$2,$3,$4,true,$5::jsonb)
-     on conflict (project_id, provider, name)
-     do update set enabled = true, config = excluded.config, updated_at = now()`,
-    [
-      newId("int"),
-      request.projectId,
-      CONFIG_PROVIDER,
-      request.key,
-      JSON.stringify({ value, setBy: actorId, setAt: at }),
-    ],
-  );
+  await storeProjectValue(db, request.projectId, request.key, value, actorId);
 }
 
 export interface SaveConfigurationValueInput {

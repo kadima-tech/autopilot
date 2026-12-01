@@ -211,7 +211,8 @@ import { getProjectNoteView, projectNoteTitle } from "./project-notes";
 import { transferProjectNote } from "./note-transfer";
 import type { NoteCaptureService } from "./note-capture";
 import { getProjectTaskView, listProjectTaskViews, mergeColumnOrder } from "./project-tasks";
-import { removeProjectMcp, requestProjectMcpCredential, saveProjectMcp } from "./project-mcps";
+import { disconnectProjectMcpOAuth, removeProjectMcp, requestProjectMcpCredential, saveProjectMcp } from "./project-mcps";
+import { startMcpOAuth } from "./mcp-oauth";
 import {
   activeProjectTaskWork,
   boardStartRequiresApproval,
@@ -993,6 +994,10 @@ export class CommandService {
           return await this.removeProjectMcp(input.payload);
         case "project.mcp.credential":
           return await this.requestProjectMcpCredential(input.payload);
+        case "project.mcp.oauth.start":
+          return await this.startProjectMcpOAuth(input.payload);
+        case "project.mcp.oauth.disconnect":
+          return await this.disconnectProjectMcpOAuth(input.payload);
         case "project.importConductor":
           return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
@@ -6768,6 +6773,26 @@ export class CommandService {
     const requested = await requestProjectMcpCredential(this.db, String(payload.projectId), String(payload.mcpId), payload.envVar);
     if (!requested.ok) return requested;
     return { ok: true, result: { request: requested.request } };
+  }
+
+  /**
+   * Begin an OAuth server's browser sign-in. The answer is the URL to open;
+   * the tokens arrive at the callback, never through a command.
+   */
+  private async startProjectMcpOAuth(payload: CommandPayload<"project.mcp.oauth.start">): Promise<CommandResult> {
+    const started = await startMcpOAuth(this.db, { projectId: String(payload.projectId), mcpId: String(payload.mcpId), apiUrl: payload.apiUrl });
+    if (!started.ok) {
+      this.projectsChanged();
+      return started;
+    }
+    return { ok: true, result: { authorizationUrl: started.authorizationUrl } };
+  }
+
+  private async disconnectProjectMcpOAuth(payload: CommandPayload<"project.mcp.oauth.disconnect">): Promise<CommandResult> {
+    const disconnected = await disconnectProjectMcpOAuth(this.db, String(payload.projectId), String(payload.mcpId));
+    if (!disconnected.ok) return disconnected;
+    this.projectsChanged();
+    return { ok: true, result: { mcp: disconnected.mcp } };
   }
 
   /** One event per write, so an open card and its transcript fold the latest state. */

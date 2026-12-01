@@ -92,6 +92,9 @@ export function isPublicRoute(method: string, url: string): boolean {
   // operator session. The capability is checked on every call.
   if (pathname === "/api/broker/mint" && method === "POST") return true;
   if (pathname === "/api/mcp") return true;
+  // The browser returning from an MCP server's OAuth sign-in carries no
+  // operator token; its single-use state is checked by the handler.
+  if (pathname === "/api/mcp-oauth/callback" && method === "GET") return true;
   if (pathname.startsWith("/api/git/")) return true;
   // Forge CI hooks sign the body (CI_RESPONDER_WEBHOOK_SECRET). They do not carry the operator token.
   if (pathname === "/api/hooks/ci" && method === "POST") return true;
