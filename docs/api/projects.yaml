@@ -481,7 +481,11 @@ paths:
       summary: Finish signing in to an OAuth MCP server
       description: |
         Where the browser returns after the sign-in `project.mcp.oauth.start`
-        opened. The single-use `state` names the sign-in; its `code` is
+        opened, relayed by the app's loopback listener
+        (`http://localhost:<port>/mcp-oauth/callback`), since providers return
+        only to https or localhost; directly when the command named no
+        `redirectUri` and the API is on https or localhost. The single-use
+        `state` names the sign-in; its `code` is
         exchanged (with the PKCE verifier) for tokens that go straight to the
         project credential store, and the server shows as connected. Needs no
         operator token: the state is the proof. The answer is a page for the

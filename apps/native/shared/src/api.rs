@@ -2462,7 +2462,7 @@ pub fn encode(segment: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -2706,7 +2706,7 @@ mod tests {
     }
 
     /// Serves one canned response per connection and hands back each raw request.
-    fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
+    pub(crate) fn serve(responses: Vec<&'static str>) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{BufRead, BufReader, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));

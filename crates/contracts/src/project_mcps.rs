@@ -102,7 +102,10 @@ pub struct ProjectMcpCredentialRequest {
 }
 
 /// `project.mcp.oauth.start`: begin a browser sign-in; `api_url` is the
-/// address the client reaches the API on, where the browser returns.
+/// address the client reaches the API on. `redirect_uri` is the client's own
+/// loopback listener (`http://localhost:<port>/…`) that relays the browser's
+/// return to the API; without it the browser returns to the API's callback,
+/// which providers accept only on https or localhost.
 #[contract]
 pub struct ProjectMcpOAuthStart {
     #[contract(id)]
@@ -111,6 +114,8 @@ pub struct ProjectMcpOAuthStart {
     pub mcp_id: String,
     #[contract(trim, min = 1, max = PROJECT_MCP_URL_MAX)]
     pub api_url: String,
+    #[contract(trim, min = 1, max = PROJECT_MCP_URL_MAX)]
+    pub redirect_uri: Option<String>,
 }
 
 /// `project.mcp.oauth.disconnect`: forget the server's tokens.

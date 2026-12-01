@@ -33714,7 +33714,7 @@
     "/api/mcp-oauth/callback": {
       "get": {
         "summary": "Finish signing in to an OAuth MCP server",
-        "description": "Where the browser returns after the sign-in `project.mcp.oauth.start`\nopened. The single-use `state` names the sign-in; its `code` is\nexchanged (with the PKCE verifier) for tokens that go straight to the\nproject credential store, and the server shows as connected. Needs no\noperator token: the state is the proof. The answer is a page for the\nbrowser, never a token.\n",
+        "description": "Where the browser returns after the sign-in `project.mcp.oauth.start`\nopened, relayed by the app's loopback listener\n(`http://localhost:<port>/mcp-oauth/callback`), since providers return\nonly to https or localhost; directly when the command named no\n`redirectUri` and the API is on https or localhost. The single-use\n`state` names the sign-in; its `code` is\nexchanged (with the PKCE verifier) for tokens that go straight to the\nproject credential store, and the server shows as connected. Needs no\noperator token: the state is the proof. The answer is a page for the\nbrowser, never a token.\n",
         "security": [],
         "parameters": [
           {

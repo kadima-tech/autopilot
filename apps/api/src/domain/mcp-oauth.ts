@@ -12,8 +12,12 @@
  * 2. Registration. Dynamic client registration (RFC 7591) where the server
  *    offers it, as a public client; otherwise the client id the user gave.
  * 3. Sign-in. Authorization code with PKCE (S256) and the server as the
- *    `resource` (RFC 8707). The browser returns to this API's callback, which
- *    exchanges the code.
+ *    `resource` (RFC 8707). Providers return the browser only to https or to
+ *    localhost, so the app listens on its own loopback
+ *    (`http://localhost:<port>`, RFC 8252) and relays the return to this
+ *    API's callback, which exchanges the code; that works however the API is
+ *    reached. Without the app's listener the browser returns to the callback
+ *    directly, which is refused unless the API is on https or localhost.
  * 4. Renewal. A run is leased a token that is valid for a while yet: one
  *    close to expiry is refreshed first. A refusal of the refresh token means
  *    the user must sign in again, and the server says so.
@@ -423,13 +427,58 @@ export function callbackUrl(apiUrl: string): string | null {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}${MCP_OAUTH_CALLBACK_PATH}`;
 }
 
+/** A loopback host, which providers let a redirect reach over plain http (RFC 8252 §7.3). */
+function loopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]";
+}
+
+/**
+ * Whether providers accept `uri` as a redirect: https, or http on a loopback
+ * host. Anything else (a LAN name, a public http address) is refused, at
+ * registration or after the user signs in.
+ */
+export function acceptedRedirect(uri: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.hash) return false;
+  return parsed.protocol === "https:" || (parsed.protocol === "http:" && loopbackHost(parsed.hostname));
+}
+
+/**
+ * Where the browser returns: the client's loopback listener when it has one
+ * (accepted however the API is reached), otherwise this API's own callback
+ * when providers accept it. Otherwise why there is none, and what to change.
+ */
+export function oauthRedirect(input: { apiUrl: string; redirectUri?: string | null }): OAuthResult<{ redirectUri: string }> {
+  const loopback = input.redirectUri?.trim();
+  if (loopback) {
+    return acceptedRedirect(loopback)
+      ? { ok: true, redirectUri: loopback }
+      : { ok: false, error: "The sign-in must return to an https address or to localhost." };
+  }
+  const own = callbackUrl(input.apiUrl);
+  if (!own) return { ok: false, error: "Use the http:// or https:// address of this API." };
+  if (acceptedRedirect(own)) return { ok: true, redirectUri: own };
+  return {
+    ok: false,
+    error: `Sign-in providers return only to an https address or to localhost, and this API is reached at ${new URL(own).origin}. Sign in from the Autopilot app, or serve the API over https, then sign in again.`,
+  };
+}
+
 /**
  * Begin a browser sign-in for one OAuth server: discover, register, and
  * remember the flow under a single-use state. The answer is the URL to open.
+ * A redirect providers would refuse is refused here, before the browser
+ * opens, and the server shows why.
  */
 export async function startMcpOAuth(
   db: Db,
-  input: { projectId: string; mcpId: string; apiUrl: string },
+  input: { projectId: string; mcpId: string; apiUrl: string; redirectUri?: string | null },
   fetchImpl: OAuthFetch = fetch,
 ): Promise<OAuthResult<{ authorizationUrl: string }>> {
   const row = await db.one<Row>(`select * from project_mcp_servers where id = $1 and project_id = $2`, [input.mcpId, input.projectId]);
@@ -437,8 +486,12 @@ export async function startMcpOAuth(
   if (row.auth !== "oauth" || row.transport !== "http" || !row.url) {
     return { ok: false, error: `${row.name} does not sign in with OAuth.` };
   }
-  const redirectUri = callbackUrl(input.apiUrl);
-  if (!redirectUri) return { ok: false, error: "Use the http:// or https:// address of this API." };
+  const redirect = oauthRedirect(input);
+  if (!redirect.ok) {
+    await db.rows(`update project_mcp_servers set oauth_error = $2, updated_at = now() where id = $1`, [input.mcpId, clip(redirect.error)]);
+    return redirect;
+  }
+  const redirectUri = redirect.redirectUri;
   const discovered = await discoverOAuth(String(row.url), fetchImpl);
   if (!discovered.ok) return discovered;
   const client = await oauthClient(

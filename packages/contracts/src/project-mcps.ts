@@ -144,13 +144,19 @@ export const ProjectMcpCredentialCommand = z.object({
 
 /**
  * `project.mcp.oauth.start`: begin a browser sign-in. `apiUrl` is the address
- * the client reaches this API on; the browser returns to its callback there.
- * The answer is the authorization URL to open (`ProjectMcpOAuthStartView`).
+ * the client reaches this API on. `redirectUri` is where the client listens
+ * for the browser to return, on the client's own loopback
+ * (`http://localhost:<port>/…`, RFC 8252), which it relays to this API's
+ * callback; providers accept it whichever way the API is reached. Without
+ * it the browser returns to the API's own callback, which providers accept
+ * only on https or localhost, so the sign-in is refused otherwise. The answer
+ * is the authorization URL to open (`ProjectMcpOAuthStartView`).
  */
 export const ProjectMcpOAuthStartCommand = z.object({
   projectId: Id,
   mcpId: Id,
   apiUrl: z.string().trim().min(1).max(PROJECT_MCP_URL_MAX),
+  redirectUri: z.string().trim().min(1).max(PROJECT_MCP_URL_MAX).optional(),
 });
 
 /** `project.mcp.oauth.disconnect`: forget the server's tokens; it then needs a sign-in. */

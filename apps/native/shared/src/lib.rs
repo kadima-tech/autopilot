@@ -93,6 +93,7 @@ pub mod memory;
 pub mod planning;
 pub mod pm_report;
 pub mod present;
+pub mod mcp_oauth_relay;
 pub mod project_mcps;
 pub mod projects;
 pub mod read_cache;

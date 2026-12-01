@@ -10,6 +10,7 @@ use super::tabs::note;
 use super::{Loaded, PlanningScreen};
 use autopilot_kit::cards::{card, hint, row, title};
 use autopilot_kit::screen::{self, section_head, tab_body};
+use autopilot_shared::mcp_oauth_relay::{client_id_hint, SIGN_IN_NOTE};
 use autopilot_shared::planning::PlanningTab;
 use autopilot_shared::project_mcps::{
     access_line, access_payload, toggled, McpForm, ProjectMcp, ProjectMcps,
@@ -225,7 +226,7 @@ impl PlanningScreen {
                     // An OAuth server goes straight to its sign-in; a refusal
                     // there leaves the server saved, showing why in its drawer.
                     if mcp.is_oauth() {
-                        sign_in = client.start_mcp_oauth(&project, &mcp.id).ok();
+                        sign_in = Some(client.start_mcp_oauth(&project, &mcp.id));
                     }
                 }
                 Ok((saved, asked, sign_in))
@@ -234,8 +235,11 @@ impl PlanningScreen {
                 this.mcps.busy = false;
                 match result {
                     Ok((saved, asked, sign_in)) => {
-                        if let Some(url) = sign_in {
-                            cx.open_url(&url);
+                        // A refused sign-in says why in the tab; no browser opens.
+                        match sign_in {
+                            Some(Ok(url)) => cx.open_url(&url),
+                            Some(Err(error)) => this.mcps.error = Some(error.message()),
+                            None => {}
                         }
                         this.mcps.adding = false;
                         for input in [
@@ -536,9 +540,7 @@ impl PlanningScreen {
                 )
             })
             .child(if tab.http && tab.oauth {
-                Field::new("Client ID", tab.client_id.clone()).hint(
-                    "Usually left empty: Autopilot registers itself with the server. After saving, the browser opens to sign in, and the tokens go to the credential store.",
-                )
+                Field::new("Client ID", tab.client_id.clone()).hint(client_id_hint())
             } else {
                 Field::new("Credentials", tab.credentials.clone()).hint(
                     "Only the variable names. After saving, each value is requested through the protected reply in the PM conversation.",
@@ -843,9 +845,7 @@ impl PlanningScreen {
                         )
                     }),
             )
-            .child(hint(
-                "Sign-in opens in your browser. The tokens are kept in the credential store and are never shown here, in chat or to agents beyond the run that uses them.",
-            ))
+            .child(hint(SIGN_IN_NOTE))
             .into_any_element()
     }
 }

@@ -610,6 +610,7 @@ Served by the TypeScript API.
 | `projectId` | string | yes |  | Not empty. |
 | `mcpId` | string | yes |  | Not empty. |
 | `apiUrl` | string | yes |  | 1–1000 characters. |
+| `redirectUri` | string |  |  | 1–1000 characters. |
 
 ### project.mcp.oauth.disconnect
 
