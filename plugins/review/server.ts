@@ -1,6 +1,7 @@
 import { projectWorkflow } from "@autopilot/contracts";
 import { parseRepoSlug } from "../../apps/api/src/domain/providers/types";
 import { providerForRemote } from "../../apps/api/src/domain/providers/index";
+import { readChangeDiff } from "../../apps/api/src/domain/change-diff";
 import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
 import { deliverWorkflowEvent } from "../../apps/api/src/domain/workflow-dispatch";
 import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
@@ -79,12 +80,7 @@ function projectForge(db: Parameters<typeof deliverWorkflowEvent>[0]): ChangeFor
       const number = numberOf(payload.number ?? payload.pullRequest);
       const remoteUrl = text(payload.remoteUrl) ?? (await projectRemote(db, projectId));
       if (!remoteUrl || number == null) throw new Error("The review needs the pull request number and repository.");
-      const provider = await providerForRemote(remoteUrl);
-      const base = text(payload.base) ?? "main";
-      const head = text(payload.head) ?? "";
-      const diff = provider.changeRequestDiff
-        ? await provider.changeRequestDiff(remoteUrl, number)
-        : await provider.compare(remoteUrl, base, head);
+      const diff = await readChangeDiff({ remoteUrl, number, base: text(payload.base), head: text(payload.head) });
       const change: ChangeRef = {
         slug: parseRepoSlug(remoteUrl) ?? remoteUrl,
         remoteUrl,

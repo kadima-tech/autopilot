@@ -230,6 +230,18 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  plugins/tech-debt:
+    dependencies:
+      '@autopilot/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@autopilot/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   tools/dev-portal:
     dependencies:
       '@autopilot/contracts':

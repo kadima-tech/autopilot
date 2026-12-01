@@ -8,6 +8,8 @@
 //!   A ticket a split created shows the discovery of the ticket it came from.
 //! - Implementation is the workstream's runs.
 //! - Review is the agent turns of a review node on the workstream.
+//! - Technical debt is the agent turns of a post-merge debt node on the
+//!   workstream; what it found is its `debt.json`.
 //!
 //! A node turn's step is its container's capability, never a plugin's name,
 //! so another plugin providing `discovery` or `review` shows the same way. A
@@ -26,6 +28,7 @@ use crate::db::iso_opt;
 
 pub const DISCOVERY: &str = "discovery";
 pub const REVIEW: &str = "review";
+pub const TECH_DEBT: &str = "debt.post_merge";
 
 /* ------------------------------------------------------------------ */
 /* What the stages are read from                                       */
@@ -482,12 +485,113 @@ fn outcome_word(outcome: &str) -> &'static str {
     }
 }
 
+/* Technical debt --------------------------------------------------- */
+
+/// The debt agent's `debt.json`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DebtOutput {
+    checked: bool,
+    summary: String,
+    findings: Vec<DebtFinding>,
+    could_not_inspect: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DebtFinding {
+    title: String,
+    description: String,
+    location: String,
+    why_it_matters: String,
+    priority: String,
+}
+
+fn debt_output(output: Option<&Value>) -> Option<DebtOutput> {
+    let value = match output? {
+        Value::String(text) => serde_json::from_str::<Value>(text).ok()?,
+        value => value.clone(),
+    };
+    let output = serde_json::from_value::<DebtOutput>(value).ok()?;
+    (!output.summary.trim().is_empty()).then_some(output)
+}
+
+/// The priorities in the order they are listed, most urgent first.
+const DEBT_PRIORITIES: [(&str, &str); 4] = [("critical", "Critical"), ("high", "High"), ("medium", "Medium"), ("low", "Low")];
+
+fn debt_sections(output: &DebtOutput) -> Vec<WorkStageSection> {
+    let mut sections = Vec::new();
+    for (priority, title) in DEBT_PRIORITIES {
+        let items: Vec<String> = output
+            .findings
+            .iter()
+            .filter(|finding| finding.priority == priority)
+            .map(|finding| format!("{} · {} · {}", finding.title.trim(), finding.location.trim(), finding.why_it_matters.trim()))
+            .collect();
+        sections.extend(section(title, &items));
+    }
+    sections.extend(section("Could not inspect", &output.could_not_inspect));
+    sections
+}
+
+/// The technical debt check after the merge. A failure here is a stage's
+/// state and nothing more: it never holds up the ticket or the merge.
+fn tech_debt_stage(facts: &StageFacts) -> Option<WorkStage> {
+    let title = "Technical debt";
+    let pr = change_ref(facts.workstream.pr_number);
+    let turns = turns_of(facts, TECH_DEBT);
+    let Some(turn) = turns.last().copied() else {
+        return facts.workflow.iter().any(|capability| capability == TECH_DEBT).then(|| {
+            stage(WorkStageKind::TechDebt, title, WorkStageState::Pending, "The debt check has not run yet", Some("Runs after the pull request merges".into()), None, Vec::new(), None)
+        });
+    };
+    let at = iso_opt(Some(turn_changed(turn)));
+    if let Some(state) = turn_active(turn) {
+        let (headline, detail) = if state == WorkStageState::Running {
+            ("The debt check is reading the merged change", "Reading the transcript and the code")
+        } else {
+            ("The debt check is queued", "Queued")
+        };
+        return Some(stage(WorkStageKind::TechDebt, title, state, headline, Some(detail.into()), at, turn_log(turn, "Debt check", None), None));
+    }
+    let output = (turn.status == "completed").then(|| debt_output(turn.output.as_ref())).flatten();
+    let Some(output) = output else {
+        let detail = match turn.status.as_str() {
+            "completed" => "The check finished without a readable result".to_owned(),
+            "cancelled" => "Stopped".to_owned(),
+            _ => turn.error.clone().filter(|error| !error.trim().is_empty()).unwrap_or_else(|| "Did not finish".into()),
+        };
+        let done = Some("Debt check completed without a readable result".to_owned());
+        return Some(stage(WorkStageKind::TechDebt, title, WorkStageState::Failed, "The debt check did not finish", Some(detail), at, turn_log(turn, "Debt check", done), None));
+    };
+    let found = output.findings.len();
+    let (headline, detail) = if !output.checked {
+        ("The debt check could not read the change".to_owned(), "Nothing could be read".to_owned())
+    } else if found == 0 {
+        ("Checked: no technical debt found".to_owned(), "Nothing found".to_owned())
+    } else {
+        (format!("{} found", plural(found, "debt item", "debt items")), plural(found, "item", "items"))
+    };
+    let state = if output.checked { WorkStageState::Complete } else { WorkStageState::Failed };
+    let report = WorkStageReport {
+        title: "Debt found".into(),
+        summary: output.summary.trim().to_owned(),
+        sections: debt_sections(&output),
+        tickets_title: None,
+        tickets: Vec::new(),
+        footnote: Some(pr.map_or_else(|| "Read the transcript and the merged change".to_owned(), |pr| format!("Read the transcript and {pr}"))),
+    };
+    let done = Some(format!("Debt check completed · {detail}"));
+    Some(stage(WorkStageKind::TechDebt, title, state, headline, Some(detail), at, turn_log(turn, "Debt check", done), Some(report)))
+}
+
 /// Every stage, in the order the work passes them.
 pub fn assemble(facts: &StageFacts) -> Vec<WorkStage> {
     let mut stages = Vec::new();
     stages.extend(discovery_stage(facts));
     stages.push(implementation_stage(facts));
     stages.extend(review_stage(facts));
+    stages.extend(tech_debt_stage(facts));
     stages
 }
 
@@ -781,6 +885,51 @@ mod tests {
         facts.turns[0] = turn(REVIEW, "queued", None);
         let queued = &assemble(&facts)[1];
         assert_eq!((queued.state, queued.headline.as_str()), (WorkStageState::Pending, "Review is queued"));
+    }
+
+    #[test]
+    fn the_debt_check_after_the_merge_lists_what_it_found_by_priority() {
+        let mut facts = facts();
+        facts.workflow = vec![TECH_DEBT.into()];
+        let pending = assemble(&facts);
+        assert_eq!((pending[1].kind, pending[1].state), (WorkStageKind::TechDebt, WorkStageState::Pending));
+        assert_eq!(pending[1].detail.as_deref(), Some("Runs after the pull request merges"));
+
+        facts.turns = vec![turn(
+            TECH_DEBT,
+            "completed",
+            Some(json!({
+                "checked": true,
+                "summary": "The agent hard-coded the retry count.",
+                "findings": [
+                    { "title": "Magic retry count", "description": "d", "location": "src/queue.ts", "whyItMatters": "Cannot tune", "priority": "low" },
+                    { "title": "No dead-letter queue", "description": "d", "location": "src/queue.ts", "whyItMatters": "Lost jobs", "priority": "high" }
+                ],
+                "couldNotInspect": ["CI logs"]
+            })),
+        )];
+        let stage = &assemble(&facts)[1];
+        assert_eq!((stage.state, stage.headline.as_str()), (WorkStageState::Complete, "2 debt items found"));
+        let report = stage.report.as_ref().unwrap();
+        let titles: Vec<&str> = report.sections.iter().map(|section| section.title.as_str()).collect();
+        assert_eq!(titles, vec!["High", "Low", "Could not inspect"]);
+        assert_eq!(report.sections[0].items, vec!["No dead-letter queue · src/queue.ts · Lost jobs"]);
+        assert_eq!(report.footnote.as_deref(), Some("Read the transcript and PR #214"));
+    }
+
+    #[test]
+    fn a_debt_check_that_found_nothing_says_it_checked_and_a_failed_one_is_only_a_state() {
+        let mut facts = facts();
+        facts.turns = vec![turn(TECH_DEBT, "completed", Some(json!({ "checked": true, "summary": "Read both; clean.", "findings": [] })))];
+        let clean = &assemble(&facts)[1];
+        assert_eq!((clean.state, clean.headline.as_str()), (WorkStageState::Complete, "Checked: no technical debt found"));
+
+        let mut failed = turn(TECH_DEBT, "failed", None);
+        failed.error = Some("The lease ran out before the turn finished.".into());
+        facts.turns = vec![failed];
+        let stage = &assemble(&facts)[1];
+        assert_eq!((stage.state, stage.headline.as_str()), (WorkStageState::Failed, "The debt check did not finish"));
+        assert_eq!(stage.log.last().unwrap().text, "Debt check failed: The lease ran out before the turn finished.");
     }
 
     #[test]

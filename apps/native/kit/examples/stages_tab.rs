@@ -7,7 +7,8 @@
 //! `--state` is one of latest (default: Review passed after Discovery and
 //! Implementation), discovery (Discovery's log, its findings and resulting
 //! tickets), review (the Review log), running (Implementation running, Review
-//! pending), split (a Discovery split waiting on you), loading.
+//! pending), split (a Discovery split waiting on you), debt (the technical
+//! debt check after the merge, open), loading.
 //! `--width` sets the window width (default 1000). `--capture-hidden`
 //! captures without ever showing the window.
 
@@ -106,12 +107,35 @@ fn review(state: &str) -> Value {
     })
 }
 
+/// The technical debt check that follows the merge. It is only on show once
+/// the work has merged, so the other states leave it out.
+fn tech_debt() -> Value {
+    json!({
+        "kind": "tech_debt", "title": "Technical debt", "state": "complete", "stateLabel": "Complete",
+        "headline": "3 debt items found", "detail": "3 items", "at": at("10:21"),
+        "log": [entry("10:12", "Debt check queued"), entry("10:12", "Debt check started automatically"), entry("10:21", "Debt check completed · 3 items")],
+        "report": {
+            "title": "Debt found",
+            "summary": "The agent hard-coded the retry window and said it would add the dead-letter queue later; the limiter duplicates the gateway's token bucket.",
+            "sections": [
+                { "title": "High", "items": ["No dead-letter queue · gateway/limiter.ts · Rejected bursts are lost, not retried"] },
+                { "title": "Medium", "items": ["Retry window hard-coded to 30s · gateway/limiter.ts · Cannot be tuned per route", "Token bucket duplicated · gateway/bucket.ts · Two implementations will drift"] },
+                { "title": "Could not inspect", "items": ["CI logs"] }
+            ],
+            "ticketsTitle": null, "tickets": [], "footnote": "Read the transcript and PR #214"
+        }
+    })
+}
+
 fn stages(state: &str) -> WorkStages {
     let mut list = vec![discovery(state)];
     if state != "split" {
         list.push(implementation(state));
     }
     list.push(review(state));
+    if state == "debt" {
+        list.push(tech_debt());
+    }
     serde_json::from_value(json!({ "workstreamId": "ws_bursts", "stages": list })).expect("fixture stages")
 }
 
@@ -155,6 +179,7 @@ fn main() {
             let open = match state.as_str() {
                 "discovery" => Some(WorkStageKind::Discovery),
                 "review" => Some(WorkStageKind::Review),
+                "debt" => Some(WorkStageKind::TechDebt),
                 _ => None,
             };
             let panel = cx.new(|cx| {
