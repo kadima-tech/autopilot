@@ -2614,6 +2614,11 @@ export const MIGRATIONS: string[] = [
 );`,
   // A node turn can name the ticket it judges (Discovery runs before any workstream).
   `alter table node_turns add column if not exists project_task_id text references project_tasks(id) on delete set null`,
+  // A node turn (Review, Discovery) draws on subscription accounts too; its mint capability is bound to the turn.
+  `alter table node_turns add column if not exists broker_token text`,
+  `alter table node_turns add column if not exists broker_account_id text`,
+  `alter table node_turns add column if not exists broker_generation integer`,
+  `create index if not exists node_turns_broker_token_idx on node_turns (broker_token) where broker_token is not null`,
   // A project's own MCP servers (project-mcps.ts): what each one is, the
   // credentials it reads by variable name (values live in the project
   // credential store), the agents granted it, and what the last run that

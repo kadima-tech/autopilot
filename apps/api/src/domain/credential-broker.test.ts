@@ -407,6 +407,28 @@ test("a design or planning turn on subscription gets a capability the broker hon
   assert.equal(refused.ok, false);
 });
 
+test("a node turn (Review) on subscription gets a capability the broker honours", async (t) => {
+  const f = await fixture(t);
+  await f.db.exec(`
+    insert into node_turns (id, project_id, agent, status, adapter, runtime_id, lease_id, epoch, lease_expires_at, title)
+      values ('nturn_1','p1','review','running','codex','rt_1','nlease_1',1, now() + interval '60 seconds','Review');
+  `);
+  const billed = await billChatTurn(f.db, {
+    turnId: "nturn_1",
+    turnTable: "node_turns",
+    leaseId: "nlease_1",
+    adapter: "codex",
+    projectConfiguration: { billingMode: "subscription" },
+  });
+  if (!billed.ok || !billed.broker) throw new Error("expected a capability");
+  const { fetchImpl } = fetchReturning({ access_token: "access-node", refresh_token: "refresh-token-3", expires_in: 3600 });
+  const minted = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
+  assert.equal(minted.ok, true, minted.ok ? "" : minted.error);
+  await f.db.rows(`update node_turns set status = 'completed' where id = 'nturn_1'`);
+  const after = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
+  assert.equal(after.ok, false);
+});
+
 test("a harness on its own sign-in is labelled as that, and as API credits only when that is known", async (t) => {
   const f = await fixture(t);
   await f.db.exec(`
