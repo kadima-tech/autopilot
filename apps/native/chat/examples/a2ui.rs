@@ -1,7 +1,7 @@
 //! A planning conversation with A2UI v1.0 surfaces in the agent's answers: a
 //! decision card, a choice, a form and the rest of the basic catalog.
 //!
-//!   cargo run -p autopilot-chat --example a2ui [-- --capture out.png] [--picker] [--transcript conversation.json]
+//!   cargo run -p autopilot-chat --example a2ui [-- --capture out.png] [--picker] [--answered] [--transcript conversation.json]
 //!
 //! `--transcript conversation.json` draws a recorded conversation instead: a
 //! JSON array of `{"role": "user" | "agent", "text": "…"}`, such as a real
@@ -289,9 +289,11 @@ fn transcript(path: &str) -> ChatViewModel {
 
 fn main() {
     let mut picker = false;
+    let mut answered = false;
     let mut recorded: Option<String> = None;
     let capture = harness::fixture_flags(|arg, next| match arg {
         "--picker" => picker = true,
+        "--answered" => answered = true,
         "--transcript" => recorded = next(),
         _ => {}
     });
@@ -313,13 +315,20 @@ fn main() {
         let window = cx.open_window(
             harness::window_options(&capture, options),
             |window, cx| {
-                let shown: AnyView = if picker {
+                let shown: AnyView = if picker || answered {
                     let store = widgets::A2uiStore::default();
                     let text = media_surface();
                     store.sync([autopilot_shared::chat::a2ui::Entry { key: "a5", text: &text }], cx);
                     let reply: widgets::Reply = Rc::new(|_, _, _| {});
                     let view = store.view("launch_kit", &reply, &LinkHandler::new(|_, _| {}), cx);
-                    view.update(cx, |view, cx| view.open_picker("when", cx));
+                    if answered {
+                        let action = json!({"version": "1.0", "action": {"name": "choose_review", "userMessage": "Chose Friday review",
+                            "surfaceId": "launch_kit", "sourceComponentId": "x", "timestamp": "2026-12-01T00:00:00Z", "context": {}}});
+                        let reply = autopilot_shared::chat::a2ui::transport::outbound("", &[action], None);
+                        store.sync_answers([reply.as_str()], cx);
+                    } else {
+                        view.update(cx, |view, cx| view.open_picker("when", cx));
+                    }
                     cx.new(|_| Padded(view.into())).into()
                 } else {
                     let source = cx.new(|_| Fixed {

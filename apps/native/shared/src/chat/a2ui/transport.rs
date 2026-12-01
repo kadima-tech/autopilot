@@ -212,6 +212,33 @@ pub fn data_model_metadata(surfaces: serde_json::Map<String, Value>) -> Value {
     json!({"a2uiRendererDataModel": {"version": VERSION, "surfaces": surfaces}})
 }
 
+/// The surfaces a user message answered, each with what the user did: the
+/// `action`s in its `a2ui` blocks, read as their `userMessage` (or name).
+pub fn answered_surfaces(text: &str) -> Vec<(String, String)> {
+    scan(text)
+        .into_iter()
+        .filter_map(|s| match s {
+            Scanned::Fence(f) if f.info == FENCE => Some(items(&f.body, f.closed)),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|message| {
+            let action = message.get("action")?;
+            let surface = action.get("surfaceId")?.as_str()?.to_owned();
+            Some((surface, action_label(action)))
+        })
+        .collect()
+}
+
+/// What an `action` message reads as: its `userMessage`, or its name.
+pub fn action_label(action: &Value) -> String {
+    match action.get("userMessage").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+        Some(message) => message.to_owned(),
+        None => format!("Sent “{}”", action.get("name").and_then(Value::as_str).unwrap_or("action")),
+    }
+}
+
 /// What a user message reads as in the transcript: its text without the
 /// protocol blocks, or a line describing them. `None` when the message has no
 /// A2UI block.
@@ -235,13 +262,7 @@ pub fn visible_user_text(text: &str) -> Option<String> {
         _ => None,
     });
     Some(match first {
-        Some(message) if message.get("action").is_some() => {
-            let action = &message["action"];
-            match action.get("userMessage").and_then(Value::as_str).filter(|m| !m.is_empty()) {
-                Some(message) => message.to_owned(),
-                None => format!("Sent “{}”", action.get("name").and_then(Value::as_str).unwrap_or("action")),
-            }
-        }
+        Some(message) if message.get("action").is_some() => action_label(&message["action"]),
         _ => "Reported a UI problem to the agent".to_owned(),
     })
 }
@@ -299,6 +320,8 @@ mod tests {
         let text = outbound("", &[action.clone()], Some(&data_model_metadata(serde_json::Map::new())));
         assert!(text.contains("```a2ui\n[{") && text.contains("```a2ui-metadata\n"));
         assert_eq!(visible_user_text(&text).as_deref(), Some("Chose Friday"));
+        assert_eq!(answered_surfaces(&text), vec![("s".to_owned(), "Chose Friday".to_owned())]);
+        assert!(answered_surfaces("plain").is_empty());
         let Part::Block(block) = &parts(&text)[0] else { panic!() };
         assert_eq!(block.items, vec![Ok(action)]);
         assert_eq!(visible_user_text("plain message"), None);
