@@ -208,20 +208,29 @@ impl Policy {
     /// A new node placed on the next free grid cell. The id is stable for the
     /// life of the node; edges and routing records point at it.
     pub fn add_node(&mut self, kind: &NodeKind) -> String {
+        let position = Position {
+            x: 40.0 + ((self.nodes.len() % 4) as f64) * 250.0,
+            y: 50.0 + ((self.nodes.len() / 4) as f64) * 170.0,
+        };
+        self.add_node_at(kind, position)
+    }
+
+    /// A new node with its top-left at `position`, where the user right-clicked
+    /// or dropped a line.
+    pub fn add_node_at(&mut self, kind: &NodeKind, position: Position) -> String {
         let mut n = self.nodes.len() + 1;
         loop {
             let id = format!("rnode_{n}");
             if self.nodes.iter().all(|node| node.id != id) {
-                let position = Position {
-                    x: 40.0 + ((self.nodes.len() % 4) as f64) * 250.0,
-                    y: 50.0 + ((self.nodes.len() / 4) as f64) * 170.0,
-                };
                 self.nodes.push(Node {
                     id: id.clone(),
                     label: kind.label.clone(),
                     kind: kind.id.clone(),
                     config: Map::new(),
-                    position,
+                    position: Position {
+                        x: position.x.max(0.0),
+                        y: position.y.max(0.0),
+                    },
                 });
                 return id;
             }

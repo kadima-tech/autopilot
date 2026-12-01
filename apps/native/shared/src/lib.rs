@@ -101,6 +101,7 @@ pub mod read_cache;
 pub mod refinement;
 pub mod refs;
 pub mod routing;
+pub mod routing_canvas;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
 pub mod stages;

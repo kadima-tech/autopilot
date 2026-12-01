@@ -6,6 +6,7 @@
 
 pub mod cards;
 pub mod ci_panel;
+pub mod graph_paint;
 pub mod harness_editor;
 pub mod jev_key;
 pub mod marks;
