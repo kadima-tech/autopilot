@@ -7,7 +7,7 @@ use crate::drafts;
 use crate::keymap::{has_content, Phase, Rules};
 use crate::pending::{Editing, PendingTray};
 use crate::registry::{ChatActions, WidgetCx, WidgetRegistry};
-use crate::source::ChatSource;
+use crate::source::{ChatSource, ChatViewModel};
 use crate::timeline::{self, StatusClock, StatusFace};
 use crate::write::{decide_key, Outcome, WriteState};
 use autopilot_shared::attachments::Attachment;
@@ -52,6 +52,31 @@ pub enum Transcript {
     Hidden,
 }
 
+/// A message on its way: what the transcript shows for it at once, and
+/// what a failed send puts back.
+struct Outgoing {
+    entry: ChatEntry,
+    text: String,
+    images: DraftImages,
+    /// User entries and pending messages the chat held when it was sent;
+    /// more than that means the server's copy has arrived.
+    users: usize,
+    pending: usize,
+    /// The server accepted it; the entry goes once its own copy shows.
+    acked: bool,
+}
+
+impl Outgoing {
+    fn arrived(&self, model: &ChatViewModel) -> bool {
+        let users = model
+            .entries
+            .iter()
+            .filter(|entry| entry.role == ChatRole::User)
+            .count();
+        users > self.users || model.pending.len() > self.pending
+    }
+}
+
 pub struct ChatView<S: ChatSource> {
     source: Entity<S>,
     registry: Rc<WidgetRegistry>,
@@ -64,6 +89,12 @@ pub struct ChatView<S: ChatSource> {
     /// [`crate::drafts`], so it survives a screen switch.
     draft_key: Option<ChatRef>,
     write: WriteState,
+    /// The message the user just sent, shown in the transcript until the
+    /// server's own entry replaces it, or taken back if the send fails.
+    outgoing: Option<Outgoing>,
+    /// The text a failed send put back in the composer; typing over it
+    /// is what dismisses the error.
+    restored: Option<String>,
     expanded: HashSet<String>,
     /// The question the composer is answering, from a pinned item.
     answering: Option<String>,
@@ -180,8 +211,12 @@ impl<S: ChatSource> ChatView<S> {
                 let text = input.read(cx).text().to_owned();
                 drafts::set(key, &text, cx);
             }
-            if this.write.error().is_some() {
-                this.write.clear_error();
+            let text = input.read(cx).text();
+            if this.restored.as_deref() != Some(text) {
+                this.restored = None;
+                if this.write.error().is_some() {
+                    this.write.clear_error();
+                }
             }
             cx.notify();
         })
@@ -200,6 +235,8 @@ impl<S: ChatSource> ChatView<S> {
             input,
             draft_key,
             write: WriteState::default(),
+            outgoing: None,
+            restored: None,
             expanded: HashSet::new(),
             answering: None,
             scroll: ScrollHandle::new(),
@@ -332,6 +369,10 @@ impl<S: ChatSource> ChatView<S> {
             self.scroll.scroll_to_bottom();
         }
         self.shown = count;
+        let model = self.source.read(cx).view();
+        if self.outgoing.as_ref().is_some_and(|o| o.acked && o.arrived(model)) {
+            self.outgoing = None;
+        }
         self.sync_clocks(cx);
         self.sync_a2ui(cx);
         cx.notify();
@@ -795,6 +836,7 @@ impl<S: ChatSource> ChatView<S> {
         let Some(mode) = rules.submit(now) else {
             return;
         };
+        let typed = text.clone();
         // Forget the kept draft once it is delivered, even when this view is
         // gone by then (the user switched screens while it was sending).
         let kept = self
@@ -818,15 +860,87 @@ impl<S: ChatSource> ChatView<S> {
         let task = match kept {
             Some((key, text)) => cx.spawn(async move |_, cx| {
                 let outcome = task.await;
-                if outcome.is_ok() {
-                    let _ = cx.update(|cx| drafts::sent(&key, &text, cx));
-                }
+                let _ = cx.update(|cx| match &outcome {
+                    Ok(_) => drafts::sent(&key, &text, cx),
+                    // Not delivered: the text comes back even when this view
+                    // is gone, unless something newer was typed meanwhile.
+                    Err(_) if drafts::get(&key, cx).is_none_or(|d| d.trim().is_empty()) => {
+                        drafts::set(&key, &text, cx)
+                    }
+                    Err(_) => {}
+                });
                 outcome
             }),
             None => task,
         };
-        let on_ok: fn(&mut Self, &mut Context<Self>) = if draft { Self::sent } else { |_, _| {} };
-        self.run(mode.key().to_owned(), task, on_ok, cx);
+        if !draft {
+            self.run(mode.key().to_owned(), task, |_, _| {}, cx);
+            return;
+        }
+        // Forward at once: the composer empties and the message shows now.
+        // A refusal puts both back (`roll_back`).
+        let running = self.source.read(cx).view().running();
+        let model = self.source.read(cx).view();
+        let users = model
+            .entries
+            .iter()
+            .filter(|entry| entry.role == ChatRole::User)
+            .count();
+        let pending = model.pending.len();
+        let shown = ChatEntry {
+            key: format!("sending-{}", self.shown),
+            role: ChatRole::User,
+            text: Some(typed.clone()),
+            ..Default::default()
+        };
+        self.outgoing = Some(Outgoing {
+            entry: shown,
+            text: typed,
+            images: std::mem::take(&mut self.images),
+            users,
+            pending,
+            acked: false,
+        });
+        // A message sent behind a running turn lands in the pending tray.
+        if running {
+            self.outgoing.as_mut().map(|o| o.users = usize::MAX);
+        }
+        self.input.update(cx, |input, cx| input.clear(cx));
+        self.scroll.scroll_to_bottom();
+        self.run_then(mode.key().to_owned(), task, Self::delivered, Self::roll_back, cx);
+    }
+
+    /// The server took the message: only what the send itself held goes.
+    fn delivered(&mut self, cx: &mut Context<Self>) {
+        self.answering = None;
+        if self.context.take().is_some() {
+            cx.emit(ChatEvent::Sent);
+        }
+        let model = self.source.read(cx).view();
+        match self.outgoing.as_mut() {
+            Some(outgoing) if outgoing.arrived(model) => self.outgoing = None,
+            Some(outgoing) => outgoing.acked = true,
+            None => {}
+        }
+    }
+
+    /// The send failed: the message leaves the transcript and returns to the
+    /// composer, ahead of anything typed since, and the error stays shown.
+    fn roll_back(&mut self, cx: &mut Context<Self>) {
+        let Some(outgoing) = self.outgoing.take() else {
+            return;
+        };
+        let current = self.input.read(cx).text().to_owned();
+        let text = if current.trim().is_empty() {
+            outgoing.text
+        } else {
+            format!("{}\n\n{current}", outgoing.text)
+        };
+        if self.images.is_empty() {
+            self.images = outgoing.images;
+        }
+        self.restored = Some(text.clone());
+        self.input.update(cx, |input, cx| input.set_text(text, cx));
     }
 
     fn sent(&mut self, cx: &mut Context<Self>) {
@@ -1047,6 +1161,18 @@ impl<S: ChatSource> ChatView<S> {
         on_ok: fn(&mut Self, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) {
+        self.run_then(key, task, on_ok, |_, _| {}, cx);
+    }
+
+    /// [`Self::run`], also telling the caller when the server refused.
+    fn run_then(
+        &mut self,
+        key: String,
+        task: Task<Outcome>,
+        on_ok: fn(&mut Self, &mut Context<Self>),
+        on_err: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         if !self.write.begin(key) {
             return;
         }
@@ -1057,6 +1183,8 @@ impl<S: ChatSource> ChatView<S> {
                 this.write.finish(&outcome);
                 if outcome.is_ok() {
                     on_ok(this, cx);
+                } else {
+                    on_err(this, cx);
                 }
                 cx.notify();
             });
@@ -1203,6 +1331,9 @@ impl<S: ChatSource> Render for ChatView<S> {
         };
 
         let mut model = self.source.read(cx).view().clone();
+        if let Some(outgoing) = self.outgoing.as_ref().filter(|o| !o.arrived(&model)) {
+            model.entries.push(outgoing.entry.clone());
+        }
         let scroll = match &keep {
             Some(keep) => {
                 model.entries.retain(|entry| keep(entry));
@@ -1403,6 +1534,7 @@ mod draft_tests {
         key: ChatRef,
         view: ChatViewModel,
         composer: ComposerSpec,
+        refuse: Option<String>,
     }
 
     impl ChatSource for Conversation {
@@ -1422,7 +1554,7 @@ mod draft_tests {
             _: SendMode,
             _: &mut Context<Self>,
         ) -> Task<Outcome> {
-            Task::ready(Ok(None))
+            Task::ready(self.refuse.clone().map_or(Ok(None), Err))
         }
         fn decide(&mut self, _: &str, _: &str, _: &mut Context<Self>) -> Task<Outcome> {
             Task::ready(Ok(None))
@@ -1440,6 +1572,7 @@ mod draft_tests {
                 },
                 view: ChatViewModel::default(),
                 composer: workstream_composer(),
+                refuse: None,
             });
             chat_view(
                 source,
@@ -1506,6 +1639,49 @@ mod draft_tests {
         drop(chat);
         cx.run_until_parked();
         assert_eq!(text(&open("ws_1", cx), cx), "");
+    }
+
+    fn outgoing_text(chat: &Entity<ChatView<Conversation>>, cx: &mut TestAppContext) -> Option<String> {
+        cx.read(|cx| chat.read(cx).outgoing.as_ref().map(|o| o.text.clone()))
+    }
+
+    #[gpui::test]
+    fn a_refused_message_returns_to_the_composer_with_the_error(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| source.update(cx, |s, _| s.refuse = Some("Server said no".into())));
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        cx.run_until_parked();
+        assert_eq!(text(&chat, cx), "ship it", "the draft is restored");
+        assert_eq!(outgoing_text(&chat, cx), None, "no ghost message stays");
+        let error = cx.read(|cx| chat.read(cx).write.error().map(str::to_owned));
+        assert_eq!(error.as_deref(), Some("Server said no"));
+    }
+
+    #[gpui::test]
+    fn a_sent_message_shows_at_once_until_the_servers_copy_arrives(cx: &mut TestAppContext) {
+        let chat = open("ws_1", cx);
+        type_text(&chat, "ship it", cx);
+        cx.update(|cx| chat.update(cx, |chat, cx| chat.submit(false, cx)));
+        // Before the write settles the composer is already empty.
+        assert_eq!(text(&chat, cx), "");
+        assert_eq!(outgoing_text(&chat, cx).as_deref(), Some("ship it"));
+        cx.run_until_parked();
+        let source = cx.read(|cx| chat.read(cx).source.clone());
+        cx.update(|cx| {
+            source.update(cx, |source, cx| {
+                source.view.entries.push(ChatEntry {
+                    key: "u1".into(),
+                    role: ChatRole::User,
+                    text: Some("ship it".into()),
+                    ..Default::default()
+                });
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(outgoing_text(&chat, cx), None, "the real entry replaced it");
     }
 
     /// A host that sizes the chat from its content, as a `flex_1` column

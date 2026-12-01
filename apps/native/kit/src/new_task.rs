@@ -29,6 +29,9 @@ use std::path::PathBuf;
 
 pub enum NewTaskEvent {
     Close,
+    /// The request went out and the dialog stepped aside at once; it comes
+    /// back with the error if the task could not be created.
+    Submitted,
     Created {
         project: String,
         workstream: Option<String>,
@@ -44,6 +47,9 @@ pub struct NewTaskDialog {
     objective: Entity<TextInput>,
     images: DraftImages,
     status: WriteStatus,
+    /// The title being created: the dialog is out of the way, and returns
+    /// with its draft intact if the creation fails.
+    creating: Option<String>,
     _inputs: Vec<Subscription>,
 }
 
@@ -84,6 +90,7 @@ impl NewTaskDialog {
             objective,
             images: DraftImages::default(),
             status: WriteStatus::default(),
+            creating: None,
             _inputs: inputs,
         }
     }
@@ -112,7 +119,7 @@ impl NewTaskDialog {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
-        if self.status.busy {
+        if self.status.busy || self.creating.is_some() {
             return;
         }
         let resolved = self.draft.resolve(&self.projects);
@@ -148,7 +155,9 @@ impl NewTaskDialog {
                 return;
             }
         };
-        self.status.start();
+        self.status = WriteStatus::default();
+        self.creating = Some(title.trim().to_owned());
+        cx.emit(NewTaskEvent::Submitted);
         screen::fetch(
             &self.client,
             cx,
@@ -161,17 +170,24 @@ impl NewTaskDialog {
                 ))
             },
             move |this, result, cx| {
-                this.status.busy = false;
                 match result {
                     Ok(Ok(result)) => cx.emit(NewTaskEvent::Created {
                         project,
                         workstream: created_workstream(result.as_ref()),
                     }),
-                    Ok(Err(error)) => this.status.error = Some(error),
-                    Err(error) => this.status.error = Some(error.message()),
+                    Ok(Err(error)) => this.roll_back(error, cx),
+                    Err(error) => this.roll_back(error.message(), cx),
                 }
             },
         );
+        cx.notify();
+    }
+
+    /// The creation failed: the dialog returns as the user left it, with
+    /// the reason, so nothing typed is lost.
+    fn roll_back(&mut self, error: String, cx: &mut Context<Self>) {
+        self.creating = None;
+        self.status.error = Some(error);
         cx.notify();
     }
 
@@ -218,7 +234,7 @@ impl NewTaskDialog {
         window.dispatch_action(Box::new(Newline), cx);
     }
 
-    fn render_objective(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_objective(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let base = theme().base;
         let entity = cx.entity().downgrade();
         let strip = self.images.strip("attachment-remove", move |ix, _, cx| {
@@ -391,6 +407,14 @@ impl NewTaskDialog {
 
 impl Render for NewTaskDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(title) = &self.creating {
+            return div()
+                .absolute()
+                .bottom(px(16.))
+                .right(px(16.))
+                .child(Banner::neutral(creating_note(title)))
+                .into_any_element();
+        }
         let busy = self.status.busy;
         let resolved = self.draft.resolve(&self.projects);
         let blocked = self
@@ -444,5 +468,26 @@ impl Render for NewTaskDialog {
                     .pending_label("Creating…")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
             )
+            .into_any_element()
+    }
+}
+
+/// What shows while a submitted task is being created.
+fn creating_note(title: &str) -> String {
+    if title.is_empty() {
+        "Creating task…".to_owned()
+    } else {
+        format!("Creating “{title}”…")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_note_names_the_task_being_created() {
+        assert_eq!(creating_note("Fix login"), "Creating “Fix login”…");
+        assert_eq!(creating_note(""), "Creating task…");
     }
 }
