@@ -383,12 +383,8 @@ pub async fn set_tool_grant(db: &PgPool, tool_id: &str, input: &ToolGrantInput) 
     if input.scope_kind == ToolScopeKind::Role && role_label(&input.scope_id).is_none() {
         bail!("Unknown agent role \"{}\".", input.scope_id);
     }
-    if input.scope_kind == ToolScopeKind::Project {
-        let found: Option<String> =
-            sqlx::query_scalar("select id from projects where id = $1").bind(&input.scope_id).fetch_optional(db).await?;
-        if found.is_none() {
-            bail!("Unknown project.");
-        }
+    if input.scope_kind == ToolScopeKind::Project && !crate::domain::projects::exists(db, &input.scope_id).await? {
+        bail!("Unknown project.");
     }
     let version = input.version.unwrap_or_else(|| i64::from(tool.get::<i32, _>("current_version")));
     let exists: Option<i32> = sqlx::query_scalar("select version from tool_versions where tool_id = $1 and version = $2")

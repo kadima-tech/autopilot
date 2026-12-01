@@ -182,9 +182,7 @@ fn age_days(iso: &str) -> f64 {
 }
 
 async fn assert_project(db: &PgPool, project_id: &str) -> Result<()> {
-    let found: Option<String> =
-        sqlx::query_scalar("select id from projects where id = $1").bind(project_id).fetch_optional(db).await?;
-    if found.is_none() {
+    if !crate::domain::projects::exists(db, project_id).await? {
         bail!("Project not found");
     }
     Ok(())

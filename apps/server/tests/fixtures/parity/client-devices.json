@@ -1,0 +1,572 @@
+[
+  {
+    "step": "GET /api/client-devices",
+    "request": null,
+    "status": 200,
+    "response": {
+      "devices": []
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "  Studio  ",
+        "os": "macos",
+        "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+      },
+      "type": "device.register"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "device": {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "Studio renamed",
+        "os": "macos",
+        "publicKey": "  x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA  "
+      },
+      "type": "device.register"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "device": {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio renamed",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "",
+        "os": "macos",
+        "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc"
+      },
+      "type": "device.register"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "device": {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+          "host": "mac.local",
+          "id": "cdev_7e39ff088e17f443db98",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "This device",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "Bad",
+        "os": "macos",
+        "publicKey": "ed25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+      },
+      "type": "device.register"
+    },
+    "status": 400,
+    "response": {
+      "error": "The client device did not present a valid X25519 public key",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "Short",
+        "os": "macos",
+        "publicKey": "x25519:AQID"
+      },
+      "type": "device.register"
+    },
+    "status": 400,
+    "response": {
+      "error": "The client device did not present a valid X25519 public key",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "No key"
+      },
+      "type": "device.register"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/client-devices/cdev_a2e32062e8d39736b0fc/approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "devices": [
+        {
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio renamed",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+          "host": "mac.local",
+          "id": "cdev_7e39ff088e17f443db98",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "This device",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "wrapped device keys after approve",
+    "request": null,
+    "status": 200,
+    "response": 1.0
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "Studio",
+        "os": "macos",
+        "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+      },
+      "type": "device.register"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "device": {
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/client-devices/cdev_a2e32062e8d39736b0fc/reject",
+    "request": null,
+    "status": 200,
+    "response": {
+      "devices": [
+        {
+          "approvalState": "rejected",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+          "host": "mac.local",
+          "id": "cdev_7e39ff088e17f443db98",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "This device",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "wrapped device keys after reject",
+    "request": null,
+    "status": 200,
+    "response": 0.0
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "Studio",
+        "os": "macos",
+        "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+      },
+      "type": "device.register"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "device": {
+          "approvalState": "rejected",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/client-devices/cdev_a2e32062e8d39736b0fc/remove",
+    "request": null,
+    "status": 200,
+    "response": {
+      "devices": [
+        {
+          "approvalState": "removed",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": "<generated>",
+          "wrapped": false
+        },
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+          "host": "mac.local",
+          "id": "cdev_7e39ff088e17f443db98",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "This device",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        }
+      ],
+      "ok": true
+    }
+  },
+  {
+    "step": "wrapped device keys after remove",
+    "request": null,
+    "status": 200,
+    "response": 0.0
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "arch": "arm64",
+        "host": " mac.local ",
+        "machineId": "m1",
+        "name": "Studio",
+        "os": "macos",
+        "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"
+      },
+      "type": "device.register"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "device": {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/client-devices/cdev_missing/approve",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown client device",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/client-devices/cdev_missing/reject",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown client device",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/client-devices/cdev_missing/remove",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown client device",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/client-devices",
+    "request": null,
+    "status": 200,
+    "response": {
+      "devices": [
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "host": "mac.local",
+          "id": "cdev_a2e32062e8d39736b0fc",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "Studio",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "removedAt": null,
+          "wrapped": false
+        },
+        {
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-7E39-FF08-8E17-F443-DB98",
+          "host": "mac.local",
+          "id": "cdev_7e39ff088e17f443db98",
+          "kind": "device",
+          "lastSeen": "<generated>",
+          "machineId": "m1",
+          "name": "This device",
+          "online": false,
+          "os": "macos",
+          "publicKey": "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc",
+          "removedAt": null,
+          "wrapped": false
+        }
+      ]
+    }
+  },
+  {
+    "step": "device audit entries",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "device.approve",
+        "device",
+        "cdev_a2e32062e8d39736b0fc",
+        "Studio renamed",
+        "local-user",
+        {
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "os": "macos"
+        }
+      ],
+      [
+        "device.reject",
+        "device",
+        "cdev_a2e32062e8d39736b0fc",
+        "Studio",
+        "local-user",
+        {
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "os": "macos"
+        }
+      ],
+      [
+        "device.revoke",
+        "device",
+        "cdev_a2e32062e8d39736b0fc",
+        "Studio",
+        "local-user",
+        {
+          "fingerprint": "rtfp-A2E3-2062-E8D3-9736-B0FC",
+          "os": "macos"
+        }
+      ]
+    ]
+  }
+]

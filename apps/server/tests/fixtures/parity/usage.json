@@ -1,0 +1,956 @@
+[
+  {
+    "step": "GET /api/usage?projectId=proj_usage",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 60000.0,
+            "harness": "codex",
+            "inputTokens": 2500.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 2.0,
+            "unavailableRuns": 0.0
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "unavailableRuns": 1.0
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "unavailableRuns": 1.0
+          }
+        ],
+        "byTask": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 60000.0,
+            "harness": "codex",
+            "inputTokens": 2500.0,
+            "lastRunAt": "<generated>",
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 3.0,
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "lastRunAt": "<generated>",
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use"
+          }
+        ],
+        "projectId": "proj_usage",
+        "runs": [
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runId": "run_use_4",
+            "source": "unavailable",
+            "startedAt": null,
+            "status": "queued",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 30000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": null,
+            "model": "claude/sonnet",
+            "outputTokens": null,
+            "runId": "run_use_2",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "failed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.0123,
+            "detail": "from the CLI",
+            "durationMs": 45000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runId": "run_use_1",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.5,
+            "detail": null,
+            "durationMs": 0.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 2000.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runId": "run_use_5",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 60000.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 500.0,
+            "model": "codex/gpt-5",
+            "outputTokens": null,
+            "runId": "run_use_3",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          }
+        ],
+        "since": null,
+        "totals": {
+          "costUsd": 0.5123,
+          "durationMs": 135000.0,
+          "inputTokens": 3700.0,
+          "measuredRuns": 3.0,
+          "outputTokens": 1100.0,
+          "runs": 5.0,
+          "unavailableRuns": 2.0
+        },
+        "until": "<generated>",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=%20proj_usage%20&period=week",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "unavailableRuns": 1.0
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "unavailableRuns": 1.0
+          }
+        ],
+        "byTask": [
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "lastRunAt": "<generated>",
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "lastRunAt": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use2"
+          }
+        ],
+        "projectId": "proj_usage",
+        "runs": [
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runId": "run_use_4",
+            "source": "unavailable",
+            "startedAt": null,
+            "status": "queued",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 30000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": null,
+            "model": "claude/sonnet",
+            "outputTokens": null,
+            "runId": "run_use_2",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "failed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.0123,
+            "detail": "from the CLI",
+            "durationMs": 45000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runId": "run_use_1",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          }
+        ],
+        "since": "<generated>",
+        "totals": {
+          "costUsd": 0.0123,
+          "durationMs": 75000.0,
+          "inputTokens": 1200.0,
+          "measuredRuns": 1.0,
+          "outputTokens": 300.0,
+          "runs": 3.0,
+          "unavailableRuns": 2.0
+        },
+        "until": "<generated>",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=proj_usage&period=month",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 0.0,
+            "harness": "codex",
+            "inputTokens": 2000.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 1.0,
+            "unavailableRuns": 0.0
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "unavailableRuns": 1.0
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "unavailableRuns": 1.0
+          }
+        ],
+        "byTask": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 0.0,
+            "harness": "codex",
+            "inputTokens": 2000.0,
+            "lastRunAt": "<generated>",
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 2.0,
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "lastRunAt": "<generated>",
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use"
+          }
+        ],
+        "projectId": "proj_usage",
+        "runs": [
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runId": "run_use_4",
+            "source": "unavailable",
+            "startedAt": null,
+            "status": "queued",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 30000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": null,
+            "model": "claude/sonnet",
+            "outputTokens": null,
+            "runId": "run_use_2",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "failed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.0123,
+            "detail": "from the CLI",
+            "durationMs": 45000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runId": "run_use_1",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.5,
+            "detail": null,
+            "durationMs": 0.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 2000.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runId": "run_use_5",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          }
+        ],
+        "since": "<generated>",
+        "totals": {
+          "costUsd": 0.5123,
+          "durationMs": 75000.0,
+          "inputTokens": 3200.0,
+          "measuredRuns": 2.0,
+          "outputTokens": 1100.0,
+          "runs": 4.0,
+          "unavailableRuns": 2.0
+        },
+        "until": "<generated>",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=proj_usage&period=year",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 60000.0,
+            "harness": "codex",
+            "inputTokens": 2500.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 2.0,
+            "unavailableRuns": 0.0
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "unavailableRuns": 1.0
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "unavailableRuns": 1.0
+          }
+        ],
+        "byTask": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 60000.0,
+            "harness": "codex",
+            "inputTokens": 2500.0,
+            "lastRunAt": "<generated>",
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 3.0,
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "lastRunAt": "<generated>",
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use"
+          }
+        ],
+        "projectId": "proj_usage",
+        "runs": [
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runId": "run_use_4",
+            "source": "unavailable",
+            "startedAt": null,
+            "status": "queued",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 30000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": null,
+            "model": "claude/sonnet",
+            "outputTokens": null,
+            "runId": "run_use_2",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "failed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.0123,
+            "detail": "from the CLI",
+            "durationMs": 45000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runId": "run_use_1",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.5,
+            "detail": null,
+            "durationMs": 0.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 2000.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runId": "run_use_5",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 60000.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 500.0,
+            "model": "codex/gpt-5",
+            "outputTokens": null,
+            "runId": "run_use_3",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          }
+        ],
+        "since": null,
+        "totals": {
+          "costUsd": 0.5123,
+          "durationMs": 135000.0,
+          "inputTokens": 3700.0,
+          "measuredRuns": 3.0,
+          "outputTokens": 1100.0,
+          "runs": 5.0,
+          "unavailableRuns": 2.0
+        },
+        "until": "<generated>",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=proj_usage&since=1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 60000.0,
+            "harness": "codex",
+            "inputTokens": 2500.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 2.0,
+            "unavailableRuns": 0.0
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "unavailableRuns": 1.0
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "unavailableRuns": 1.0
+          }
+        ],
+        "byTask": [
+          {
+            "costUsd": 0.5,
+            "durationMs": 60000.0,
+            "harness": "codex",
+            "inputTokens": 2500.0,
+            "lastRunAt": "<generated>",
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runs": 3.0,
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "lastRunAt": "<generated>",
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use"
+          }
+        ],
+        "projectId": "proj_usage",
+        "runs": [
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runId": "run_use_4",
+            "source": "unavailable",
+            "startedAt": null,
+            "status": "queued",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 30000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": null,
+            "model": "claude/sonnet",
+            "outputTokens": null,
+            "runId": "run_use_2",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "failed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.0123,
+            "detail": "from the CLI",
+            "durationMs": 45000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runId": "run_use_1",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.5,
+            "detail": null,
+            "durationMs": 0.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 2000.0,
+            "model": "codex/gpt-5",
+            "outputTokens": 800.0,
+            "runId": "run_use_5",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 60000.0,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "inputTokens": 500.0,
+            "model": "codex/gpt-5",
+            "outputTokens": null,
+            "runId": "run_use_3",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          }
+        ],
+        "since": "<generated>",
+        "totals": {
+          "costUsd": 0.5123,
+          "durationMs": 135000.0,
+          "inputTokens": 3700.0,
+          "measuredRuns": 3.0,
+          "outputTokens": 1100.0,
+          "runs": 5.0,
+          "unavailableRuns": 2.0
+        },
+        "until": "<generated>",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=proj_usage&since=9999999999999",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [],
+        "byTask": [],
+        "projectId": "proj_usage",
+        "runs": [],
+        "since": "<generated>",
+        "totals": {
+          "costUsd": null,
+          "durationMs": null,
+          "inputTokens": null,
+          "measuredRuns": 0.0,
+          "outputTokens": null,
+          "runs": 0.0,
+          "unavailableRuns": 0.0
+        },
+        "until": "<generated>",
+        "updatedAt": null
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=proj_usage&since=abc&period=week",
+    "request": null,
+    "status": 200,
+    "response": {
+      "usage": {
+        "byHarness": [
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "unavailableRuns": 1.0
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "unavailableRuns": 1.0
+          }
+        ],
+        "byTask": [
+          {
+            "costUsd": 0.0123,
+            "durationMs": 75000.0,
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "lastRunAt": "<generated>",
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runs": 2.0,
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": null,
+            "durationMs": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "lastRunAt": null,
+            "model": null,
+            "outputTokens": null,
+            "runs": 1.0,
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "unavailableRuns": 1.0,
+            "workstreamId": "ws_use2"
+          }
+        ],
+        "projectId": "proj_usage",
+        "runs": [
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "inputTokens": null,
+            "model": null,
+            "outputTokens": null,
+            "runId": "run_use_4",
+            "source": "unavailable",
+            "startedAt": null,
+            "status": "queued",
+            "taskId": "task_use_b",
+            "title": "Other work",
+            "workstreamId": "ws_use2"
+          },
+          {
+            "costUsd": null,
+            "detail": null,
+            "durationMs": 30000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": null,
+            "model": "claude/sonnet",
+            "outputTokens": null,
+            "runId": "run_use_2",
+            "source": "platform",
+            "startedAt": "<generated>",
+            "status": "failed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          },
+          {
+            "costUsd": 0.0123,
+            "detail": "from the CLI",
+            "durationMs": 45000.0,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "inputTokens": 1200.0,
+            "model": "claude/sonnet",
+            "outputTokens": 300.0,
+            "runId": "run_use_1",
+            "source": "harness",
+            "startedAt": "<generated>",
+            "status": "completed",
+            "taskId": "task_use_a",
+            "title": "Metered work",
+            "workstreamId": "ws_use"
+          }
+        ],
+        "since": "<generated>",
+        "totals": {
+          "costUsd": 0.0123,
+          "durationMs": 75000.0,
+          "inputTokens": 1200.0,
+          "measuredRuns": 1.0,
+          "outputTokens": 300.0,
+          "runs": 3.0,
+          "unavailableRuns": 2.0
+        },
+        "until": "<generated>",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/usage?projectId=nope",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown project"
+    }
+  }
+]

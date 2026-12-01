@@ -1,3 +1,4 @@
+import { normalizeRuntimePublicKey, runtimeFingerprint } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
 import type { RepoManager } from "./repo-manager";
@@ -91,4 +92,41 @@ export async function addToolVersion(db: Db, key: string, change: { name: string
     `update tool_definitions set name = $2, description = $3, current_version = $4, updated_at = now() where id = $1`,
     [tool.id, change.name, change.description, version],
   );
+}
+
+/*
+ * Client devices, stored as the Rust server's `device.register` and device
+ * routes store them (apps/server/src/domain/client_devices.rs). This API only
+ * reads them, to seal the vault key for an approved one.
+ */
+
+let devices = 0;
+
+export async function storeClientDevice(
+  db: Db,
+  input: { name: string; publicKey: string; host?: string; os?: string; arch?: string; machineId?: string },
+): Promise<string> {
+  const publicKey = normalizeRuntimePublicKey(input.publicKey);
+  const fingerprint = publicKey ? runtimeFingerprint(publicKey) : null;
+  if (!publicKey || !fingerprint) throw new Error("not an X25519 public key");
+  const id = `cdev_test${++devices}`;
+  await db.rows(
+    `insert into client_devices (id, name, host, os, arch, machine_id, public_key, fingerprint, approval_state, last_seen)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', now())`,
+    [id, input.name, input.host ?? null, input.os ?? null, input.arch ?? null, input.machineId ?? null, publicKey, fingerprint],
+  );
+  return id;
+}
+
+/** The operator's decision; a removed device loses its wrapped copy of the vault key. */
+export async function decideClientDevice(db: Db, id: string, state: "approved" | "removed") {
+  if (state === "approved") {
+    await db.rows(
+      `update client_devices set approval_state = 'approved', approved_by = 'local-user', approved_at = now(), removed_at = null where id = $1`,
+      [id],
+    );
+    return;
+  }
+  await db.rows(`update client_devices set approval_state = 'removed', approved_by = null, approved_at = null, removed_at = now() where id = $1`, [id]);
+  await db.rows(`delete from credential_vault_recipients where recipient_kind = 'device' and recipient_id = $1`, [id]);
 }

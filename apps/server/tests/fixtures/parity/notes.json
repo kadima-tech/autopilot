@@ -1,0 +1,909 @@
+[
+  {
+    "step": "GET /api/projects/proj_notes/notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Captured from the tray.",
+          "id": "pnote_routed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "shaping",
+          "title": "Routed idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Body only: the title is generated from this first line of text.",
+          "id": "pnote_short",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "raw",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Promoted before the link table.",
+          "id": "pnote_legacy",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note2",
+            "status": "done",
+            "title": "Legacy ticket"
+          },
+          "revision": 1.0,
+          "status": "promoted",
+          "title": "Legacy",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?status=archived",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": "<generated>",
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Not now.",
+          "id": "pnote_archived",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "archived",
+          "title": "Old idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": "<generated>",
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Became a ticket.",
+          "id": "pnote_promoted",
+          "producedTickets": [
+            {
+              "id": "ptask_note1",
+              "status": "planned",
+              "title": "Ship search"
+            }
+          ],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note1",
+            "status": "planned",
+            "title": "Ship search"
+          },
+          "revision": 1.0,
+          "status": "archived",
+          "title": "Promoted",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?status=dismissed",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": "<generated>",
+          "dismissedReason": "Duplicate",
+          "excerpt": "Duplicate of search.",
+          "id": "pnote_dismissed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "dismissed",
+          "title": "Dropped",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?status=%20raw%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Body only: the title is generated from this first line of text.",
+          "id": "pnote_short",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "raw",
+          "title": "",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?status=bogus",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown note status",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?includeArchived=1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Captured from the tray.",
+          "id": "pnote_routed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "shaping",
+          "title": "Routed idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Body only: the title is generated from this first line of text.",
+          "id": "pnote_short",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "raw",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": "<generated>",
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Not now.",
+          "id": "pnote_archived",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "archived",
+          "title": "Old idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": "<generated>",
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Became a ticket.",
+          "id": "pnote_promoted",
+          "producedTickets": [
+            {
+              "id": "ptask_note1",
+              "status": "planned",
+              "title": "Ship search"
+            }
+          ],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note1",
+            "status": "planned",
+            "title": "Ship search"
+          },
+          "revision": 1.0,
+          "status": "archived",
+          "title": "Promoted",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Promoted before the link table.",
+          "id": "pnote_legacy",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note2",
+            "status": "done",
+            "title": "Legacy ticket"
+          },
+          "revision": 1.0,
+          "status": "promoted",
+          "title": "Legacy",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?includeDismissed=true",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Captured from the tray.",
+          "id": "pnote_routed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "shaping",
+          "title": "Routed idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Body only: the title is generated from this first line of text.",
+          "id": "pnote_short",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "raw",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": "<generated>",
+          "dismissedReason": "Duplicate",
+          "excerpt": "Duplicate of search.",
+          "id": "pnote_dismissed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "dismissed",
+          "title": "Dropped",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Promoted before the link table.",
+          "id": "pnote_legacy",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note2",
+            "status": "done",
+            "title": "Legacy ticket"
+          },
+          "revision": 1.0,
+          "status": "promoted",
+          "title": "Legacy",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?includeArchived=yes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Captured from the tray.",
+          "id": "pnote_routed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "shaping",
+          "title": "Routed idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Body only: the title is generated from this first line of text.",
+          "id": "pnote_short",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "raw",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Promoted before the link table.",
+          "id": "pnote_legacy",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note2",
+            "status": "done",
+            "title": "Legacy ticket"
+          },
+          "revision": 1.0,
+          "status": "promoted",
+          "title": "Legacy",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?q=search",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?q=BY%20TITLE",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?q=%20%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Captured from the tray.",
+          "id": "pnote_routed",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "shaping",
+          "title": "Routed idea",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Body only: the title is generated from this first line of text.",
+          "id": "pnote_short",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 1.0,
+          "status": "raw",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Promoted before the link table.",
+          "id": "pnote_legacy",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "ptask_note2",
+            "status": "done",
+            "title": "Legacy ticket"
+          },
+          "revision": 1.0,
+          "status": "promoted",
+          "title": "Legacy",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?q=nothing",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": []
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes?status=raw&includeArchived=1&q=search",
+    "request": null,
+    "status": 200,
+    "response": {
+      "notes": [
+        {
+          "archivedAt": null,
+          "createdAt": "<generated>",
+          "dismissedAt": null,
+          "dismissedReason": null,
+          "excerpt": "Search Find notes by title and body, then rank them.",
+          "id": "pnote_search",
+          "producedTickets": [],
+          "projectId": "proj_notes",
+          "promotedAt": null,
+          "promotedTask": null,
+          "revision": 2.0,
+          "status": "raw",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/nope/notes",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_search",
+    "request": null,
+    "status": 200,
+    "response": {
+      "note": {
+        "archivedAt": null,
+        "archivedFrom": null,
+        "body": "# Search\nFind notes **by title** and body, then [rank](http://x) them.",
+        "capturedVia": null,
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": null,
+        "dismissedFrom": null,
+        "dismissedReason": null,
+        "excerpt": "Search Find notes by title and body, then rank them.",
+        "id": "pnote_search",
+        "producedTickets": [],
+        "projectId": "proj_notes",
+        "promotedAt": null,
+        "promotedTask": null,
+        "revision": 2.0,
+        "routing": null,
+        "status": "raw",
+        "title": "Search",
+        "transfers": [
+          {
+            "fromProjectId": "proj_other",
+            "fromProjectName": "Other",
+            "id": "pntr_1",
+            "movedAt": "<generated>",
+            "movedBy": "local-user",
+            "noteRevision": 2.0,
+            "toProjectId": "proj_notes",
+            "toProjectName": "Notes API"
+          }
+        ],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_routed",
+    "request": null,
+    "status": 200,
+    "response": {
+      "note": {
+        "archivedAt": null,
+        "archivedFrom": null,
+        "body": "Captured from the tray.",
+        "capturedVia": "global-capture",
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": null,
+        "dismissedFrom": null,
+        "dismissedReason": null,
+        "excerpt": "Captured from the tray.",
+        "id": "pnote_routed",
+        "producedTickets": [],
+        "projectId": "proj_notes",
+        "promotedAt": null,
+        "promotedTask": null,
+        "revision": 1.0,
+        "routing": {
+          "basis": "content",
+          "confidence": 0.85,
+          "shorthand": null
+        },
+        "status": "shaping",
+        "title": "Routed idea",
+        "transfers": [],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_short",
+    "request": null,
+    "status": 200,
+    "response": {
+      "note": {
+        "archivedAt": null,
+        "archivedFrom": null,
+        "body": "Body only: the title is generated from this first line of text.",
+        "capturedVia": "pm-chat",
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": null,
+        "dismissedFrom": null,
+        "dismissedReason": null,
+        "excerpt": "Body only: the title is generated from this first line of text.",
+        "id": "pnote_short",
+        "producedTickets": [],
+        "projectId": "proj_notes",
+        "promotedAt": null,
+        "promotedTask": null,
+        "revision": 1.0,
+        "routing": {
+          "basis": "shorthand",
+          "confidence": 1.0,
+          "shorthand": "#notes"
+        },
+        "status": "raw",
+        "title": "",
+        "transfers": [],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_promoted",
+    "request": null,
+    "status": 200,
+    "response": {
+      "note": {
+        "archivedAt": "<generated>",
+        "archivedFrom": null,
+        "body": "Became a ticket.",
+        "capturedVia": null,
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": null,
+        "dismissedFrom": null,
+        "dismissedReason": null,
+        "excerpt": "Became a ticket.",
+        "id": "pnote_promoted",
+        "producedTickets": [
+          {
+            "id": "ptask_note1",
+            "status": "planned",
+            "title": "Ship search"
+          }
+        ],
+        "projectId": "proj_notes",
+        "promotedAt": "<generated>",
+        "promotedTask": {
+          "id": "ptask_note1",
+          "status": "planned",
+          "title": "Ship search"
+        },
+        "revision": 1.0,
+        "routing": null,
+        "status": "archived",
+        "title": "Promoted",
+        "transfers": [],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_legacy",
+    "request": null,
+    "status": 200,
+    "response": {
+      "note": {
+        "archivedAt": null,
+        "archivedFrom": null,
+        "body": "Promoted before the link table.",
+        "capturedVia": null,
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": null,
+        "dismissedFrom": null,
+        "dismissedReason": null,
+        "excerpt": "Promoted before the link table.",
+        "id": "pnote_legacy",
+        "producedTickets": [],
+        "projectId": "proj_notes",
+        "promotedAt": "<generated>",
+        "promotedTask": {
+          "id": "ptask_note2",
+          "status": "done",
+          "title": "Legacy ticket"
+        },
+        "revision": 1.0,
+        "routing": null,
+        "status": "promoted",
+        "title": "Legacy",
+        "transfers": [],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_dismissed",
+    "request": null,
+    "status": 200,
+    "response": {
+      "note": {
+        "archivedAt": null,
+        "archivedFrom": null,
+        "body": "Duplicate of search.",
+        "capturedVia": null,
+        "createdAt": "<generated>",
+        "createdBy": "local-user",
+        "dismissedAt": "<generated>",
+        "dismissedFrom": "shaping",
+        "dismissedReason": "Duplicate",
+        "excerpt": "Duplicate of search.",
+        "id": "pnote_dismissed",
+        "producedTickets": [],
+        "projectId": "proj_notes",
+        "promotedAt": null,
+        "promotedTask": null,
+        "revision": 1.0,
+        "routing": null,
+        "status": "dismissed",
+        "title": "Dropped",
+        "transfers": [],
+        "updatedAt": "<generated>",
+        "updatedBy": "local-user"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_elsewhere",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/notes/pnote_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/nope/notes/pnote_search",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  }
+]

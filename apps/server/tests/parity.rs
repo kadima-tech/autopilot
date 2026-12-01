@@ -30,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -58,15 +58,21 @@ fn normalize(value: &Value, mask: bool) -> Value {
 /// By default the Rust server answers and each answer must equal the
 /// recording. `PARITY_RECORD=rust` writes the Rust answers as the new
 /// recordings instead (after a deliberate change; review the fixture diff).
-/// The recordings were first written from the TypeScript handlers
-/// (`PARITY_RECORD=typescript`), which have since been deleted.
+/// A group is first recorded from the TypeScript handler it replaces
+/// (`PARITY_RECORD=typescript`), before that handler is deleted.
+/// `PARITY_RECORD_GROUPS=notes,usage` records only those groups and
+/// verifies the rest.
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Verify,
     Record(Side),
 }
 
-fn mode() -> Mode {
+fn mode(group: &str) -> Mode {
+    let only = std::env::var("PARITY_RECORD_GROUPS").unwrap_or_default();
+    if !only.trim().is_empty() && !only.split(',').any(|name| name.trim() == group) {
+        return Mode::Verify;
+    }
     match std::env::var("PARITY_RECORD").as_deref() {
         Ok("rust") => Mode::Record(Side::Rust),
         Ok("typescript") => Mode::Record(Side::TypeScript),
@@ -97,7 +103,7 @@ struct Check<'a> {
 
 impl<'a> Check<'a> {
     fn new(server: &'a Server, group: &'static str) -> Check<'a> {
-        let mode = mode();
+        let mode = mode(group);
         let recorded = match mode {
             Mode::Record(_) => Vec::new(),
             Mode::Verify => {
@@ -231,6 +237,9 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(memory_writes(&server, &db).await);
     failures.extend(settings(&server, &db).await);
     failures.extend(commands(&server).await);
+    failures.extend(notes(&server, &db).await);
+    failures.extend(client_devices(&server, &db).await);
+    failures.extend(usage(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -819,4 +828,148 @@ async fn idempotency_across_languages(server: &Server, db: &sqlx::PgPool) {
         let stored: Value = sqlx::query_scalar("select value from app_settings where key = 'autoUpdate'").fetch_one(db).await.unwrap();
         assert_eq!(stored, json!(true), "a replayed command does not run again ({key})");
     }
+}
+
+/// A project's notes: the collection with each filter, and single notes with
+/// their routing, produced tickets and moves between projects.
+async fn notes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "notes");
+    for statement in [
+        "insert into project_tasks (id, project_id, title, status) values ('ptask_note1', 'proj_notes', 'Ship search', 'planned'),
+                ('ptask_note2', 'proj_notes', 'Legacy ticket', 'done')",
+        "insert into project_notes (id, project_id, title, body, status, revision, updated_at) values
+           ('pnote_search', 'proj_notes', 'Search', '# Search\nFind notes **by title** and body, then [rank](http://x) them.', 'raw', 2, now() - interval '1 minute')",
+        "insert into project_notes (id, project_id, title, body, status, captured_via, route_basis, route_confidence, route_shorthand, updated_at) values
+           ('pnote_routed', 'proj_notes', 'Routed idea', 'Captured from the tray.', 'shaping', 'global-capture', 'content', 0.85, null, now() - interval '2 minutes'),
+           ('pnote_short', 'proj_notes', '', 'Body only: the title is generated from this first line of text.', 'raw', 'pm-chat', 'shorthand', 1, '#notes', now() - interval '3 minutes')",
+        "insert into project_notes (id, project_id, title, body, status, archived_at, archived_from, updated_at) values
+           ('pnote_archived', 'proj_notes', 'Old idea', 'Not now.', 'archived', now() - interval '1 day', 'raw', now() - interval '4 minutes')",
+        "insert into project_notes (id, project_id, title, body, status, dismissed_at, dismissed_reason, dismissed_from, updated_at) values
+           ('pnote_dismissed', 'proj_notes', 'Dropped', 'Duplicate of search.', 'dismissed', now() - interval '1 day', 'Duplicate', 'shaping', now() - interval '5 minutes')",
+        "insert into project_notes (id, project_id, title, body, status, promoted_task_id, promoted_at, archived_at, updated_at) values
+           ('pnote_promoted', 'proj_notes', 'Promoted', 'Became a ticket.', 'archived', 'ptask_note1', now() - interval '2 days', now() - interval '2 days', now() - interval '6 minutes'),
+           ('pnote_legacy', 'proj_notes', 'Legacy', 'Promoted before the link table.', 'promoted', 'ptask_note2', now() - interval '3 days', null, now() - interval '7 minutes')",
+        "insert into project_note_tickets (id, project_id, note_id, task_id) values ('pnt_1', 'proj_notes', 'pnote_promoted', 'ptask_note1')",
+        "insert into project_notes (id, project_id, title, body) values ('pnote_elsewhere', 'proj_other', 'Elsewhere', 'In another project.')",
+        "insert into project_note_transfers (id, note_id, from_project_id, to_project_id, moved_by, note_revision, moved_at) values
+           ('pntr_1', 'pnote_search', 'proj_other', 'proj_notes', 'local-user', 2, now() - interval '10 minutes')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let base = "/api/projects/proj_notes/notes";
+    for query in [
+        "", "?status=archived", "?status=dismissed", "?status=%20raw%20", "?status=bogus", "?includeArchived=1", "?includeDismissed=true",
+        "?includeArchived=yes", "?q=search", "?q=BY%20TITLE", "?q=%20%20", "?q=nothing", "?status=raw&includeArchived=1&q=search",
+    ] {
+        check.same("GET", &format!("{base}{query}"), None).await;
+    }
+    check.same("GET", "/api/projects/nope/notes", None).await;
+    for note in ["pnote_search", "pnote_routed", "pnote_short", "pnote_promoted", "pnote_legacy", "pnote_dismissed", "pnote_elsewhere", "pnote_missing"] {
+        check.same("GET", &format!("{base}/{note}"), None).await;
+    }
+    check.same("GET", "/api/projects/nope/notes/pnote_search", None).await;
+    check.finish()
+}
+
+/// Client devices: registering (again, with a changed decision, or refused),
+/// approving, rejecting and removing, with the audit entries and the wrapped
+/// vault key a refusal deletes.
+async fn client_devices(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "client-devices");
+    let key = "x25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
+    let register = |name: &str, public_key: &str| {
+        command("device.register", json!({ "name": name, "host": " mac.local ", "os": "macos", "arch": "arm64", "machineId": "m1", "publicKey": public_key }))
+    };
+    check.same("GET", "/api/client-devices", None).await;
+    let registered = check.same("POST", "/api/commands", Some(register("  Studio  ", key))).await;
+    let id = id_of(&registered, "/result/device/id");
+    check.same("POST", "/api/commands", Some(register("Studio renamed", &format!("  {key}  ")))).await;
+    check.same("POST", "/api/commands", Some(register("", "x25519:KCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_QEFCQ0RFRkc"))).await;
+    for refused in [
+        register("Bad", "ed25519:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"),
+        register("Short", "x25519:AQID"),
+        command("device.register", json!({ "name": "No key" })),
+    ] {
+        check.same("POST", "/api/commands", Some(refused)).await;
+    }
+    sqlx::query("insert into credential_vaults (id, recovery_wrap) values ('vault_parity', '{}'::jsonb) on conflict do nothing")
+        .execute(db)
+        .await
+        .unwrap();
+    let wrapped = async || -> i64 {
+        sqlx::query_scalar("select count(*) from credential_vault_recipients where recipient_kind = 'device'").fetch_one(db).await.unwrap()
+    };
+    let device = format!("/api/client-devices/{id}");
+    for decision in ["approve", "reject", "remove"] {
+        sqlx::query(
+            "insert into credential_vault_recipients (vault_id, recipient_kind, recipient_id, envelope)
+             values ('vault_parity', 'device', $1, '{}'::jsonb) on conflict do nothing",
+        )
+        .bind(&id)
+        .execute(db)
+        .await
+        .unwrap();
+        check.same("POST", &format!("{device}/{decision}"), None).await;
+        let left = wrapped().await;
+        check.observe(&format!("wrapped device keys after {decision}"), None, (200, json!(left)));
+        check.same("POST", "/api/commands", Some(register("Studio", key))).await;
+    }
+    for decision in ["approve", "reject", "remove"] {
+        check.same("POST", &format!("/api/client-devices/cdev_missing/{decision}"), None).await;
+    }
+    check.same("GET", "/api/client-devices", None).await;
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where subject_kind = 'device' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("device audit entries", None, (200, audit));
+    check.finish()
+}
+
+/// What runs consumed, for one project, over each window.
+async fn usage(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "usage");
+    // Whole seconds: a duration derived from the timestamps is then exact on both sides.
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_usage', 'Usage', 'usage')",
+        "insert into workstreams (id, project_id, title, branch) values ('ws_use', 'proj_usage', 'Metered work', 'use'),
+                ('ws_use2', 'proj_usage', 'Other work', 'use2')",
+        "insert into tasks (id, workstream_id, title) values ('task_use_a', 'ws_use', 'A'), ('task_use_b', 'ws_use2', 'B')",
+        "insert into runs (id, task_id, workstream_id, adapter, model, status, input_tokens, output_tokens, cost_usd, duration_ms,
+                usage_source, usage_detail, usage_recorded_at, started_at, finished_at, created_at) values
+           ('run_use_1', 'task_use_a', 'ws_use', 'claude', 'claude/sonnet', 'completed', 1200, 300, 0.0123, 45000, 'harness', 'from the CLI',
+            date_trunc('second', now()) - interval '3 hours' + interval '45 seconds',
+            date_trunc('second', now()) - interval '3 hours', date_trunc('second', now()) - interval '3 hours' + interval '45 seconds',
+            date_trunc('second', now()) - interval '3 hours'),
+           ('run_use_2', 'task_use_a', 'ws_use', 'claude', 'claude/sonnet', 'failed', null, null, null, null, null, null, null,
+            date_trunc('second', now()) - interval '2 hours', date_trunc('second', now()) - interval '2 hours' + interval '30 seconds',
+            date_trunc('second', now()) - interval '2 hours'),
+           ('run_use_3', 'task_use_b', 'ws_use2', 'codex', 'codex/gpt-5', 'completed', 500, null, null, null, 'harness', null, null,
+            date_trunc('second', now()) - interval '40 days', date_trunc('second', now()) - interval '40 days' + interval '60 seconds',
+            date_trunc('second', now()) - interval '40 days'),
+           ('run_use_4', 'task_use_b', 'ws_use2', 'claude', null, 'queued', null, null, null, null, null, null, null, null, null,
+            date_trunc('second', now()) - interval '1 hour'),
+           ('run_use_5', 'task_use_b', 'ws_use2', 'codex', 'codex/gpt-5', 'completed', 2000, 800, 0.5, -5, 'platform', null, null,
+            date_trunc('second', now()) - interval '10 days', date_trunc('second', now()) - interval '10 days' + interval '5 seconds',
+            date_trunc('second', now()) - interval '10 days')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    for query in [
+        "?projectId=proj_usage",
+        "?projectId=%20proj_usage%20&period=week",
+        "?projectId=proj_usage&period=month",
+        "?projectId=proj_usage&period=year",
+        "?projectId=proj_usage&since=1",
+        "?projectId=proj_usage&since=9999999999999",
+        "?projectId=proj_usage&since=abc&period=week",
+        "?projectId=nope",
+    ] {
+        check.same("GET", &format!("/api/usage{query}"), None).await;
+    }
+    check.finish()
 }

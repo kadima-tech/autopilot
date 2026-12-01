@@ -11,10 +11,10 @@ use autopilot_contracts::commands::CommandInput;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use crate::domain::{app_settings, workspace};
+use crate::domain::{app_settings, client_devices, workspace};
 
 /// The command types this server runs.
-pub const PORTED: &[&str] = &["app.settings.update", "layout.save", "layout.reset"];
+pub const PORTED: &[&str] = &["app.settings.update", "device.register", "layout.save", "layout.reset"];
 
 pub fn is_ported(kind: &str) -> bool {
     PORTED.contains(&kind)
@@ -35,6 +35,10 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
     Ok(match command {
         CommandInput::AppSettingsUpdate(input) => match app_settings::save_app_settings(db, input).await? {
             Ok(settings) => done(json!({ "settings": settings })),
+            Err(error) => refused(error),
+        },
+        CommandInput::DeviceRegister(input) => match client_devices::register(db, input).await? {
+            Ok(device) => done(json!({ "device": device })),
             Err(error) => refused(error),
         },
         CommandInput::LayoutSave(input) => match workspace::save_layout(db, &input.layout, input.revision).await? {

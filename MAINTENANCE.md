@@ -2,6 +2,14 @@
 
 ## Maintenance Log
 
+### 2026-12-01 — Notes reads, client devices and usage moved to the Rust server
+
+- **Moved, then deleted from TypeScript:** `GET /api/projects/:id/notes` and `…/notes/:noteId`, the client device list and its approve/reject/remove decisions with the `device.register` command, and `GET /api/usage`. Each group was recorded from the TypeScript handlers (`PARITY_RECORD=typescript PARITY_RECORD_GROUPS=notes,client-devices,usage`), the Rust server matched every answer, and recording from Rust gave identical files. `PARITY_RECORD_GROUPS` is new: it records only the named groups, since the older groups' TypeScript handlers are gone.
+- **Kept in TypeScript:** the notes read model (the MCP endpoint, planning and refinement call it) and the device list (the vault settings read it).
+- **Shared:** `domain::projects::exists` replaces four copies of the project lookup in the Rust server; `domain/testing.ts` gains SQL helpers for client devices, used by the vault tests.
+- **Behaviour change:** a usage duration derived from a run's timestamps kept whole seconds only in TypeScript (it parsed `String(Date)`); the Rust server keeps the milliseconds. The recorded runs use whole-second timestamps, where both agree.
+- **Verified:** `cargo test -p autopilot-server` (the parity test fails when a note's 404 message changes), clippy; `pnpm --filter @autopilot/api test` 1130 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
+
 ### 2026-12-01 — Ported routes exist once: the TypeScript copies are deleted, and the parity test holds Rust to recorded answers
 
 - **Why:** every route moved to Rust kept its TypeScript handler as the reference the parity test compared against, so each fix to a ported route had to be made twice.

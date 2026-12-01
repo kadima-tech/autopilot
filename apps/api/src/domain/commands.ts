@@ -102,7 +102,6 @@ import {
   saveCredential,
   saveVault,
 } from "./harness-credentials";
-import { registerClientDevice } from "./client-devices";
 import {
   checkHarnessAccess,
   harnessAvailability,
@@ -1172,20 +1171,6 @@ export class CommandService {
           return rotated.ok
             ? { ok: true, result: { vault: rotated.vault } }
             : { ok: false, error: rotated.error };
-        }
-        case "device.register": {
-          const registered = await registerClientDevice(this.db, {
-            name: input.payload.name,
-            host: input.payload.host,
-            os: input.payload.os,
-            arch: input.payload.arch,
-            machineId: input.payload.machineId,
-            publicKey: input.payload.publicKey,
-            actorId: "local-user",
-          });
-          return registered.ok
-            ? { ok: true, result: { device: registered.device } }
-            : { ok: false, error: registered.error };
         }
         case "harness.install": {
           if (!this.hub) return { ok: false, error: "No runtime is attached to install the harness on" };

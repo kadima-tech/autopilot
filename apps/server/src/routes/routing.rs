@@ -38,9 +38,11 @@ fn required_project(query: &ProjectQuery) -> Result<String, ApiError> {
 }
 
 async fn project_exists(state: &AppState, id: &str) -> Result<(), ApiError> {
-    let found: Option<i32> =
-        sqlx::query_scalar("select 1 from projects where id = $1").bind(id).fetch_optional(&state.db).await?;
-    found.map(|_| ()).ok_or_else(|| ApiError::not_found("Unknown project."))
+    if crate::domain::projects::exists(&state.db, id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::not_found("Unknown project."))
+    }
 }
 
 /// Accept both `{ projectId, policy: {...} }` and a flat policy payload.

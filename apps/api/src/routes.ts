@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MAX_AGENTS_PER_COMPUTER, PROJECT_NOTE_STATUSES, changeRequestNumber, parseCommand } from "@autopilot/contracts";
+import { MAX_AGENTS_PER_COMPUTER, changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
 import { toIso } from "./db";
@@ -16,9 +16,6 @@ import {
   loadDesignCapabilities,
   loadDesignReviewView,
 } from "./domain/design-review";
-import { listProjectNoteViews } from "./domain/project-notes";
-import { loadUsageReport } from "./domain/usage";
-import { getProjectNoteViewWithTransfers } from "./domain/note-transfer";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { NoteCaptureService } from "./domain/note-capture";
@@ -38,12 +35,6 @@ import {
   saveBrokerAccount,
   saveBrokerVaultKey,
 } from "./domain/credential-broker";
-import {
-  approveClientDevice,
-  listClientDeviceViews,
-  rejectClientDevice,
-  removeClientDevice,
-} from "./domain/client-devices";
 import { trackerDriver } from "./domain/trackers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
@@ -315,60 +306,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * A project's rough notes.
-   *
-   * Search and lifecycle filters run server-side so the collection never has
-   * to ship every note body or read across projects. Archived notes are hidden
-   * by default; the Archived filter opts in explicitly.
-   */
-  app.get(
-    "/api/projects/:projectId/notes",
-    async (
-      req: FastifyRequest<{
-        Params: { projectId: string };
-        Querystring: {
-          status?: string;
-          q?: string;
-          includeArchived?: string;
-          includeDismissed?: string;
-        };
-      }>,
-      reply,
-    ) => {
-      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
-      if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
-      const requested = req.query.status?.trim();
-      if (requested && !PROJECT_NOTE_STATUSES.includes(requested as any)) {
-        return reply.code(400).send({ ok: false, error: "Unknown note status" });
-      }
-      const includeArchived =
-        req.query.includeArchived === "1" || req.query.includeArchived === "true";
-      const includeDismissed =
-        req.query.includeDismissed === "1" || req.query.includeDismissed === "true";
-      return {
-        notes: await listProjectNoteViews(db, req.params.projectId, {
-          ...(requested ? { status: requested as (typeof PROJECT_NOTE_STATUSES)[number] } : {}),
-          query: req.query.q ?? "",
-          includeArchived,
-          includeDismissed,
-        }),
-      };
-    },
-  );
-
-  /** One note with its body, scoped to the project in the route. */
-  app.get(
-    "/api/projects/:projectId/notes/:noteId",
-    async (req: FastifyRequest<{ Params: { projectId: string; noteId: string } }>, reply) => {
-      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.projectId]);
-      if (!project) return reply.code(404).send({ ok: false, error: "Unknown project" });
-      const note = await getProjectNoteViewWithTransfers(db, req.params.projectId, req.params.noteId);
-      if (!note) return reply.code(404).send({ ok: false, error: "Unknown note" });
-      return { note };
-    },
-  );
-
-  /**
    * The global capture tray.
    *
    * This is the only note list that is not scoped to a project: it contains
@@ -579,38 +516,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  app.get("/api/client-devices", async () => ({ devices: await listClientDeviceViews(db) }));
-
-  app.post(
-    "/api/client-devices/:id/approve",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await approveClientDevice(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown client device" });
-      }
-      return { ok: true, devices: await listClientDeviceViews(db) };
-    },
-  );
-
-  app.post(
-    "/api/client-devices/:id/reject",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await rejectClientDevice(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown client device" });
-      }
-      return { ok: true, devices: await listClientDeviceViews(db) };
-    },
-  );
-
-  app.post(
-    "/api/client-devices/:id/remove",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await removeClientDevice(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown client device" });
-      }
-      return { ok: true, devices: await listClientDeviceViews(db) };
-    },
-  );
-
   /**
    * Approve, reject or remove one runtime.
    *
@@ -671,44 +576,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // Harnesses are detected on each runtime and overlaid onto the platform's
   // catalogue, so "not installed" is a first-class state rather than a 404.
   app.get("/api/harnesses", async () => ({ harnesses: await listHarnessViews(db) }));
-
-  /**
-   * Recorded run consumption for the status bar and its detail view.
-   *
-   * `projectId` scopes the report to one project. `since` is an epoch
-   * millisecond boundary (the app session); `period` is the coarser choice the
-   * detail view offers. A report with no matching runs is empty, not zeroed.
-   */
-  app.get(
-    "/api/usage",
-    async (
-      req: FastifyRequest<{
-        Querystring: { projectId?: string; since?: string; period?: string };
-      }>,
-      reply,
-    ) => {
-      const projectId = req.query.projectId?.trim() || undefined;
-      if (projectId) {
-        const project = await db.one<Row>(`select id from projects where id = $1`, [projectId]);
-        if (!project) return reply.code(404).send({ error: "unknown project" });
-      }
-      const now = Date.now();
-      const requestedSince = Number(req.query.since);
-      const since =
-        Number.isFinite(requestedSince) && requestedSince > 0 ? new Date(requestedSince) : undefined;
-      const period = req.query.period?.trim();
-      // `since` wins: it is the app's own session boundary. A period is only a
-      // convenience for the detail view's rolling windows.
-      const window =
-        since ??
-        (period === "week"
-          ? new Date(now - 7 * 24 * 60 * 60 * 1000)
-          : period === "month"
-            ? new Date(now - 30 * 24 * 60 * 60 * 1000)
-            : undefined);
-      return { usage: await loadUsageReport(db, { projectId, since: window }) };
-    },
-  );
 
   // Where changes can go: GitHub, GitLab, or the local mirror. Absence of
   // credentials is reported, not hidden, so the UI can explain itself.
