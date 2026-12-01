@@ -27,11 +27,7 @@ import {
   saveVault,
   vaultEnvelopeForRuntime,
 } from "./harness-credentials";
-import {
-  approveClientDevice,
-  registerClientDevice,
-  removeClientDevice,
-} from "./client-devices";
+import { decideClientDevice, storeClientDevice } from "./testing";
 import { importProfile, listProfiles } from "./harness-profiles";
 import { getVaultRotation, getVaultSettings } from "./vault-settings";
 import { removeRuntime } from "./runtime-identity";
@@ -468,15 +464,8 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
     [revoked.publicKey, revoked.fingerprint],
   );
   const deviceKey = recipient();
-  const registered = await registerClientDevice(db, {
-    name: "Studio Mac",
-    os: "darwin",
-    arch: "arm64",
-    publicKey: deviceKey.publicKey,
-  });
-  assert.equal(registered.ok, true);
-  if (!registered.ok) return;
-  assert.equal(await approveClientDevice(db, registered.device.id, "local-user"), true);
+  const deviceId = await storeClientDevice(db, { name: "Studio Mac", os: "darwin", arch: "arm64", publicKey: deviceKey.publicKey });
+  await decideClientDevice(db, deviceId, "approved");
 
   const oldVaultKey = await createVaultKey();
   const recoveryKey = await createRecoveryKey();
@@ -487,7 +476,7 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
       recipients: [
         await vaultFor(first, oldVaultKey),
         { kind: "runtime", id: "rt_revoked", fingerprint: revoked.fingerprint, envelope: await sealVaultKeyForRecipient(oldVaultKey, revoked.publicKey) },
-        { kind: "device", id: registered.device.id, fingerprint: deviceKey.fingerprint, envelope: await sealVaultKeyForRecipient(oldVaultKey, deviceKey.publicKey) },
+        { kind: "device", id: deviceId, fingerprint: deviceKey.fingerprint, envelope: await sealVaultKeyForRecipient(oldVaultKey, deviceKey.publicKey) },
       ],
     })).ok,
     true,
@@ -513,7 +502,7 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
     recoveryWrap: newRecoveryWrap,
     recipients: [
       await vaultFor(first, newVaultKey),
-      { kind: "device", id: registered.device.id, fingerprint: deviceKey.fingerprint, envelope: await sealVaultKeyForRecipient(newVaultKey, deviceKey.publicKey) },
+      { kind: "device", id: deviceId, fingerprint: deviceKey.fingerprint, envelope: await sealVaultKeyForRecipient(newVaultKey, deviceKey.publicKey) },
     ],
     credentials: [{ id: rowId, ciphertext: newCiphertext }],
   });
@@ -528,7 +517,7 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
 
   const deviceRows = await db.rows<any>(
     `select envelope from credential_vault_recipients where recipient_kind='device' and recipient_id=$1`,
-    [registered.device.id],
+    [deviceId],
   );
   assert.equal(deviceRows.length, 1);
   const deviceKeyOpened = await openSealedVaultKey(deviceRows[0].envelope, deviceKey.secretKey);
@@ -542,10 +531,9 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
 
   const settings = await getVaultSettings(db);
   assert.equal(settings.devices.find((device) => device.id === "rt_test")?.wrapped, true);
-  assert.equal(settings.devices.find((device) => device.id === registered.device.id)?.wrapped, true);
+  assert.equal(settings.devices.find((device) => device.id === deviceId)?.wrapped, true);
   assert.equal(settings.devices.find((device) => device.id === "rt_revoked")?.wrapped, false);
   assert.ok(settings.audit.some((entry) => entry.action === "vault.rotate"));
-  assert.ok(settings.audit.some((entry) => entry.action === "device.approve" && entry.subjectId === registered.device.id));
 
   // A partial rotation is refused and changes nothing.
   const before = await db.one<any>(`select ciphertext::text as text from harness_credentials where id=$1`, [rowId]);
@@ -567,32 +555,25 @@ test("revoking a client device deletes its wrapped copy and records who did it",
   const vaultKey = await createVaultKey();
   const recoveryWrap = await wrapVaultKeyForRecovery(vaultKey, await createRecoveryKey());
   const device = recipient();
-  const registered = await registerClientDevice(db, {
-    name: "MacBook Air",
-    os: "darwin",
-    publicKey: device.publicKey,
-  });
-  assert.equal(registered.ok, true);
-  if (!registered.ok) return;
+  const deviceId = await storeClientDevice(db, { name: "MacBook Air", os: "darwin", publicKey: device.publicKey });
   assert.equal((await saveVault(db, { recoveryWrap, recipients: [await vaultFor(key, vaultKey)] })).ok, true);
-  assert.equal(await approveClientDevice(db, registered.device.id, "local-user"), true);
+  await decideClientDevice(db, deviceId, "approved");
   assert.equal(
     (await rewrapVault(db, {
       recipients: [
         await vaultFor(key, vaultKey),
-        { kind: "device", id: registered.device.id, fingerprint: device.fingerprint, envelope: await sealVaultKeyForRecipient(vaultKey, device.publicKey) },
+        { kind: "device", id: deviceId, fingerprint: device.fingerprint, envelope: await sealVaultKeyForRecipient(vaultKey, device.publicKey) },
       ],
     })).ok,
     true,
   );
-  assert.equal((await getVaultSettings(db)).devices.find((row) => row.id === registered.device.id)?.wrapped, true);
+  assert.equal((await getVaultSettings(db)).devices.find((row) => row.id === deviceId)?.wrapped, true);
 
-  assert.equal(await removeClientDevice(db, registered.device.id, "local-user"), true);
+  await decideClientDevice(db, deviceId, "removed");
   const settings = await getVaultSettings(db);
-  const revoked = settings.devices.find((row) => row.id === registered.device.id);
+  const revoked = settings.devices.find((row) => row.id === deviceId);
   assert.equal(revoked?.approvalState, "removed");
   assert.equal(revoked?.wrapped, false);
-  assert.ok(settings.audit.some((entry) => entry.action === "device.revoke" && entry.subjectId === registered.device.id));
   await db.close();
 });
 
@@ -606,7 +587,7 @@ test("Settings lists a computer once when its app and its worker report the same
     [JSON.stringify({ harnesses: [{ id: "codex", name: "Codex CLI", installed: true, status: "ready" }, { id: "grok", name: "Grok Build", installed: false, status: "missing" }] })],
   );
   const app = recipient();
-  const registered = await registerClientDevice(db, {
+  await storeClientDevice(db, {
     name: "Sjaak's MacBook Pro",
     host: "MBP.local",
     os: "macos",
@@ -614,9 +595,8 @@ test("Settings lists a computer once when its app and its worker report the same
     machineId: "mach_same",
     publicKey: app.publicKey,
   });
-  assert.equal(registered.ok, true);
   const other = recipient();
-  await registerClientDevice(db, { name: "Studio", machineId: "mach_other", publicKey: other.publicKey });
+  await storeClientDevice(db, { name: "Studio", machineId: "mach_other", publicKey: other.publicKey });
 
   const settings = await getVaultSettings(db);
   assert.equal(settings.devices.length, 3, "the keys are still listed individually");
@@ -628,9 +608,4 @@ test("Settings lists a computer once when its app and its worker report the same
   assert.equal(macbook.approvalState, "pending", "the app's new key still needs approval");
   assert.deepEqual(macbook.keys.map((key) => key.kind).sort(), ["device", "runtime"]);
   assert.equal(settings.computers.length, 2);
-
-  // A later registration without a machine id (an older app build) keeps the stored one.
-  await registerClientDevice(db, { name: "Sjaak's MacBook Pro", publicKey: app.publicKey });
-  const again = await getVaultSettings(db);
-  assert.equal(again.computers.find((computer) => computer.id === "machine:mach_same")?.keys.length, 2);
 });

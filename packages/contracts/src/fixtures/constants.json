@@ -1245,6 +1245,7 @@
   "FALLBACK": "model.fallback",
   "FOLLOW_UP_MAX_COUNT": 8,
   "FOLLOW_UP_MAX_LENGTH": 400,
+  "GENERATED_NOTE_TITLE_LENGTH": 80,
   "GITHUB_INTERCEPTS": [
     {
       "args": [],
@@ -2983,6 +2984,7 @@
     "role",
     "project"
   ],
+  "UNTITLED_NOTE": "Untitled note",
   "VAULT_KEY_BYTES": 32,
   "VIEW_PLACEMENTS": [
     "main",

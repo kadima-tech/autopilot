@@ -2,6 +2,30 @@
 
 ## Maintenance Log
 
+### 2026-12-01 — The note lifecycle commands moved to the Rust server
+
+- **Moved, then deleted from TypeScript:** `projectNote.create`, `update`, `shape`, `archive`, `restore` and `transfer`, with `apps/api/src/domain/note-transfer.ts`. Recorded from TypeScript (`PARITY_RECORD_GROUPS=note-commands`), matched by Rust on the first run. Each write announces `{ kind: "notes", projectId }` (both projects for a move, plus `note-captures`) in its transaction; the parity test's stream check sees them, and fails when the capture-tray hint is dropped.
+- **Kept in TypeScript:** promotion, refinement and capture, and the notes read model they and the MCP endpoint use.
+- **Re-recorded after merging main:** `tools` (`PARITY_RECORD=rust PARITY_RECORD_GROUPS=tools`), because main added the built-in `planning.ask` tool, and `tools` and `commands` again for the tech-debt plugin (#790: four tools, one plugin in the workspace). Each fixture diff was checked to only add those entries. This is the case the "Moving an API route to Rust" pattern's **Watch** line describes.
+- **Tests:** TypeScript tests of promotion, refinement and capture set their notes up in SQL (`storeProjectNote` in `apps/api/src/domain/testing.ts`); the tests of the moved lifecycle are covered by the recording instead.
+- **Verified:** `cargo test -p autopilot-server`, clippy; `pnpm --filter @autopilot/api test` 1127 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
+
+### 2026-12-01 — Notes reads, client devices and usage moved to the Rust server
+
+- **Moved, then deleted from TypeScript:** `GET /api/projects/:id/notes` and `…/notes/:noteId`, the client device list and its approve/reject/remove decisions with the `device.register` command, and `GET /api/usage`. Each group was recorded from the TypeScript handlers (`PARITY_RECORD=typescript PARITY_RECORD_GROUPS=notes,client-devices,usage`), the Rust server matched every answer, and recording from Rust gave identical files. `PARITY_RECORD_GROUPS` is new: it records only the named groups, since the older groups' TypeScript handlers are gone.
+- **Kept in TypeScript:** the notes read model (the MCP endpoint, planning and refinement call it) and the device list (the vault settings read it).
+- **Shared:** `domain::projects::exists` replaces four copies of the project lookup in the Rust server; `domain/testing.ts` gains SQL helpers for client devices, used by the vault tests.
+- **Behaviour change:** a usage duration derived from a run's timestamps kept whole seconds only in TypeScript (it parsed `String(Date)`); the Rust server keeps the milliseconds. The recorded runs use whole-second timestamps, where both agree.
+- **Verified:** `cargo test -p autopilot-server` (the parity test fails when a note's 404 message changes), clippy; `pnpm --filter @autopilot/api test` 1130 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
+
+### 2026-12-01 — Ported routes exist once: the TypeScript copies are deleted, and the parity test holds Rust to recorded answers
+
+- **Why:** every route moved to Rust kept its TypeScript handler as the reference the parity test compared against, so each fix to a ported route had to be made twice.
+- **Parity test:** `apps/server/tests/parity.rs` runs each group's requests in order against one side and compares every answer (status and JSON, generated ids and timestamps masked) with `apps/server/tests/fixtures/parity/<group>.json`. The recordings were written from the TypeScript handlers (`PARITY_RECORD=typescript`), the Rust server matched every one, and recording from Rust gave identical files; changing one Rust error message made it fail at that step. Forwarded command types and idempotency replayed across languages are still checked against both sides, because both still answer them.
+- **Deleted from `apps/api`:** the routing, tool, MCP settings, memory (all but the agent tool endpoints), settings and references handlers, and the code only they used: most of `domain/routing.ts` (all but `resolvePolicyRoute`), the tool library's write path and views in `domain/tools.ts`, the MCP client lifecycle in `domain/mcp-access.ts`, `domain/references.ts`, and `MemoryService`'s correction, sharing, index and run-context methods. Tests of behaviour that still runs in TypeScript (run routing, tool leases, the MCP protocol, memory recall) now set their rows up in SQL; the tool helpers are in `apps/api/src/domain/testing.ts`.
+- **Unchanged:** `POST /api/commands` and `/api/health` stay in TypeScript too (forwarded command types; the server's readiness check). `AUTOPILOT_API=typescript` now lacks the ported routes and is for debugging the TypeScript API only.
+- **Verified:** `cargo test -p autopilot-server`, clippy; `pnpm --filter @autopilot/api test` 1133 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34 against the Rust server; `pnpm docs:check`; `pnpm typecheck`.
+
 ### 2026-12-01 — Each response says whether Rust or TypeScript answered; the contract tests run the Rust server; the TypeScript copy of the workflow route is gone
 
 - **Why:** with the API image running `autopilot-server` (above), a request that fails on the cluster could come from a broken port or from the TypeScript fallback, and nothing showed which. Before that change, a TypeScript copy of the Rust-only `GET`/`PUT /api/projects/:id/workflow` had been added so the Workflow Canvas would not 404 on the cluster (19794b59). It is no longer needed, and keeping it means two implementations of one route.
@@ -9,6 +33,7 @@
 - **Contract tests run the deployed shape:** the developer portal's contract tests (`tools/dev-portal/src/contract`) start `autopilot-server`, with the TypeScript API behind it, instead of the TypeScript API alone, so a Rust-only route is held to `docs/api` like any other. The Docs workflow now installs Rust to build it.
 - **Fixed, found by that switch:** a proposal made through MCP `propose_work` could never be applied or dismissed on Postgres ("This task changed after the proposal"). It stored the task's `updated_at` through a JS `Date`, which drops Postgres' microseconds; the WASM PGlite the tests used to run on has a millisecond clock, so it never showed. It now reads the timestamp in SQL, as the other proposals do.
 - **Verified:** both images built locally (arm64) and passed the smoke test; server tests and clippy; `pnpm typecheck`; `pnpm docs:check`; `pnpm --filter @autopilot/dev-portal test` 34/34; the API's planning and MCP tests.
+
 ### 2026-12-01 — CI timing breakdown and a second round of speed-ups (#366)
 
 - **Measured** (Images workflow, job and step durations from `gh api …/actions/runs/<id>/jobs`):
@@ -310,8 +335,8 @@ event. Look there first when a run looks stuck.
 ### Moving an API route to Rust
 
 - **Trigger:** porting a route group from `apps/api` to `apps/server`, until the TypeScript API is gone (first done for routing on 2026-11-19).
-- **How:** follow "Moving a route" in `docs/server.md`: port the handler and its domain module, add its requests to `apps/server/tests/parity.rs`, mark the TypeScript handler as the reference, and keep logic other TypeScript code still calls where it is. Break one message on purpose to see the parity test fail before trusting it. A write that the TypeScript side broadcasts on its event bus waits until `/api/stream` moves.
-- **Watch:** a TypeScript change to a ported route fails the parity test until the Rust side matches. The fix is to port the change, not to drop the case from the test.
+- **How:** follow "Moving a route" in `docs/server.md`: port the handler and its domain module, add its requests to `apps/server/tests/parity.rs` as a group, record the TypeScript answers (`PARITY_RECORD=typescript`), make Rust match them, then delete the TypeScript handler, its HTTP tests and the code only it used (`tsc --noUnusedLocals`). Keep logic other TypeScript code still calls where it is. Break one message on purpose to see the parity test fail before trusting it. A write that the TypeScript side broadcasts on its event bus waits until `/api/stream` moves.
+- **Watch:** a ported route exists only in Rust. A deliberate change to what it answers is re-recorded with `PARITY_RECORD=rust` and reviewed as a fixture diff; so is a change elsewhere that a route reports (a new built-in tool, plugin or default layout tab).
 - **Check the error handler:** a route that sends `err.message` for a thrown `ZodError` answers with zod's whole issue list as JSON. Change it to the first issue's message on both sides before porting, as was done for MCP (#458) and memory; the Rust side gets that message from `ContractError::message()`.
 - **Check what it announces:** a TypeScript write that emits on `store.bus` must publish the same message from Rust (`stream::publish`, or `store::append_chat` for a chat row), and the parity test's stream check should see it arrive.
 - **Check number columns:** `float4` values (such as `ts_rank_cd`) must be read as text, because Node parses Postgres' text form and a widened float differs.

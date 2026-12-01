@@ -4763,6 +4763,7 @@ export * from "./configuration";
 export * from "./initiatives";
 export * from "./memory";
 export * from "./memory-content";
+export * from "./note-text";
 export * from "./stream";
 
 export * from "./design-review";

@@ -15,7 +15,8 @@ import {
 } from "./project-playbook";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { listToolDefinitions, pinLeaseTools, resolveLeaseToolGrants, revokeToolGrant } from "./tools";
+import { pinLeaseTools, resolveLeaseToolGrants } from "./tools";
+import { liveToolGrants, revokeToolGrant, storedTool } from "./testing";
 import { openMemoryDb } from "../db/testing";
 
 type Row = Record<string, any>;
@@ -162,11 +163,8 @@ test("an operator's project.update keeps the marks of entries it did not change"
 
 test("the tool is an engineering run's, and a lease pinned without it is refused", async (t) => {
   const f = await fixture(t);
-  const tool = (await listToolDefinitions(f.db)).find((entry) => entry.key === "playbook.record");
-  assert.ok(tool);
-  assert.equal(tool.executable, true);
-  const live = tool.grants.filter((grant) => !grant.revokedAt);
-  assert.deepEqual(live.map((grant) => `${grant.scopeKind}:${grant.scopeId}`), ["role:engineering"]);
+  assert.deepEqual(await liveToolGrants(f.db, "playbook.record"), ["role:engineering"]);
+  const live = (await storedTool(f.db, "playbook.record")).grants.filter((grant) => !grant.revokedAt);
 
   const endpoints = { "playbook.record": "http://api/api/agent/tools/playbook", "image.add": "http://api/api/agent/tools/attach-image" };
   const lease = (role: "engineering" | "pm") =>
@@ -175,7 +173,7 @@ test("the tool is an engineering run's, and a lease pinned without it is refused
   // A PM turn is not an engineering run in a checkout: it has no such verb.
   assert.ok(!(await lease("pm")).grants.some((grant) => grant.id === "playbook.record"));
 
-  await revokeToolGrant(f.db, live[0].id);
+  await revokeToolGrant(f.db, live[0]!.id);
   const revoked = await lease("engineering");
   assert.deepEqual(revoked.grants.map((grant) => grant.id), ["image.add"]);
   // The lease's pinned set is what the server checks a call against.

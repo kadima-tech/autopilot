@@ -1,0 +1,2290 @@
+[
+  {
+    "step": "GET /api/routing/node-kinds",
+    "request": null,
+    "status": 200,
+    "response": {
+      "nodeKinds": [
+        {
+          "category": "input",
+          "config": [
+            {
+              "help": "Stored with the policy only. It does not start work or call a model.",
+              "key": "prompt",
+              "kind": "textarea",
+              "label": "Routing prompt",
+              "placeholder": "Optional extra routing guidance. The dry run uses its own sample prompt."
+            },
+            {
+              "help": "key=value pairs available to a condition's Input attribute.",
+              "key": "attributes",
+              "kind": "attributes",
+              "label": "Default attributes"
+            }
+          ],
+          "description": "The prompt and task attributes every rule is evaluated against.",
+          "id": "input.context",
+          "inputs": [],
+          "label": "Context / input",
+          "outputs": [
+            {
+              "id": "next",
+              "label": "Context",
+              "type": "context"
+            }
+          ],
+          "start": true,
+          "terminal": false
+        },
+        {
+          "category": "condition",
+          "config": [
+            {
+              "key": "attribute",
+              "kind": "select",
+              "label": "Attribute",
+              "options": [
+                {
+                  "label": "Prompt",
+                  "value": "prompt"
+                },
+                {
+                  "label": "Task title",
+                  "value": "task.title"
+                },
+                {
+                  "label": "Task objective",
+                  "value": "task.objective"
+                },
+                {
+                  "label": "Task risk",
+                  "value": "task.risk"
+                },
+                {
+                  "label": "Project id",
+                  "value": "task.project"
+                },
+                {
+                  "label": "Task tags",
+                  "value": "task.tags"
+                },
+                {
+                  "label": "Input attribute",
+                  "value": "attribute"
+                }
+              ],
+              "required": true
+            },
+            {
+              "help": "Only used when Attribute is Input attribute.",
+              "key": "key",
+              "kind": "text",
+              "label": "Attribute key",
+              "placeholder": "complexity"
+            },
+            {
+              "key": "operator",
+              "kind": "select",
+              "label": "Operator",
+              "options": [
+                {
+                  "label": "contains",
+                  "value": "contains"
+                },
+                {
+                  "label": "equals",
+                  "value": "equals"
+                },
+                {
+                  "label": "starts with",
+                  "value": "startsWith"
+                },
+                {
+                  "label": "does not contain",
+                  "value": "notContains"
+                }
+              ],
+              "required": true
+            },
+            {
+              "key": "value",
+              "kind": "text",
+              "label": "Value",
+              "placeholder": "refactor",
+              "required": true
+            }
+          ],
+          "description": "Compare one task attribute. Match and No match are separate outputs.",
+          "id": "condition.match",
+          "inputs": [
+            {
+              "id": "in",
+              "label": "Context",
+              "type": "context"
+            }
+          ],
+          "label": "Condition",
+          "outputs": [
+            {
+              "id": "match",
+              "label": "Match",
+              "type": "context"
+            },
+            {
+              "id": "no-match",
+              "label": "No match",
+              "type": "context"
+            }
+          ],
+          "start": false,
+          "terminal": false
+        },
+        {
+          "category": "condition",
+          "config": [
+            {
+              "help": "At least one risk level.",
+              "key": "risks",
+              "kind": "multi-select",
+              "label": "Risks",
+              "options": [
+                {
+                  "label": "Low",
+                  "value": "low"
+                },
+                {
+                  "label": "Medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "High",
+                  "value": "high"
+                },
+                {
+                  "label": "Critical",
+                  "value": "critical"
+                }
+              ],
+              "required": true
+            }
+          ],
+          "description": "Take Match when the task's risk is one of the selected levels.",
+          "id": "condition.risk",
+          "inputs": [
+            {
+              "id": "in",
+              "label": "Context",
+              "type": "context"
+            }
+          ],
+          "label": "Risk gate",
+          "outputs": [
+            {
+              "id": "match",
+              "label": "Match",
+              "type": "context"
+            },
+            {
+              "id": "no-match",
+              "label": "No match",
+              "type": "context"
+            }
+          ],
+          "start": false,
+          "terminal": false
+        },
+        {
+          "category": "selector",
+          "config": [
+            {
+              "help": "In priority order. A model the live catalog no longer reports blocks save.",
+              "key": "eligible",
+              "kind": "models",
+              "label": "Eligible models",
+              "multiple": true,
+              "required": true
+            }
+          ],
+          "description": "Jev picks a model from the eligible list and the live catalog. No credential is stored in the policy.",
+          "id": "select.jev",
+          "inputs": [
+            {
+              "id": "in",
+              "label": "Context",
+              "type": "context"
+            }
+          ],
+          "label": "Jev selector",
+          "outputs": [
+            {
+              "id": "selected",
+              "label": "Selected",
+              "type": "model"
+            },
+            {
+              "id": "none",
+              "label": "No eligible model",
+              "type": "context"
+            }
+          ],
+          "start": false,
+          "terminal": false
+        },
+        {
+          "category": "target",
+          "config": [],
+          "description": "Resolves the policy to the model chosen upstream. It has no side effects.",
+          "id": "model.target",
+          "inputs": [
+            {
+              "id": "in",
+              "label": "Model",
+              "type": "model"
+            }
+          ],
+          "label": "Model target",
+          "outputs": [],
+          "start": false,
+          "terminal": true
+        },
+        {
+          "category": "target",
+          "config": [
+            {
+              "help": "Must be in the live catalog.",
+              "key": "model",
+              "kind": "models",
+              "label": "Fallback model",
+              "required": true
+            }
+          ],
+          "description": "A model the policy can always fall back to. Every policy needs one.",
+          "id": "model.fallback",
+          "inputs": [
+            {
+              "id": "in",
+              "label": "Context",
+              "type": "context"
+            }
+          ],
+          "label": "Fallback",
+          "outputs": [],
+          "start": false,
+          "terminal": true
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/routing/catalog?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "allowedHarnesses": [
+        "claude",
+        "codex"
+      ],
+      "catalog": [
+        {
+          "adapter": "claude",
+          "detail": null,
+          "models": [
+            {
+              "default": true,
+              "id": "sonnet",
+              "label": "Sonnet"
+            },
+            {
+              "id": "opus",
+              "label": "opus"
+            },
+            {
+              "id": "haiku",
+              "label": "Haiku"
+            }
+          ],
+          "status": "ok"
+        },
+        {
+          "adapter": "opencode",
+          "detail": "probe failed",
+          "models": [],
+          "status": "error"
+        },
+        {
+          "adapter": "codex",
+          "detail": "Reported by the runtime's legacy model capability.",
+          "models": [
+            {
+              "id": "gpt-5",
+              "label": "gpt-5"
+            }
+          ],
+          "status": "ok"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/routing/catalog",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/catalog?projectId=nope",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/policies?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "policies": [],
+      "selection": {
+        "mode": "automatic",
+        "policyId": null
+      }
+    }
+  },
+  {
+    "step": "GET /api/routing/policies?projectId=nope",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/policies",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/selection?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "selection": {
+        "mode": "automatic",
+        "policyId": null
+      }
+    }
+  },
+  {
+    "step": "GET /api/routing/policies/rpol_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown routing policy.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/validate",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "  Risky work  ",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      },
+      "projectId": "proj_notes"
+    },
+    "status": 200,
+    "response": {
+      "errors": [],
+      "ok": true,
+      "policy": {
+        "description": "",
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "Risky work",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "position": 0.0,
+        "scopeAccountId": null
+      },
+      "warnings": [
+        {
+          "code": "fallback-multiple",
+          "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/validate",
+    "request": {
+      "policy": {
+        "edges": [],
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "ghost/x"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      },
+      "projectId": "proj_notes"
+    },
+    "status": 200,
+    "response": {
+      "errors": [
+        {
+          "code": "name",
+          "message": "A policy needs a name."
+        },
+        {
+          "code": "port-unconnected",
+          "message": "Context's \"Context\" output is not connected, so a rule can stop without a model.",
+          "nodeId": "in"
+        },
+        {
+          "code": "port-unconnected",
+          "message": "Risky?'s \"Match\" output is not connected, so a rule can stop without a model.",
+          "nodeId": "risk"
+        },
+        {
+          "code": "port-unconnected",
+          "message": "Risky?'s \"No match\" output is not connected, so a rule can stop without a model.",
+          "nodeId": "risk"
+        },
+        {
+          "code": "model-not-allowed",
+          "message": "Fallback names ghost, which this project has not assigned.",
+          "nodeId": "fb"
+        },
+        {
+          "code": "unreachable",
+          "message": "Risky? is unreachable from Context / input.",
+          "nodeId": "risk"
+        },
+        {
+          "code": "unreachable",
+          "message": "Big is unreachable from Context / input.",
+          "nodeId": "big"
+        },
+        {
+          "code": "unreachable",
+          "message": "Fallback is unreachable from Context / input.",
+          "nodeId": "fb"
+        }
+      ],
+      "ok": false,
+      "policy": {
+        "description": "",
+        "edges": [],
+        "name": "",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "ghost/x"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "position": 0.0,
+        "scopeAccountId": null
+      },
+      "warnings": [
+        {
+          "code": "fallback-multiple",
+          "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/validate",
+    "request": {
+      "policy": {},
+      "projectId": "nope"
+    },
+    "status": 200,
+    "response": {
+      "errors": [
+        {
+          "code": "project",
+          "message": "Unknown project."
+        }
+      ],
+      "ok": false,
+      "policy": {
+        "description": "",
+        "edges": [],
+        "name": "",
+        "nodes": [],
+        "position": 0.0,
+        "scopeAccountId": null
+      },
+      "warnings": []
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/validate",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/dry-run",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "  Risky work  ",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      },
+      "projectId": "proj_notes",
+      "sample": {
+        "prompt": "fix it",
+        "task": {
+          "objective": "O",
+          "risk": "high",
+          "tags": [
+            "a",
+            1.0
+          ],
+          "title": "T"
+        }
+      }
+    },
+    "status": 200,
+    "response": {
+      "adapter": "claude",
+      "errors": [],
+      "model": "sonnet",
+      "modelLabel": "Sonnet",
+      "nodes": [
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Context",
+          "nodeId": "in",
+          "state": "taken"
+        },
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Risky?",
+          "nodeId": "risk",
+          "state": "taken"
+        },
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Big",
+          "nodeId": "big",
+          "state": "taken"
+        },
+        {
+          "detail": "Not on the path the sample took.",
+          "label": "Fallback",
+          "nodeId": "fb",
+          "state": "not-taken"
+        }
+      ],
+      "ok": true,
+      "path": [
+        {
+          "detail": "Loaded the prompt and task attributes.",
+          "kind": "input.context",
+          "label": "Context",
+          "nodeId": "in",
+          "port": "next",
+          "portLabel": "Context"
+        },
+        {
+          "detail": "Risk \"high\" is in high, critical.",
+          "kind": "condition.risk",
+          "label": "Risky?",
+          "nodeId": "risk",
+          "port": "match",
+          "portLabel": "Match"
+        },
+        {
+          "detail": "Resolved to claude/sonnet.",
+          "kind": "model.fallback",
+          "label": "Big",
+          "nodeId": "big",
+          "port": null,
+          "portLabel": null
+        }
+      ],
+      "policyId": "draft",
+      "policyName": "Risky work",
+      "policyVersion": 1.0,
+      "qualifiedModel": "claude/sonnet",
+      "unverified": false,
+      "warnings": [
+        {
+          "code": "fallback-multiple",
+          "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/dry-run",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "  Risky work  ",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      },
+      "projectId": "proj_notes",
+      "sample": {
+        "prompt": "small"
+      }
+    },
+    "status": 200,
+    "response": {
+      "adapter": "codex",
+      "errors": [],
+      "model": "gpt-5",
+      "modelLabel": "gpt-5",
+      "nodes": [
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Context",
+          "nodeId": "in",
+          "state": "taken"
+        },
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Risky?",
+          "nodeId": "risk",
+          "state": "taken"
+        },
+        {
+          "detail": "Not on the path the sample took.",
+          "label": "Big",
+          "nodeId": "big",
+          "state": "not-taken"
+        },
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Fallback",
+          "nodeId": "fb",
+          "state": "taken"
+        }
+      ],
+      "ok": true,
+      "path": [
+        {
+          "detail": "Loaded the prompt and task attributes.",
+          "kind": "input.context",
+          "label": "Context",
+          "nodeId": "in",
+          "port": "next",
+          "portLabel": "Context"
+        },
+        {
+          "detail": "Risk \"low\" is not in high, critical.",
+          "kind": "condition.risk",
+          "label": "Risky?",
+          "nodeId": "risk",
+          "port": "no-match",
+          "portLabel": "No match"
+        },
+        {
+          "detail": "Resolved to codex/gpt-5.",
+          "kind": "model.fallback",
+          "label": "Fallback",
+          "nodeId": "fb",
+          "port": null,
+          "portLabel": null
+        }
+      ],
+      "policyId": "draft",
+      "policyName": "Risky work",
+      "policyVersion": 1.0,
+      "qualifiedModel": "codex/gpt-5",
+      "unverified": false,
+      "warnings": [
+        {
+          "code": "fallback-multiple",
+          "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/dry-run",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "  Risky work  ",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      },
+      "projectId": "proj_notes",
+      "sample": null
+    },
+    "status": 200,
+    "response": {
+      "adapter": "codex",
+      "errors": [],
+      "model": "gpt-5",
+      "modelLabel": "gpt-5",
+      "nodes": [
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Context",
+          "nodeId": "in",
+          "state": "taken"
+        },
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Risky?",
+          "nodeId": "risk",
+          "state": "taken"
+        },
+        {
+          "detail": "Not on the path the sample took.",
+          "label": "Big",
+          "nodeId": "big",
+          "state": "not-taken"
+        },
+        {
+          "detail": "Evaluated for this sample.",
+          "label": "Fallback",
+          "nodeId": "fb",
+          "state": "taken"
+        }
+      ],
+      "ok": true,
+      "path": [
+        {
+          "detail": "Loaded the prompt and task attributes.",
+          "kind": "input.context",
+          "label": "Context",
+          "nodeId": "in",
+          "port": "next",
+          "portLabel": "Context"
+        },
+        {
+          "detail": "Risk \"low\" is not in high, critical.",
+          "kind": "condition.risk",
+          "label": "Risky?",
+          "nodeId": "risk",
+          "port": "no-match",
+          "portLabel": "No match"
+        },
+        {
+          "detail": "Resolved to codex/gpt-5.",
+          "kind": "model.fallback",
+          "label": "Fallback",
+          "nodeId": "fb",
+          "port": null,
+          "portLabel": null
+        }
+      ],
+      "policyId": "draft",
+      "policyName": "Risky work",
+      "policyVersion": 1.0,
+      "qualifiedModel": "codex/gpt-5",
+      "unverified": false,
+      "warnings": [
+        {
+          "code": "fallback-multiple",
+          "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/routing/policies/dry-run",
+    "request": {
+      "policy": {
+        "name": ""
+      },
+      "projectId": "nope"
+    },
+    "status": 200,
+    "response": {
+      "adapter": null,
+      "errors": [
+        {
+          "code": "empty",
+          "message": "A policy needs at least an input node."
+        },
+        {
+          "code": "start-missing",
+          "message": "A policy needs one Context / input node to start from."
+        },
+        {
+          "code": "fallback-missing",
+          "message": "A policy needs a Fallback node so it can always choose a model."
+        }
+      ],
+      "model": null,
+      "modelLabel": null,
+      "nodes": [],
+      "ok": false,
+      "path": [],
+      "policyId": "draft",
+      "policyName": "Draft policy",
+      "policyVersion": 1.0,
+      "qualifiedModel": null,
+      "unverified": false,
+      "warnings": []
+    }
+  },
+  {
+    "step": "POST /api/routing/policies",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "  Risky work  ",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "position": 7.0
+      },
+      "projectId": "proj_notes"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "policy": {
+        "createdAt": "<generated>",
+        "description": "",
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "id": "<generated>",
+        "name": "Risky work",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "position": 7.0,
+        "projectId": "proj_notes",
+        "scopeAccountId": null,
+        "updatedAt": "<generated>",
+        "version": 1.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/routing/policies",
+    "request": {
+      "name": "Starter",
+      "position": 9.0,
+      "projectId": "proj_notes"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "policy": {
+        "createdAt": "<generated>",
+        "description": "",
+        "edges": [
+          {
+            "fromNode": "<generated>",
+            "fromPort": "next",
+            "id": "<generated>",
+            "toNode": "<generated>",
+            "toPort": "in"
+          }
+        ],
+        "id": "<generated>",
+        "name": "Starter",
+        "nodes": [
+          {
+            "config": {},
+            "id": "<generated>",
+            "kind": "input.context",
+            "label": "Context / input",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "<generated>",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 60.0
+            }
+          }
+        ],
+        "position": 9.0,
+        "projectId": "proj_notes",
+        "scopeAccountId": null,
+        "updatedAt": "<generated>",
+        "version": 1.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/routing/policies",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "Not allowed",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "opencode/whatever"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "ghost/x"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      },
+      "projectId": "proj_notes"
+    },
+    "status": 400,
+    "response": {
+      "error": "Big names opencode, which this project has not assigned. Fallback names ghost, which this project has not assigned.",
+      "ok": false,
+      "report": {
+        "errors": [
+          {
+            "code": "model-not-allowed",
+            "message": "Big names opencode, which this project has not assigned.",
+            "nodeId": "big"
+          },
+          {
+            "code": "model-not-allowed",
+            "message": "Fallback names ghost, which this project has not assigned.",
+            "nodeId": "fb"
+          }
+        ],
+        "ok": false,
+        "warnings": [
+          {
+            "code": "fallback-multiple",
+            "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/routing/policies",
+    "request": {
+      "policy": {}
+    },
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/policies/<generated>",
+    "request": null,
+    "status": 200,
+    "response": {
+      "policy": {
+        "createdAt": "<generated>",
+        "description": "",
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "id": "<generated>",
+        "name": "Risky work",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "codex/gpt-5"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "position": 7.0,
+        "projectId": "proj_notes",
+        "scopeAccountId": null,
+        "updatedAt": "<generated>",
+        "version": 1.0
+      }
+    }
+  },
+  {
+    "step": "GET /api/routing/policies?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "policies": [
+        {
+          "createdAt": "<generated>",
+          "description": "",
+          "edges": [
+            {
+              "fromNode": "in",
+              "fromPort": "next",
+              "id": "e1",
+              "toNode": "risk",
+              "toPort": "in"
+            },
+            {
+              "fromNode": "risk",
+              "fromPort": "match",
+              "id": "e2",
+              "toNode": "big",
+              "toPort": "in"
+            },
+            {
+              "fromNode": "risk",
+              "fromPort": "no-match",
+              "id": "e3",
+              "toNode": "fb",
+              "toPort": "in"
+            }
+          ],
+          "id": "<generated>",
+          "name": "Risky work",
+          "nodes": [
+            {
+              "config": {},
+              "id": "in",
+              "kind": "input.context",
+              "label": "Context",
+              "position": {
+                "x": 40.0,
+                "y": 60.0
+              }
+            },
+            {
+              "config": {
+                "risks": "high, critical"
+              },
+              "id": "risk",
+              "kind": "condition.risk",
+              "label": "Risky?",
+              "position": {
+                "x": 200.0,
+                "y": 60.5
+              }
+            },
+            {
+              "config": {
+                "model": "claude/sonnet"
+              },
+              "id": "big",
+              "kind": "model.fallback",
+              "label": "Big",
+              "position": {
+                "x": 380.0,
+                "y": 0.0
+              }
+            },
+            {
+              "config": {
+                "model": "codex/gpt-5"
+              },
+              "id": "fb",
+              "kind": "model.fallback",
+              "label": "Fallback",
+              "position": {
+                "x": 380.0,
+                "y": 120.0
+              }
+            }
+          ],
+          "position": 7.0,
+          "projectId": "proj_notes",
+          "scopeAccountId": null,
+          "updatedAt": "<generated>",
+          "version": 1.0
+        },
+        {
+          "createdAt": "<generated>",
+          "description": "",
+          "edges": [
+            {
+              "fromNode": "<generated>",
+              "fromPort": "next",
+              "id": "<generated>",
+              "toNode": "<generated>",
+              "toPort": "in"
+            }
+          ],
+          "id": "<generated>",
+          "name": "Starter",
+          "nodes": [
+            {
+              "config": {},
+              "id": "<generated>",
+              "kind": "input.context",
+              "label": "Context / input",
+              "position": {
+                "x": 40.0,
+                "y": 60.0
+              }
+            },
+            {
+              "config": {
+                "model": "claude/sonnet"
+              },
+              "id": "<generated>",
+              "kind": "model.fallback",
+              "label": "Fallback",
+              "position": {
+                "x": 380.0,
+                "y": 60.0
+              }
+            }
+          ],
+          "position": 9.0,
+          "projectId": "proj_notes",
+          "scopeAccountId": null,
+          "updatedAt": "<generated>",
+          "version": 1.0
+        }
+      ],
+      "selection": {
+        "mode": "automatic",
+        "policyId": null
+      }
+    }
+  },
+  {
+    "step": "PUT /api/routing/policies/<generated>",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "Renamed",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "claude/opus"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "policy": {
+        "createdAt": "<generated>",
+        "description": "",
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "id": "<generated>",
+        "name": "Renamed",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "claude/sonnet"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "claude/opus"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "position": 7.0,
+        "projectId": "proj_notes",
+        "scopeAccountId": null,
+        "updatedAt": "<generated>",
+        "version": 2.0
+      }
+    }
+  },
+  {
+    "step": "PUT /api/routing/policies/<generated>",
+    "request": {
+      "policy": {
+        "edges": [
+          {
+            "fromNode": "in",
+            "fromPort": "next",
+            "id": "e1",
+            "toNode": "risk",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "match",
+            "id": "e2",
+            "toNode": "big",
+            "toPort": "in"
+          },
+          {
+            "fromNode": "risk",
+            "fromPort": "no-match",
+            "id": "e3",
+            "toNode": "fb",
+            "toPort": "in"
+          }
+        ],
+        "name": "Not allowed",
+        "nodes": [
+          {
+            "config": {},
+            "id": "in",
+            "kind": "input.context",
+            "label": "Context",
+            "position": {
+              "x": 40.0,
+              "y": 60.0
+            }
+          },
+          {
+            "config": {
+              "risks": "high, critical"
+            },
+            "id": "risk",
+            "kind": "condition.risk",
+            "label": "Risky?",
+            "position": {
+              "x": 200.0,
+              "y": 60.5
+            }
+          },
+          {
+            "config": {
+              "model": "opencode/whatever"
+            },
+            "id": "big",
+            "kind": "model.fallback",
+            "label": "Big",
+            "position": {
+              "x": 380.0,
+              "y": 0.0
+            }
+          },
+          {
+            "config": {
+              "model": "ghost/x"
+            },
+            "id": "fb",
+            "kind": "model.fallback",
+            "label": "Fallback",
+            "position": {
+              "x": 380.0,
+              "y": 120.0
+            }
+          }
+        ]
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Big names opencode, which this project has not assigned. Fallback names ghost, which this project has not assigned.",
+      "ok": false,
+      "report": {
+        "errors": [
+          {
+            "code": "model-not-allowed",
+            "message": "Big names opencode, which this project has not assigned.",
+            "nodeId": "big"
+          },
+          {
+            "code": "model-not-allowed",
+            "message": "Fallback names ghost, which this project has not assigned.",
+            "nodeId": "fb"
+          }
+        ],
+        "ok": false,
+        "warnings": [
+          {
+            "code": "fallback-multiple",
+            "message": "More than one Fallback is configured; the dry run shows which one a path reaches."
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "PUT /api/routing/policies/rpol_missing",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown routing policy.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/routing/selection",
+    "request": {
+      "projectId": "proj_notes",
+      "selection": {
+        "accountId": " acct ",
+        "mode": "policy",
+        "policyId": "<generated>"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "selection": {
+        "accountId": "acct",
+        "mode": "policy",
+        "policyId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "PUT /api/routing/selection",
+    "request": {
+      "projectId": "proj_notes",
+      "selection": {
+        "mode": "policy"
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose a policy or select automatic routing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/routing/selection",
+    "request": {
+      "projectId": "proj_notes",
+      "selection": {
+        "mode": "policy",
+        "policyId": "rpol_missing"
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "That policy does not belong to this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/routing/selection",
+    "request": {
+      "selection": {
+        "mode": "automatic"
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/selection?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "selection": {
+        "accountId": "acct",
+        "mode": "policy",
+        "policyId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "DELETE /api/routing/policies/<generated>",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This policy is the project's selected route. Select automatic routing or another policy first.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/routing/selection",
+    "request": {
+      "projectId": "proj_notes",
+      "selection": {
+        "mode": "automatic"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "selection": {
+        "mode": "automatic",
+        "policyId": null
+      }
+    }
+  },
+  {
+    "step": "DELETE /api/routing/policies/<generated>",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "DELETE /api/routing/policies/<generated>",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown routing policy.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/routing/policies?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "policies": [
+        {
+          "createdAt": "<generated>",
+          "description": "",
+          "edges": [
+            {
+              "fromNode": "<generated>",
+              "fromPort": "next",
+              "id": "<generated>",
+              "toNode": "<generated>",
+              "toPort": "in"
+            }
+          ],
+          "id": "<generated>",
+          "name": "Starter",
+          "nodes": [
+            {
+              "config": {},
+              "id": "<generated>",
+              "kind": "input.context",
+              "label": "Context / input",
+              "position": {
+                "x": 40.0,
+                "y": 60.0
+              }
+            },
+            {
+              "config": {
+                "model": "claude/sonnet"
+              },
+              "id": "<generated>",
+              "kind": "model.fallback",
+              "label": "Fallback",
+              "position": {
+                "x": 380.0,
+                "y": 60.0
+              }
+            }
+          ],
+          "position": 9.0,
+          "projectId": "proj_notes",
+          "scopeAccountId": null,
+          "updatedAt": "<generated>",
+          "version": 1.0
+        }
+      ],
+      "selection": {
+        "mode": "automatic",
+        "policyId": null
+      }
+    }
+  }
+]

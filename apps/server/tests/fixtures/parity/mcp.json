@@ -1,0 +1,615 @@
+[
+  {
+    "step": "GET /api/mcp",
+    "request": null,
+    "status": 200,
+    "response": {
+      "authentication": "Authorization: Bearer <client token>",
+      "discovery": "POST /api/mcp with the initialize and tools/list methods",
+      "endpoint": "/api/mcp",
+      "name": "autopilot-mcp",
+      "protocolVersions": [
+        "2025-03-26",
+        "2024-11-05"
+      ],
+      "scopes": [
+        "project:read",
+        "ticket:read",
+        "note:create",
+        "note:read",
+        "work:propose",
+        "project:create"
+      ],
+      "transport": "http-json-rpc"
+    }
+  },
+  {
+    "step": "GET /api/mcp/clients",
+    "request": null,
+    "status": 200,
+    "response": {
+      "clients": []
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": {
+      "name": "  Parity ",
+      "projectId": "proj_notes",
+      "scopes": [
+        "note:read",
+        "project:read"
+      ]
+    },
+    "status": 201,
+    "response": {
+      "client": {
+        "createdAt": "<generated>",
+        "grants": [
+          {
+            "clientId": "<generated>",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "projectId": "proj_notes",
+            "projectName": "Notes API",
+            "revokedAt": null,
+            "scopes": [
+              "project:read",
+              "note:read"
+            ],
+            "updatedAt": "<generated>"
+          }
+        ],
+        "id": "<generated>",
+        "lastUsedAt": null,
+        "name": "Parity",
+        "revokedAt": null,
+        "tokenPrefix": "<generated>"
+      },
+      "ok": true,
+      "token": "<generated>"
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": {
+      "name": "Parity bare"
+    },
+    "status": 201,
+    "response": {
+      "client": {
+        "createdAt": "<generated>",
+        "grants": [],
+        "id": "<generated>",
+        "lastUsedAt": null,
+        "name": "Parity bare",
+        "revokedAt": null,
+        "tokenPrefix": "<generated>"
+      },
+      "ok": true,
+      "token": "<generated>"
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": {
+      "name": "  "
+    },
+    "status": 400,
+    "response": {
+      "error": "A client name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": {
+      "name": "x",
+      "scopes": [
+        "nope"
+      ]
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"project:read\"|\"ticket:read\"|\"note:create\"|\"note:read\"|\"work:propose\"|\"project:create\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": {
+      "name": "x",
+      "projectId": "nope"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/mcp/clients",
+    "request": null,
+    "status": 200,
+    "response": {
+      "clients": [
+        {
+          "createdAt": "<generated>",
+          "grants": [],
+          "id": "<generated>",
+          "lastUsedAt": null,
+          "name": "Parity bare",
+          "revokedAt": null,
+          "tokenPrefix": "<generated>"
+        },
+        {
+          "createdAt": "<generated>",
+          "grants": [
+            {
+              "clientId": "<generated>",
+              "createdAt": "<generated>",
+              "id": "<generated>",
+              "projectId": "proj_notes",
+              "projectName": "Notes API",
+              "revokedAt": null,
+              "scopes": [
+                "project:read",
+                "note:read"
+              ],
+              "updatedAt": "<generated>"
+            }
+          ],
+          "id": "<generated>",
+          "lastUsedAt": null,
+          "name": "Parity",
+          "revokedAt": null,
+          "tokenPrefix": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": {
+      "scopes": [
+        "ticket:read",
+        "project:read",
+        "ticket:read"
+      ]
+    },
+    "status": 200,
+    "response": {
+      "grant": {
+        "clientId": "<generated>",
+        "createdAt": "<generated>",
+        "id": "<generated>",
+        "projectId": "proj_notes",
+        "projectName": "Notes API",
+        "revokedAt": null,
+        "scopes": [
+          "project:read",
+          "ticket:read"
+        ],
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": {
+      "scopes": []
+    },
+    "status": 200,
+    "response": {
+      "grant": {
+        "clientId": "<generated>",
+        "createdAt": "<generated>",
+        "id": "<generated>",
+        "projectId": "proj_notes",
+        "projectName": "Notes API",
+        "revokedAt": null,
+        "scopes": [],
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": {
+      "scopes": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected array, received string",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected array, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/<generated>/grants/nope",
+    "request": {
+      "scopes": []
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/mcp_missing/grants/proj_notes",
+    "request": {
+      "scopes": []
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown or revoked MCP client",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        },
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {},
+          "id": "mcpcall_a",
+          "outcome": "ok",
+          "project_id": "proj_notes",
+          "request_key": null,
+          "tool": "project.read"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?limit=1",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?limit=abc",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        },
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {},
+          "id": "mcpcall_a",
+          "outcome": "ok",
+          "project_id": "proj_notes",
+          "request_key": null,
+          "tool": "project.read"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?limit=0",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?limit=1e3",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        },
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {},
+          "id": "mcpcall_a",
+          "outcome": "ok",
+          "project_id": "proj_notes",
+          "request_key": null,
+          "tool": "project.read"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?clientId=mcp_x&limit=%201%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?projectId=%20proj_notes%20&limit=12",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {},
+          "id": "mcpcall_a",
+          "outcome": "ok",
+          "project_id": "proj_notes",
+          "request_key": null,
+          "tool": "project.read"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/mcp/calls?clientId=",
+    "request": null,
+    "status": 200,
+    "response": {
+      "calls": [
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {
+            "reason": "scope"
+          },
+          "id": "mcpcall_b",
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": "k1",
+          "tool": "note.create"
+        },
+        {
+          "client_id": "mcp_x",
+          "client_name": "X",
+          "created_at": "<generated>",
+          "detail": {},
+          "id": "mcpcall_a",
+          "outcome": "ok",
+          "project_id": "proj_notes",
+          "request_key": null,
+          "tool": "project.read"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients/<generated>/rotate",
+    "request": null,
+    "status": 200,
+    "response": {
+      "client": {
+        "createdAt": "<generated>",
+        "grants": [
+          {
+            "clientId": "<generated>",
+            "createdAt": "<generated>",
+            "id": "<generated>",
+            "projectId": "proj_notes",
+            "projectName": "Notes API",
+            "revokedAt": null,
+            "scopes": [],
+            "updatedAt": "<generated>"
+          }
+        ],
+        "id": "<generated>",
+        "lastUsedAt": null,
+        "name": "Parity",
+        "revokedAt": null,
+        "tokenPrefix": "<generated>"
+      },
+      "ok": true,
+      "token": "<generated>"
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients/mcp_missing/rotate",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown or revoked MCP client.",
+      "ok": false
+    }
+  },
+  {
+    "step": "DELETE /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "DELETE /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "No live grant for that client and project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients/<generated>/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients/<generated>/revoke",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown or already revoked MCP client.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/mcp/clients/<generated>/rotate",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown or revoked MCP client.",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/mcp/clients/<generated>/grants/proj_notes",
+    "request": {
+      "scopes": []
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown or revoked MCP client",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/mcp/clients",
+    "request": null,
+    "status": 200,
+    "response": {
+      "clients": [
+        {
+          "createdAt": "<generated>",
+          "grants": [],
+          "id": "<generated>",
+          "lastUsedAt": null,
+          "name": "Parity bare",
+          "revokedAt": null,
+          "tokenPrefix": "<generated>"
+        },
+        {
+          "createdAt": "<generated>",
+          "grants": [],
+          "id": "<generated>",
+          "lastUsedAt": null,
+          "name": "Parity",
+          "revokedAt": "<generated>",
+          "tokenPrefix": "<generated>"
+        }
+      ]
+    }
+  }
+]

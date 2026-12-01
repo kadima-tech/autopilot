@@ -164,8 +164,11 @@ generated from and checked against this code.
   Details: `docs/architecture/03-native-surfaces.md`.
 - Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The parity test
   starts the server and the TypeScript API, so it needs `pnpm install`. A
-  route the server owns keeps its TypeScript handler as the reference until
-  the TypeScript API goes; change both, or the parity test fails.
+  route the server owns exists only in Rust; the parity test holds it to the
+  answers recorded in `apps/server/tests/fixtures/parity`. Changing what such
+  a route answers on purpose: re-record (`PARITY_RECORD=rust cargo test -p
+  autopilot-server --test parity`) and review the fixture diff
+  (`docs/server.md`).
 - Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the

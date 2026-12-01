@@ -9,7 +9,6 @@ import {
   type MemoryAssessInput,
   type MemoryCandidate,
   type MemoryCandidateInput,
-  type MemoryCorrectionInput,
   type MemoryDetail,
   type MemoryIndexState,
   type MemoryItem,
@@ -18,9 +17,7 @@ import {
   type MemorySelection,
   type MemoryStatus,
   type MemoryVersion,
-  type WorkerMemoryContext,
   MemoryContentError,
-  MEMORY_SEARCH_VECTOR_SQL,
   sanitizeMemoryStatement,
   type SanitizedMemory,
 } from "@autopilot/contracts";
@@ -173,12 +170,10 @@ const EMBEDDING = {
  *
  * Reads are project-scoped in SQL. The only durable write is `assess`, which
  * the PM tool calls once per session; `proposeCandidate` writes an inbox row
- * that cannot become memory without an assessment. Corrections and shares are
- * explicit user actions and preserve history.
+ * that cannot become memory without an assessment. Corrections, shares and
+ * index rebuilds are the Rust server's (apps/server/src/domain/memory.rs).
  */
 export class MemoryService {
-  private rebuilding = new Set<string>();
-
   constructor(
     private db: Db,
     private store?: EventStore,
@@ -187,10 +182,6 @@ export class MemoryService {
   private async assertProject(projectId: string) {
     const project = await this.db.one<Row>(`select id from projects where id = $1`, [projectId]);
     if (!project) throw new Error("Project not found");
-  }
-
-  private baseSelect() {
-    return `select m.*, ${SHARED_COLUMNS} from memories m`;
   }
 
   private async ensureIndexState(projectId: string) {
@@ -213,11 +204,6 @@ export class MemoryService {
       error: row?.error == null ? null : String(row.error),
       embedding: EMBEDDING,
     } satisfies MemoryIndexState;
-  }
-
-  async indexState(projectId: string): Promise<MemoryIndexState> {
-    await this.assertProject(projectId);
-    return this.ensureIndexState(projectId);
   }
 
   async search(projectId: string, query: MemoryQuery = {}): Promise<MemorySearchResponse> {
@@ -436,46 +422,6 @@ export class MemoryService {
     return selection ? (selection as MemorySelection) : null;
   }
 
-  async workerContextForWorkstream(workstreamId: string): Promise<WorkerMemoryContext | null> {
-    const row = await this.db.one<Row>(
-      `select i.*, r.workstream_id, r.id as run_id, r.task_id
-         from memory_injections i
-         join runs r on r.id = i.subject_id and i.subject_kind = 'worker_run'
-        where r.workstream_id = $1
-        order by i.created_at desc limit 1`,
-      [workstreamId],
-    );
-    if (!row) return null;
-    return {
-      runId: String(row.run_id),
-      workstreamId: String(row.workstream_id),
-      projectId: String(row.project_id),
-      taskId: row.task_id == null ? null : String(row.task_id),
-      createdAt: toIso(row.created_at) ?? "",
-      selection: object(row.snapshot).selection as MemorySelection,
-    };
-  }
-
-  async listWorkerContexts(projectId: string, limit = 8): Promise<WorkerMemoryContext[]> {
-    await this.assertProject(projectId);
-    const rows = await this.db.rows<Row>(
-      `select i.*, r.workstream_id, r.id as run_id, r.task_id
-         from memory_injections i
-         join runs r on r.id = i.subject_id and i.subject_kind = 'worker_run'
-        where i.project_id = $1
-        order by i.created_at desc limit $2`,
-      [projectId, clamp(limit, 1, 20)],
-    );
-    return rows.map((row) => ({
-      runId: String(row.run_id),
-      workstreamId: String(row.workstream_id),
-      projectId: String(row.project_id),
-      taskId: row.task_id == null ? null : String(row.task_id),
-      createdAt: toIso(row.created_at) ?? "",
-      selection: object(row.snapshot).selection as MemorySelection,
-    }));
-  }
-
   private async appendMemoryEvent(
     memory: MemoryItem,
     sessionId: string | null,
@@ -669,102 +615,4 @@ export class MemoryService {
     return rows.map(candidateFromRow);
   }
 
-  async correct(
-    projectId: string,
-    memoryId: string,
-    input: MemoryCorrectionInput,
-    actor = "local-user",
-  ): Promise<MemoryDetail> {
-    await this.assertProject(projectId);
-    const row = await this.db.one<Row>(`select * from memories where id=$1 and project_id=$2`, [memoryId, projectId]);
-    if (!row) throw new Error("Memory not found in this project");
-    if (number(row.revision) !== input.expectedRevision) {
-      throw new Error("This memory changed since you opened it. Refresh and review the current version before correcting it.");
-    }
-    const statement = input.statement ?? String(row.statement);
-    const title = input.title ?? String(row.title ?? "");
-    const tags = input.tags ?? arr<string>(row.tags);
-    const clean = sanitizeMemoryStatement(statement, { title, tags });
-    const importance = input.importance ?? number(row.importance);
-    const retired = input.retire === true;
-    const status = retired ? "retired" : String(row.status);
-    const revision = number(row.revision) + 1;
-    const previousStatement = String(row.statement);
-    await this.db.tx(async (db) => {
-      const updated = await db.one<Row>(
-        `update memories set title=$2, statement=$3, tags=$4::jsonb, importance=$5, status=$6, revision=$7,
-                retired_at=case when $6 = 'retired' then now() else retired_at end,
-                retired_by=case when $6 = 'retired' then $8 else retired_by end,
-                updated_at=now(), search_vector=${MEMORY_SEARCH_VECTOR_SQL}
-          where id=$1 and revision=$9
-          returning id`,
-        [memoryId, clean.title, clean.statement, JSON.stringify(clean.tags), importance, status, revision, actor, input.expectedRevision],
-      );
-      if (!updated) throw new Error("This memory changed while it was being corrected. Refresh and review the current version.");
-      await db.rows(
-        `insert into memory_versions(id,memory_id,project_id,revision,title,statement,tags,importance,status,correction_reason,corrected_by)
-         values($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11)`,
-        [newId("memver"), memoryId, projectId, revision, clean.title, clean.statement, JSON.stringify(clean.tags), importance, status, input.reason, actor],
-      );
-      if (retired) {
-        await db.rows(`update memories set superseded_by_id = null where id=$1 and status='retired'`, [memoryId]);
-      }
-    });
-    const detail = await this.get(projectId, memoryId);
-    await this.appendMemoryEvent(detail, detail.source?.id ?? null, "memory.corrected", {
-      kind: "corrected",
-      previousStatement,
-      reason: input.reason,
-    });
-    return detail;
-  }
-
-  async share(projectId: string, memoryId: string, targetProjectId: string, actor = "local-user"): Promise<MemoryDetail> {
-    await this.assertProject(projectId);
-    await this.assertProject(targetProjectId);
-    if (projectId === targetProjectId) throw new Error("A memory is already visible to its project");
-    const row = await this.db.one<Row>(`select id from memories where id=$1 and project_id=$2`, [memoryId, projectId]);
-    if (!row) throw new Error("Only the project that owns a memory can share it");
-    await this.db.rows(
-      `insert into memory_shares(id,memory_id,from_project_id,to_project_id,shared_by)
-       values($1,$2,$3,$4,$5) on conflict (memory_id,to_project_id) do nothing`,
-      [newId("memshare"), memoryId, projectId, targetProjectId, actor],
-    );
-    return this.get(projectId, memoryId);
-  }
-
-  /** Rebuild the local index for one project. The UI sees `building` until it lands. */
-  async startRebuild(projectId: string): Promise<MemoryIndexState> {
-    await this.assertProject(projectId);
-    await this.ensureIndexState(projectId);
-    await this.db.rows(`update memory_index_state set status='building', error=null, updated_at=now() where project_id=$1`, [projectId]);
-    if (!this.rebuilding.has(projectId)) {
-      this.rebuilding.add(projectId);
-      queueMicrotask(() => {
-        void this.rebuildNow(projectId)
-          .catch(async (err) => {
-            await this.db.rows(
-              `update memory_index_state set status='unavailable', error=$2, updated_at=now() where project_id=$1`,
-              [projectId, err instanceof Error ? err.message : String(err)],
-            );
-          })
-          .finally(() => this.rebuilding.delete(projectId));
-      });
-    }
-    return this.ensureIndexState(projectId);
-  }
-
-  async rebuildNow(projectId: string): Promise<MemoryIndexState> {
-    await this.assertProject(projectId);
-    await this.db.rows(
-      `update memories set search_vector=${MEMORY_SEARCH_VECTOR_SQL} where project_id=$1`,
-      [projectId],
-    );
-    await this.db.rows(
-      `insert into memory_index_state(project_id,status,indexed_at,error) values($1,'ready',now(),null)
-       on conflict (project_id) do update set status='ready', indexed_at=now(), error=null, updated_at=now()`,
-      [projectId],
-    );
-    return this.ensureIndexState(projectId);
-  }
 }

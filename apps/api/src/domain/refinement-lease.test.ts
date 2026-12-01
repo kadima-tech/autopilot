@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProjectNoteView } from "@autopilot/contracts";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { PlanningService } from "./planning";
 import { EventStore } from "./store";
 import { CommandService } from "./commands";
 import { effectiveToolGrants, seedToolCatalog } from "./tools";
+import { storeProjectNote } from "./testing";
 
 /** What a refinement session needs the breakout lease to carry (plus memory search). */
 const REFINEMENT_TOOLS = [
@@ -28,15 +28,7 @@ async function fixture() {
   const commands = new CommandService(db, store, {} as any, {} as any);
   const service = new PlanningService(db, store, commands, "/tmp/autopilot-refinement-lease-tests", "http://localhost");
   const pm = await service.create("p1", "Project manager");
-  const created = await commands.execute(
-    {
-      type: "projectNote.create",
-      payload: { projectId: "p1", title: "Onboarding idea", body: "Make the first run obvious." },
-    } as any,
-    "local-user",
-  );
-  assert.equal(created.ok, true, created.error);
-  const note = created.result?.note as ProjectNoteView;
+  const note = await storeProjectNote(db, { projectId: "p1", title: "Onboarding idea", body: "Make the first run obvious." });
   return { db, service, pm, note, close: () => db.close() };
 }
 

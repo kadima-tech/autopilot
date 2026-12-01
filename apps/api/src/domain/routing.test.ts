@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import Fastify from "fastify";
 import type { Db } from "../db";
 import { EventStore } from "./store";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { CommandService } from "./commands";
-import {
-  createRoutingPolicy,
-  getRoutingPolicy,
-  listRoutingPolicies,
-  loadRoutingSelection,
-  resolvePolicyRoute,
-  saveRoutingSelection,
-  updateRoutingPolicy,
-} from "./routing";
-import { registerRoutingRoutes } from "../routing-routes";
+import { withProjectRoutingSelection } from "@autopilot/contracts";
+import { resolvePolicyRoute } from "./routing";
 import { fakeRepos } from "./testing";
 
 type Row = Record<string, any>;
@@ -86,54 +77,34 @@ function graph(fallback = "claude/opus", conditionValue = "high") {
   };
 }
 
-async function select(db: Db, policyId: string) {
-  const result = await saveRoutingSelection(db, "proj_1", { mode: "policy", policyId });
-  assert.equal(result.ok, true, result.ok ? "" : result.error);
+let policies = 0;
+
+/**
+ * A stored policy, written as the Rust server's routing routes write one
+ * (apps/server/src/domain/routing.rs); this module only reads it.
+ */
+async function storePolicy(db: Db, policy: ReturnType<typeof graph>): Promise<string> {
+  const id = `rpol_${String(++policies).padStart(10, "0")}`;
+  await db.rows(
+    `insert into routing_policies (id, project_id, name, description, position, definition)
+     values ($1, 'proj_1', $2, $3, $4, $5::jsonb)`,
+    [id, policy.name, policy.description, policy.position, JSON.stringify({ nodes: policy.nodes, edges: policy.edges })],
+  );
+  return id;
 }
 
-test("creating a policy uses the shared registry and a live starter graph", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
-  await seed(db);
-
-  const created = await createRoutingPolicy(db, "proj_1", { name: "Starter" });
-  assert.equal(created.ok, true, created.ok ? "" : created.error);
-  if (!created.ok) return;
-  assert.equal(created.policy.name, "Starter");
-  assert.equal(created.policy.nodes.length, 2);
-  assert.equal(created.policy.nodes[0]!.kind, "input.context");
-  assert.equal(created.policy.nodes[1]!.kind, "model.fallback");
-  assert.deepEqual(created.policy.nodes[1]!.config, { model: "claude/sonnet" });
-  assert.equal(created.policy.edges.length, 1);
-  assert.equal((await listRoutingPolicies(db, "proj_1")).length, 1);
-  assert.deepEqual(await loadRoutingSelection(db, "proj_1"), { mode: "automatic", policyId: null });
-});
-
-test("a policy is validated before it is saved, with readable reasons", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
-  await seed(db);
-
-  const broken = graph();
-  broken.edges = broken.edges.filter((edge) => edge.fromNode !== "cond" || edge.fromPort !== "no-match");
-  const created = await createRoutingPolicy(db, "proj_1", broken);
-  assert.equal(created.ok, false);
-  assert.match(created.ok ? "" : created.error, /No match.*not connected|output is not connected/);
-
-  const unsupported = graph("claude/retired");
-  const rejected = await createRoutingPolicy(db, "proj_1", unsupported);
-  assert.equal(rejected.ok, false);
-  assert.match(rejected.ok ? "" : rejected.error, /does not currently report "retired"/);
-});
+async function select(db: Db, policyId: string) {
+  const project = await db.one<Row>(`select configuration from projects where id = 'proj_1'`);
+  const configuration = withProjectRoutingSelection(project?.configuration, { mode: "policy", policyId });
+  await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [JSON.stringify(configuration)]);
+}
 
 test("the selected policy is dry-run against the live catalog with its path", async (t) => {
   const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
-  const created = await createRoutingPolicy(db, "proj_1", graph());
-  assert.equal(created.ok, true, created.ok ? "" : created.error);
-  if (!created.ok) return;
-  await select(db, created.policy.id);
+  const policyId = await storePolicy(db, graph());
+  await select(db, policyId);
 
   const route = await resolvePolicyRoute(db, "proj_1", {
     prompt: "Refactor checkout",
@@ -155,35 +126,28 @@ test("the selected policy is dry-run against the live catalog with its path", as
   if (low && !("error" in low)) assert.equal(low.model, "opus", "the fallback config is opus here");
 });
 
-test("automatic routing is returned as null, and an invalid selection is refused", async (t) => {
+test("automatic routing is returned as null, and a missing or broken selected policy is refused", async (t) => {
   const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
-  assert.equal(
-    await resolvePolicyRoute(db, "proj_1", { prompt: "", task: { title: "", objective: "", risk: "low" } }),
-    null,
-  );
+  const sample = { prompt: "", task: { title: "", objective: "", risk: "low" } };
+  assert.equal(await resolvePolicyRoute(db, "proj_1", sample), null);
 
-  const created = await createRoutingPolicy(db, "proj_1", graph());
-  assert.equal(created.ok, true);
-  if (!created.ok) return;
-  const broken = { ...graph(), edges: [] };
-  const updated = await updateRoutingPolicy(db, created.policy.id, broken);
-  assert.equal(updated.ok, false);
+  await select(db, "rpol_nope");
+  const missing = await resolvePolicyRoute(db, "proj_1", sample);
+  assert.match(missing && "error" in missing ? missing.error : "", /no longer exists/);
 
-  const missing = await saveRoutingSelection(db, "proj_1", { mode: "policy", policyId: "rpol_nope" });
-  assert.equal(missing.ok, false);
-  assert.match(missing.ok ? "" : missing.error, /does not belong/);
+  await select(db, await storePolicy(db, { ...graph(), edges: [] }));
+  const broken = await resolvePolicyRoute(db, "proj_1", sample);
+  assert.match(broken && "error" in broken ? broken.error : "", /cannot route this task/);
 });
 
 test("a new task records the policy id and node path, and an explicit choice wins", async (t) => {
   const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
-  const created = await createRoutingPolicy(db, "proj_1", graph());
-  assert.equal(created.ok, true, created.ok ? "" : created.error);
-  if (!created.ok) return;
-  await select(db, created.policy.id);
+  const policyId = await storePolicy(db, graph());
+  await select(db, policyId);
   const commands = new CommandService(db, new EventStore(db), fakeRepos(), {} as any);
 
   const result = await commands.execute({
@@ -194,7 +158,7 @@ test("a new task records the policy id and node path, and an explicit choice win
   const task = await db.one<Row>(`select routing from tasks order by created_at desc limit 1`);
   const routing = typeof task?.routing === "string" ? JSON.parse(task.routing) : task?.routing;
   assert.equal(routing.policy, "project-policy");
-  assert.equal(routing.policyId, created.policy.id);
+  assert.equal(routing.policyId, policyId);
   assert.equal(routing.model, "claude/opus");
   assert.deepEqual(routing.nodePath, ["in", "cond", "jev", "target"]);
 
@@ -222,10 +186,7 @@ test("a running workstream keeps the model it started with when the policy chang
   const db = await seedAccounts(await openMemoryDb());
   t.after(() => db.close());
   await seed(db);
-  const first = await createRoutingPolicy(db, "proj_1", graph("claude/opus"));
-  assert.equal(first.ok, true, first.ok ? "" : first.error);
-  if (!first.ok) return;
-  await select(db, first.policy.id);
+  await select(db, await storePolicy(db, graph("claude/opus")));
   const commands = new CommandService(db, new EventStore(db), fakeRepos(), {} as any);
   const started = await commands.execute({
     type: "task.create",
@@ -238,10 +199,7 @@ test("a running workstream keeps the model it started with when the policy chang
 
   // Change the project's fallback to sonnet; the existing workstream must not
   // be re-routed by the edit.
-  const second = await createRoutingPolicy(db, "proj_1", graph("claude/sonnet"));
-  assert.equal(second.ok, true, second.ok ? "" : second.error);
-  if (!second.ok) return;
-  await select(db, second.policy.id);
+  await select(db, await storePolicy(db, graph("claude/sonnet")));
 
   const followUp = await commands.execute({
     type: "workstream.message",
@@ -253,72 +211,4 @@ test("a running workstream keeps the model it started with when the policy chang
   );
   assert.equal(String(latest?.model), startedModel);
   assert.equal(String(latest?.model), "claude/opus");
-});
-
-test("the routing HTTP surface validates, dry-runs and saves the selection", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(() => db.close());
-  await seed(db);
-  const app = Fastify();
-  registerRoutingRoutes(app, db);
-  t.after(() => app.close());
-  await app.ready();
-
-  const kinds = await app.inject({ method: "GET", url: "/api/routing/node-kinds" });
-  assert.equal(kinds.statusCode, 200);
-  const ids = kinds.json().nodeKinds.map((kind: Row) => kind.id);
-  assert.ok(ids.includes("condition.match"));
-  assert.ok(ids.includes("select.jev"));
-  assert.ok(ids.includes("model.target"));
-  assert.ok(ids.includes("model.fallback"));
-
-  const created = await app.inject({
-    method: "POST",
-    url: "/api/routing/policies",
-    payload: { projectId: "proj_1", policy: graph() },
-  });
-  assert.equal(created.statusCode, 200, created.body);
-  const policy = created.json().policy;
-  assert.equal(policy.version, 1);
-
-  const report = await app.inject({
-    method: "POST",
-    url: "/api/routing/policies/validate",
-    payload: { projectId: "proj_1", policy: { ...graph(), edges: [] } },
-  });
-  assert.equal(report.statusCode, 200);
-  assert.equal(report.json().ok, false);
-  assert.ok(report.json().errors.some((error: Row) => error.code === "port-unconnected"));
-
-  const dry = await app.inject({
-    method: "POST",
-    url: "/api/routing/policies/dry-run",
-    payload: {
-      projectId: "proj_1",
-      policy,
-      sample: { prompt: "Refactor", task: { title: "Refactor", objective: "", risk: "high" } },
-    },
-  });
-  assert.equal(dry.statusCode, 200, dry.body);
-  assert.equal(dry.json().ok, true);
-  assert.equal(dry.json().qualifiedModel, "claude/opus");
-  assert.deepEqual(dry.json().path.map((step: Row) => step.nodeId), ["in", "cond", "jev", "target"]);
-
-  const selection = await app.inject({
-    method: "PUT",
-    url: "/api/routing/selection",
-    payload: { projectId: "proj_1", selection: { mode: "policy", policyId: policy.id } },
-  });
-  assert.equal(selection.statusCode, 200, selection.body);
-  assert.deepEqual(selection.json().selection, { mode: "policy", policyId: policy.id });
-
-  const listed = await app.inject({ method: "GET", url: "/api/routing/policies?projectId=proj_1" });
-  assert.equal(listed.statusCode, 200);
-  assert.equal(listed.json().policies.length, 1);
-  assert.equal(listed.json().selection.policyId, policy.id);
-
-  // Deleting the selected policy is refused.
-  const deleted = await app.inject({ method: "DELETE", url: `/api/routing/policies/${policy.id}` });
-  assert.equal(deleted.statusCode, 400);
-  assert.match(deleted.json().error, /selected route/);
 });
