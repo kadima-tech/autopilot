@@ -10,7 +10,7 @@ use autopilot_contracts::harness::{DetectedHarness, HarnessModel, HarnessModelCa
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::env::{merged, process_env};
 use autopilot_worker_kit::git::finalize_run;
-use autopilot_worker_kit::harness::{definitions_from_json, harness_config_env, helper_command};
+use autopilot_worker_kit::harness::{declared_sign_in, definitions_from_json, harness_config_env, helper_command};
 use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
 use autopilot_worker_kit::loose::{read_loose, Loose, LooseShape};
 use autopilot_worker_kit::tool_calls::ToolCalls;
@@ -46,7 +46,18 @@ impl WorkerHarness for Grok {
     async fn helper(&self, _args: &[String]) -> Option<i32> {
         Some(broker_helper().await)
     }
+
+    /// `~/.grok/auth.json` (or `$GROK_HOME/auth.json`), or an xAI key in the
+    /// worker's environment; Grok keeps its login nowhere else.
+    fn signed_in(&self) -> Option<bool> {
+        Some(declared_sign_in("grok"))
+    }
 }
+
+/// Why a Grok run on the machine's own sign-in cannot start here, worded for
+/// Settings rather than Grok's own `grok login --device-code` advice, which
+/// would mean opening a terminal on this computer.
+pub const NOT_SIGNED_IN: &str = "Grok Build is not signed in on this computer. Sign it in from Settings → Computers (an xAI API key or a SuperGrok sign-in, added once for every computer), then retry.";
 
 /// The plugin `autopilot.harness-grok`.
 pub fn plugin() -> WorkerPlugin {
@@ -140,6 +151,12 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let tool_env = agent_tool_env(ctx).await?;
     let grok_home = profile_env.get("GROK_HOME").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let linked = if using_vault || using_broker { Vec::new() } else { link_into(&grok_home, &credentials).await? };
+    // Without an account credential the run relies on this machine's login;
+    // with none, Grok would only fail later with advice to log in by hand.
+    let ambient_key = ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"].iter().any(|name| autopilot_worker_kit::env::var(name).is_some());
+    if !using_vault && !using_broker && !ambient_key && !grok_home.join("auth.json").is_file() {
+        anyhow::bail!(NOT_SIGNED_IN);
+    }
     if !linked.is_empty() {
         ctx.progress(format!("Grok credentials linked: {}", linked.join(", ")));
     }

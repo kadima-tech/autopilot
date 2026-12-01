@@ -34,12 +34,17 @@ pub struct ComputerView {
     pub last_seen: Option<String>,
     /// Pending if any key waits, approved if any key is approved, else rejected or removed.
     pub approval_state: ClientDeviceApprovalState,
-    /// Harness names a worker on this computer can run right now.
+    /// Harness names a worker on this computer can run right now: installed,
+    /// and signed in here or through an account.
     #[contract(default)]
     pub harnesses: Vec<String>,
     /// Harnesses a worker here lacks but can install itself.
     #[contract(default)]
     pub installable: Vec<InstallableHarness>,
+    /// Harnesses installed here that cannot run yet: no sign-in on this
+    /// computer and no account covers them. Never in `harnesses`.
+    #[contract(default)]
+    pub sign_in: Vec<InstallableHarness>,
     /// Features this install offers that do not work on this computer's OS, with the reason.
     #[contract(default)]
     pub unavailable: Vec<PlatformLimit>,
@@ -118,6 +123,9 @@ pub struct InstallableHarnessRef {
 pub struct RuntimeHarnessSummary {
     pub ready: Vec<String>,
     pub installable: Vec<InstallableHarnessRef>,
+    /// Installed but signed in neither here nor through an account.
+    #[contract(optional)]
+    pub sign_in: Option<Vec<InstallableHarnessRef>>,
 }
 
 /// Version prefix so the derivation can change without colliding with old ids.
@@ -223,19 +231,23 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
                 }
             }
             harnesses.sort_by(|a, b| crate::js::locale_compare(a, b));
-            let mut installable: Vec<InstallableHarness> = Vec::new();
-            for key in &working {
-                for harness in harnesses_by_runtime.get(&key.id).map(|summary| summary.installable.as_slice()).unwrap_or_default() {
-                    if harnesses.contains(&harness.name) || installable.iter().any(|item| item.harness_id == harness.harness_id) {
-                        continue;
+            let per_runtime = |pick: fn(&RuntimeHarnessSummary) -> &[InstallableHarnessRef]| {
+                let mut out: Vec<InstallableHarness> = Vec::new();
+                for key in &working {
+                    for harness in harnesses_by_runtime.get(&key.id).map(pick).unwrap_or_default() {
+                        if harnesses.contains(&harness.name) || out.iter().any(|item| item.harness_id == harness.harness_id) {
+                            continue;
+                        }
+                        out.push(InstallableHarness { harness_id: harness.harness_id.clone(), name: harness.name.clone(), runtime_id: key.id.clone() });
                     }
-                    installable.push(InstallableHarness {
-                        harness_id: harness.harness_id.clone(),
-                        name: harness.name.clone(),
-                        runtime_id: key.id.clone(),
-                    });
                 }
-            }
+                out
+            };
+            let sign_in = per_runtime(|summary| summary.sign_in.as_deref().unwrap_or_default());
+            let installable: Vec<InstallableHarness> = per_runtime(|summary| summary.installable.as_slice())
+                .into_iter()
+                .filter(|harness| !sign_in.iter().any(|item| item.harness_id == harness.harness_id))
+                .collect();
             let mut roles = Vec::new();
             if !runtimes.is_empty() {
                 roles.push(ComputerRole::Worker);
@@ -255,6 +267,7 @@ pub fn group_computers(keys: &[VaultDeviceView], harnesses_by_runtime: &BTreeMap
                 approval_state: summary_state(&members),
                 harnesses,
                 installable,
+                sign_in,
                 unavailable: platform_limits(describe.os.as_deref()),
                 keys: members,
             }
@@ -316,6 +329,23 @@ mod tests {
         assert_eq!(machine_id_from_raw("   "), None);
         assert_eq!(short_host_name(Some("Sjaaks-MacBook-Pro-2.home")), Some("sjaaks-macbook-pro-2".into()));
         assert_eq!(short_host_name(Some("localhost")), None);
+    }
+
+    #[test]
+    fn a_harness_signed_in_nowhere_is_offered_a_sign_in_not_an_install() {
+        // Same case as packages/contracts/src/computers.test.ts.
+        let key: VaultDeviceView = serde_json::from_value(serde_json::json!({
+            "kind": "runtime", "id": "rt_mac_studio", "name": "Mac Studio", "host": null, "os": "darwin", "arch": "arm64",
+            "machineId": "mach_b", "publicKey": null, "fingerprint": null, "approvalState": "approved", "approvedBy": null,
+            "approvedAt": null, "removedAt": null, "online": true, "lastSeen": null, "createdAt": "2026-11-15T00:00:00.000Z", "wrapped": false
+        }))
+        .unwrap();
+        let grok = || InstallableHarnessRef { harness_id: "grok".into(), name: "Grok Build".into() };
+        let summary = RuntimeHarnessSummary { ready: vec!["Claude Code".into()], installable: vec![grok()], sign_in: Some(vec![grok()]) };
+        let computers = group_computers(&[key], &BTreeMap::from([("rt_mac_studio".to_owned(), summary)]));
+        assert_eq!(computers[0].harnesses, ["Claude Code"]);
+        assert_eq!(computers[0].sign_in, [InstallableHarness { harness_id: "grok".into(), name: "Grok Build".into(), runtime_id: "rt_mac_studio".into() }]);
+        assert!(computers[0].installable.is_empty());
     }
 
     #[test]

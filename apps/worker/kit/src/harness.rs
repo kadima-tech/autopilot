@@ -86,6 +86,37 @@ pub trait WorkerHarness: Send + Sync {
     async fn helper(&self, _args: &[String]) -> Option<i32> {
         None
     }
+
+    /// Whether the CLI has its own sign-in on this machine; `None` when this
+    /// harness cannot tell (a login kept in the OS keychain), which Settings
+    /// reads as signed in. Read-only and cheap: it runs on every rescan.
+    fn signed_in(&self) -> Option<bool> {
+        None
+    }
+}
+
+/// The machine's own sign-in for a harness, as its definition declares it: a
+/// login file (`configLayout.loginFiles`) in the CLI's home (`localLogin.homeEnv`
+/// when set, else `~/<configLayout.dirs[0]>`), or one of its credential
+/// variables in the worker's environment. Only presence is checked; the value
+/// is never read.
+pub fn declared_sign_in(harness_id: &str) -> bool {
+    let Some(definition) = autopilot_contracts::harnesses::harness_definition(harness_id) else { return false };
+    let from_env = definition.credentials.iter().flatten().filter_map(|method| method.env_var.as_deref()).any(|name| crate::env::var(name).is_some());
+    if from_env {
+        return true;
+    }
+    let Some(layout) = definition.config_layout.as_ref() else { return false };
+    let home = definition
+        .local_login
+        .as_ref()
+        .map(|login| login.home_env.as_str())
+        .filter(|name| *name != "HOME")
+        .and_then(crate::env::raw_var)
+        .map(std::path::PathBuf::from)
+        .or_else(|| layout.dirs.first().map(|dir| crate::paths::home_dir().join(dir)));
+    let Some(home) = home else { return false };
+    layout.login_files.iter().flatten().any(|file| std::fs::metadata(home.join(file)).is_ok_and(|meta| meta.is_file() && meta.len() > 0))
 }
 
 /// The shell command that runs this harness's [`WorkerHarness::helper`]

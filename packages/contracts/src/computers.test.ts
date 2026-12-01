@@ -124,3 +124,16 @@ test("a computer runs as many agents as its setting, its worker or the default s
   assert.equal(agentsPerComputer(0, { maxConcurrent: 0 }, ""), DEFAULT_AGENTS_PER_COMPUTER);
   assert.equal(agentsPerComputer(10_000, null), MAX_AGENTS_PER_COMPUTER);
 });
+
+test("a harness installed but signed in nowhere is offered a sign-in, never listed as ready", () => {
+  const [studio] = groupComputers([key({ id: "rt_mac_studio", name: "Mac Studio", machineId: "mach_b", online: true })], {
+    rt_mac_studio: {
+      ready: ["Claude Code"],
+      installable: [{ harnessId: "grok", name: "Grok Build" }],
+      signIn: [{ harnessId: "grok", name: "Grok Build" }],
+    },
+  });
+  assert.deepEqual(studio!.harnesses, ["Claude Code"]);
+  assert.deepEqual(studio!.signIn, [{ harnessId: "grok", name: "Grok Build", runtimeId: "rt_mac_studio" }]);
+  assert.deepEqual(studio!.installable, [], "an installed harness is not offered an install");
+});

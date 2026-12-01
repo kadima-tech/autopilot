@@ -34,10 +34,16 @@ export interface ComputerView {
    * approval, approved if any key is approved, otherwise rejected or removed.
    */
   approvalState: ClientDeviceApprovalState;
-  /** Harness names a worker on this computer can run right now. */
+  /** Harness names a worker on this computer can run right now: installed, and signed in here or through an account. */
   harnesses: string[];
-  /** Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage`). */
+  /** Harnesses a worker here lacks but can install itself (`HarnessSpec.npmPackage` or `installScript`). */
   installable: InstallableHarness[];
+  /**
+   * Harnesses installed here that cannot run yet: the CLI has no sign-in on
+   * this computer and no account in Settings → Accounts covers it. Never in
+   * `harnesses`.
+   */
+  signIn: InstallableHarness[];
   /** Features this install offers that do not work on this computer's OS, with the reason. */
   unavailable: PlatformLimit[];
   /** Every key on this computer, for the Details view and the batch actions. */
@@ -120,6 +126,8 @@ export interface InstallableHarness {
 export interface RuntimeHarnessSummary {
   ready: string[];
   installable: Array<{ harnessId: string; name: string }>;
+  /** Installed but signed in neither here nor through an account. */
+  signIn?: Array<{ harnessId: string; name: string }>;
 }
 
 /** Version prefix so the derivation can change without colliding with old ids. */
@@ -207,13 +215,21 @@ export function groupComputers(
     const harnesses = [
       ...new Set(working.flatMap((key) => harnessesByRuntime[key.id]?.ready ?? [])),
     ].sort((a, b) => a.localeCompare(b));
-    const installable: InstallableHarness[] = [];
-    for (const key of working) {
-      for (const harness of harnessesByRuntime[key.id]?.installable ?? []) {
-        if (harnesses.includes(harness.name) || installable.some((item) => item.harnessId === harness.harnessId)) continue;
-        installable.push({ ...harness, runtimeId: key.id });
+    const perRuntime = (pick: (summary: RuntimeHarnessSummary) => Array<{ harnessId: string; name: string }> | undefined) => {
+      const out: InstallableHarness[] = [];
+      for (const key of working) {
+        const summary = harnessesByRuntime[key.id];
+        for (const harness of (summary && pick(summary)) ?? []) {
+          if (harnesses.includes(harness.name) || out.some((item) => item.harnessId === harness.harnessId)) continue;
+          out.push({ ...harness, runtimeId: key.id });
+        }
       }
-    }
+      return out;
+    };
+    const signIn = perRuntime((summary) => summary.signIn);
+    const installable = perRuntime((summary) => summary.installable).filter(
+      (harness) => !signIn.some((item) => item.harnessId === harness.harnessId),
+    );
     computers.push({
       id,
       name,
@@ -226,6 +242,7 @@ export function groupComputers(
       approvalState: summaryState(members),
       harnesses,
       installable,
+      signIn,
       unavailable: platformLimits(describe.os),
       keys: members,
     });

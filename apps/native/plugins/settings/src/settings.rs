@@ -23,6 +23,7 @@ use autopilot_shared::broker::{
     broker_unavailable_banner, vault_seal_banner, BrokerAccountView, BrokerSettingsView,
 };
 use autopilot_shared::client_identity;
+use autopilot_shared::vendor_login::DevicePrompt;
 use autopilot_shared::harness::{accounts_unreported, found_candidates, CONTROL_PLANE_OUTDATED};
 use autopilot_shared::harness_credentials::{
     encrypt_harness_credential, prepare_vault_rotation, refresh_token_refusal, restore_vault_key,
@@ -34,7 +35,7 @@ use autopilot_shared::harness_credentials::{
 };
 use autopilot_shared::present::{
     audit_action_label, audit_actor, audit_subject, computer_detail, computer_roles_label,
-    computer_state_label, computer_unavailable_heading, computer_work_line, credential_created_line, credential_profiles,
+    computer_state_label, computer_unavailable_heading, computer_work_line, COMPUTER_SIGN_IN_HEADING, credential_created_line, credential_profiles,
     credential_profiles_line, credential_used_line, device_approval_label, device_approval_line,
     device_detail, device_fingerprint, device_kind_label, device_vault_label,
     replace_credential_hint, runtime_key_changed_notice, vault_summary, CredentialProfile,
@@ -135,6 +136,10 @@ pub struct SettingsScreen {
     add_account_busy: bool,
     add_account_signing_in: bool,
     add_account_error: Option<String>,
+    /// Where a running device-code sign-in reports its approval page (from
+    /// the background), and the one the open dialog shows.
+    device_prompt_inbox: std::sync::Arc<std::sync::Mutex<Option<DevicePrompt>>>,
+    device_prompt: Option<DevicePrompt>,
     broker_name_input: Entity<TextInput>,
     broker_account_input: Entity<TextInput>,
     broker_plan_input: Entity<TextInput>,
@@ -261,6 +266,8 @@ impl SettingsScreen {
             add_account_busy: false,
             add_account_signing_in: false,
             add_account_error: None,
+            device_prompt_inbox: Default::default(),
+            device_prompt: None,
             broker_name_input,
             broker_account_input,
             broker_plan_input,
@@ -1087,11 +1094,13 @@ impl SettingsScreen {
         self.broker_busy = true;
         self.broker_error = None;
         self.broker_signing_in = true;
+        let inbox = self.watch_device_prompt(cx);
         screen::fetch(
             &self.client,
             cx,
             move |client| {
-                let login = autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)?;
+                let report = move |prompt: DevicePrompt| *inbox.lock().unwrap_or_else(|p| p.into_inner()) = Some(prompt);
+                let login = autopilot_shared::vendor_login::sign_in_with(&harness, &method, &report).map_err(ApiError::Local)?;
                 let display_name = if typed_name.is_empty() { login.label(&vendor) } else { typed_name };
                 store_broker_credential(
                     &client,
@@ -1344,6 +1353,66 @@ impl SettingsScreen {
     }
 
     /// Harnesses that declare at least one way to add an account.
+    /// Start listening for a device-code sign-in's approval page: when the
+    /// sign-in prints it, open it in the browser and show its code in the
+    /// dialog, until no sign-in is running. Returns where the sign-in reports.
+    fn watch_device_prompt(&mut self, cx: &mut Context<Self>) -> std::sync::Arc<std::sync::Mutex<Option<DevicePrompt>>> {
+        let inbox = std::sync::Arc::new(std::sync::Mutex::new(None));
+        self.device_prompt_inbox = inbox.clone();
+        self.device_prompt = None;
+        let watched = inbox.clone();
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+            let running = this.update(cx, |this, cx| {
+                if !std::sync::Arc::ptr_eq(&this.device_prompt_inbox, &watched) {
+                    return false;
+                }
+                let latest = watched.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                if latest.is_some() && latest != this.device_prompt {
+                    if let Some(prompt) = latest.as_ref() {
+                        cx.open_url(&prompt.url);
+                    }
+                    this.device_prompt = latest;
+                    cx.notify();
+                }
+                let busy = this.add_account_busy || this.broker_busy;
+                if !busy {
+                    this.device_prompt = None;
+                }
+                busy
+            });
+            if !matches!(running, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
+        inbox
+    }
+
+    /// The approval page and code of a running device-code sign-in.
+    fn device_prompt_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let prompt = self.device_prompt.clone()?;
+        let text = match prompt.code.as_deref() {
+            Some(code) => format!("Approve the sign-in in your browser and check it shows the code {code}. It was opened at {}.", prompt.url),
+            None => format!("Approve the sign-in in your browser. It was opened at {}.", prompt.url),
+        };
+        let url = prompt.url.clone();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(Banner::neutral(text))
+                .child(
+                    div().child(
+                        Button::new("device-prompt-open", "Open the page again")
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&url))),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn account_harnesses(&self) -> Vec<&Harness> {
         self.harnesses
             .iter()
@@ -1477,14 +1546,16 @@ impl SettingsScreen {
         self.add_account_busy = true;
         self.add_account_signing_in = sign_in;
         self.add_account_error = None;
+        let inbox = self.watch_device_prompt(cx);
         screen::fetch(
             &self.client,
             cx,
             move |client| {
                 let mut typed_secret = typed_secret;
+                let report = move |prompt: DevicePrompt| *inbox.lock().unwrap_or_else(|p| p.into_inner()) = Some(prompt);
                 let outcome = (|| {
                     let login = if sign_in {
-                        Some(autopilot_shared::vendor_login::sign_in(&harness, &method).map_err(ApiError::Local)?)
+                        Some(autopilot_shared::vendor_login::sign_in_with(&harness, &method, &report).map_err(ApiError::Local)?)
                     } else {
                         None
                     };
@@ -1629,6 +1700,9 @@ impl SettingsScreen {
         if broker {
             dialog = dialog.child(Field::new("Vendor account id", self.broker_account_input.clone()));
         }
+        if let Some(prompt) = self.device_prompt_banner(cx) {
+            dialog = dialog.child(prompt);
+        }
         if let Some(error) = self.add_account_error.clone() {
             dialog = dialog.child(Banner::error(error));
         }
@@ -1732,6 +1806,9 @@ impl SettingsScreen {
             .child(hint_text(
                 "Moving to API credits after a failed refresh is a separate, explicit choice. This account will not fall back on its own.",
             ));
+        if let Some(prompt) = self.device_prompt_banner(cx) {
+            dialog = dialog.child(prompt);
+        }
         if let Some(error) = self.broker_error.clone() {
             dialog = dialog.child(Banner::error(error));
         }
@@ -2411,6 +2488,31 @@ impl SettingsScreen {
                             .disabled(installing.is_some() && !busy)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.install_harness(target.clone(), cx)
+                            }))
+                            .into_any_element()
+                    })),
+            );
+        }
+        if !computer.sign_in.is_empty() && state == RuntimeApprovalState::Approved {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(COMPUTER_SIGN_IN_HEADING),
+                    )
+                    .children(computer.sign_in.iter().map(|harness| {
+                        let key = format!("{}:{}", harness.runtime_id, harness.harness_id);
+                        let harness_id = harness.harness_id.clone();
+                        Button::new(SharedString::from(format!("computer-sign-in-{key}")), format!("Sign in {}…", harness.name))
+                            .primary()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_add_account_for(Some(harness_id.clone()), window, cx)
                             }))
                             .into_any_element()
                     })),

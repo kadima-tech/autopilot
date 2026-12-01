@@ -80,6 +80,13 @@ export interface HarnessSignInSpec {
   outputPattern?: string;
   /** The CLI needs a terminal (it draws an interactive prompt). */
   terminal?: boolean;
+  /**
+   * A device-code sign-in: a regular expression over the CLI's output that
+   * finds the page where the user approves it (the code is in the URL or
+   * printed beside it). The app opens that page and shows the code; the CLI
+   * needs no browser or terminal of its own, so it suits headless machines.
+   */
+  verificationUrlPattern?: string;
 }
 
 /** The public OAuth client the broker refreshes with (the CLI's own client). */
