@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createVaultKey, encryptHarnessCredential } from "@autopilot/contracts";
+import { createVaultKey, encryptHarnessCredential, type AccessSetupStep } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { completeSetupStep, storeAccessCredential, verifySetup } from "./access-grants";
+import { verifySetup, type AccessContext } from "./access-grants";
+import { loadGrantRow, mapGrant } from "./access-grant-store";
 import { projectAccessInventory } from "./access-inventory";
 import { rotateVault } from "./harness-credentials";
 import { project } from "./projector";
@@ -84,8 +85,22 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { a
       steps: [{ owner: "Repository maintainer", text: "Review and merge the access configuration PR." }],
     });
   const issueCredential = async (grantId: string) =>
-    storeAccessCredential(ctx, grantId, await encryptHarnessCredential(vaultKey, "issued-agent-credential"));
+    finishSteps(ctx, grantId, (step) => step.kind === "credential", await encryptHarnessCredential(vaultKey, "issued-agent-credential"));
   return { db, commands, ctx, startRun, decide, projection, pendingApprovals, propose, issueCredential, vaultKey };
+}
+
+/**
+ * Marks setup steps done (and stores the credential) in SQL, as the Rust
+ * server's setup routes write them, then settles the grant with `verifySetup`.
+ */
+async function finishSteps(ctx: AccessContext, grantId: string, done: (step: AccessSetupStep) => boolean, ciphertext?: unknown) {
+  const grant = mapGrant((await loadGrantRow(ctx.db, grantId))!);
+  if (ciphertext) {
+    await ctx.db.rows(`update access_grants set ciphertext = $2::jsonb, vault_id = 'vault_install' where id = $1`, [grantId, JSON.stringify(ciphertext)]);
+  }
+  const steps = grant.setup.map((step) => (done(step) ? { ...step, done: true } : step));
+  await ctx.db.rows(`update access_grants set setup = $2::jsonb where id = $1`, [grantId, JSON.stringify(steps)]);
+  return verifySetup(ctx, grantId);
 }
 
 /** Propose, approve and finish setup, leaving a retained grant. */
@@ -95,7 +110,7 @@ async function readyGrant(f: Awaited<ReturnType<typeof fixture>>, environment = 
   assert.equal(proposed.ok, true, proposed.error);
   const { grant, approvalId } = proposed.result as any;
   assert.equal((await f.decide(approvalId, "approved")).ok, true);
-  assert.equal((await completeSetupStep(f.ctx, grant.id, "step_1")).ok, true);
+  await finishSteps(f.ctx, grant.id, (step) => step.id === "step_1");
   const stored = await f.issueCredential(grant.id);
   assert.equal(stored.ok, true);
   assert.equal(stored.ok && stored.grant.state, "ready");
@@ -161,7 +176,7 @@ test("a pending manual step blocks reads with no fallback to the user's credenti
   const run = await f.startRun();
   const { grant, approvalId } = (await f.propose(run.tool)).result as any;
   await f.decide(approvalId, "approved");
-  await completeSetupStep(f.ctx, grant.id, "step_1");
+  await finishSteps(f.ctx, grant.id, (step) => step.id === "step_1");
   // The merge is done, the credential is not in the vault.
   const read = await run.tool("read", { grantId: grant.id });
   assert.equal(read.ok, false);
@@ -323,14 +338,10 @@ test("a revoked grant gives no later run a read", async (t) => {
   assert.equal((await run.tool("read", { environment: PROD })).ok, false);
 });
 
-test("a credential is stored only after the identity is approved, and only as ciphertext", async (t) => {
+test("setup is not verified before the identity is approved", async (t) => {
   const f = await fixture(t);
   const run = await f.startRun();
   const { grant } = (await f.propose(run.tool)).result as any;
-  const early = await f.issueCredential(grant.id);
-  assert.equal(early.ok, false);
-  const plain = await storeAccessCredential(f.ctx, grant.id, "plaintext-secret");
-  assert.equal(plain.ok, false);
   assert.equal((await verifySetup(f.ctx, grant.id)).ok, false);
 });
 

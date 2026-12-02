@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
-import { openForgeGitAccess, parseCommand, sealedBoxPublicKey, type ChangeRequestStatus, type ControlToWorker } from "@autopilot/contracts";
+import { openForgeGitAccess, parseCommand, sealedBoxPublicKey, unpushedAttentionDetail, unpushedRefusedAttention, type ChangeRequestStatus, type ControlToWorker } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { startBuiltinPlugins } from "../plugins/testing";
@@ -24,9 +24,7 @@ import {
   FORGE_ACCESS_PATH,
   forgeTerminalMessage,
   unpushedAfterRun,
-  unpushedAttentionDetail,
   unpushedDiscardedMessage,
-  unpushedRefusedAttention,
   unpushedRefusedWaitReason,
   unpushedRetriedMessage,
   unpushedWaitReason,

@@ -4796,6 +4796,7 @@ export * from "./memory";
 export * from "./memory-content";
 export * from "./note-text";
 export * from "./stream";
+export * from "./workstream-attention";
 
 export * from "./design-review";
 

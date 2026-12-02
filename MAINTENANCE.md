@@ -2,6 +2,15 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — Appending workstream events with their projection moved to the Rust server
+
+- **Moved:** `domain::store::append_workstream` parses (`Schema::parse` of the event's contract) and caps each event, takes the TypeScript `EventStore`'s advisory lock (`pg_advisory_xact_lock(hashtextextended(id, 0))`), inserts, refreshes the projection (`domain/projector.rs`, a port of `project`, `attentionId` and the projection write) and announces everything in the caller's transaction. `append_chat` for the workstream surface now goes through it.
+- **Stream bridge:** new pointers `{ kind: "event", seq }` and `{ kind: "workstream", workstreamId }` (both contracts); `stream-bridge.ts` reads them back (`EventStore.publishStoredEvent`, `publishStoredWorkstream`) and emits what the store's own append emits, so the worker hub, PM reports and agent threads see Rust's rows too.
+- **Proved:** `tests/parity_workstream_events.rs` appends three scenarios covering every event type the projector reads through both languages, one step at a time, and compares the workstream columns, run statuses, attention items (ids checked against each language's sha1) and stored events; it also shows a TypeScript append waiting on a lock Rust holds, and the `/api/stream` messages.
+- **Moved with it, recorded from TypeScript, then deleted there:** `POST /api/workstreams/:id/unarchive` and `workstream.unarchive` (group `workstream-unarchive`), `POST /api/access-grants/:id/credential` and `…/steps/:stepId/complete` (group `access-grant-setup`, with `completeSetupStep` and `storeAccessCredential`; the TypeScript access tests now write those rows in SQL and settle with `verifySetup`).
+- **Stayed TypeScript:** archiving (cancels runs through the worker hub, releases checkouts, closes the forge change), `approval.resolve` (queues or cancels runs, answers through the chat engine or investigations, releases other approvals), `workstream.unpushed.discard` (wakes the in-memory worker hub), the projector itself for TypeScript's appends and the boot rebuild.
+- **Shared:** the unpushed-commit attention wording moved from `forge-workspace.ts` to `packages/contracts/src/workstream-attention.ts` with its Rust port and vectors (`fixtures/workstream-attention.json`, also covering `discoveryAttention`); the three copies of "a JS number as JSON" became `js::number_value`.
+
 ### 2026-12-02 — The capture tray and the design-gate skip moved to the Rust server
 
 - **Moved, recorded from TypeScript, then deleted there:** `GET /api/note-captures` and `…/:id` (with `NoteCaptureService.list` and `MAX_NOTE_CAPTURES`, which only that route used, and the routes' `noteCaptures` dependency). `note.capture.ack` and `projectTask.skipDesign` run in Rust; their TypeScript cases stay for in-process callers. Groups `note-captures` and `project-task-commands`; the stream check sees the skip's `board` and `projects` hints.

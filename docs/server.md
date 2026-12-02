@@ -131,8 +131,8 @@ needs, such as the core tool handlers and the secret names a tool may
 reference, move into the contracts instead, where both languages read one copy.
 
 A write the TypeScript side broadcasts on its event bus (`store.bus` →
-`/api/stream`) cannot move until the stream does. The groups below are ordered
-so that this comes late.
+`/api/stream`) moves with the stream bridge (below): the server announces it
+and the TypeScript API publishes what its bus would have.
 
 ## Moving a command
 
@@ -160,16 +160,28 @@ in-memory bus. A write this server makes reaches them through Postgres:
   that made the write. Postgres delivers it only on commit, so a rolled-back
   write is never announced.
 - A stored chat row travels as a pointer (`{ kind: "chat", seq }`), which the
-  listener reads back and publishes in full; a refresh hint (`projects`,
-  `planning`, …) travels as it is. Payloads stay far below Postgres' 8000-byte
-  limit. The shapes are `packages/contracts/src/stream.ts` and
-  `crates/contracts/src/stream.rs`.
+  listener reads back and publishes in full. A stored workstream row travels
+  as `{ kind: "event", seq }` and a refreshed projection as `{ kind:
+  "workstream", workstreamId }`; the listener publishes the row as `kind:
+  "event"` and the workstream's view as `kind: "workstream"`, which is what
+  the TypeScript `EventStore` emits for its own appends, so the worker hub,
+  PM reports and agent threads react to them too. A refresh hint
+  (`projects`, `planning`, …) travels as it is. Payloads stay far below
+  Postgres' 8000-byte limit. The shapes are
+  `packages/contracts/src/stream.ts` and `crates/contracts/src/stream.rs`.
 - `apps/api/src/domain/stream-bridge.ts` listens whenever the API runs over a
   Postgres URL, and publishes messages one at a time in delivery order, so a
   hint never overtakes the row it follows.
 - `domain::store::append_chat` stores a chat row and announces it in one
-  transaction. Workstream rows are not ported: they also update the
-  workstream's projection, which is still TypeScript's.
+  transaction. `domain::store::append_workstream` stores workstream rows,
+  refreshes the projection (`domain/projector.rs`, a port of `project` and
+  the projection write) and announces both in the caller's transaction. It
+  takes the same advisory lock as the TypeScript `EventStore`
+  (`pg_advisory_xact_lock(hashtextextended(id, 0))`), so appends from the two
+  languages to one workstream serialize, and writes the same rows;
+  `tests/parity_workstream_events.rs` appends the same events through both
+  and compares every projected row after each step. The TypeScript API keeps
+  its own projector for its appends and the rebuild at boot.
 
 A ported write that changes what a client shows publishes the same message the
 TypeScript handler emitted. `tests/parity.rs` holds `/api/stream` open and
@@ -211,7 +223,7 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone (`AUTOPILOT_API=typescript`) answers 404 and the Stages tab says so |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held to recorded answers |
 | `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held to recorded answers |
-| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `note.capture.ack`, harness profiles (`harness.profile.create`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) and configuration values (`config.value.save`, `revoke`). Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
+| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `note.capture.ack`, harness profiles (`harness.profile.create`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) configuration values (`config.value.save`, `revoke`) and `workstream.unarchive`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
 | Memory corrections and index rebuilds | Rust, held to recorded answers, including the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
 | Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`) | Rust, held to recorded answers; the `notes` and `note-captures` hints reach open clients through the stream bridge. Still TypeScript: promotion, refinement and capture (they create tickets or run in the background), and the read model those and the MCP endpoint use |
 | Capture tray (`GET /api/note-captures`, `…/:id`; `note.capture.ack`) | Rust, held to recorded answers. Still TypeScript: capturing, routing, resolving and retrying a capture (they route in the background and broadcast each capture) |
@@ -225,14 +237,16 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Harnesses (`GET /api/harnesses`; `harness.profile.create`, `update`, `delete`) | Rust, held to recorded answers. The TypeScript API keeps its own `listHarnessViews` and profile reader for planning, run pausing and choosing an account; importing a profile from a config folder (`harness.profile.import`) reads that machine's files and stays TypeScript |
 | Design capabilities (`GET /api/design/capabilities`) | Rust, held to recorded answers. The TypeScript API keeps `loadDesignCapabilities` for starting and running reviews. Still TypeScript: the reviews (`/api/design/reviews*`), whose reads first migrate legacy reviews into tickets |
 | Workstream events (`GET /api/workstreams/:id/events`) | Rust, held to recorded answers |
+| Appending workstream events with their projection (`domain::store::append_workstream`, `domain/projector.rs`) | Rust, under the same advisory lock as the TypeScript `EventStore`; `tests/parity_workstream_events.rs` holds every projected row to what TypeScript folds from the same events. The rows and the refreshed workstream reach open clients through the stream bridge. The TypeScript API keeps its projector for its own appends and the rebuild at boot |
+| Restoring an archived workstream (`POST /api/workstreams/:id/unarchive`, `workstream.unarchive`) | Rust, held to recorded answers with the event and projection it leaves. Archiving stays TypeScript: it cancels the runs (the worker hub), releases the checkouts and closes the change request on the forge |
 | Project applications and routing (`project.application.save`, `project.routing.save`) | Rust, held to recorded answers; the `projects` hint reaches open clients through the stream bridge. `project.reorder` stays TypeScript: it answers with the project views, which need the tracker registry |
 | `GET /api/version`, `GET /api/chat/:surface/:id` | Still TypeScript: the version is the commit and start time the TypeScript process read when it started, and a chat page is the chat engine's projection |
-| Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke) | Rust, held to recorded answers with the revoke's audit entry. Still TypeScript: storing a credential and completing a setup step (finishing setup resolves the run's "Verify setup" approval, a workstream event), the agent's access tools, and the per-project inventory the run context snapshot reads |
+| Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke, `POST /api/access-grants/:id/credential`, `…/steps/:stepId/complete`) | Rust, held to recorded answers with their audit entries; finishing setup closes the run's "Verify setup" approvals and appends `approval.resolved` with the projection. Still TypeScript: the agent's access tools and verify step, identity and write decisions (`approval.resolve`), and the per-project inventory the run context snapshot reads |
 | Project MCPs and configuration values (`GET /api/projects/:id/mcps`; `project.mcp.save`, `remove`, `credential`, `oauth.disconnect`; `config.value.save`, `revoke`) | Rust, held to recorded answers with what each leaves in the credential store, the request ledger and the PM conversation. The `projects` hint and the `config.updated` chat row reach open clients through the stream bridge; a saved value also sends `ticket-access`, on which the planning service starts the tickets it unblocked. Still TypeScript: the OAuth sign-in (`project.mcp.oauth.start` and its callback), what a run is leased, and the PM's `save_mcp` proposal and configuration requests |
 | Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
-| Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
+| Event store reads and rebuilds, `/api/stream`, the remaining commands, worker hub, chat, planning, design | Last: everything else depends on them. `approval.resolve` waits for these: depending on the approval it queues or cancels a run, answers through the chat engine or the investigation module, or releases other tool approvals |
 
 Known gaps:
 

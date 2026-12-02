@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import type { AttentionItem, CiObservation, StoredEvent } from "@autopilot/contracts";
-import { PushRefusalKind, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
+import { PushRefusalKind, unpushedAttentionDetail, unpushedRefusedAttention, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
 import { discoveryAttention } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
-import { unpushedAttentionDetail, unpushedRefusedAttention } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
 
 

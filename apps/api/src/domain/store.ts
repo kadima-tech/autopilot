@@ -4,6 +4,7 @@ import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contract
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { lockWorkstream, refreshWorkstream } from "./projector";
+import { loadWorkstreamView } from "./views";
 
 /**
  * A stored row from a chat other than a workstream. It travels as its own
@@ -286,9 +287,32 @@ export class EventStore {
   }
 
   /**
+   * Publish a workstream row another process stored and projected (the Rust
+   * server sends its `seq` through Postgres; see `stream-bridge.ts`), as
+   * `transact` publishes its own.
+   */
+  async publishStoredEvent(seq: number): Promise<boolean> {
+    const row = await this.db.one<Record<string, any>>(
+      `select ${EVENT_COLUMNS} from events where seq = $1 and workstream_id is not null and (chat_surface is null or chat_surface = 'workstream')`,
+      [seq],
+    );
+    if (!row) return false;
+    const event = mapEventRow(row);
+    this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
+    return true;
+  }
+
+  /** Publish a workstream's projection after another process refreshed it. */
+  async publishStoredWorkstream(workstreamId: string): Promise<boolean> {
+    const view = await loadWorkstreamView(this.db, workstreamId);
+    if (!view) return false;
+    this.bus.emit("message", { kind: "workstream", workstream: view } satisfies StreamMessage);
+    return true;
+  }
+
+  /**
    * Publish a chat row another process stored (the Rust server sends its
-   * `seq` through Postgres; see `stream-bridge.ts`). Workstream rows are not
-   * published this way: they also project, which only `transact` does.
+   * `seq` through Postgres; see `stream-bridge.ts`).
    */
   async publishStoredChat(seq: number): Promise<boolean> {
     const row = await this.db.one<Record<string, any>>(

@@ -168,7 +168,7 @@ fn node_option(raw: &Value) -> Option<NodeOption> {
             }
             let value = finite("default").unwrap_or(min.unwrap_or(0.));
             let clamped = value.max(min.unwrap_or(value)).min(max.unwrap_or(value));
-            let default = raw.get("default").filter(|stored| stored.as_f64() == Some(clamped)).cloned().unwrap_or_else(|| json_number(clamped));
+            let default = raw.get("default").filter(|stored| stored.as_f64() == Some(clamped)).cloned().unwrap_or_else(|| crate::js::number_value(clamped));
             Some(NodeOption { min, max, ..base(NodeOptionKind::Number, default) })
         }
         "choice" => {
@@ -197,13 +197,6 @@ fn node_option(raw: &Value) -> Option<NodeOption> {
     }
 }
 
-fn json_number(value: f64) -> Value {
-    if value.fract() == 0. && value.abs() < 9e15 {
-        Value::from(value as i64)
-    } else {
-        serde_json::Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
-    }
-}
 
 /// The options a container or contribution declares. Malformed entries and repeated ids are dropped.
 pub fn node_options(value: &Value) -> Vec<NodeOption> {

@@ -987,7 +987,8 @@ fn js_numbers(value: Value) -> Value {
     }
 }
 
-fn json_number(value: f64) -> Value {
+/// A JavaScript number as `JSON.stringify` writes it: integral values without a fraction, NaN and infinities as `null`.
+pub fn json_number(value: f64) -> Value {
     if value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
         Value::from(value as i64)
     } else {

@@ -2,11 +2,12 @@ import {
   changeRequestReadiness,
   type ChangeRequestReadiness,
   type CiObservation,
+  pushRefusalFix,
   type PushRefusalKind,
   type WorkstreamPresentation,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { pushRefusalFix, unpushedWorkOf } from "./forge-workspace";
+import { unpushedWorkOf } from "./forge-workspace";
 import { loadWorkstreamView } from "./views";
 
 type Row = Record<string, any>;
