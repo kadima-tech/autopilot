@@ -87,7 +87,6 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
     updates: stub,
     changes: stub,
     terminals: stub,
-    noteCaptures: stub,
     hub: stub,
   });
   t.after(async () => {

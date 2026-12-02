@@ -3,6 +3,7 @@ import test from "node:test";
 import { openMemoryDb } from "../db/testing";
 import { EventStore, type StreamMessage } from "./store";
 import { publishBridged } from "./stream-bridge";
+import { setTicketRequester } from "./discovery-requests";
 
 async function harness() {
   const db = await openMemoryDb();
@@ -59,9 +60,25 @@ test("a runtime decision goes to the worker hub, never to clients", async (t) =>
   assert.equal(await publishBridged(store, disconnect), false);
   assert.equal(await publishBridged(store, '{"kind":"runtime-control","runtimeId":"rt_1","action":"explode"}', hub), false);
   assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"approved"}', hub), false);
+  // A vault push is install-wide: it names no runtime.
+  assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"push-vault"}', hub), true);
   assert.deepEqual(handled, [
     { kind: "runtime-control", runtimeId: "rt_1", action: "disconnect", code: 4003, reason: "runtime rejected" },
     { kind: "runtime-control", runtimeId: "rt_1", action: "limit" },
+    { kind: "runtime-control", action: "push-vault" },
   ]);
+  assert.deepEqual(published, []);
+});
+
+test("a granted value resumes the project's blocked tickets, never reaching clients", async (t) => {
+  const { db, store, published } = await harness();
+  t.after(() => {
+    setTicketRequester(null);
+    return db.close();
+  });
+  const resumed: string[] = [];
+  setTicketRequester({ request: async () => [], resume: async (projectId) => void resumed.push(projectId) });
+  assert.equal(await publishBridged(store, '{"kind":"ticket-access","projectId":"p1"}'), true);
+  assert.deepEqual(resumed, ["p1"]);
   assert.deepEqual(published, []);
 });

@@ -17,6 +17,9 @@
  *
  * Workers are clients. Nothing here proxies inference: a worker still calls the
  * vendor directly with the minted access token.
+ *
+ * The Settings read and the account and sealed-key writes are the Rust
+ * server's (apps/server/src/domain/credential_broker.rs).
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -42,16 +45,11 @@ import {
   sealedBoxPublicKey,
   subscriptionBillingLabel,
   subscriptionHarnessName,
-  subscriptionHarnesses,
   vendorRefreshErrorCode,
   type BillingEvidence,
   type BillingMode,
   type BillingSource,
-  type BrokerAccountStatus,
-  type BrokerAccountView,
-  type BrokerHarnessView,
   type BrokerMintedToken,
-  type BrokerSettingsView,
   type CredentialCiphertext,
   type LeaseBilling,
   type LeaseBrokerCapability,
@@ -67,7 +65,6 @@ import {
 } from "@autopilot/contracts";
 import { newId } from "./ids";
 import { recordAudit, SETTINGS_ACTOR } from "./settings-audit";
-import { INSTALL_VAULT_ID } from "./vault-constants";
 
 type Row = Record<string, any>;
 
@@ -133,317 +130,8 @@ export async function brokerIdentity(
   return { secretKey, publicKey, fingerprint: fingerprint(publicKey) ?? "" };
 }
 
-/* ------------------------------------------------------------------ */
-/* Rows                                                                */
-/* ------------------------------------------------------------------ */
-
-function asStatus(value: unknown): BrokerAccountStatus {
-  return value === "needs_reconnect" || value === "revoked" ? value : "active";
-}
-
 function asEvidence(value: unknown): BillingEvidence {
   return value === "recorded" ? "recorded" : "unverified";
-}
-
-function mapAccount(row: Row): BrokerAccountView {
-  const harnessId = String(row.harness_id);
-  const status = asStatus(row.status);
-  const evidence = asEvidence(row.billing_evidence);
-  const reason = typeof row.status_reason === "string" ? row.status_reason : null;
-  return {
-    id: String(row.id),
-    profileId: typeof row.profile_id === "string" && row.profile_id ? row.profile_id : null,
-    harnessId,
-    harnessName: subscriptionHarnessName(harnessId),
-    displayName:
-      typeof row.display_name === "string" && row.display_name.trim()
-        ? row.display_name
-        : subscriptionHarnessName(harnessId),
-    accountId: String(row.account_id ?? ""),
-    planType: typeof row.plan_type === "string" ? row.plan_type : null,
-    status,
-    statusReason: reason,
-    reconnectReason: status === "needs_reconnect" ? reconnectReasonLabel(reason) : null,
-    billingEvidence: evidence,
-    billingLabel: subscriptionBillingLabel(evidence),
-    accessTokenExpiresAt: toIso(row.access_expires_at),
-    lastRefreshAt: toIso(row.last_refresh_at),
-    lastMintAt: toIso(row.last_mint_at),
-    revokedAt: toIso(row.revoked_at),
-    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
-    updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
-  };
-}
-
-function actionFor(account: BrokerAccountView | null): string | null {
-  if (!account) return "Connect a subscription account";
-  if (account.status === "active") return null;
-  if (account.status === "revoked") return "Connect a new subscription account";
-  return reconnectInstruction(account.harnessId);
-}
-
-/** The Settings read: metadata only, no ciphertext and no token. */
-export async function getBrokerSettings(
-  db: Db,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<BrokerSettingsView> {
-  const identity = await brokerIdentity(env);
-  const [rows, sealed] = await Promise.all([
-    db.rows<Row>(`select * from broker_accounts order by harness_id, created_at`),
-    db.one<Row>(`select * from broker_vault_keys where id = $1`, [BROKER_VAULT_ROW]),
-  ]);
-  const accounts = rows.map(mapAccount);
-  const harnesses: BrokerHarnessView[] = subscriptionHarnesses().map((harnessId) => {
-    const candidates = accounts.filter((account) => account.harnessId === harnessId);
-    const account =
-      candidates.find((candidate) => candidate.status === "active") ??
-      candidates.find((candidate) => candidate.status === "needs_reconnect") ??
-      candidates[0] ??
-      null;
-    return {
-      harnessId,
-      harnessName: subscriptionHarnessName(harnessId),
-      account,
-      billingLabel: account ? account.billingLabel : billingModeLabel("credits"),
-      action: actionFor(account),
-    };
-  });
-  return {
-    available: identity !== null,
-    detail: identity
-      ? null
-      : "Set AUTOPILOT_BROKER_SECRET_KEY (or _FILE) in the API environment to start the credential broker.",
-    publicKey: identity?.publicKey ?? null,
-    vaultKeySealed: Boolean(sealed && isSealedBoxEnvelope(sealed.envelope)),
-    accounts,
-    harnesses,
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* Enrolment, reconnect, revocation and vault sealing                  */
-/* ------------------------------------------------------------------ */
-
-export interface SaveBrokerAccountInput {
-  harnessId: unknown;
-  displayName?: unknown;
-  accountId: unknown;
-  planType?: unknown;
-  /** The profile this account is added as (Add account creates it first). */
-  profileId?: unknown;
-  ciphertext: unknown;
-  tokenEndpoint?: unknown;
-  clientId?: unknown;
-  oauthScope?: unknown;
-}
-
-function text(value: unknown, max = 300): string {
-  return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
-
-/**
- * Store one subscription account.
- *
- * The refresh token arrives as the native app's ciphertext under the install
- * vault key. This function never sees the token; it validates the envelope and
- * records which account it belongs to. Re-enrolling the same vendor account is
- * the reconnect path: it clears the failure state and bumps the generation so
- * leases issued before the reconnect cannot mint.
- */
-export async function saveBrokerAccount(
-  db: Db,
-  input: SaveBrokerAccountInput,
-): Promise<BrokerResult<{ account: BrokerAccountView }>> {
-  if (!isSubscriptionHarness(input.harnessId)) {
-    return { ok: false, code: "account_missing", error: "Only Codex and Grok support subscription accounts" };
-  }
-  const harnessId = input.harnessId;
-  const accountId = text(input.accountId, 200);
-  if (!accountId) {
-    return { ok: false, code: "account_missing", error: "The vendor account id is required" };
-  }
-  if (!isCredentialCiphertext(input.ciphertext)) {
-    return { ok: false, code: "account_missing", error: "The refresh token must be the native app's ciphertext envelope" };
-  }
-  if (!(await db.one(`select 1 as present from credential_vaults where id = $1`, [INSTALL_VAULT_ID]))) {
-    return { ok: false, code: "vault_unavailable", error: "Create the vault in the native app before connecting a subscription account" };
-  }
-
-  const existing = await db.one<Row>(
-    `select id, revoked_at from broker_accounts where harness_id = $1 and account_id = $2`,
-    [harnessId, accountId],
-  );
-  const id = existing?.id ? String(existing.id) : newId("bracct");
-  const reused = Boolean(existing);
-  const displayName = text(input.displayName, 120) || `${subscriptionHarnessName(harnessId)} account`;
-  const planType = text(input.planType, 60) || null;
-  const defaults = brokerProviderDefaults(harnessId);
-  const endpoint = text(input.tokenEndpoint, 500) || defaults?.tokenEndpoint || "";
-  const clientId = text(input.clientId, 200) || defaults?.clientId || "";
-  const scope = text(input.oauthScope, 300) || (defaults?.scope ?? null);
-  const profileId = text(input.profileId, 120) || null;
-  if (profileId) {
-    const profile = await db.one<Row>(`select harness_id from harness_profiles where id = $1`, [profileId]);
-    if (!profile || String(profile.harness_id) !== harnessId) {
-      return { ok: false, code: "account_missing", error: "The account's profile does not exist for this harness" };
-    }
-  }
-
-  await db.tx(async (inner) => {
-    await inner.rows(
-      `insert into broker_accounts
-         (id, harness_id, display_name, account_id, plan_type, vault_id, ciphertext,
-          token_endpoint, client_id, oauth_scope, status, status_reason,
-          access_ciphertext, access_expires_at, generation, revoked_at, profile_id)
-       values ($1,$2,$3,$4,$5,$6,$7::jsonb,
-               $8,$9,$10,'active',null,null,null,1,null,$11)
-       on conflict (harness_id, account_id) do update set
-         profile_id = coalesce(excluded.profile_id, broker_accounts.profile_id),
-         display_name = excluded.display_name,
-         plan_type = excluded.plan_type,
-         ciphertext = excluded.ciphertext,
-         token_endpoint = excluded.token_endpoint,
-         client_id = excluded.client_id,
-         oauth_scope = excluded.oauth_scope,
-         status = 'active',
-         status_reason = null,
-         access_ciphertext = null,
-         access_expires_at = null,
-         generation = broker_accounts.generation + 1,
-         revoked_at = null,
-         updated_at = now()`,
-      [
-        id,
-        harnessId,
-        displayName,
-        accountId,
-        planType,
-        INSTALL_VAULT_ID,
-        JSON.stringify(input.ciphertext),
-        endpoint,
-        clientId,
-        scope,
-        profileId,
-      ],
-    );
-    // The old lineage is gone; a stale lease must not refresh behind the new
-    // one. Attempts keep their history but stop being in flight.
-    await inner.rows(
-      `update broker_refresh_attempts set outcome = 'abandoned', committed_at = now()
-        where account_id = $1 and outcome = 'in_flight'`,
-      [id],
-    );
-    await inner.rows(`delete from broker_refresh_leases where account_id = $1`, [id]);
-    await recordAudit(inner, {
-      action: reused ? "broker.account.reconnect" : "broker.account.create",
-      subjectKind: "broker",
-      subjectId: id,
-      subjectLabel: `${subscriptionHarnessName(harnessId)} · ${displayName}`,
-      detail: { harnessId, accountId },
-    });
-  });
-
-  const row = await db.one<Row>(`select * from broker_accounts where id = $1`, [id]);
-  if (!row) return { ok: false, code: "account_missing", error: "The account could not be read after saving" };
-  return { ok: true, account: mapAccount(row) };
-}
-
-/** Mark the account revoked and destroy the refresh-token ciphertext. */
-export async function revokeBrokerAccount(db: Db, id: string): Promise<BrokerResult<{ account: BrokerAccountView }>> {
-  const row = await db.one<Row>(`select * from broker_accounts where id = $1`, [id]);
-  if (!row) return { ok: false, code: "account_missing", error: "Unknown subscription account" };
-  await db.tx(async (inner) => {
-    await inner.rows(
-      `update broker_accounts
-          set status = 'revoked', status_reason = 'revoked', revoked_at = now(),
-              ciphertext = null, access_ciphertext = null, access_expires_at = null,
-              generation = generation + 1, updated_at = now()
-        where id = $1`,
-      [id],
-    );
-    await inner.rows(`delete from broker_refresh_leases where account_id = $1`, [id]);
-    await inner.rows(
-      `update broker_refresh_attempts set outcome = 'abandoned', committed_at = now()
-        where account_id = $1 and outcome = 'in_flight'`,
-      [id],
-    );
-    await recordAudit(inner, {
-      action: "broker.account.revoke",
-      subjectKind: "broker",
-      subjectId: id,
-      subjectLabel: `${subscriptionHarnessName(row.harness_id as SubscriptionHarnessId)} · ${row.display_name ?? ""}`,
-      detail: { harnessId: row.harness_id, accountId: row.account_id },
-    });
-  });
-  const updated = await db.one<Row>(`select * from broker_accounts where id = $1`, [id]);
-  if (!updated) return { ok: false, code: "account_missing", error: "The account could not be read after revoking" };
-  return { ok: true, account: mapAccount(updated) };
-}
-
-/**
- * Record that a live billing test passed for this harness.
- *
- * This is deliberately an explicit operator action, never inferred from a
- * successful mint: a token that is accepted does not prove how the vendor
- * billed it. Until this is called, the app keeps labelling the harness
- * credit-backed.
- */
-export async function recordBillingEvidence(
-  db: Db,
-  id: string,
-): Promise<BrokerResult<{ account: BrokerAccountView }>> {
-  const row = await db.one<Row>(`select * from broker_accounts where id = $1`, [id]);
-  if (!row) return { ok: false, code: "account_missing", error: "Unknown subscription account" };
-  await db.tx(async (inner) => {
-    await inner.rows(
-      `update broker_accounts
-          set billing_evidence = 'recorded', live_billing_tested_at = now(), updated_at = now()
-        where id = $1`,
-      [id],
-    );
-    await recordAudit(inner, {
-      action: "broker.account.billing-evidence",
-      subjectKind: "broker",
-      subjectId: id,
-      subjectLabel: `${subscriptionHarnessName(row.harness_id as SubscriptionHarnessId)} · ${row.display_name ?? ""}`,
-      detail: { harnessId: row.harness_id, accountId: row.account_id },
-    });
-  });
-  const updated = await db.one<Row>(`select * from broker_accounts where id = $1`, [id]);
-  if (!updated) return { ok: false, code: "account_missing", error: "The account could not be read after recording evidence" };
-  return { ok: true, account: mapAccount(updated) };
-}
-
-/**
- * Store the vault key sealed to the broker's public key.
- *
- * The API never receives the plaintext vault key in a request body; it receives
- * a sealed envelope and opens it only in memory with the environment secret.
- */
-export async function saveBrokerVaultKey(
-  db: Db,
-  input: { envelope: unknown; fingerprint?: unknown },
-): Promise<BrokerResult<{ fingerprint: string | null }>> {
-  if (!isSealedBoxEnvelope(input.envelope)) {
-    return { ok: false, code: "vault_unavailable", error: "The sealed vault key is malformed" };
-  }
-  const fp = typeof input.fingerprint === "string" ? input.fingerprint.trim().slice(0, 200) : null;
-  await db.tx(async (inner) => {
-    await inner.rows(
-      `insert into broker_vault_keys (id, envelope, fingerprint)
-       values ($1,$2::jsonb,$3)
-       on conflict (id) do update set envelope = excluded.envelope, fingerprint = excluded.fingerprint, updated_at = now()`,
-      [BROKER_VAULT_ROW, JSON.stringify(input.envelope), fp],
-    );
-    await recordAudit(inner, {
-      action: "broker.vault.seal",
-      subjectKind: "vault",
-      subjectId: BROKER_VAULT_ROW,
-      subjectLabel: "Credential broker",
-      detail: { fingerprint: fp },
-    });
-  });
-  return { ok: true, fingerprint: fp };
 }
 
 /** The install vault key, opened in memory. Null when it is not sealed/readable. */

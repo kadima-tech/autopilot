@@ -127,10 +127,14 @@ async function main() {
   const supervisor = new SupervisorService(db, store, planning, () => chat, DATA_DIR,
     (turnId,runtimeId) => hub.cancelPlanningRun(turnId,runtimeId));
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory, supervisor.agent);
-  // The Rust server decides about runtimes (apps/server/src/routes/runtimes.rs); the hub holds their connections.
+  // The Rust server decides about runtimes and the vault (apps/server/src/routes); the hub holds their connections.
   bridge?.onRuntimeControl(
-    (message) => hub.reconcileRuntimes(message.runtimeId),
-    () => hub.reconcileRuntimes(),
+    (message) => (message.action === "push-vault" ? hub.pushVault() : hub.reconcileRuntimes(message.runtimeId)),
+    // A vault push missed while the bridge reconnected is resent with the reconciliation.
+    async () => {
+      await hub.reconcileRuntimes();
+      await hub.pushVault();
+    },
   );
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
@@ -236,7 +240,7 @@ async function main() {
   registerAuth(app, auth);
   const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
   const ciWatch = new CiWatch(db, repositoryCi);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments, repositoryCi });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);

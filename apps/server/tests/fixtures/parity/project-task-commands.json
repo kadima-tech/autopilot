@@ -1,0 +1,240 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "  Shipping the copy change first  ",
+        "taskId": "ptask_blocked"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "taskId": "ptask_blocked"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "again",
+        "taskId": "ptask_blocked"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "The design pass is already skipped.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_free"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not blocked by design, so there is nothing to skip.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_cancelled"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not blocked by design, so there is nothing to skip.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_approved"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not blocked by design, so there is nothing to skip.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_pinned"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not blocked by design, so there is nothing to skip.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_specced"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not blocked by design, so there is nothing to skip.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_d_blocked"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not blocked by design, so there is nothing to skip.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "Reviewed on paper",
+        "taskId": "ptask_reviewing"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "taskId": "ptask_reviewing"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "x",
+        "taskId": "ptask_missing"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "reason": "   ",
+        "taskId": "ptask_free"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "Say why the design pass is being skipped",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_free"
+      },
+      "type": "projectTask.skipDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "the skips stored",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "ptask_approved",
+        null,
+        null,
+        false
+      ],
+      [
+        "ptask_blocked",
+        "local-user",
+        "Shipping the copy change first",
+        true
+      ],
+      [
+        "ptask_cancelled",
+        null,
+        null,
+        false
+      ],
+      [
+        "ptask_d_blocked",
+        null,
+        null,
+        false
+      ],
+      [
+        "ptask_free",
+        null,
+        null,
+        false
+      ],
+      [
+        "ptask_pinned",
+        null,
+        null,
+        false
+      ],
+      [
+        "ptask_reviewing",
+        "local-user",
+        "Reviewed on paper",
+        true
+      ],
+      [
+        "ptask_specced",
+        null,
+        null,
+        false
+      ]
+    ]
+  }
+]

@@ -1,0 +1,175 @@
+[
+  {
+    "step": "GET /api/projects/nope/mcps",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_mcps/mcps",
+    "request": null,
+    "status": 200,
+    "response": {
+      "agents": [
+        {
+          "key": "claude",
+          "label": "Claude Code"
+        },
+        {
+          "key": "codex",
+          "label": "Codex CLI"
+        },
+        {
+          "key": "pm",
+          "label": "Project manager"
+        }
+      ],
+      "projectId": "proj_mcps",
+      "servers": [
+        {
+          "access": [
+            "pm",
+            "claude"
+          ],
+          "args": [
+            "-y",
+            "docs-mcp"
+          ],
+          "auth": "credentials",
+          "command": "npx",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "TOKEN",
+              "label": "API token",
+              "stored": true
+            },
+            {
+              "envVar": "SECRET",
+              "label": "Secret",
+              "stored": false
+            }
+          ],
+          "description": "Reads the docs",
+          "id": "pmcp_stdio",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Docs",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcps",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "pmcp_oauth",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": true,
+            "error": null,
+            "expiresAt": "<generated>"
+          },
+          "oauthClientId": "cid",
+          "projectId": "proj_mcps",
+          "status": "configured",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        },
+        {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "pmcp_signin",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Notion",
+          "oauth": {
+            "connected": false,
+            "error": "The sign-in was refused",
+            "expiresAt": null
+          },
+          "oauthClientId": null,
+          "projectId": "proj_mcps",
+          "status": "needs_sign_in",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.notion.com"
+        },
+        {
+          "access": [],
+          "args": [],
+          "auth": "credentials",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "pmcp_down",
+          "lastCheckedAt": "<generated>",
+          "lastError": "connection refused",
+          "name": "Down",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcps",
+          "status": "unavailable",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://down.example"
+        },
+        {
+          "access": [
+            "pm"
+          ],
+          "args": [
+            "two"
+          ],
+          "auth": "credentials",
+          "command": "run",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "ONLY",
+              "label": "ONLY",
+              "stored": false
+            },
+            {
+              "envVar": "NUM",
+              "label": "7",
+              "stored": true
+            }
+          ],
+          "description": "",
+          "id": "pmcp_odd",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Odd",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcps",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      ]
+    }
+  }
+]

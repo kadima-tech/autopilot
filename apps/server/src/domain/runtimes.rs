@@ -20,10 +20,7 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
     let status: Option<String> = row.try_get("status")?;
     let approval: Option<String> = row.try_get("approval_state")?;
     let deployment = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
-    let stored = match &capabilities {
-        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-        other => other.clone(),
-    };
+    let stored = crate::db::stored_json(&capabilities);
     Ok(RuntimeView {
         id: row.try_get("id")?,
         name: row.try_get::<Option<String>, _>("name")?.unwrap_or_default(),

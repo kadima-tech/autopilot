@@ -1,0 +1,520 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "Web App",
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "applications": [
+          {
+            "id": "legacy",
+            "name": "Legacy"
+          },
+          {
+            "id": "web-app",
+            "name": "Web App"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "web app",
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "The project already has an application with that name.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "  Admin  ",
+        "projectId": "proj_apps",
+        "repoId": "repo_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "applications": [
+          {
+            "id": "legacy",
+            "name": "Legacy"
+          },
+          {
+            "id": "web-app",
+            "name": "Web App"
+          },
+          {
+            "id": "admin",
+            "name": "Admin",
+            "repoId": "repo_apps"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "Elsewhere",
+        "projectId": "proj_apps",
+        "repoId": "repo_elsewhere"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "That repository is not linked to this project. Link it to the project first.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "X",
+        "projectId": "nope"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "web-app",
+        "name": "Website",
+        "projectId": "proj_apps",
+        "repoId": "repo_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "applications": [
+          {
+            "id": "legacy",
+            "name": "Legacy"
+          },
+          {
+            "id": "web-app",
+            "name": "Website",
+            "repoId": "repo_apps"
+          },
+          {
+            "id": "admin",
+            "name": "Admin",
+            "repoId": "repo_apps"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "web-app",
+        "name": "ADMIN",
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "The project already has an application with that name.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "ghost",
+        "name": "X",
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown application",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "admin",
+        "projectId": "proj_apps",
+        "repoId": null
+      },
+      "type": "project.application.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "applications": [
+          {
+            "id": "legacy",
+            "name": "Legacy"
+          },
+          {
+            "id": "web-app",
+            "name": "Website",
+            "repoId": "repo_apps"
+          },
+          {
+            "id": "admin",
+            "name": "Admin"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Name the application.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "!!!",
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "applications": [
+          {
+            "id": "legacy",
+            "name": "Legacy"
+          },
+          {
+            "id": "web-app",
+            "name": "Website",
+            "repoId": "repo_apps"
+          },
+          {
+            "id": "admin",
+            "name": "Admin"
+          },
+          {
+            "id": "app",
+            "name": "!!!"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "legacy",
+        "projectId": "proj_apps",
+        "remove": true
+      },
+      "type": "project.application.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "applications": [
+          {
+            "id": "web-app",
+            "name": "Website",
+            "repoId": "repo_apps"
+          },
+          {
+            "id": "admin",
+            "name": "Admin"
+          },
+          {
+            "id": "app",
+            "name": "!!!"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "",
+        "projectId": "proj_apps"
+      },
+      "type": "project.application.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "the removed application's ticket",
+    "request": null,
+    "status": 200,
+    "response": null
+  },
+  {
+    "step": "the stored configuration",
+    "request": null,
+    "status": 200,
+    "response": {
+      "applications": [
+        {
+          "id": "web-app",
+          "name": "Website",
+          "repoId": "repo_apps"
+        },
+        {
+          "id": "admin",
+          "name": "Admin"
+        },
+        {
+          "id": "app",
+          "name": "!!!"
+        }
+      ],
+      "keep": 1.0
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "autoRouteModels": false,
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "routing": {
+          "autoRouteModels": false,
+          "jev": {
+            "configured": false,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": null,
+            "timeoutMs": 2500.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "jevApiKey": "  a-project-key  ",
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "routing": {
+          "autoRouteModels": false,
+          "jev": {
+            "configured": true,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": "project",
+            "timeoutMs": 2500.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "autoRouteModels": true,
+        "jevApiKey": "second",
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "routing": {
+          "autoRouteModels": true,
+          "jev": {
+            "configured": true,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": "project",
+            "timeoutMs": 2500.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "jevApiKey": null,
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "routing": {
+          "autoRouteModels": true,
+          "jev": {
+            "configured": false,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": null,
+            "timeoutMs": 2500.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "jevApiKey": "",
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "routing": {
+          "autoRouteModels": true,
+          "jev": {
+            "configured": false,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": null,
+            "timeoutMs": 2500.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "routing": {
+          "autoRouteModels": true,
+          "jev": {
+            "configured": false,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": null,
+            "timeoutMs": 2500.0
+          }
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "nope"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "autoRouteModels": "no",
+        "projectId": "proj_apps"
+      },
+      "type": "project.routing.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected boolean, received string",
+      "ok": false
+    }
+  },
+  {
+    "step": "the project's Jev keys",
+    "request": null,
+    "status": 200,
+    "response": 0.0
+  }
+]

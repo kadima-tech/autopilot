@@ -14,27 +14,14 @@ import { readAttachment } from "./domain/attachments";
 import { loadConductorImportStatus } from "./domain/conductor";
 import {
   listDesignReviewSummaries,
-  loadDesignCapabilities,
   loadDesignReviewView,
 } from "./domain/design-review";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
-import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
-import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
-import { listProjectMcps } from "./domain/project-mcps";
+import { completeSetupStep, storeAccessCredential } from "./domain/access-grants";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
-import { listGrants } from "./domain/access-grant-store";
-import { listAccessInventory } from "./domain/access-inventory";
-import { getVaultRotation } from "./domain/vault-settings";
-import {
-  getBrokerSettings,
-  mintBrokerToken,
-  recordBillingEvidence,
-  revokeBrokerAccount,
-  saveBrokerAccount,
-  saveBrokerVaultKey,
-} from "./domain/credential-broker";
+import { mintBrokerToken } from "./domain/credential-broker";
 import { trackerDriver } from "./domain/trackers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
@@ -44,9 +31,7 @@ import { comparisonDiff, FORGE_ACCESS_PATH } from "./domain/forge-workspace";
 import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
-import { getProjectVault } from "./domain/project-vault";
 import {
-  listHarnessViews,
   listProjectViews,
   listWorkstreamViews,
   loadProjectView,
@@ -65,7 +50,6 @@ interface Deps {
   updates: AppUpdater;
   changes: ChangeRequestSync;
   terminals: TerminalManager;
-  noteCaptures: NoteCaptureService;
   hub: WorkerHub;
   environments?: EnvironmentService;
   /** Live CI; the server builds it with the observer that records each reading. */
@@ -85,7 +69,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
+  const { db, store, commands, repos, updates, changes, terminals, hub, environments } = deps;
   const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
@@ -146,24 +130,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
 
-  /**
-   * What this project can actually run for a design review.
-   *
-   * Modes and reference packs are derived from harnesses detected on online
-   * runtimes plus the project's harness policy. Unsupported modes stay visible
-   * with a reason; they are not hidden or silently replaced by a placeholder.
-   */
-  app.get(
-    "/api/design/capabilities",
-    async (req: FastifyRequest<{ Querystring: { projectId?: string } }>, reply) => {
-      const projectId = req.query.projectId?.trim();
-      if (!projectId) return reply.code(400).send({ error: "projectId is required" });
-      const project = await db.one<Row>(`select id from projects where id = $1`, [projectId]);
-      if (!project) return reply.code(404).send({ error: "unknown project" });
-      return { capabilities: await loadDesignCapabilities(db, projectId) };
-    },
-  );
-
   /** Reviews attached to a project, a design ticket or the feature it serves. */
   app.get(
     "/api/design/reviews",
@@ -218,23 +184,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const project = await loadProjectView(db, req.params.id);
     if (!project) return reply.code(404).send({ error: "not found" });
     return { project };
-  });
-
-  app.get("/api/projects/:id/vault", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
-    if (!project) return reply.code(404).send({ error: "not found" });
-    return { vault: await getProjectVault(db, req.params.id) };
-  });
-
-  /**
-   * The project's MCP servers for its MCPs tab: each one's state, which of its
-   * credentials are stored (never a value) and the agents granted it, plus the
-   * agents the project can grant. Writes are the `project.mcp.*` commands.
-   */
-  app.get("/api/projects/:id/mcps", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const view = await listProjectMcps(db, req.params.id);
-    if (!view) return reply.code(404).send({ ok: false, error: "Unknown project" });
-    return view;
   });
 
   /**
@@ -326,52 +275,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return { task };
   });
 
-  /**
-   * The global capture tray.
-   *
-   * This is the only note list that is not scoped to a project: it contains
-   * intake/routing records, not the note store. Filed rows point at their
-   * project note so "open" stays one action.
-   */
-  app.get("/api/note-captures", async () => ({ captures: await noteCaptures.list() }));
-
-  app.get(
-    "/api/note-captures/:id",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const capture = await noteCaptures.get(req.params.id);
-      if (!capture) return reply.code(404).send({ ok: false, error: "Unknown note capture" });
-      return { capture };
-    },
-  );
-
   // Conductor's catalog is read on demand, never cached across process starts:
   // the user can keep working in Conductor while Autopilot is open.
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   /**
-   * Ciphertext for the one client action that rotates the vault key.
-   *
-   * The native app opens each value locally, generates a new key, re-encrypts
-   * and sends the result back as one atomic command. The control plane never
-   * sees a key or a plaintext value on this path.
+   * Environment access grants: storing an issued credential (ciphertext only)
+   * and marking a setup step the user performed. Reading and revoking grants
+   * are the Rust server's. Identity and write decisions are approvals, decided
+   * where every approval is; they are not routes.
    */
-  app.get("/api/vault/rotation", async () => getVaultRotation(db));
-
-  /**
-   * Environment access grants. The app reads them, stores an issued credential
-   * (ciphertext only), marks a setup step the user performed, and revokes.
-   * Identity and write decisions are approvals, decided where every approval
-   * is; they are not routes.
-   */
-  app.get("/api/access-grants", async (req, reply) => {
-    const projectId = String((req.query as Record<string, unknown>)?.projectId ?? "").trim();
-    if (!projectId) return reply.code(400).send({ ok: false, error: "projectId is required" });
-    return { grants: await listGrants(db, projectId) };
-  });
-
-  /** Settings › External access: every grant across projects, with pending requests and approved writes. */
-  app.get("/api/access-inventory", async () => ({ grants: await listAccessInventory(db) }));
-
   app.post(
     "/api/access-grants/:id/credential",
     async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
@@ -390,21 +303,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       return { ok: true, grant: result.grant };
     },
   );
-
-  app.post(
-    "/api/access-grants/:id/revoke",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const result = await revokeAccess({ db, store }, req.params.id);
-      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
-      return { ok: true, grant: result.grant };
-    },
-  );
-
-  /**
-   * The credential broker's Settings read: accounts, harness readiness and the
-   * broker's public key. Metadata only; a refresh or access token never appears.
-   */
-  app.get("/api/broker/settings", async () => getBrokerSettings(db));
 
   /**
    * The mint endpoint workers call. It is public at the auth layer because the
@@ -438,88 +336,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return { ok: true, ...result.token };
   });
 
-  /** Seal the install vault key to the broker's X25519 public key. */
-  app.post("/api/broker/vault-key", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await saveBrokerVaultKey(db, {
-      envelope: body.envelope,
-      fingerprint: body.fingerprint,
-    });
-    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-    return { ok: true, fingerprint: result.fingerprint };
-  });
-
-  /** Connect (or reconnect) one subscription account. */
-  app.post("/api/broker/accounts", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await saveBrokerAccount(db, {
-      harnessId: body.harnessId,
-      displayName: body.displayName,
-      accountId: body.accountId,
-      planType: body.planType,
-      profileId: body.profileId,
-      ciphertext: body.ciphertext,
-      tokenEndpoint: body.tokenEndpoint,
-      clientId: body.clientId,
-      oauthScope: body.oauthScope,
-    });
-    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-    void hub.pushVault().catch(() => undefined);
-    return { ok: true, account: result.account };
-  });
-
-  /** Reconnect keeps the same row; the id is the stable identity. */
-  app.post(
-    "/api/broker/accounts/:id/reconnect",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const existing = await db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [
-        req.params.id,
-      ]);
-      if (!existing) return reply.code(404).send({ ok: false, error: "Unknown subscription account" });
-      const result = await saveBrokerAccount(db, {
-        harnessId: existing.harness_id,
-        displayName: body.displayName ?? existing.display_name,
-        accountId: existing.account_id,
-        planType: body.planType ?? existing.plan_type,
-        ciphertext: body.ciphertext,
-        tokenEndpoint: body.tokenEndpoint ?? existing.token_endpoint,
-        clientId: body.clientId ?? existing.client_id,
-        oauthScope: body.oauthScope ?? existing.oauth_scope,
-      });
-      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      void hub.pushVault().catch(() => undefined);
-      return { ok: true, account: result.account };
-    },
-  );
-
-  app.post(
-    "/api/broker/accounts/:id/revoke",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const result = await revokeBrokerAccount(db, req.params.id);
-      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
-      // Connected runtimes learn the change, so they read (or stop reading) its allowance.
-      void hub.pushVault().catch(() => undefined);
-      return { ok: true, account: result.account };
-    },
-  );
-
-  /**
-   * Record that a live billing test passed. Only an explicit operator action
-   * can move a harness from credit-backed labelling to "subscription proven".
-   */
-  app.post(
-    "/api/broker/accounts/:id/billing-evidence",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const result = await recordBillingEvidence(db, req.params.id);
-      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
-      return { ok: true, account: result.account };
-    },
-  );
-
-  // Harnesses are detected on each runtime and overlaid onto the platform's
-  // catalogue, so "not installed" is a first-class state rather than a 404.
-  app.get("/api/harnesses", async () => ({ harnesses: await listHarnessViews(db) }));
 
   // Where changes can go: GitHub, GitLab, or the local mirror. Absence of
   // credentials is reported, not hidden, so the UI can explain itself.
@@ -569,24 +385,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!result.ok) return reply.code(result.code ?? 400).send({ error: result.error ?? "could not read change request" });
     return { change: result.change };
   });
-
-  app.get(
-    "/api/workstreams/:id/events",
-    async (
-      req: FastifyRequest<{ Params: { id: string }; Querystring: { before?: string; limit?: string } }>,
-    ) => {
-      // The panel starts at the newest events and pages backwards from the
-      // oldest seq it already holds; there is no reason to replay a workstream's
-      // whole history just to render its tail.
-      const rawBefore = req.query.before;
-      const parsedBefore = rawBefore === undefined || rawBefore === "" ? null : Number(rawBefore);
-      const before =
-        parsedBefore !== null && Number.isFinite(parsedBefore) ? Math.max(0, Math.trunc(parsedBefore)) : null;
-      const requested = Number(req.query.limit ?? 500);
-      const limit = Number.isFinite(requested) ? Math.min(2000, Math.max(1, Math.trunc(requested))) : 500;
-      return store.forWorkstreamPage(req.params.id, { before, limit });
-    },
-  );
 
   /**
    * Terminals are live shells in the workstream's checkout, not domain events.

@@ -1,4 +1,14 @@
-import { normalizeRuntimePublicKey, projectNoteTitle, runtimeFingerprint, type ProjectNoteView } from "@autopilot/contracts";
+import {
+  brokerProviderDefaults,
+  normalizeRuntimePublicKey,
+  projectNoteTitle,
+  runtimeFingerprint,
+  subscriptionHarnessName,
+  type CredentialCiphertext,
+  type ProjectNoteView,
+  type SealedBoxEnvelope,
+  type VaultRotationProjectFile,
+} from "@autopilot/contracts";
 import type { Db } from "../db";
 import { newId } from "./ids";
 import { getProjectNoteView } from "./project-notes";
@@ -196,5 +206,75 @@ export async function setInvestigationMode(db: Db, projectId: string, mode: "ask
   await db.rows(
     `update projects set configuration = coalesce(configuration, '{}'::jsonb) || jsonb_build_object('investigateMode', $2::text), updated_at = now() where id = $1`,
     [projectId, mode],
+  );
+}
+
+/** Every project vault file's ciphertext, as the Rust server's rotation read lists them (apps/server/src/domain/project_vault.rs). */
+export async function storedVaultFiles(db: Db): Promise<VaultRotationProjectFile[]> {
+  const rows = await db.rows<Row>(`select id, project_id, repo_id, rel_path, ciphertext from project_vault_files order by id`);
+  return rows.map((row) => ({
+    id: String(row.id),
+    projectId: String(row.project_id),
+    repoId: String(row.repo_id),
+    path: String(row.rel_path),
+    ciphertext: row.ciphertext,
+  }));
+}
+
+/*
+ * Subscription accounts and the broker's sealed vault key, stored as the Rust
+ * server's broker routes store them (apps/server/src/domain/credential_broker.rs).
+ * This API still mints, refreshes and bills with them.
+ */
+
+export async function sealBrokerVaultKey(db: Db, envelope: SealedBoxEnvelope): Promise<void> {
+  await db.rows(
+    `insert into broker_vault_keys (id, envelope) values ('broker_install', $1::jsonb)
+     on conflict (id) do update set envelope = excluded.envelope, updated_at = now()`,
+    [JSON.stringify(envelope)],
+  );
+}
+
+/** A newly connected account with its harness's default OAuth client; returns its id. */
+export async function storeBrokerAccount(
+  db: Db,
+  input: { harnessId: string; accountId: string; ciphertext: CredentialCiphertext; displayName?: string; planType?: string; profileId?: string },
+): Promise<string> {
+  const id = newId("bracct");
+  const defaults = brokerProviderDefaults(input.harnessId);
+  await db.rows(
+    `insert into broker_accounts
+       (id, harness_id, display_name, account_id, plan_type, vault_id, ciphertext, token_endpoint, client_id, oauth_scope, profile_id)
+     values ($1,$2,$3,$4,$5,'vault_install',$6::jsonb,$7,$8,$9,$10)`,
+    [
+      id,
+      input.harnessId,
+      input.displayName ?? `${subscriptionHarnessName(input.harnessId)} account`,
+      input.accountId,
+      input.planType ?? null,
+      JSON.stringify(input.ciphertext),
+      defaults?.tokenEndpoint ?? "",
+      defaults?.clientId ?? "",
+      defaults?.scope ?? null,
+      input.profileId ?? null,
+    ],
+  );
+  return id;
+}
+
+/** Revoke an account: its refresh lineage ends and its ciphertext is destroyed. */
+export async function revokeBrokerAccount(db: Db, id: string): Promise<void> {
+  await db.rows(
+    `update broker_accounts
+        set status = 'revoked', status_reason = 'revoked', revoked_at = now(),
+            ciphertext = null, access_ciphertext = null, access_expires_at = null,
+            generation = generation + 1, updated_at = now()
+      where id = $1`,
+    [id],
+  );
+  await db.rows(`delete from broker_refresh_leases where account_id = $1`, [id]);
+  await db.rows(
+    `update broker_refresh_attempts set outcome = 'abandoned', committed_at = now() where account_id = $1 and outcome = 'in_flight'`,
+    [id],
   );
 }

@@ -23247,6 +23247,7 @@
           "events",
           "hasMore"
         ],
+        "description": "A page of one workstream's events (`GET /api/workstreams/:id/events`).",
         "x-generated": "typescript"
       },
       "WorkstreamPresentation": {
@@ -25609,8 +25610,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/access_grants.rs",
         "security": [
           {
             "operatorToken": []
@@ -25777,8 +25778,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/access_grants.rs",
         "security": [
           {
             "operatorToken": []
@@ -25920,8 +25921,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/access_grants.rs",
         "security": [
           {
             "operatorToken": []
@@ -29156,8 +29157,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs",
         "security": [
           {
             "operatorToken": []
@@ -29210,8 +29211,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs",
         "security": [
           {
             "operatorToken": []
@@ -29319,8 +29320,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs",
         "security": [
           {
             "operatorToken": []
@@ -29373,8 +29374,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs",
         "security": [
           {
             "operatorToken": []
@@ -29625,8 +29626,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs",
         "security": [
           {
             "operatorToken": []
@@ -29726,8 +29727,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs",
         "security": [
           {
             "operatorToken": []
@@ -32298,8 +32299,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
@@ -32694,8 +32695,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/harnesses.rs",
         "security": [
           {
             "operatorToken": []
@@ -34486,8 +34487,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/note_captures.rs",
         "security": [
           {
             "operatorToken": []
@@ -34575,8 +34576,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/note_captures.rs",
         "security": [
           {
             "operatorToken": []
@@ -37012,8 +37013,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_mcps.rs",
         "security": [
           {
             "operatorToken": []
@@ -37079,8 +37080,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/vault.rs",
         "security": [
           {
             "operatorToken": []
@@ -42358,8 +42359,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/vault.rs",
         "security": [
           {
             "operatorToken": []
@@ -44143,8 +44144,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workstreams.rs",
         "security": [
           {
             "operatorToken": []

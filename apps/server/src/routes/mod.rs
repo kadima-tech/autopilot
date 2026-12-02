@@ -1,12 +1,18 @@
 //! The routes this server answers itself. Everything else is forwarded to
 //! the TypeScript API (see `proxy`).
 
+mod access_grants;
+mod broker;
 mod client_devices;
 mod commands;
+mod design;
+mod harnesses;
 mod health;
 mod investigations;
 mod mcp;
 mod memory;
+mod note_captures;
+mod project_mcps;
 mod project_notes;
 mod project_workflow;
 mod references;
@@ -17,13 +23,35 @@ mod stages;
 mod tools;
 mod usage;
 mod vault;
+mod workstreams;
 
 use axum::Router;
 
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new().merge(client_devices::routes()).merge(commands::routes()).merge(health::routes()).merge(investigations::routes()).merge(mcp::routes()).merge(memory::routes())
-        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(runtimes::routes())
-        .merge(settings::routes()).merge(stages::routes()).merge(tools::routes()).merge(usage::routes()).merge(vault::routes())
+    Router::new()
+        .merge(access_grants::routes())
+        .merge(broker::routes())
+        .merge(client_devices::routes())
+        .merge(commands::routes())
+        .merge(design::routes())
+        .merge(harnesses::routes())
+        .merge(health::routes())
+        .merge(investigations::routes())
+        .merge(mcp::routes())
+        .merge(memory::routes())
+        .merge(note_captures::routes())
+        .merge(project_mcps::routes())
+        .merge(project_notes::routes())
+        .merge(project_workflow::routes())
+        .merge(references::routes())
+        .merge(routing::routes())
+        .merge(runtimes::routes())
+        .merge(settings::routes())
+        .merge(stages::routes())
+        .merge(tools::routes())
+        .merge(usage::routes())
+        .merge(vault::routes())
+        .merge(workstreams::routes())
 }

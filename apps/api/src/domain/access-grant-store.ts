@@ -71,14 +71,6 @@ export async function loadGrantRow(db: Db, id: string): Promise<Row | null> {
   return (await db.one<Row>(`select * from access_grants where id = $1`, [id])) ?? null;
 }
 
-export async function listGrants(db: Db, projectId: string): Promise<AccessGrantView[]> {
-  const rows = await db.rows<Row>(
-    `select * from access_grants where project_id = $1 order by created_at asc, id asc`,
-    [projectId],
-  );
-  return rows.map(mapGrant);
-}
-
 /** Ciphertexts the native app re-encrypts when the vault key rotates. Revoked grants hold none. */
 export async function listAccessGrantRotationSecrets(
   db: Db,
