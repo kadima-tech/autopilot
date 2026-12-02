@@ -554,7 +554,6 @@ test("the vault and owners routes need the operator and answer with metadata onl
     updates: stub,
     changes: stub,
     terminals: stub,
-    noteCaptures: stub,
     hub: stub,
   });
   const get = (url: string, authorized = true) =>

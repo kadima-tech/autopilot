@@ -424,9 +424,6 @@ const CAPTURE_SELECT = `select c.*, p.name as project_name
   from note_captures c
   left join projects p on p.id = c.project_id`;
 
-/** One bounded list of recent captures; the tray never reads an unbounded log. */
-export const MAX_NOTE_CAPTURES = 30;
-
 /**
  * The project facts the deterministic router uses.
  *
@@ -475,14 +472,6 @@ export class NoteCaptureService {
 
   private async projectCatalog(): Promise<RouteProject[]> {
     return loadRouteProjects(this.db);
-  }
-
-  async list(limit = MAX_NOTE_CAPTURES): Promise<NoteCaptureView[]> {
-    const rows = await this.db.rows<Row>(
-      `${CAPTURE_SELECT} order by c.created_at desc, c.id asc limit $1`,
-      [Math.max(1, Math.min(limit, MAX_NOTE_CAPTURES))],
-    );
-    return rows.map(mapNoteCaptureView);
   }
 
   async get(id: string): Promise<NoteCaptureView | null> {

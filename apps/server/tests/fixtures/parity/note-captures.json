@@ -1,0 +1,858 @@
+[
+  {
+    "step": "GET /api/note-captures",
+    "request": null,
+    "status": 200,
+    "response": {
+      "captures": [
+        {
+          "acknowledgedAt": null,
+          "body": "CSV",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "CSV",
+          "filedAt": null,
+          "id": "ncap_1",
+          "projectId": "proj_other",
+          "projectName": "Other",
+          "projectNoteId": "<generated>",
+          "reason": null,
+          "routing": null,
+          "status": "filed",
+          "title": "Export",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "# Search\nFind notes **by title**.",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Search Find notes by title.",
+          "filedAt": "<generated>",
+          "id": "ncap_filed",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "projectNoteId": "pnote_search",
+          "reason": "Matched #notes.",
+          "routing": {
+            "basis": "shorthand",
+            "confidence": 1.0,
+            "shorthand": "#notes"
+          },
+          "status": "filed",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Could be either project.",
+          "candidates": [
+            {
+              "projectId": "proj_notes",
+              "projectName": "Notes",
+              "reason": "name",
+              "score": 4.0
+            },
+            {
+              "projectId": "proj_other",
+              "projectName": "Other",
+              "reason": "",
+              "score": 2.5
+            },
+            {
+              "projectId": "7",
+              "projectName": "",
+              "reason": "",
+              "score": null
+            }
+          ],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Could be either project.",
+          "filedAt": null,
+          "id": "ncap_unsure",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": "The note could point to more than one project.",
+          "routing": {
+            "basis": "content",
+            "confidence": 0.45,
+            "shorthand": null
+          },
+          "status": "needs_project",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Routing failed.",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": "The router crashed.",
+          "excerpt": "Routing failed.",
+          "filedAt": null,
+          "id": "ncap_failed",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "failed",
+          "title": "Broken",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 1",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 1",
+          "filedAt": null,
+          "id": "ncap_old1",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 2",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 2",
+          "filedAt": null,
+          "id": "ncap_old2",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 3",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 3",
+          "filedAt": null,
+          "id": "ncap_old3",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 4",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 4",
+          "filedAt": null,
+          "id": "ncap_old4",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 5",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 5",
+          "filedAt": null,
+          "id": "ncap_old5",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 6",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 6",
+          "filedAt": null,
+          "id": "ncap_old6",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 7",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 7",
+          "filedAt": null,
+          "id": "ncap_old7",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 8",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 8",
+          "filedAt": null,
+          "id": "ncap_old8",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 9",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 9",
+          "filedAt": null,
+          "id": "ncap_old9",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 10",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 10",
+          "filedAt": null,
+          "id": "ncap_old10",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 11",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 11",
+          "filedAt": null,
+          "id": "ncap_old11",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 12",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 12",
+          "filedAt": null,
+          "id": "ncap_old12",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 13",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 13",
+          "filedAt": null,
+          "id": "ncap_old13",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 14",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 14",
+          "filedAt": null,
+          "id": "ncap_old14",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 15",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 15",
+          "filedAt": null,
+          "id": "ncap_old15",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 16",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 16",
+          "filedAt": null,
+          "id": "ncap_old16",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 17",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 17",
+          "filedAt": null,
+          "id": "ncap_old17",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 18",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 18",
+          "filedAt": null,
+          "id": "ncap_old18",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 19",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 19",
+          "filedAt": null,
+          "id": "ncap_old19",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 20",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 20",
+          "filedAt": null,
+          "id": "ncap_old20",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 21",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 21",
+          "filedAt": null,
+          "id": "ncap_old21",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 22",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 22",
+          "filedAt": null,
+          "id": "ncap_old22",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 23",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 23",
+          "filedAt": null,
+          "id": "ncap_old23",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 24",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 24",
+          "filedAt": null,
+          "id": "ncap_old24",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 25",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 25",
+          "filedAt": null,
+          "id": "ncap_old25",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        },
+        {
+          "acknowledgedAt": null,
+          "body": "Old capture 26",
+          "candidates": [],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Old capture 26",
+          "filedAt": null,
+          "id": "ncap_old26",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": null,
+          "routing": null,
+          "status": "pending",
+          "title": "",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/note-captures/ncap_filed",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capture": {
+        "acknowledgedAt": null,
+        "body": "# Search\nFind notes **by title**.",
+        "candidates": [],
+        "createdAt": "<generated>",
+        "error": null,
+        "excerpt": "Search Find notes by title.",
+        "filedAt": "<generated>",
+        "id": "ncap_filed",
+        "projectId": "proj_notes",
+        "projectName": "Notes API",
+        "projectNoteId": "pnote_search",
+        "reason": "Matched #notes.",
+        "routing": {
+          "basis": "shorthand",
+          "confidence": 1.0,
+          "shorthand": "#notes"
+        },
+        "status": "filed",
+        "title": "Search",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/note-captures/ncap_unsure",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capture": {
+        "acknowledgedAt": null,
+        "body": "Could be either project.",
+        "candidates": [
+          {
+            "projectId": "proj_notes",
+            "projectName": "Notes",
+            "reason": "name",
+            "score": 4.0
+          },
+          {
+            "projectId": "proj_other",
+            "projectName": "Other",
+            "reason": "",
+            "score": 2.5
+          },
+          {
+            "projectId": "7",
+            "projectName": "",
+            "reason": "",
+            "score": null
+          }
+        ],
+        "createdAt": "<generated>",
+        "error": null,
+        "excerpt": "Could be either project.",
+        "filedAt": null,
+        "id": "ncap_unsure",
+        "projectId": null,
+        "projectName": null,
+        "projectNoteId": null,
+        "reason": "The note could point to more than one project.",
+        "routing": {
+          "basis": "content",
+          "confidence": 0.45,
+          "shorthand": null
+        },
+        "status": "needs_project",
+        "title": "",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/note-captures/ncap_failed",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capture": {
+        "acknowledgedAt": null,
+        "body": "Routing failed.",
+        "candidates": [],
+        "createdAt": "<generated>",
+        "error": "The router crashed.",
+        "excerpt": "Routing failed.",
+        "filedAt": null,
+        "id": "ncap_failed",
+        "projectId": null,
+        "projectName": null,
+        "projectNoteId": null,
+        "reason": null,
+        "routing": null,
+        "status": "failed",
+        "title": "Broken",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/note-captures/ncap_old30",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capture": {
+        "acknowledgedAt": null,
+        "body": "Old capture 30",
+        "candidates": [],
+        "createdAt": "<generated>",
+        "error": null,
+        "excerpt": "Old capture 30",
+        "filedAt": null,
+        "id": "ncap_old30",
+        "projectId": null,
+        "projectName": null,
+        "projectNoteId": null,
+        "reason": null,
+        "routing": null,
+        "status": "pending",
+        "title": "",
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/note-captures/ncap_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown note capture",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "captureId": "ncap_unsure"
+      },
+      "type": "note.capture.ack"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "capture": {
+          "acknowledgedAt": "<generated>",
+          "body": "Could be either project.",
+          "candidates": [
+            {
+              "projectId": "proj_notes",
+              "projectName": "Notes",
+              "reason": "name",
+              "score": 4.0
+            },
+            {
+              "projectId": "proj_other",
+              "projectName": "Other",
+              "reason": "",
+              "score": 2.5
+            },
+            {
+              "projectId": "7",
+              "projectName": "",
+              "reason": "",
+              "score": null
+            }
+          ],
+          "createdAt": "<generated>",
+          "error": null,
+          "excerpt": "Could be either project.",
+          "filedAt": null,
+          "id": "ncap_unsure",
+          "projectId": null,
+          "projectName": null,
+          "projectNoteId": null,
+          "reason": "The note could point to more than one project.",
+          "routing": {
+            "basis": "content",
+            "confidence": 0.45,
+            "shorthand": null
+          },
+          "status": "needs_project",
+          "title": "",
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "captureId": "ncap_missing"
+      },
+      "type": "note.capture.ack"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown note capture",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "captureId": ""
+      },
+      "type": "note.capture.ack"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "note.capture.ack"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/note-captures/ncap_unsure",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capture": {
+        "acknowledgedAt": "<generated>",
+        "body": "Could be either project.",
+        "candidates": [
+          {
+            "projectId": "proj_notes",
+            "projectName": "Notes",
+            "reason": "name",
+            "score": 4.0
+          },
+          {
+            "projectId": "proj_other",
+            "projectName": "Other",
+            "reason": "",
+            "score": 2.5
+          },
+          {
+            "projectId": "7",
+            "projectName": "",
+            "reason": "",
+            "score": null
+          }
+        ],
+        "createdAt": "<generated>",
+        "error": null,
+        "excerpt": "Could be either project.",
+        "filedAt": null,
+        "id": "ncap_unsure",
+        "projectId": null,
+        "projectName": null,
+        "projectNoteId": null,
+        "reason": "The note could point to more than one project.",
+        "routing": {
+          "basis": "content",
+          "confidence": 0.45,
+          "shorthand": null
+        },
+        "status": "needs_project",
+        "title": "",
+        "updatedAt": "<generated>"
+      }
+    }
+  }
+]

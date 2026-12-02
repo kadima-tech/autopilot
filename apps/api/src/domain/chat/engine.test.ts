@@ -186,7 +186,6 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
     updates: {} as any,
     changes: {} as any,
     terminals: {} as any,
-    noteCaptures: {} as any,
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });
   registerPlanningRoutes(app, f.planning, f.engine);

@@ -5,7 +5,7 @@
 //! still writes notes from the PM chat, the MCP endpoint and global capture.
 
 use autopilot_contracts::domain::{
-    NoteRoutingBasis, NoteRoutingInfo, ProjectNoteStatus, ProjectNoteTransfer, ProjectTaskStatus, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE,
+    ProjectNoteStatus, ProjectNoteTransfer, ProjectTaskStatus, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE,
 };
 use autopilot_contracts::commands::{ProjectNoteCreate, ProjectNoteTransfer as ProjectNoteTransferInput};
 use autopilot_contracts::js;
@@ -23,6 +23,7 @@ use std::collections::HashMap;
 
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
+use crate::domain::note_capture::routing_info;
 use crate::domain::projects;
 use crate::stream;
 
@@ -93,7 +94,7 @@ impl NoteRow {
 }
 
 /// A stored enum value, or `None` when the column holds something else.
-fn known<T: autopilot_contracts::Contract>(value: Option<&str>) -> Option<T> {
+pub fn known<T: autopilot_contracts::Contract>(value: Option<&str>) -> Option<T> {
     value.and_then(|text| parse_opt(&json!(text)))
 }
 
@@ -166,11 +167,7 @@ fn summary(row: &NoteRow, links: Vec<ProjectNoteTicketLink>) -> ProjectNoteSumma
 }
 
 fn view(row: &NoteRow, links: Vec<ProjectNoteTicketLink>, transfers: Vec<ProjectNoteTransfer>) -> ProjectNoteView {
-    let routing = known::<NoteRoutingBasis>(row.route_basis.as_deref()).map(|basis| NoteRoutingInfo {
-        basis,
-        confidence: row.route_confidence.as_deref().and_then(|text| text.parse().ok()).unwrap_or(0.0),
-        shorthand: row.route_shorthand.clone(),
-    });
+    let routing = routing_info(row.route_basis.as_deref(), row.route_confidence.as_deref(), row.route_shorthand.clone());
     ProjectNoteView {
         summary: summary(row, links),
         body: row.body.clone(),

@@ -13,7 +13,7 @@ use sqlx::PgPool;
 
 use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
-use crate::domain::{app_settings, client_devices, workspace};
+use crate::domain::{app_settings, client_devices, design_tickets, note_capture, workspace};
 
 /// The command types this server runs.
 pub const PORTED: &[&str] = &[
@@ -27,6 +27,8 @@ pub const PORTED: &[&str] = &[
     "projectNote.archive",
     "projectNote.restore",
     "projectNote.transfer",
+    "projectTask.skipDesign",
+    "note.capture.ack",
 ];
 
 pub fn is_ported(kind: &str) -> bool {
@@ -82,6 +84,11 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         CommandInput::ProjectNoteTransfer(input) => match project_notes::transfer(db, input, SETTINGS_ACTOR).await? {
             Ok(moved) => moved,
             Err(error) => refused(error),
+        },
+        CommandInput::ProjectTaskSkipDesign(input) => answer(design_tickets::skip_design_gate(db, input, SETTINGS_ACTOR).await?),
+        CommandInput::NoteCaptureAck(input) => match note_capture::acknowledge(db, &input.capture_id).await? {
+            Some(capture) => done(json!({ "capture": capture })),
+            None => refused("Unknown note capture"),
         },
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })

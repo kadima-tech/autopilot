@@ -19,7 +19,6 @@ import {
 } from "./domain/design-review";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
-import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
 import { listProjectMcps } from "./domain/project-mcps";
@@ -65,7 +64,6 @@ interface Deps {
   updates: AppUpdater;
   changes: ChangeRequestSync;
   terminals: TerminalManager;
-  noteCaptures: NoteCaptureService;
   hub: WorkerHub;
   environments?: EnvironmentService;
   /** Live CI; the server builds it with the observer that records each reading. */
@@ -85,7 +83,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments } = deps;
+  const { db, store, commands, repos, updates, changes, terminals, hub, environments } = deps;
   const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
@@ -325,24 +323,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     if (!task) return reply.code(404).send({ ok: false, error: "Unknown task" });
     return { task };
   });
-
-  /**
-   * The global capture tray.
-   *
-   * This is the only note list that is not scoped to a project: it contains
-   * intake/routing records, not the note store. Filed rows point at their
-   * project note so "open" stays one action.
-   */
-  app.get("/api/note-captures", async () => ({ captures: await noteCaptures.list() }));
-
-  app.get(
-    "/api/note-captures/:id",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const capture = await noteCaptures.get(req.params.id);
-      if (!capture) return reply.code(404).send({ ok: false, error: "Unknown note capture" });
-      return { capture };
-    },
-  );
 
   // Conductor's catalog is read on demand, never cached across process starts:
   // the user can keep working in Conductor while Autopilot is open.
