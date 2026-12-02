@@ -172,7 +172,7 @@ impl EngineeringScreen {
             Tab::Memory => self.load_memory_context(cx),
             Tab::Task => self.load_task(cx),
             // The Stages tab reads when it is drawn for the new work.
-            Tab::Activity | Tab::Stages | Tab::Verify | Tab::Ci | Tab::Terminal => {}
+            Tab::Activity | Tab::Stages | Tab::Verify | Tab::Ci | Tab::Terminal | Tab::Desktop => {}
         }
         self.load_change(cx);
         self.host.changed();

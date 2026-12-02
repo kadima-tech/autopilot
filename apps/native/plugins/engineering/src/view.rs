@@ -19,6 +19,7 @@ use autopilot_chat::WidgetRegistry;
 use autopilot_kit::ci_panel::{CiEvent, CiPanel};
 use autopilot_kit::stages_panel::{StagesEvent, StagesPanel};
 use autopilot_kit::verify_inspector::VerifyInspector;
+use autopilot_kit::kept_desktop_panel::KeptDesktopPanel;
 use autopilot_kit::terminal_panel::TerminalPanel;
 use autopilot_kit::verify_panel::VerifyPanel;
 use autopilot_kit::OtherTabs;
@@ -56,10 +57,12 @@ enum Tab {
     Ci,
     /// Shells in the work's checkout.
     Terminal,
+    /// The finished ticket's kept virtual desktop, streamed in to try it.
+    Desktop,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [
+    const ALL: [Tab; 9] = [
         Tab::Activity,
         Tab::Task,
         Tab::Stages,
@@ -68,6 +71,7 @@ impl Tab {
         Tab::Verify,
         Tab::Ci,
         Tab::Terminal,
+        Tab::Desktop,
     ];
 
     fn key(self) -> &'static str {
@@ -80,6 +84,7 @@ impl Tab {
             Tab::Verify => "verify",
             Tab::Ci => "ci",
             Tab::Terminal => "terminal",
+            Tab::Desktop => "desktop",
         }
     }
 
@@ -93,6 +98,7 @@ impl Tab {
             Tab::Verify => "Check",
             Tab::Ci => "CI",
             Tab::Terminal => "Terminal",
+            Tab::Desktop => autopilot_shared::kept_desktop::TITLE,
         }
     }
 
@@ -143,6 +149,8 @@ pub struct EngineeringScreen {
     _ci: Subscription,
     /// The Terminal tab: shells in the selected work's checkout.
     terminal: Entity<TerminalPanel>,
+    /// The Try tab: the finished ticket's virtual desktop, streamed in.
+    desktop: Entity<KeptDesktopPanel>,
     /// The Stages tab: Discovery, the implementation and Review.
     stages: Entity<StagesPanel>,
     _stages: Subscription,
@@ -175,6 +183,7 @@ impl EngineeringScreen {
             }
             cx.notify();
         });
+        let desktop = cx.new(|cx| KeptDesktopPanel::new(context.client.clone(), cx));
         let stages = cx.new(|_| StagesPanel::new(context.client.clone()));
         let stage_events = cx.subscribe(&stages, |this, _, event: &StagesEvent, _| match event {
             StagesEvent::OpenTicket(id) => this.open_stage_ticket(id),
@@ -186,6 +195,7 @@ impl EngineeringScreen {
             ci,
             _ci: ci_events,
             terminal,
+            desktop,
             stages,
             _stages: stage_events,
             inspector,
@@ -227,12 +237,26 @@ impl EngineeringScreen {
         screen
     }
 
-    /// The detail's tabs, as the layout orders them.
+    /// The detail's tabs, as the layout orders them. The Try tab is only
+    /// there for work whose project keeps a Linux virtual desktop.
     fn tabs(&self) -> Vec<Tab> {
-        self.app
+        let desktop = self.selected_workstream().is_some_and(|ws| {
+            self.app.project(&ws.project_id).is_some_and(|project| {
+                autopilot_shared::kept_desktop::offered(
+                    project.effective_configuration.as_ref().unwrap_or(&project.configuration),
+                )
+            })
+        });
+        let mut tabs = self
+            .app
             .config
             .resolved
-            .slot_tabs(PLUGIN, DETAIL_SLOT, &Tab::ALL, Tab::key)
+            .slot_tabs(PLUGIN, DETAIL_SLOT, &Tab::ALL, Tab::key);
+        tabs.retain(|tab| *tab != Tab::Desktop || desktop);
+        if tabs.is_empty() {
+            tabs.push(Tab::Activity);
+        }
+        tabs
     }
 
     /// The tab on show: the chosen one while the layout still lists it.

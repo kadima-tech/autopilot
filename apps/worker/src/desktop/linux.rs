@@ -34,6 +34,9 @@ const LABEL: &str = "dev.autopilot.desktop";
 pub const CPUS: &str = "2";
 pub const MEMORY: &str = "4g";
 
+/// Where `open` leaves the script that opens the app again after a restart.
+pub const REOPEN_FILE: &str = "$HOME/.autopilot-reopen";
+
 /// The VNC port inside the image.
 const VNC_PORT: u16 = 5900;
 
@@ -226,6 +229,40 @@ impl Runtime {
         out.ok() && inspect_running(&out.stdout)
     }
 
+    /// Suspend the desktop `name`, keeping it: Docker freezes its processes in
+    /// place; Apple's `container` cannot, so its VM stops (its disk stays, and
+    /// [`REOPEN_FILE`] says what to start again).
+    pub async fn suspend(&self, name: &str) -> Result<()> {
+        let verb = match self.engine {
+            Engine::Docker => "pause",
+            Engine::AppleContainer => "stop",
+        };
+        let out = self.cli(&[verb, name], Duration::from_secs(90)).await;
+        if !out.ok() {
+            bail!("{} could not suspend the desktop: {}", self.engine.label(), last_line(&out));
+        }
+        Ok(())
+    }
+
+    /// Wake a suspended desktop; an engine that stopped it starts it again and
+    /// opens the app the agent last opened.
+    pub async fn resume(&self, name: &str) -> Result<()> {
+        let verb = match self.engine {
+            Engine::Docker => "unpause",
+            Engine::AppleContainer => "start",
+        };
+        let out = self.cli(&[verb, name], Duration::from_secs(120)).await;
+        if !out.ok() {
+            bail!("{} could not resume the desktop: {}", self.engine.label(), last_line(&out));
+        }
+        Ok(())
+    }
+
+    /// Whether resuming starts the desktop afresh, so what was open must be opened again.
+    pub fn restarts_on_resume(&self) -> bool {
+        self.engine == Engine::AppleContainer
+    }
+
     /// Run `script` through the desktop's shell as its user.
     pub async fn exec(&self, name: &str, script: &str, timeout: Duration) -> CommandOutput {
         self.cli(&["exec", name, "sh", "-c", script], timeout).await
@@ -313,13 +350,14 @@ pub fn open_script(path: &str, args: &[String]) -> String {
         command += " ";
         command += &guest::quote(arg);
     }
+    let launch = format!("mkdir -p \"$HOME/logs\"; log=\"$HOME/logs/$(basename {target}).log\"; cd \"$(dirname {target})\"; {command} >\"$log\" 2>&1 </dev/null &");
     format!(
         "if [ -d {target} ]; then \
            case {target} in *.app) echo 'this is a macOS app bundle; a Linux desktop cannot run it (set the project desktop to macOS)' >&2;; \
            *) echo 'this is a folder; name the executable inside it' >&2;; esac; exit 2; fi; \
          if [ ! -x {target} ]; then echo 'this file is not executable; make it executable in the checkout (chmod +x) or run it with exec' >&2; exit 2; fi; \
-         mkdir -p \"$HOME/logs\"; log=\"$HOME/logs/$(basename {target}).log\"; cd \"$(dirname {target})\"; \
-         {command} >\"$log\" 2>&1 </dev/null & pid=$!; sleep 2; \
+         cat > \"{REOPEN_FILE}\" <<'AUTOPILOT_REOPEN'\n{launch}\nAUTOPILOT_REOPEN\n\
+         {launch} pid=$!; sleep 2; \
          if kill -0 $pid 2>/dev/null; then echo opened; else echo 'it exited at once:' >&2; tail -n 20 \"$log\" >&2; exit 1; fi"
     )
 }

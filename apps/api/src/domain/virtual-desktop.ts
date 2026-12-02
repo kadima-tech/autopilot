@@ -1,10 +1,12 @@
 import {
   MACOS_GUEST_LIMIT,
   VIRTUAL_DESKTOP_OPS,
+  isViewerOp,
   isVirtualDesktopOp,
   projectVirtualDesktop,
   type VirtualDesktopKind,
   type VirtualDesktopOp,
+  type VirtualDesktopViewerOp,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { effectiveConfiguration } from "./app-settings";
@@ -22,7 +24,8 @@ export interface DesktopHub {
   desktopExec(input: {
     runtimeId: string;
     runId: string;
-    op: VirtualDesktopOp;
+    workstreamId?: string;
+    op: VirtualDesktopOp | VirtualDesktopViewerOp;
     kind: VirtualDesktopKind;
     image: string;
     args: Record<string, unknown>;
@@ -74,7 +77,7 @@ export async function desktopTool(
   op: string,
   body: Record<string, unknown>,
 ): Promise<DesktopToolResult> {
-  if (!isVirtualDesktopOp(op)) return { ok: false, error: `Unknown desktop operation: ${op}. Use ${VIRTUAL_DESKTOP_OPS.join(", ")}.` };
+  if (isViewerOp(op) || !isVirtualDesktopOp(op)) return { ok: false, error: `Unknown desktop operation: ${op}. Use ${VIRTUAL_DESKTOP_OPS.join(", ")}.` };
   const project = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [caller.projectId]);
   const setting = projectVirtualDesktop(await effectiveConfiguration(db, project?.configuration));
   // Turning it off applies at once; the worker still deletes a running desktop when the run ends.
@@ -103,6 +106,88 @@ export async function desktopTool(
       ...(answer.exitCode !== undefined ? { exitCode: answer.exitCode } : {}),
     },
   };
+}
+
+/** Where a workstream's kept desktop stands, as the viewer shows it. */
+export type KeptDesktopState = "none" | "suspended" | "starting" | "running" | "unavailable";
+
+export type WorkstreamDesktopResult =
+  | { ok: true; state: KeptDesktopState; detail: string }
+  | { ok: true; frame: Buffer }
+  | { ok: false; status: number; error: string };
+
+/** The operations the user's viewer sends over HTTP. */
+export type ViewerRequest = "state" | "resume" | "suspend" | "frame" | "input";
+
+/** How long each viewer operation may take on the worker; opening a suspended machine is the slow one. */
+const VIEWER_TIMEOUT: Record<ViewerRequest, number> = { state: 20_000, resume: 3 * MINUTE, suspend: 2 * MINUTE, frame: 30_000, input: 30_000 };
+
+/** The pointer and key events one `input` request may carry, as the viewer sends them. */
+function viewerEvents(body: Record<string, unknown>): Record<string, unknown>[] | null {
+  const events = body.events;
+  if (!Array.isArray(events) || events.length === 0 || events.length > 200) return null;
+  const kinds = new Set(["pointer", "scroll", "key", "text"]);
+  const clean = events.filter((event): event is Record<string, unknown> => !!event && typeof event === "object" && kinds.has(String((event as { type?: unknown }).type)));
+  return clean.length === events.length ? clean : null;
+}
+
+/**
+ * The user's view of a workstream's kept virtual desktop: its state, opening
+ * (resuming) it, its screen as a PNG, input to it, and suspending it again.
+ * The worker on the computer that ran the work keeps the screen's address and
+ * password to itself: the client only ever talks to this authenticated API.
+ */
+export async function workstreamDesktop(
+  db: Db,
+  hub: DesktopHub | null,
+  workstreamId: string,
+  op: ViewerRequest,
+  body: Record<string, unknown> = {},
+): Promise<WorkstreamDesktopResult> {
+  const row = await db.one<{ configuration: unknown; runtime_id: string | null }>(
+    `select p.configuration,
+            (select r.runtime_id from runs r where r.workstream_id = w.id and r.runtime_id is not null order by r.created_at desc limit 1) as runtime_id
+       from workstreams w join projects p on p.id = w.project_id where w.id = $1`,
+    [workstreamId],
+  );
+  if (!row) return { ok: false, status: 404, error: "Unknown workstream" };
+  const setting = projectVirtualDesktop(await effectiveConfiguration(db, row.configuration));
+  const unavailable = (detail: string): WorkstreamDesktopResult =>
+    op === "state" ? { ok: true, state: "unavailable", detail } : { ok: false, status: 409, error: detail };
+  if (!row.runtime_id) return op === "state" ? { ok: true, state: "none", detail: "No run has used a virtual desktop in this workstream." } : unavailable("No run has used a virtual desktop in this workstream.");
+  if (!hub) return unavailable("No computer is connected to the control plane.");
+  const args: Record<string, unknown> = {};
+  if (op === "input") {
+    const events = viewerEvents(body);
+    if (!events) return { ok: false, status: 400, error: "Send `events`: 1 to 200 pointer, scroll, key or text events." };
+    args.events = events;
+  }
+  const answer = await hub.desktopExec({
+    runtimeId: String(row.runtime_id),
+    runId: "",
+    workstreamId,
+    op,
+    kind: setting.kind,
+    image: setting.image,
+    args,
+    timeoutMs: VIEWER_TIMEOUT[op],
+  });
+  if (!answer.ok) return unavailable(answer.detail);
+  if (op === "frame") {
+    if (!answer.screenshot) return { ok: false, status: 502, error: "The computer sent no picture." };
+    return { ok: true, frame: Buffer.from(answer.screenshot.data, "base64") };
+  }
+  if (op === "state" || op === "resume" || op === "suspend") {
+    let state: unknown;
+    try {
+      state = (JSON.parse(answer.output ?? "{}") as { state?: unknown }).state;
+    } catch {
+      state = undefined;
+    }
+    const known: KeptDesktopState[] = ["none", "suspended", "starting", "running"];
+    return { ok: true, state: known.find((candidate) => candidate === state) ?? "none", detail: answer.detail };
+  }
+  return { ok: true, state: "running", detail: answer.detail };
 }
 
 /** What each kind of desktop is, as the run brief names it. */
@@ -149,5 +234,5 @@ This project runs apps under test in a virtual desktop: ${brief.what}. ${brief.u
     autopilot desktop exec -- <command>        run a shell command inside it
     autopilot desktop status   ·   autopilot desktop stop
 
-The checkout is shared into the desktop read-only at ${brief.share}, and \`open\` copies what you name out of it. A server the app needs must listen on an address the desktop can reach (\`status\` names this computer's address as seen from inside); 127.0.0.1 inside the desktop is the desktop itself. ${brief.limit} The desktop is deleted when this run ends, whatever happens, so take the screenshots you need before you finish.`;
+The checkout is shared into the desktop read-only at ${brief.share}, and \`open\` copies what you name out of it. A server the app needs must listen on an address the desktop can reach (\`status\` names this computer's address as seen from inside); 127.0.0.1 inside the desktop is the desktop itself. ${brief.limit} ${linux ? "When this run ends the desktop is suspended and kept for the user, who opens it from the workstream to try what you built: leave the finished app open in it (`autopilot desktop open`) and do not `stop` the desktop. A kept desktop is deleted when the workstream is merged, archived or discarded; take the screenshots you need before you finish." : "The desktop is deleted when this run ends, whatever happens, so take the screenshots you need before you finish."}`;
 }

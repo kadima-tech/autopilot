@@ -79,6 +79,7 @@ pub mod frame_meter;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
+pub mod kept_desktop;
 pub mod initiatives;
 pub mod jev_key;
 pub mod layout;
@@ -101,6 +102,7 @@ pub mod read_cache;
 pub mod refinement;
 pub mod refs;
 pub mod routing;
+pub mod routing_canvas;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
 pub mod stages;

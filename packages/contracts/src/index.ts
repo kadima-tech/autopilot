@@ -34,7 +34,7 @@ import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } fr
 import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
 export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
-import type { VirtualDesktopKind, VirtualDesktopOp } from "./virtual-desktop";
+import type { VirtualDesktopKind, VirtualDesktopOp, VirtualDesktopViewerOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
@@ -4728,14 +4728,19 @@ export type ControlToWorker =
       /**
        * One operation on a run's virtual desktop (`autopilot desktop <op>`),
        * answered with `workspace.exec.result`: `output` says what happened and
-       * a screenshot travels as `screenshot`. The worker owns the desktop and
-       * deletes it when the run ends. Sent only to a runtime that advertised
-       * `desktop`, and only for a run in a project that turned it on.
+       * a screenshot travels as `screenshot`. The worker owns the desktop and,
+       * when the run ends, suspends and keeps a Linux one for the workstream
+       * (and deletes any other). Sent only to a runtime that advertised
+       * `desktop`. A viewer operation (`state`, `resume`, `frame`, `input`,
+       * `suspend`, `release`) names the workstream's kept desktop instead of a run.
        */
       type: "desktop.exec";
       requestId: string;
+      /** The run whose desktop it is; empty for a viewer operation. */
       runId: string;
-      op: VirtualDesktopOp;
+      /** The workstream a viewer operation is about; empty from the agent's tool. */
+      workstreamId?: string;
+      op: VirtualDesktopOp | VirtualDesktopViewerOp;
       /** Which kind of desktop `start` boots. */
       kind: VirtualDesktopKind;
       /** The image `start` boots. */
@@ -4743,6 +4748,11 @@ export type ControlToWorker =
       /** The operation's arguments: `x`/`y`/`button`/`double` (click), `text` (type), `key`, `command` (exec), `path` (open). */
       args: Record<string, unknown>;
       timeoutMs: number;
+    }
+  | {
+      /** Delete the kept virtual desktops of workstreams that were merged, archived or discarded. */
+      type: "desktops.release";
+      workstreamIds: string[];
     }
   | {
       /** The answer to `broker.token`: a short-lived access token, or why there is none. */

@@ -22,9 +22,12 @@ use autopilot_ui::prelude::*;
 use autopilot_ui::theme::{color, text, theme};
 use autopilot_ui::{hint_text, Banner, Button, EmptyNote, Segmented, Select, TextInput};
 use gpui::{
-    div, prelude::*, px, AnyElement, ClickEvent, Context, Entity, EventEmitter, Subscription,
+    div, prelude::*, px, AnyElement, Bounds, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Pixels, Subscription,
 };
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditMode {
@@ -55,7 +58,14 @@ pub struct RoutingPanel {
     draft: Option<Policy>,
     mode: EditMode,
     selected_node: Option<String>,
+    /// A connection selected on the canvas, which Delete removes.
+    selected_edge: Option<String>,
     viewport: Viewport,
+    /// The pointer gesture in progress on the canvas, and its open add menu.
+    drag: Option<canvas::Drag>,
+    menu: Option<canvas::AddMenu>,
+    canvas_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    canvas_focus: FocusHandle,
     loading: bool,
     error: Option<String>,
     status: WriteStatus,
@@ -77,8 +87,25 @@ pub struct RoutingPanel {
 
 impl EventEmitter<RoutingEvent> for RoutingPanel {}
 
+impl Render for RoutingPanel {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        RoutingPanel::render(self, cx)
+    }
+}
+
 impl RoutingPanel {
     pub fn new(
+        client: ApiClient,
+        project_id: String,
+        project_name: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut panel = Self::blank(client, project_id, project_name, cx);
+        panel.load(cx);
+        panel
+    }
+
+    fn blank(
         client: ApiClient,
         project_id: String,
         project_name: String,
@@ -112,7 +139,12 @@ impl RoutingPanel {
             draft: None,
             mode: EditMode::Canvas,
             selected_node: None,
+            selected_edge: None,
             viewport: Viewport::default(),
+            drag: None,
+            menu: None,
+            canvas_bounds: Rc::new(Cell::new(None)),
+            canvas_focus: cx.focus_handle(),
             loading: true,
             error: None,
             status: WriteStatus::default(),
@@ -130,8 +162,25 @@ impl RoutingPanel {
             connect_to: None,
             _observers: Vec::new(),
         };
-        panel.load(cx);
         panel
+    }
+
+    /// The panel on a policy and node kinds it is handed, with nothing fetched,
+    /// for a capture or an example. Nothing is saved.
+    pub fn preview(kinds: Vec<NodeKind>, policy: Policy, cx: &mut Context<Self>) -> Self {
+        let mut panel = Self::blank(ApiClient::new("http://127.0.0.1:9"), "preview".to_owned(), "Preview".to_owned(), cx);
+        panel.loading = false;
+        panel.error = None;
+        panel.kinds = kinds;
+        panel.policies = vec![policy.clone()];
+        panel.adopt(policy, cx);
+        panel
+    }
+
+    /// The pane as a capture draws it, with a step selected and a line half-pulled.
+    pub fn preview_gesture(&mut self, from: (&str, &str), end: (f64, f64), cx: &mut Context<Self>) {
+        self.drag = Some(canvas::Drag::connect(from.0, from.1, end));
+        cx.notify();
     }
 
     pub fn project_id(&self) -> &str {
@@ -187,6 +236,7 @@ impl RoutingPanel {
         let name = policy.name.clone();
         let account = policy.scope_account_id.clone().unwrap_or_default();
         self.draft = Some(policy);
+        self.selected_edge = None;
         self.selected_node = self
             .draft
             .as_ref()
@@ -263,6 +313,7 @@ impl RoutingPanel {
 
     fn select_node(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected_node = Some(id);
+        self.selected_edge = None;
         self.connect_from = None;
         self.connect_target = None;
         self.connect_to = None;
@@ -278,6 +329,23 @@ impl RoutingPanel {
         };
         let id = policy.add_node(&kind);
         self.selected_node = Some(id);
+        self.selected_edge = None;
+        self.reset_reports();
+        cx.notify();
+    }
+
+    /// Delete removes whatever the canvas has selected: a connection, else a step.
+    fn delete_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(policy) = self.draft.as_mut() else {
+            return;
+        };
+        if let Some(edge) = self.selected_edge.take() {
+            policy.disconnect(&edge);
+        } else if let Some(node) = self.selected_node.take() {
+            policy.remove_node(&node);
+        } else {
+            return;
+        }
         self.reset_reports();
         cx.notify();
     }

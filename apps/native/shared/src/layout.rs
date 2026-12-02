@@ -594,7 +594,7 @@ mod tests {
             config
                 .resolved
                 .slot_ids("autopilot.engineering/detail", "autopilot.engineering"),
-            ["activity", "task", "stages", "changes", "memory", "ci", "terminal"]
+            ["activity", "task", "stages", "changes", "memory", "ci", "terminal", "desktop"]
         );
         assert!(config
             .resolved

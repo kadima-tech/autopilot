@@ -63,7 +63,13 @@ test("the Head of Product asks a PM and gets its reply, with one line in each ma
   assert.match(pm.lease.task.message ?? "", /login redirect fix/);
   // There it reads and asks; it changes nothing.
   await assert.rejects(pm.tool("plan", { body: "x", expectedRevision: 0, summary: "x" }), /agent-to-agent thread/);
-  await assert.rejects(pm.tool("action", { requestKey: "k", reason: "r", action: { kind: "create_task", title: "x", objective: "", status: "backlog" } }), /agent-to-agent thread/);
+  // A board action that autonomy would wait on is refused: nobody sees a card in a thread.
+  await f.planning.saveSettings("atlas", { autonomy: "review" });
+  await assert.rejects(pm.tool("action", { requestKey: "k", reason: "r", action: { kind: "create_task", title: "x", objective: "", status: "backlog" } }), /needs the user's approval/);
+  // Under the project's own autonomy rule, the same action is applied from the thread.
+  await f.planning.saveSettings("atlas", { autonomy: "board" });
+  const created = await pm.tool("action", { requestKey: "k2", reason: "agreed with Head of Product", action: { kind: "create_task", title: "Fix login redirect", objective: "", status: "backlog" } });
+  assert.equal(created.result.status, "applied");
   await pm.end(answer);
 
   // The reply starts the Head of Product's next turn, which reads it as an agent's.

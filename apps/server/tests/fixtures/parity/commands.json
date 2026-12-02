@@ -879,7 +879,8 @@
               "autopilot.engineering/changes",
               "autopilot.engineering/memory",
               "autopilot.engineering/ci",
-              "autopilot.engineering/terminal"
+              "autopilot.engineering/terminal",
+              "autopilot.engineering/desktop"
             ],
             "autopilot.planning/tabs": [
               "autopilot.planning/conversation",
@@ -986,6 +987,7 @@
               "autopilot.engineering/all-work",
               "autopilot.engineering/changes",
               "autopilot.engineering/ci",
+              "autopilot.engineering/desktop",
               "autopilot.engineering/memory",
               "autopilot.engineering/stages",
               "autopilot.engineering/task",
@@ -1036,7 +1038,8 @@
                 "autopilot.engineering/changes",
                 "autopilot.engineering/memory",
                 "autopilot.engineering/ci",
-                "autopilot.engineering/terminal"
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
               ],
               "autopilot.planning/tabs": [
                 "autopilot.planning/conversation",
@@ -1187,6 +1190,13 @@
                     "kind": "tab",
                     "slot": "autopilot.engineering/detail",
                     "title": "Terminal"
+                  },
+                  {
+                    "handles": [],
+                    "id": "desktop",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Try it"
                   },
                   {
                     "group": "Project",
@@ -2136,6 +2146,7 @@
               "autopilot.engineering/all-work",
               "autopilot.engineering/changes",
               "autopilot.engineering/ci",
+              "autopilot.engineering/desktop",
               "autopilot.engineering/memory",
               "autopilot.engineering/stages",
               "autopilot.engineering/task",
@@ -2186,7 +2197,8 @@
                 "autopilot.engineering/changes",
                 "autopilot.engineering/memory",
                 "autopilot.engineering/ci",
-                "autopilot.engineering/terminal"
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
               ],
               "autopilot.planning/tabs": [
                 "autopilot.planning/conversation",
@@ -2299,7 +2311,8 @@
               "autopilot.engineering/changes",
               "autopilot.engineering/memory",
               "autopilot.engineering/ci",
-              "autopilot.engineering/terminal"
+              "autopilot.engineering/terminal",
+              "autopilot.engineering/desktop"
             ],
             "autopilot.planning/tabs": [
               "autopilot.planning/conversation",
@@ -2417,7 +2430,8 @@
               "autopilot.engineering/changes",
               "autopilot.engineering/memory",
               "autopilot.engineering/ci",
-              "autopilot.engineering/terminal"
+              "autopilot.engineering/terminal",
+              "autopilot.engineering/desktop"
             ],
             "autopilot.planning/tabs": [
               "autopilot.planning/conversation",
@@ -2568,7 +2582,8 @@
                 "autopilot.engineering/changes",
                 "autopilot.engineering/memory",
                 "autopilot.engineering/ci",
-                "autopilot.engineering/terminal"
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
               ],
               "autopilot.planning/tabs": [
                 "autopilot.planning/conversation",
@@ -2721,6 +2736,13 @@
                     "title": "Terminal"
                   },
                   {
+                    "handles": [],
+                    "id": "desktop",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Try it"
+                  },
+                  {
                     "group": "Project",
                     "handles": [],
                     "id": "all-work",
@@ -3673,7 +3695,8 @@
                 "autopilot.engineering/changes",
                 "autopilot.engineering/memory",
                 "autopilot.engineering/ci",
-                "autopilot.engineering/terminal"
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
               ],
               "autopilot.planning/tabs": [
                 "autopilot.planning/conversation",

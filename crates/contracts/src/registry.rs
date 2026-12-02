@@ -337,6 +337,8 @@ constants! {
     "VIRTUAL_DESKTOP_KINDS" => virtual_desktop::VIRTUAL_DESKTOP_KINDS,
     "VIRTUAL_DESKTOP_DEFAULT_KIND" => virtual_desktop::VIRTUAL_DESKTOP_DEFAULT_KIND,
     "VIRTUAL_DESKTOP_OPS" => virtual_desktop::VIRTUAL_DESKTOP_OPS,
+    "VIRTUAL_DESKTOP_VIEWER_OPS" => virtual_desktop::VIRTUAL_DESKTOP_VIEWER_OPS,
+    "MAX_KEPT_DESKTOPS" => virtual_desktop::MAX_KEPT_DESKTOPS,
     "APPLICATION_NAME_MAX" => applications::APPLICATION_NAME_MAX,
     "ENVIRONMENT_CHECK_STATE_LABELS" => labels(environments::EnvironmentCheckState::ALL, environments::EnvironmentCheckState::as_str, |v| v.label().into()),
     "ENVIRONMENT_HEALTH_LABELS" => labels(environments::EnvironmentHealth::ALL, environments::EnvironmentHealth::as_str, |v| v.label().into()),

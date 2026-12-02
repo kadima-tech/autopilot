@@ -615,7 +615,12 @@ pub struct InvestigateCredential {
 #[view]
 pub struct DesktopExec {
     pub request_id: String,
+    /// The run whose desktop it is; empty for a viewer operation, which names the workstream.
     pub run_id: String,
+    /// The workstream whose kept desktop a viewer operation (`state`, `resume`,
+    /// `frame`, `input`, `suspend`, `release`) is about; empty from the agent's tool.
+    #[contract(default)]
+    pub workstream_id: String,
     pub op: String,
     /// Which kind of desktop `start` boots (`container`, `microvm`, `macos`);
     /// empty from a control plane that predates kinds, which meant `macos`.
@@ -626,6 +631,13 @@ pub struct DesktopExec {
     /// The operation's arguments (`x`, `y`, `button`, `double`, `text`, `key`, `command`, `path`).
     pub args: serde_json::Map<String, serde_json::Value>,
     pub timeout_ms: i64,
+}
+
+/// Delete the kept virtual desktops of workstreams that were merged, archived
+/// or discarded. Ids the runtime holds no desktop for cost nothing.
+#[view]
+pub struct DesktopsRelease {
+    pub workstream_ids: Vec<String>,
 }
 
 /// Stop a running `investigate.exec`; it answers with its result so far.
@@ -676,6 +688,8 @@ pub enum ControlToWorker {
     InvestigateStop(InvestigateStop),
     #[serde(rename = "desktop.exec")]
     DesktopExec(DesktopExec),
+    #[serde(rename = "desktops.release")]
+    DesktopsRelease(DesktopsRelease),
     #[serde(rename = "broker.token.result")]
     BrokerTokenResult(BrokerTokenResult),
     #[serde(rename = "error")]
@@ -739,6 +753,9 @@ mod tests {
         .unwrap();
         let ControlToWorker::DesktopExec(older) = older else { panic!("desktop.exec") };
         assert_eq!(older.kind, "", "a control plane from before kinds sends none");
+        assert_eq!(older.workstream_id, "", "the agent's tool names a run, not a workstream");
+        let release: ControlToWorker = serde_json::from_value(json!({ "type": "desktops.release", "workstreamIds": ["ws_a"] })).unwrap();
+        assert_eq!(release, ControlToWorker::DesktopsRelease(DesktopsRelease { workstream_ids: vec!["ws_a".into()] }));
         let capabilities: WorkerCapabilities = serde_json::from_value(json!({ "adapters": [], "models": [], "cwdWorktrees": true, "desktop": true, "desktopKinds": ["container", "macos"] })).unwrap();
         assert_eq!(capabilities.desktop, Some(true));
         assert_eq!(capabilities.desktop_kinds, Some(vec!["container".into(), "macos".into()]));

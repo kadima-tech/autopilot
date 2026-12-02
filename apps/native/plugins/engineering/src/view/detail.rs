@@ -2187,6 +2187,10 @@ impl EngineeringScreen {
                     .update(cx, |panel, cx| panel.show(vec![(scope, "Workstream".to_owned())], cx));
                 self.terminal.clone().into_any_element()
             }
+            (None, Tab::Desktop) => {
+                self.desktop.update(cx, |desktop, cx| desktop.visit(&ws.id, cx));
+                self.desktop.clone().into_any_element()
+            }
             (None, Tab::Verify) => {
                 let project = self.app.project(&ws.project_id).cloned();
                 self.verify

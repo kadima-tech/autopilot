@@ -23,6 +23,7 @@ mod playbook;
 mod plugin;
 pub mod reorder;
 mod routing;
+pub use routing::RoutingPanel;
 mod settings;
 mod supervisor;
 mod tools;

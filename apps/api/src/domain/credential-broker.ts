@@ -598,7 +598,7 @@ export async function resolveBilling(
 /** A lease-bound mint capability; null for a credits run. */
 export async function issueBrokerCapability(
   db: Db,
-  input: { leaseId: string; billing: LeaseBilling; account: Row | null; turnId?: string },
+  input: { leaseId: string; billing: LeaseBilling; account: Row | null; turnId?: string; turnTable?: "chat_turns" | "node_turns" },
 ): Promise<LeaseBrokerCapability | null> {
   if (input.billing.mode !== "subscription" || !input.account) return null;
   const token = randomBytes(32).toString("base64url");
@@ -606,7 +606,7 @@ export async function issueBrokerCapability(
   // A workstream run holds a `leases` row; a chat turn keeps its lease on the turn.
   await db.rows(
     input.turnId
-      ? `update chat_turns set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1`
+      ? `update ${input.turnTable ?? "chat_turns"} set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1`
       : `update leases set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1`,
     [input.turnId ?? input.leaseId, token, String(input.account.id), generation],
   );
@@ -639,6 +639,8 @@ export async function billChatTurn(
   db: Db,
   input: {
     turnId: string;
+    /** The table the turn lives in: a node turn is not a chat turn. */
+    turnTable?: "chat_turns" | "node_turns";
     leaseId: string;
     adapter: string;
     profileId?: string | null;
@@ -656,6 +658,7 @@ export async function billChatTurn(
   const broker = await issueBrokerCapability(db, {
     leaseId: input.leaseId,
     turnId: input.turnId,
+    turnTable: input.turnTable,
     billing: resolved.billing,
     account: resolved.account,
   });
@@ -847,6 +850,27 @@ async function turnForCapability(db: Db, token: string): Promise<LeaseAccess | n
        from chat_turns t
        join runtimes rt on rt.id = t.runtime_id
       where t.broker_token = $1 and t.status = 'running' and t.expires_at > now()
+      limit 1`,
+    [token],
+  );
+  if (!row) return nodeTurnForCapability(db, token);
+  if (row.approval_state !== "approved") return null;
+  return {
+    leaseId: String(row.lease_id),
+    runId: String(row.id),
+    runtimeId: String(row.runtime_id),
+    accountId: String(row.broker_account_id ?? ""),
+    generation: Number(row.broker_generation ?? 0),
+  };
+}
+
+/** The running node turn (Review, Discovery) a capability was issued to, on the same terms. */
+async function nodeTurnForCapability(db: Db, token: string): Promise<LeaseAccess | null> {
+  const row = await db.one<Row>(
+    `select t.id, t.lease_id, t.runtime_id, t.broker_account_id, t.broker_generation, rt.approval_state
+       from node_turns t
+       join runtimes rt on rt.id = t.runtime_id
+      where t.broker_token = $1 and t.status = 'running' and t.lease_expires_at > now()
       limit 1`,
     [token],
   );
