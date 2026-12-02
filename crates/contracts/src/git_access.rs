@@ -7,6 +7,11 @@ use serde_json::Value;
 
 use crate::harness_credentials::{open_sealed_value, seal_bytes_for_recipient, SealedBoxEnvelope};
 
+/// The pre-receive hook of the git endpoint: only the lease's push ref may move, and nothing may be deleted.
+pub fn git_pre_receive_hook() -> &'static str {
+    crate::constants::text("GIT_PRE_RECEIVE_HOOK")
+}
+
 /// One git configuration entry passed through `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>`.
 pub type GitConfigEntry = (String, String);
 

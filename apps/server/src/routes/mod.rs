@@ -8,6 +8,8 @@ mod client_devices;
 mod commands;
 mod debug;
 mod design;
+mod diffs;
+mod git;
 mod harnesses;
 mod health;
 mod investigations;
@@ -44,6 +46,8 @@ pub fn router() -> Router<AppState> {
         .merge(commands::routes())
         .merge(debug::routes())
         .merge(design::routes())
+        .merge(diffs::routes())
+        .merge(git::routes())
         .merge(harnesses::routes())
         .merge(health::routes())
         .merge(investigations::routes())

@@ -5,7 +5,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { promisify } from "node:util";
-import { gitConfigEnv, type GitConfigEntry } from "@autopilot/contracts";
+import { GIT_PRE_RECEIVE_HOOK, gitConfigEnv, type GitConfigEntry } from "@autopilot/contracts";
 
 const run = promisify(execFile);
 
@@ -34,32 +34,6 @@ export type GitAuthorizer = (token: string, repoId: string) => GitGrant | null |
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
 
-/**
- * Rejects every ref update except the lease's push ref, and every deletion.
- *
- * Git's own `receive.hideRefs` also refuses hidden refs, but the workstream
- * branch must stay advertised so a push sends only new objects, so the branch
- * itself is guarded here.
- */
-const PRE_RECEIVE = `#!/bin/sh
-# Installed by Autopilot for pushes through /api/git (apps/api/src/domain/git-http.ts).
-if [ -z "$AUTOPILOT_PUSH_REF" ]; then
-  echo "autopilot: this repository accepts pushes only through a lease" >&2
-  exit 1
-fi
-status=0
-while read -r old new ref; do
-  if [ "$ref" != "$AUTOPILOT_PUSH_REF" ]; then
-    echo "autopilot: this lease may push only $AUTOPILOT_PUSH_REF, not $ref" >&2
-    status=1
-  fi
-  case "$new" in
-    *[!0]*) ;;
-    *) echo "autopilot: deleting $ref is not allowed" >&2; status=1 ;;
-  esac
-done
-exit $status
-`;
 
 /** Where `git http-backend` lives, or null when this git has none. */
 export async function findHttpBackend(): Promise<string | null> {
@@ -108,7 +82,7 @@ export class GitHttpBackend {
     const hooksDir = path.join(path.resolve(dataDir), "git-hooks");
     await mkdir(hooksDir, { recursive: true });
     const hook = path.join(hooksDir, "pre-receive");
-    await writeFile(hook, PRE_RECEIVE, "utf8");
+    await writeFile(hook, GIT_PRE_RECEIVE_HOOK, "utf8");
     await chmod(hook, 0o755);
     return new GitHttpBackend(path.join(path.resolve(dataDir), "repos"), hooksDir, backend, authorize);
   }
