@@ -7,13 +7,18 @@
 //! by `autopilot_contracts::commands::parse_command`, which validates every
 //! type exactly as the TypeScript schemas do.
 
+use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::CommandInput;
-use serde_json::{json, Value};
-use sqlx::PgPool;
+use autopilot_contracts::configuration::ConfigurationRequestView;
+use autopilot_contracts::stream::{ticket_access, StreamHintKind};
+use serde_json::{json, Map, Value};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
-use crate::domain::{app_settings, client_devices, design_tickets, harness_profiles, jev_routing, note_capture, projects, workspace};
+use crate::domain::store::append_chat;
+use crate::domain::{app_settings, client_devices, configuration, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
+use crate::stream;
 
 /// The command types this server runs.
 pub const PORTED: &[&str] = &[
@@ -34,6 +39,12 @@ pub const PORTED: &[&str] = &[
     "harness.profile.delete",
     "project.application.save",
     "project.routing.save",
+    "project.mcp.save",
+    "project.mcp.remove",
+    "project.mcp.credential",
+    "project.mcp.oauth.disconnect",
+    "config.value.save",
+    "config.value.revoke",
 ];
 
 pub fn is_ported(kind: &str) -> bool {
@@ -55,6 +66,27 @@ fn answer(outcome: Result<Value, String>) -> Value {
         Ok(result) => done(result),
         Err(error) => refused(error),
     }
+}
+
+/// Commit a project MCP write, telling open clients the projects changed when it succeeded.
+async fn commit_projects<T>(mut tx: Transaction<'_, Postgres>, outcome: &Result<T, String>) -> sqlx::Result<()> {
+    if outcome.is_ok() {
+        stream::publish_hint(&mut tx, StreamHintKind::Projects).await?;
+    }
+    tx.commit().await
+}
+
+/// One event per write, so an open card and its transcript fold the latest state.
+async fn publish_configuration_update(tx: &mut PgConnection, request: &ConfigurationRequestView) -> anyhow::Result<()> {
+    let payload: Map<String, Value> = serde_json::from_value(json!({
+        "requestId": request.id,
+        "status": request.status,
+        "scope": request.value_scope,
+        "setBy": request.set_by,
+        "setAt": request.set_at,
+    }))?;
+    append_chat(tx, ChatSurface::Planning, &request.conversation_id, None, "config.updated", &payload, SETTINGS_ACTOR).await?;
+    Ok(())
 }
 
 /// Run one ported command. A type that is not ported is a programming error:
@@ -109,6 +141,50 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         },
         CommandInput::ProjectApplicationSave(input) => answer(projects::save_application(db, input).await?),
         CommandInput::ProjectRoutingSave(input) => answer(jev_routing::save_project_routing(db, input).await?),
+        CommandInput::ProjectMcpSave(input) => {
+            let mut tx = db.begin().await?;
+            let saved = project_mcps::save_project_mcp(&mut tx, &input.project_id, input.mcp_id.as_deref(), &input.fields).await?;
+            commit_projects(tx, &saved).await?;
+            answer(saved.map(|(mcp, created)| json!({ "mcp": mcp, "created": created })))
+        }
+        CommandInput::ProjectMcpRemove(input) => {
+            let mut tx = db.begin().await?;
+            let removed = project_mcps::remove_project_mcp(&mut tx, &input.project_id, &input.mcp_id).await?;
+            commit_projects(tx, &removed).await?;
+            answer(removed.map(|name| json!({ "mcpId": input.mcp_id, "name": name })))
+        }
+        CommandInput::ProjectMcpCredential(input) => {
+            let mut tx = db.begin().await?;
+            let requested = project_mcps::request_project_mcp_credential(&mut tx, &input.project_id, &input.mcp_id, &input.env_var).await?;
+            tx.commit().await?;
+            answer(requested.map(|request| json!({ "request": request })))
+        }
+        CommandInput::ProjectMcpOAuthDisconnect(input) => {
+            let mut tx = db.begin().await?;
+            let disconnected = project_mcps::disconnect_project_mcp_oauth(&mut tx, &input.project_id, &input.mcp_id).await?;
+            commit_projects(tx, &disconnected).await?;
+            answer(disconnected.map(|mcp| json!({ "mcp": mcp })))
+        }
+        CommandInput::ConfigValueSave(input) => {
+            let mut tx = db.begin().await?;
+            let saved = configuration::save_configuration_value(&mut tx, &input.request_id, &input.value, input.scope, SETTINGS_ACTOR).await?;
+            if let Ok(request) = &saved {
+                publish_configuration_update(&mut tx, request).await?;
+                // A ticket discovery blocked on this value starts now.
+                stream::publish(&mut tx, &ticket_access(&request.project_id)).await?;
+            }
+            tx.commit().await?;
+            answer(saved.map(|request| json!({ "request": request })))
+        }
+        CommandInput::ConfigValueRevoke(input) => {
+            let mut tx = db.begin().await?;
+            let revoked = configuration::revoke_configuration_value(&mut tx, &input.request_id).await?;
+            if let Ok(request) = &revoked {
+                publish_configuration_update(&mut tx, request).await?;
+            }
+            tx.commit().await?;
+            answer(revoked.map(|request| json!({ "request": request })))
+        }
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }

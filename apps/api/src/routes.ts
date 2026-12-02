@@ -20,7 +20,6 @@ import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { WorkerHub } from "./domain/worker-hub";
 import { completeSetupStep, storeAccessCredential } from "./domain/access-grants";
-import { listProjectMcps } from "./domain/project-mcps";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { mintBrokerToken } from "./domain/credential-broker";
 import { trackerDriver } from "./domain/trackers";
@@ -185,17 +184,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const project = await loadProjectView(db, req.params.id);
     if (!project) return reply.code(404).send({ error: "not found" });
     return { project };
-  });
-
-  /**
-   * The project's MCP servers for its MCPs tab: each one's state, which of its
-   * credentials are stored (never a value) and the agents granted it, plus the
-   * agents the project can grant. Writes are the `project.mcp.*` commands.
-   */
-  app.get("/api/projects/:id/mcps", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const view = await listProjectMcps(db, req.params.id);
-    if (!view) return reply.code(404).send({ ok: false, error: "Unknown project" });
-    return view;
   });
 
   /**

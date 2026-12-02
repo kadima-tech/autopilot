@@ -1,5 +1,6 @@
 import pg from "pg";
 import { STREAM_NOTIFY_CHANNEL, readBridgedMessage, type RuntimeControlMessage } from "@autopilot/contracts";
+import { ticketAccessChanged } from "./discovery-requests";
 import type { EventStore, StreamMessage } from "./store";
 
 /**
@@ -18,6 +19,10 @@ export async function publishBridged(store: EventStore, payload: string, runtime
   if (message.kind === "runtime-control") {
     if (!runtimeControl) return false;
     await runtimeControl(message);
+    return true;
+  }
+  if (message.kind === "ticket-access") {
+    await ticketAccessChanged(message.projectId).catch(() => {});
     return true;
   }
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);

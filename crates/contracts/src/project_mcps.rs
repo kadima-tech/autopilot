@@ -3,6 +3,7 @@
 //! are never part of these types; a lease carries them sealed to the runtime.
 
 use crate::harness_credentials::SealedBoxEnvelope;
+use crate::schema::js_is_whitespace;
 use crate::{contract, view};
 
 #[contract]
@@ -22,7 +23,15 @@ pub enum ProjectMcpAuth {
 
 pub const PROJECT_MCP_TRANSPORTS: &[&str] = ProjectMcpTransport::WIRE;
 pub const PROJECT_MCP_AUTHS: &[&str] = ProjectMcpAuth::WIRE;
-pub const PROJECT_MCP_STATUSES: &[&str] = &["configured", "missing_credentials", "needs_sign_in", "unavailable"];
+#[contract]
+pub enum ProjectMcpStatus {
+    Configured,
+    MissingCredentials,
+    NeedsSignIn,
+    Unavailable,
+}
+
+pub const PROJECT_MCP_STATUSES: &[&str] = ProjectMcpStatus::WIRE;
 /// The agent key for the project manager and its breakouts.
 pub const PROJECT_MCP_PM_AGENT: &str = "pm";
 pub const PROJECT_MCP_NAME_MAX: usize = 80;
@@ -68,6 +77,111 @@ pub struct ProjectMcpFields {
     /// Harness ids, and `pm` for the project manager.
     #[contract(max = PROJECT_MCP_ACCESS_MAX, items(trim, min = 1, max = 80), default)]
     pub access: Vec<String>,
+}
+
+/// Why these fields cannot be saved, or `None` (`projectMcpProblem`).
+pub fn project_mcp_problem(fields: &ProjectMcpFields) -> Option<String> {
+    let command = fields.command.as_deref().map(str::trim).unwrap_or("");
+    if fields.transport == ProjectMcpTransport::Stdio && command.is_empty() {
+        return Some("A stdio MCP server needs the command that starts it.".into());
+    }
+    if fields.auth == ProjectMcpAuth::Oauth && fields.transport != ProjectMcpTransport::Http {
+        return Some("Only an HTTP MCP server can sign in with OAuth.".into());
+    }
+    if fields.auth == ProjectMcpAuth::Oauth && !fields.credentials.is_empty() {
+        return Some("An OAuth MCP server signs in through the browser; it lists no credentials.".into());
+    }
+    if fields.transport == ProjectMcpTransport::Http && !is_http_url(fields.url.as_deref().map(str::trim).unwrap_or("")) {
+        return Some("An HTTP MCP server needs its http:// or https:// URL.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for credential in &fields.credentials {
+        if !seen.insert(credential.env_var.as_str()) {
+            return Some(format!("{} is listed twice.", credential.env_var));
+        }
+    }
+    None
+}
+
+/// `/^https?:\/\/\S+$/i`.
+fn is_http_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
+    rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(js_is_whitespace))
+}
+
+/// The credential store key for one of a server's credentials.
+pub fn project_mcp_credential_key(mcp_id: &str, env_var: &str) -> String {
+    format!("mcp:{mcp_id}:{env_var}")
+}
+
+/// The credential store key for a server's OAuth tokens and client registration.
+pub fn project_mcp_oauth_key(mcp_id: &str) -> String {
+    format!("mcp:{mcp_id}:oauth")
+}
+
+/// A server's state: missing credentials or a sign-in first, then the last run's error.
+pub fn project_mcp_status(missing_credentials: usize, needs_sign_in: bool, last_error: Option<&str>) -> ProjectMcpStatus {
+    if missing_credentials > 0 {
+        ProjectMcpStatus::MissingCredentials
+    } else if needs_sign_in {
+        ProjectMcpStatus::NeedsSignIn
+    } else if last_error.is_some_and(|error| !error.is_empty()) {
+        ProjectMcpStatus::Unavailable
+    } else {
+        ProjectMcpStatus::Configured
+    }
+}
+
+/// An OAuth server's sign-in, never a token.
+#[view]
+pub struct ProjectMcpOAuthView {
+    pub connected: bool,
+    pub expires_at: Option<String>,
+    pub error: Option<String>,
+}
+
+#[view]
+pub struct ProjectMcpCredentialView {
+    pub env_var: String,
+    pub label: String,
+    pub stored: bool,
+}
+
+#[view]
+pub struct ProjectMcpView {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub description: String,
+    pub transport: ProjectMcpTransport,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub url: Option<String>,
+    pub credentials: Vec<ProjectMcpCredentialView>,
+    pub auth: ProjectMcpAuth,
+    pub oauth_client_id: Option<String>,
+    pub oauth: Option<ProjectMcpOAuthView>,
+    pub access: Vec<String>,
+    pub status: ProjectMcpStatus,
+    pub last_error: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// One agent a server can be granted to.
+#[view]
+pub struct ProjectMcpAgentView {
+    pub key: String,
+    pub label: String,
+}
+
+#[view]
+pub struct ProjectMcpsView {
+    pub project_id: String,
+    pub agents: Vec<ProjectMcpAgentView>,
+    pub servers: Vec<ProjectMcpView>,
 }
 
 /// `project.mcp.save`: add (no `mcp_id`) or change one server.
@@ -156,4 +270,61 @@ pub struct LeaseMcp {
     /// `{ [secret]: value }` as JSON, sealed to the claiming runtime's key.
     #[contract(optional)]
     pub secrets: Option<SealedBoxEnvelope>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fields(transport: ProjectMcpTransport) -> ProjectMcpFields {
+        ProjectMcpFields {
+            name: "Docs".into(),
+            description: String::new(),
+            transport,
+            command: None,
+            args: Vec::new(),
+            url: None,
+            credentials: Vec::new(),
+            auth: ProjectMcpAuth::Credentials,
+            oauth_client_id: None,
+            access: Vec::new(),
+        }
+    }
+
+    fn credential(env_var: &str) -> ProjectMcpCredential {
+        ProjectMcpCredential { env_var: env_var.into(), label: env_var.into() }
+    }
+
+    #[test]
+    fn problems_are_the_ones_project_mcp_problem_reports() {
+        let mut stdio = fields(ProjectMcpTransport::Stdio);
+        assert_eq!(project_mcp_problem(&stdio).as_deref(), Some("A stdio MCP server needs the command that starts it."));
+        stdio.command = Some("npx".into());
+        assert_eq!(project_mcp_problem(&stdio), None);
+        stdio.auth = ProjectMcpAuth::Oauth;
+        assert_eq!(project_mcp_problem(&stdio).as_deref(), Some("Only an HTTP MCP server can sign in with OAuth."));
+
+        let mut http = fields(ProjectMcpTransport::Http);
+        for url in [None, Some("ftp://x"), Some("https://"), Some("https://a b"), Some("http://a\u{FEFF}b")] {
+            http.url = url.map(str::to_string);
+            assert_eq!(project_mcp_problem(&http).as_deref(), Some("An HTTP MCP server needs its http:// or https:// URL."), "{url:?}");
+        }
+        http.url = Some("HTTPS://docs.example/mcp".into());
+        assert_eq!(project_mcp_problem(&http), None);
+        http.credentials = vec![credential("TOKEN"), credential("TOKEN")];
+        assert_eq!(project_mcp_problem(&http).as_deref(), Some("TOKEN is listed twice."));
+        http.auth = ProjectMcpAuth::Oauth;
+        assert_eq!(project_mcp_problem(&http).as_deref(), Some("An OAuth MCP server signs in through the browser; it lists no credentials."));
+    }
+
+    #[test]
+    fn status_puts_what_the_user_must_give_first() {
+        assert_eq!(project_mcp_status(1, true, Some("down")), ProjectMcpStatus::MissingCredentials);
+        assert_eq!(project_mcp_status(0, true, Some("down")), ProjectMcpStatus::NeedsSignIn);
+        assert_eq!(project_mcp_status(0, false, Some("down")), ProjectMcpStatus::Unavailable);
+        assert_eq!(project_mcp_status(0, false, Some("")), ProjectMcpStatus::Configured);
+        assert_eq!(ProjectMcpStatus::MissingCredentials.as_str(), "missing_credentials");
+        assert_eq!(project_mcp_credential_key("pmcp_1", "TOKEN"), "mcp:pmcp_1:TOKEN");
+        assert_eq!(project_mcp_oauth_key("pmcp_1"), "mcp:pmcp_1:oauth");
+    }
 }
