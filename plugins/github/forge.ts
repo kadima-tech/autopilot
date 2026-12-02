@@ -90,9 +90,7 @@ class GitHubProvider implements RepoProvider {
   ci = githubCi(() => this.token());
   deployments = githubDeployments(() => this.token());
 
-  matchesRemote(host: string): boolean {
-    return host === "github.com" || host.endsWith(".github.com") || host.includes("github");
-  }
+  readonly remoteHostsContaining = ["github"];
 
   /** Set by the plugin: it owns the account credential and the project connections. */
   repositories?: RepositoryCatalog;

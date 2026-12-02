@@ -12,6 +12,7 @@ use anyhow::Result;
 use autopilot_contracts::harnesses::{
     harness_definitions_problem, plugin_harness_definitions, set_harness_definitions, HarnessDefinition,
 };
+use autopilot_contracts::views::PluginsInEffect;
 use autopilot_contracts::workspace::{active_plugins, PluginManifest};
 use sqlx::PgPool;
 
@@ -107,20 +108,20 @@ fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlug
     contributions
 }
 
-/// The keys of the tools the plugins in effect register.
+/// What the plugins in effect provide: their tool keys, trackers and forges.
 ///
 /// Plugins still run in the TypeScript API, which records what they provide
 /// in `plugin_runtime` after every reload; this reads that record. Before the
-/// first reload there is none, and no plugin tool is in effect.
-pub async fn plugin_tools_in_effect(db: &PgPool) -> sqlx::Result<HashSet<String>> {
+/// first reload there is none, and no plugin provides anything.
+pub async fn plugins_in_effect(db: &PgPool) -> sqlx::Result<PluginsInEffect> {
     let provides: Option<serde_json::Value> =
         sqlx::query_scalar("select provides from plugin_runtime where id = 'current'").fetch_optional(db).await?;
-    Ok(provides
-        .as_ref()
-        .and_then(|provides| provides.get("tools"))
-        .and_then(serde_json::Value::as_array)
-        .map(|keys| keys.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default())
+    Ok(provides.and_then(|provides| serde_json::from_value(provides).ok()).unwrap_or_default())
+}
+
+/// The keys of the tools the plugins in effect register.
+pub async fn plugin_tools_in_effect(db: &PgPool) -> sqlx::Result<HashSet<String>> {
+    Ok(plugins_in_effect(db).await?.tools.into_iter().collect())
 }
 
 /// Put the built-in harness plugins in effect, as the server does at start. Tests only.

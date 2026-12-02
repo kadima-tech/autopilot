@@ -1,5 +1,5 @@
 import type { Db } from "../../apps/api/src/db";
-import { parseJson } from "../../apps/api/src/domain/project-integrations";
+import { parseJson, publishIntegrationViews } from "../../apps/api/src/domain/project-integrations";
 
 type Row = Record<string, any>;
 
@@ -133,6 +133,7 @@ async function adoptProjectCredential(
     `update project_integrations set config = $2::jsonb, updated_at = now() where id = $1`,
     [source.id, JSON.stringify(withoutGithubCredential(source.config))],
   );
+  await publishIntegrationViews(db, { provider: "github" });
   return credential;
 }
 
@@ -199,6 +200,7 @@ export async function saveGithubAccount(
       [id],
     );
   }
+  await publishIntegrationViews(db, { provider: "github" });
 }
 
 /** Merge a renewed token into the stored account credential. */
@@ -210,4 +212,5 @@ export async function patchGithubAccount(
   const host = hostOf(apiBaseUrl);
   const current = (await loadGithubAccount(db, host)) ?? {};
   await writeAccount(db, host, { ...current, ...patch });
+  await publishIntegrationViews(db, { provider: "github" });
 }

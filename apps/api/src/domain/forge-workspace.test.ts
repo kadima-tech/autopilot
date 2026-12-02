@@ -146,7 +146,7 @@ function fakeForge() {
   const provider = {
     id: "fake-forge",
     label: "Fake forge",
-    matchesRemote: (host: string) => host === "forge.example",
+    remoteHostsContaining: ["forge.example"],
     gitEnv: async (remoteUrl?: string | null) => {
       credentialsFor.push(String(remoteUrl));
       return state.credential ? { FAKE_FORGE_TOKEN: state.token } : {};

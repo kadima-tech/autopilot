@@ -31,6 +31,29 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+/// Store the complete tab order: the given ids first (unknown and repeated
+/// ones skipped), then every other project in its current order. Answers
+/// every project's view.
+pub async fn reorder(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Result<Value, String>> {
+    let existing: Vec<String> = sqlx::query_scalar("select id from projects order by sort_order asc, created_at asc").fetch_all(db).await?;
+    let mut ordered: Vec<&String> = Vec::new();
+    for id in project_ids.iter().chain(&existing) {
+        if existing.contains(id) && !ordered.contains(&id) {
+            ordered.push(id);
+        }
+    }
+    if ordered.is_empty() {
+        return Ok(Err("There are no projects to reorder".into()));
+    }
+    let mut tx = db.begin().await?;
+    for (index, id) in ordered.iter().enumerate() {
+        sqlx::query("update projects set sort_order = $2 where id = $1").bind(id).bind(index as i32).execute(&mut *tx).await?;
+    }
+    publish_hint(&mut tx, StreamHintKind::Projects).await?;
+    tx.commit().await?;
+    Ok(Ok(json!({ "projects": crate::domain::views::list_project_views(db, &[]).await? })))
+}
+
 /// Add (no `application_id`), rename, relink or remove one of a project's
 /// applications; the project's applications after the change.
 pub async fn save_application(db: &PgPool, input: &ProjectApplicationSave) -> sqlx::Result<Result<Value, String>> {

@@ -44,7 +44,7 @@ function forge(signals: DeploymentSignals, calls: string[] = []): RepoProvider {
   return {
     id: "fakeforge",
     label: "Fake forge",
-    matchesRemote: (host: string) => host === "git.test",
+    remoteHostsContaining: ["git.test"],
     deployments: source,
   } as unknown as RepoProvider;
 }
@@ -179,7 +179,7 @@ test("a forge that fails leaves the placeholder inventory unknown, not invented"
     {
       id: "fakeforge",
       label: "Fake",
-      matchesRemote: () => true,
+      remoteHostsContaining: [""],
       deployments: {
         async signals() {
           throw new Error("rate limited");

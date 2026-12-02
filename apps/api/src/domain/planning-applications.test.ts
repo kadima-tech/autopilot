@@ -24,7 +24,7 @@ async function fixture(configuration: Record<string, unknown> = { planning: { au
   setForges([{
     id: "fake",
     label: "Fake",
-    matchesRemote: (host: string) => host === "fake.test",
+    remoteHostsContaining: ["fake.test"],
     repositories: {
       async list() { return { repositories: [choice("kadima-tech/autopilot-web")], truncated: false }; },
       async create() { throw new Error("not used"); },

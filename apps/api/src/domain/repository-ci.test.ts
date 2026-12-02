@@ -11,7 +11,7 @@ function forge(id: string, label: string, ci: CiSource, matches: string): RepoPr
     changeReads += 1;
     return { number, headSha: changeHeadAnswer };
   };
-  return { id, label, ciLabel: `${label} CI`, ci, getChangeRequest, matchesRemote: (host: string) => host.includes(matches) } as unknown as RepoProvider;
+  return { id, label, ciLabel: `${label} CI`, ci, getChangeRequest, remoteHostsContaining: [matches] } as unknown as RepoProvider;
 }
 
 /** How often the fake forge was asked for a change request, and the head it answers. */

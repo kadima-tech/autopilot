@@ -1,0 +1,81 @@
+//! The forge registry, read side. Port of `providerForRemote`
+//! (`apps/api/src/domain/providers/index.ts`) and `remoteHost`
+//! (`providers/types.ts`). Forges are plugins that run in the TypeScript API;
+//! which ones are in effect is read from `plugin_runtime`
+//! (`plugins::plugins_in_effect`).
+
+use std::sync::LazyLock;
+
+use autopilot_contracts::views::ForgeInEffect;
+use regex::Regex;
+
+/// The platform's own fallback, for a repository no forge owns.
+pub const LOCAL_PROVIDER: &str = "local";
+
+/// The host of `git@host:owner/name` or of a URL (with its port, as `URL#host`).
+pub fn remote_host(remote_url: Option<&str>) -> Option<String> {
+    static SSH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^@]+@([^:]+):").unwrap());
+    let remote_url = remote_url.filter(|url| !url.is_empty())?;
+    if let Some(captures) = SSH.captures(remote_url) {
+        return Some(captures[1].to_string());
+    }
+    let url = url::Url::parse(remote_url).ok()?;
+    let host = url.host_str().filter(|host| !host.is_empty())?;
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    })
+}
+
+/// The id of the provider that owns a remote: an explicit choice of a provider
+/// in effect wins; otherwise the first forge whose host pattern matches, else
+/// the local fallback.
+pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, explicit: Option<&str>) -> String {
+    if let Some(explicit) = explicit.filter(|id| !id.is_empty()) {
+        if explicit == LOCAL_PROVIDER || forges.iter().any(|forge| forge.id == explicit) {
+            return explicit.to_string();
+        }
+    }
+    let host = remote_host(remote_url).unwrap_or_default().to_lowercase();
+    if host.is_empty() {
+        return LOCAL_PROVIDER.to_string();
+    }
+    forges
+        .iter()
+        .find(|forge| forge.remote_hosts_containing.iter().any(|part| host.contains(part.as_str())))
+        .map_or_else(|| LOCAL_PROVIDER.to_string(), |forge| forge.id.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn forges() -> Vec<ForgeInEffect> {
+        vec![
+            ForgeInEffect { id: "github".into(), label: "GitHub".into(), remote_hosts_containing: vec!["github".into()] },
+            ForgeInEffect { id: "gitlab".into(), label: "GitLab".into(), remote_hosts_containing: vec!["gitlab".into()] },
+        ]
+    }
+
+    #[test]
+    fn hosts_are_read_from_scp_and_url_remotes() {
+        assert_eq!(remote_host(Some("git@github.com:acme/web.git")).as_deref(), Some("github.com"));
+        assert_eq!(remote_host(Some("https://gitlab.example.com:8443/acme/web")).as_deref(), Some("gitlab.example.com:8443"));
+        assert_eq!(remote_host(Some("https://github.com:443/acme/web")).as_deref(), Some("github.com"));
+        assert_eq!(remote_host(Some("/srv/git/web.git")), None);
+        assert_eq!(remote_host(Some("file:///srv/git/web.git")), None);
+        assert_eq!(remote_host(None), None);
+    }
+
+    #[test]
+    fn a_remote_belongs_to_the_first_matching_forge_else_local() {
+        let forges = forges();
+        assert_eq!(provider_for_remote(&forges, Some("git@GitHub.com:acme/web.git"), None), "github");
+        assert_eq!(provider_for_remote(&forges, Some("https://gitlab.acme.io/a/b"), None), "gitlab");
+        assert_eq!(provider_for_remote(&forges, Some("https://example.com/a/b"), None), "local");
+        assert_eq!(provider_for_remote(&forges, Some("https://github.com/a/b"), Some("gitlab")), "gitlab");
+        assert_eq!(provider_for_remote(&forges, Some("https://github.com/a/b"), Some("local")), "local");
+        assert_eq!(provider_for_remote(&forges, Some("https://github.com/a/b"), Some("bitbucket")), "github");
+        assert_eq!(provider_for_remote(&[], Some("https://github.com/a/b"), None), "local");
+    }
+}

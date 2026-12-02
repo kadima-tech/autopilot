@@ -493,7 +493,7 @@ Served by the TypeScript API.
 
 ### project.reorder
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

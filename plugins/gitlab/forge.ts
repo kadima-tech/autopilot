@@ -35,9 +35,7 @@ class GitLabProvider implements RepoProvider {
     () => this.token(),
   );
 
-  matchesRemote(host: string): boolean {
-    return host.includes("gitlab");
-  }
+  readonly remoteHostsContaining = ["gitlab"];
 
   private get baseUrl(): string {
     const host = process.env.GITLAB_HOST ?? "gitlab.com";

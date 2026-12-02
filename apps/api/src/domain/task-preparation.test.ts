@@ -124,7 +124,7 @@ test("a preparation failure fails the run on its workstream, naming the account 
     {
       id: "fake-forge",
       label: "Fake forge",
-      matchesRemote: (host: string) => host === "forge.example",
+      remoteHostsContaining: ["forge.example"],
       detect: async () => ({ account: "octo" }),
     } as unknown as RepoProvider,
   ]);

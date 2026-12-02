@@ -35,6 +35,11 @@ function registry(): RepoProvider[] {
   return [...forges, local];
 }
 
+/** The forges in effect, in registration order, without the local fallback. */
+export function forgesInEffect(): RepoProvider[] {
+  return [...forges];
+}
+
 export function getProvider(id: string): RepoProvider | null {
   return registry().find((provider) => provider.id === id) ?? null;
 }
@@ -71,7 +76,7 @@ export async function providerForRemote(remoteUrl: string | null, explicit?: str
   }
   const host = (remoteHost(remoteUrl) ?? "").toLowerCase();
   if (!host) return local;
-  return forges.find((forge) => forge.matchesRemote?.(host)) ?? local;
+  return forges.find((forge) => forge.remoteHostsContaining?.some((part) => host.includes(part))) ?? local;
 }
 
 /** The environment git needs to reach `remoteUrl`: its forge's credential, or nothing. */

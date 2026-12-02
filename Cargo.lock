@@ -751,6 +751,7 @@ dependencies = [
  "indexmap",
  "libc",
  "pglite-rs",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
@@ -760,6 +761,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower",
+ "url",
 ]
 
 [[package]]

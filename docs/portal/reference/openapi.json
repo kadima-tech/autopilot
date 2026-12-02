@@ -36030,8 +36030,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/projects.rs",
         "security": [
           {
             "operatorToken": []
@@ -36091,8 +36091,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/projects.rs",
         "security": [
           {
             "operatorToken": []
@@ -36381,8 +36381,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/projects.rs",
         "security": [
           {
             "operatorToken": []
