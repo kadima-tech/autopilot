@@ -10,10 +10,6 @@ import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
 import { loadConductorImportStatus } from "./domain/conductor";
-import {
-  listDesignReviewSummaries,
-  loadDesignReviewView,
-} from "./domain/design-review";
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { WorkerHub } from "./domain/worker-hub";
@@ -107,31 +103,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
-
-  /** Reviews attached to a project, a design ticket or the feature it serves. */
-  app.get(
-    "/api/design/reviews",
-    async (
-      req: FastifyRequest<{
-        Querystring: { projectId?: string; projectTaskId?: string; designForTaskId?: string };
-      }>,
-    ) => {
-      return {
-        reviews: await listDesignReviewSummaries(db, {
-          projectId: req.query.projectId?.trim() || undefined,
-          projectTaskId: req.query.projectTaskId?.trim() || undefined,
-          designForTaskId: req.query.designForTaskId?.trim() || undefined,
-        }),
-      };
-    },
-  );
-
-  /** One review with every version, gate decision and pinned spec id. */
-  app.get("/api/design/reviews/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const review = await loadDesignReviewView(db, req.params.id);
-    if (!review) return reply.code(404).send({ error: "unknown design review" });
-    return { review };
-  });
 
   /**
    * A project's environment inventory, current state and production candidate.

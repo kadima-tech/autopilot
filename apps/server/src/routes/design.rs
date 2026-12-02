@@ -1,15 +1,18 @@
 //! `GET /api/design/capabilities?projectId=`: the output modes, reference
 //! packs and harnesses a project can use for a design review, each with why.
+//! `GET /api/design/reviews` and `GET /api/design/reviews/:id`: the reviews
+//! attached to a project, a design ticket or the feature it serves, and one
+//! review in full.
 
 use std::collections::HashMap;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::Router;
 use serde_json::json;
 
-use crate::domain::design_review::load_design_capabilities;
+use crate::domain::design_review::{list_design_review_summaries, load_design_capabilities, load_design_review_view, DesignReviewFilter};
 use crate::http::{json_response, ok, ApiResult};
 use crate::state::AppState;
 
@@ -24,6 +27,28 @@ async fn capabilities(State(state): State<AppState>, Query(params): Query<HashMa
     })
 }
 
+async fn reviews(State(state): State<AppState>, Query(params): Query<HashMap<String, String>>) -> ApiResult {
+    let param = |name: &str| {
+        params.get(name).map(|value| autopilot_contracts::js::trim(value).to_string()).filter(|value| !value.is_empty())
+    };
+    let filter = DesignReviewFilter {
+        project_id: param("projectId"),
+        project_task_id: param("projectTaskId"),
+        design_for_task_id: param("designForTaskId"),
+    };
+    Ok(ok(&json!({ "reviews": list_design_review_summaries(&state.db, &filter).await? })))
+}
+
+async fn review(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    Ok(match load_design_review_view(&state.db, &id).await? {
+        Some(review) => ok(&json!({ "review": review })),
+        None => json_response(StatusCode::NOT_FOUND, &json!({ "error": "unknown design review" })),
+    })
+}
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/design/capabilities", get(capabilities))
+    Router::new()
+        .route("/api/design/capabilities", get(capabilities))
+        .route("/api/design/reviews", get(reviews))
+        .route("/api/design/reviews/{id}", get(review))
 }

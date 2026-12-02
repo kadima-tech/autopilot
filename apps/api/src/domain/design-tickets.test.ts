@@ -457,12 +457,8 @@ test("legacy project-level reviews are migrated to design tickets instead of str
   const feature = await db.one<any>(`select needs_design from project_tasks where id = 'ptask_legacy'`);
   assert.equal(feature?.needs_design, true);
 
-  // The old project-wide read route still resolves the migrated record.
-  const { listDesignReviewSummaries } = await import("./design-review");
-  const summaries = await listDesignReviewSummaries(db, { projectId: "proj_1" });
-  assert.equal(summaries.length, 1);
-  assert.equal(summaries[0]?.id, "dreview_legacy");
-  assert.equal(summaries[0]?.projectTaskId, String(design.id));
+  const migrated = await loadDesignReviewView(db, "dreview_legacy");
+  assert.equal(migrated?.projectTaskId, String(design.id));
 
   // A legacy start without a feature is now rejected with the migration path.
   const legacyStart = await service(db).execute(

@@ -32372,8 +32372,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
@@ -32440,8 +32440,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
