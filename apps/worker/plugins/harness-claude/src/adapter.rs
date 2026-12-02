@@ -534,7 +534,7 @@ mod tests {
     use autopilot_contracts::project_mcps::ProjectMcpTransport;
     use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
     use autopilot_worker_kit::testing::{context_with, Recorded};
-    use serde_json::{json, Value};
+    use serde_json::json;
 
     /// Drives the real `claude` CLI on this machine's login; spends tokens.
     /// `cargo test -p autopilot-worker-harness-claude -- --ignored`
@@ -685,7 +685,7 @@ echo '{"type":"result","subtype":"success","result":"done"}'
         assert!(argv.contains(&"--mcp-config"), "claude was not given the granted servers: {argv:?}");
         assert!(argv.contains(&"--strict-mcp-config"), "claude may add servers of its own: {argv:?}");
         assert!(!argv.iter().any(|arg| arg.contains("probe-secret")), "a credential value is on the command line");
-        let config: Value = serde_json::from_str(&config).expect("the --mcp-config file is JSON");
+        let config: serde_json::Value = serde_json::from_str(&config).expect("the --mcp-config file is JSON");
         assert_eq!(config["mcpServers"]["probe"]["command"], "npx");
         assert_eq!(config["mcpServers"]["probe"]["env"]["PROBE_TOKEN"], "probe-secret");
         assert_eq!(mode.trim(), "-rw-------", "the config holds credentials and is private to the user");
