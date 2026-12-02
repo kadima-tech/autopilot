@@ -315,12 +315,18 @@ function basename(word: string): string {
   return word.slice(word.lastIndexOf("/") + 1);
 }
 
+/** One command as the table reads it, and the repository `gh`'s `--repo` named. */
+interface ReadCommand {
+  words: string[];
+  repo: string | null;
+}
+
 /**
  * The commands a segment runs, as the intercept table reads them: wrappers
  * removed, a `sh -c` script read as its own commands, `git`'s global options
- * dropped and `gh`'s `--repo` removed.
+ * dropped and `gh`'s `--repo` removed (kept aside as `repo`).
  */
-function commandsOf(words: string[], depth: number): string[][] {
+function commandsOf(words: string[], depth: number): ReadCommand[] {
   let rest = words;
   while (rest.length > 0 && WRAPPERS.has(basename(rest[0]!))) {
     rest = rest.slice(1);
@@ -339,18 +345,30 @@ function commandsOf(words: string[], depth: number): string[][] {
   if (program === "git") {
     let i = 0;
     while (i < args.length && args[i]!.startsWith("-")) i += GIT_VALUE_OPTIONS.has(args[i]!) ? 2 : 1;
-    return [["git", ...args.slice(i)]];
+    return [{ words: ["git", ...args.slice(i)], repo: null }];
   }
   if (program === "gh") {
     const kept: string[] = [];
+    let repo: string | null = null;
     for (let i = 0; i < args.length; i += 1) {
       const word = args[i]!;
-      if (word === "-R" || word === "--repo") i += 1;
-      else if (!word.startsWith("--repo=") && !/^-R./.test(word)) kept.push(word);
+      if (word === "-R" || word === "--repo") {
+        repo = args[i + 1] ?? null;
+        i += 1;
+      } else if (word.startsWith("--repo=")) repo = word.slice("--repo=".length);
+      else if (/^-R./.test(word)) repo = word.slice(2);
+      else kept.push(word);
     }
-    return [["gh", ...kept]];
+    return [{ words: ["gh", ...kept], repo }];
   }
-  return [[program, ...args]];
+  return [{ words: [program, ...args], repo: null }];
+}
+
+/** Every command a shell command runs; with a substitution, also each `gh`/`git` run of words in it. */
+function commandsIn(segments: readonly string[][], command: string, unsafe: boolean): ReadCommand[] {
+  const commands = segments.flatMap((segment) => commandsOf(segment, 0));
+  if (unsafe) commands.push(...substitutedCommands(command).flatMap((words) => commandsOf(words, 0)));
+  return commands;
 }
 
 function argumentMatches(pattern: string, word: string): boolean {
@@ -423,9 +441,9 @@ function substitutedCommands(command: string): string[][] {
  * hide inside `$(…)`.
  */
 export function githubIntercept(segments: readonly string[][], command = "", unsafe = false): GithubInterceptMatch | null {
-  const commands = segments.flatMap((segment) => commandsOf(segment, 0));
-  if (unsafe) commands.push(...substitutedCommands(command).flatMap((words) => commandsOf(words, 0)));
-  const found = commands.map(interceptOf).filter((match): match is GithubInterceptMatch => match !== null);
+  const found = commandsIn(segments, command, unsafe)
+    .map(({ words }) => interceptOf(words))
+    .filter((match): match is GithubInterceptMatch => match !== null);
   return found.find((match) => match.handling === "platform") ?? found[0] ?? null;
 }
 
@@ -443,4 +461,93 @@ export function githubPlatformMessage(match: GithubInterceptMatch): string {
 /** The reach line on an approval-gated GitHub operation's approval. */
 export function githubApprovalReach(match: GithubInterceptMatch): string {
   return `This GitHub operation always asks (${match.why}) Approve allows this one call; Always allow and auto-approve do not apply.`;
+}
+
+/*
+ * Repositories outside the project.
+ *
+ * The run's GitHub sign-in reaches every repository the connection can, so a
+ * run may read a sibling repository (to follow its conventions, say). It works
+ * only in the project's own repositories: a command that would change another
+ * one (a branch, commit, push, tag, release or pull request) is refused. Only
+ * the repositories a command names are known; one it reaches through a clone's
+ * remote or the current directory is left to the table above.
+ */
+
+const OWNER_NAME = "([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?";
+/** A github.com clone URL: HTTPS (with or without a user), `git@github.com:` or `ssh://`. */
+const GITHUB_URL = new RegExp(`^(?:(?:https?|git|ssh)://(?:[^@/]+@)?github\\.com(?::\\d+)?/|git@github\\.com:)${OWNER_NAME}$`, "i");
+/** What `gh --repo` accepts: `owner/name`, `github.com/owner/name` or a URL. */
+const GH_REPO_OPTION = new RegExp(`^(?:github\\.com/)?${OWNER_NAME}$`, "i");
+/** `gh` groups and verbs that only read. */
+const GH_READS = new Set(["view", "list", "diff", "checks", "status", "clone", "download", "watch", "browse", "get", "check", "verify", "search"]);
+/** `gh` groups whose writes are not work in the repository: an issue and its comments. */
+const GH_NOT_REPOSITORY_WORK = new Set(["issue"]);
+/** `gh repo` verbs that change the repository they are given as an argument. */
+const GH_REPO_VERBS_WITH_ARGUMENT = new Set(["edit", "archive", "unarchive", "delete", "sync"]);
+const API_WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const API_REPOSITORY = /^repos\/([^/]+)\/([^/]+)(?:\/(.*))?$/;
+const GRAPHQL_REPOSITORY = /repositoryNameWithOwner\s*:\s*\\?"([^"\\\s]+)\\?"/g;
+
+/** `owner/name` (lower case) of the github.com repository a clone URL points at, or null. */
+export function githubRepositoryOfRemote(remoteUrl: string | null | undefined): string | null {
+  const match = GITHUB_URL.exec((remoteUrl ?? "").trim());
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+}
+
+function githubRepositoryOfOption(value: string): string | null {
+  const match = GH_REPO_OPTION.exec(value.trim());
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : githubRepositoryOfRemote(value);
+}
+
+/** The repositories one command changes, as far as it names them. */
+function repositoryWritesOf({ words, repo }: ReadCommand): string[] {
+  const [program, group, verb] = words;
+  if (program === "git") {
+    if (group !== "push") return [];
+    return words.slice(2).flatMap((word) => githubRepositoryOfRemote(word.replace(/^--repo=/, "")) ?? []);
+  }
+  if (program !== "gh" || !group) return [];
+  if (group === "api") {
+    const rest = words.slice(2);
+    const request = ghApiRequest(rest);
+    if (request.method === "MUTATION") {
+      return [...rest.join(" ").matchAll(GRAPHQL_REPOSITORY)].flatMap((match) => githubRepositoryOfOption(match[1]!) ?? []);
+    }
+    const target = API_REPOSITORY.exec(request.path);
+    if (!target || !API_WRITE_METHODS.has(request.method) || /^issues(\/|$)/.test(target[3] ?? "")) return [];
+    return [`${target[1]}/${target[2]}`].flatMap((named) => githubRepositoryOfOption(named) ?? []);
+  }
+  if (GH_READS.has(group) || GH_NOT_REPOSITORY_WORK.has(group) || (verb !== undefined && GH_READS.has(verb))) return [];
+  const named = (repo === null ? [] : [repo]).flatMap((option) => githubRepositoryOfOption(option) ?? []);
+  if (group === "repo" && verb !== undefined && GH_REPO_VERBS_WITH_ARGUMENT.has(verb)) {
+    named.push(...words.slice(3).flatMap((word) => (word.startsWith("-") ? [] : (githubRepositoryOfOption(word) ?? []))));
+  }
+  return named;
+}
+
+/**
+ * The GitHub repositories (`owner/name`, lower case) a shell command would
+ * change: a push to a named URL, a write through `gh api` (an issue aside), a
+ * mutation naming `repositoryNameWithOwner`, or a `gh` command that is not a
+ * read given `--repo` (or, for `gh repo edit` and the like, the repository).
+ */
+export function githubRepositoryWrites(segments: readonly string[][], command = "", unsafe = false): string[] {
+  return [...new Set(commandsIn(segments, command, unsafe).flatMap(repositoryWritesOf))];
+}
+
+/** The first repository in `writes` that is none of the project's (`linkedRemotes`, its repositories' remote URLs), or null. */
+export function unlinkedGithubRepository(writes: readonly string[], linkedRemotes: readonly (string | null | undefined)[]): string | null {
+  const linked = new Set(linkedRemotes.flatMap((remote) => githubRepositoryOfRemote(remote) ?? []));
+  return writes.find((repository) => !linked.has(repository)) ?? null;
+}
+
+/** What the run is told when it would change a repository outside the project. */
+export function githubUnlinkedRepositoryMessage(repository: string): string {
+  return [
+    `Autopilot does not let a run change \`${repository}\`: it is not one of this project's repositories.`,
+    "A run may read any repository its GitHub sign-in reaches (clone it, `gh api` reads, `gh … view`),",
+    "but it creates branches, commits, pushes, tags, releases and pull requests only in the project's own repositories.",
+    "Do not retry it another way; if the work belongs in that repository, say so in your summary so the user can link it to the project.",
+  ].join(" ");
 }

@@ -15,6 +15,10 @@ async function runWithToken(t: { after(fn: () => Promise<void>): void }) {
   const db = await openMemoryDb();
   t.after(() => db.close());
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Autopilot','autopilot')`);
+  // The project's own repository; the GitHub tests name it as acme/app.
+  await db.rows(
+    `insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_1','proj_1','app','/tmp/app.git','git@github.com:acme/app.git')`,
+  );
   await db.rows(
     `insert into workstreams (id, project_id, title, status, branch, base_branch)
      values ('ws_1','proj_1','Fix tests','running','agent/fix-tests','main')`,
@@ -310,6 +314,35 @@ test("a platform-tracked GitHub operation is refused with the platform's way, an
   assert.equal(pushed.decision, "deny");
   assert.match(pushed.message, /platform pushes this run's branch/);
   assert.equal((await db.rows(`select id from approvals`)).length, 0);
+});
+
+test("a run reads a repository outside the project but cannot change it, whatever auto-approve says", async (t) => {
+  const { ask, db, setConfiguration } = await runWithToken(t);
+  await setConfiguration({ autoApproveTools: true });
+  for (const command of [
+    "gh repo clone acme/sibling /tmp/sibling",
+    "gh api repos/acme/sibling/contents/AGENTS.md",
+    "gh pr view 3 -R acme/sibling",
+  ]) {
+    assert.deepEqual((await ask(command)).result, { decision: "allow" }, command);
+  }
+  for (const command of [
+    "gh api -X PUT repos/acme/sibling/contents/a.md -f message=x -f content=eA==",
+    "gh api repos/acme/sibling/git/commits -f message=x -f tree=abc",
+    "gh release create v9 -R acme/sibling",
+    "gh pr create -R acme/sibling --fill",
+    "git push --force https://github.com/acme/sibling.git main",
+    "gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {repositoryNameWithOwner: \"acme/sibling\"}}) { clientMutationId } }'",
+  ]) {
+    const refused = (await ask(command)).result as { decision: string; message: string };
+    assert.equal(refused.decision, "deny", command);
+    assert.match(refused.message, /`acme\/sibling`: it is not one of this project's repositories/, command);
+  }
+  assert.equal((await db.rows(`select id from approvals`)).length, 0, "nothing is asked");
+
+  // The project's own repository keeps its rules: an API write runs, a force push asks.
+  assert.deepEqual((await ask("gh api -X PUT repos/acme/app/contents/a.md -f message=x -f content=eA==")).result, { decision: "allow" });
+  assert.equal(decisionOf(await ask("git push --force https://github.com/acme/app.git main")), "pending");
 });
 
 test("a canvas agent's command waits on an approval card in its own conversation", async (t) => {
