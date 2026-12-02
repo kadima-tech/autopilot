@@ -1145,6 +1145,8 @@ async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
                  '{\"harnesses\": [{\"id\": \"claude\", \"name\": \"Claude Code\"}, {\"id\": \"ghost\"}], \"adapters\": [\"claude\", \"ghost\"], \"maxConcurrent\": 5}'::jsonb,
                  now() + interval '1 second'),
                 ('rt_named', '', 'tok2', null, null, null, '', 'offline', null, null, 'approved', 2, '{}'::jsonb, now() + interval '2 seconds')",
+        // The local runtime reports the machine the test runs on.
+        "update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'",
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, status) values ('lease_rt', 'run_mem', 'rt_parity', 1, now() + interval '1 hour', 'active'),
                 ('lease_old', 'run_bare', 'rt_parity', 1, now() - interval '1 hour', 'released')",
         "insert into credential_vaults (id, recovery_wrap) values ('vault_parity', '{}'::jsonb) on conflict do nothing",
