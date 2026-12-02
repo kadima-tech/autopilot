@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { RunContextSnapshot, RunContextState, RunTaskSnapshot, WorkstreamTaskSnapshot } from "@autopilot/contracts";
+import type { RunContextSnapshot, RunTaskSnapshot } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { DESIGN_MISSING, type SuppliedDesign } from "./design-handoff";
+import type { SuppliedDesign } from "./design-handoff";
 import { getProjectTaskView } from "./project-tasks";
 
 type Row = Record<string, any>;
@@ -106,48 +106,6 @@ export function ticketBriefPrompt(ticket: RunTaskSnapshot | null, objective: str
       ? ["", `(The description is cut at ${TICKET_BRIEF_MAX_CHARS} characters; ${ticket.url ? `read the rest at ${ticket.url}` : "the rest is on the ticket"}.)`]
       : []),
   ].join("\n");
-}
-
-/**
- * The ticket and context the workstream's latest run started from, set
- * against the ticket as it is now. Never substitutes live state for a missing
- * snapshot.
- */
-export async function workstreamTaskSnapshot(db: Db, workstreamId: string): Promise<WorkstreamTaskSnapshot> {
-  const run = await db.one<Row>(
-    `select r.id, r.status, r.error, r.error_code, r.task_snapshot, r.context_snapshot, w.project_task_id
-       from workstreams w
-       left join runs r on r.workstream_id = w.id
-      where w.id = $1
-      order by r.created_at desc, r.attempt desc limit 1`,
-    [workstreamId],
-  );
-  const snapshot = parseJson<RunTaskSnapshot>(run?.task_snapshot);
-  const context = parseJson<RunContextSnapshot>(run?.context_snapshot);
-  // A deleted ticket clears the workstream's link; the snapshot still names it.
-  const taskId = run?.project_task_id == null ? (snapshot?.taskId ?? null) : String(run.project_task_id);
-  const current = taskId ? await getProjectTaskView(db, taskId) : null;
-  const status = run?.status == null ? null : String(run.status);
-  return {
-    runId: run?.id == null ? null : String(run.id),
-    runStatus: status,
-    taskId,
-    snapshot,
-    current: current ? { id: current.id, projectId: current.projectId, title: current.title } : null,
-    changed: Boolean(snapshot && (!current || snapshot.fingerprint !== fingerprint(current))),
-    context,
-    designMissing: run?.error_code === DESIGN_MISSING ? String(run.error ?? "") : null,
-    // A run that was never leased has simply not captured anything yet; one
-    // that ran without a context snapshot predates capture. Never fall back to
-    // live project state.
-    contextState: context
-      ? "captured"
-      : run?.id == null
-        ? "none"
-        : status === "queued" || status === "pending_approval"
-          ? "pending"
-          : "missing",
-  };
 }
 
 /** The pinned design recorded as supplied to a run, from its context snapshot; null when it had none. */

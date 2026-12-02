@@ -17,6 +17,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
+use crate::domain::project_tasks::{self, TicketWrite};
 use crate::domain::{app_settings, client_devices, configuration, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
 use crate::stream;
 
@@ -33,6 +34,10 @@ pub const PORTED: &[&str] = &[
     "projectNote.restore",
     "projectNote.transfer",
     "projectTask.skipDesign",
+    "projectTask.ignore",
+    "projectTask.worker",
+    "projectTask.assign",
+    "projectTask.delete",
     "note.capture.ack",
     "harness.profile.create",
     "harness.profile.update",
@@ -136,6 +141,10 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Err(error) => refused(error),
         },
         CommandInput::ProjectTaskSkipDesign(input) => answer(design_tickets::skip_design_gate(db, input, SETTINGS_ACTOR).await?),
+        CommandInput::ProjectTaskIgnore(input) => answer(project_tasks::write_ticket(db, TicketWrite::Ignore(input)).await?),
+        CommandInput::ProjectTaskWorker(input) => answer(project_tasks::write_ticket(db, TicketWrite::Worker(input)).await?),
+        CommandInput::ProjectTaskAssign(input) => answer(project_tasks::write_ticket(db, TicketWrite::Assign(input)).await?),
+        CommandInput::ProjectTaskDelete(input) => answer(project_tasks::delete_ticket(db, &input.task_id).await?),
         CommandInput::NoteCaptureAck(input) => match note_capture::acknowledge(db, &input.capture_id).await? {
             Some(capture) => done(json!({ "capture": capture })),
             None => refused("Unknown note capture"),

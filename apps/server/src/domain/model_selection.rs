@@ -2,7 +2,7 @@
 //! `apps/api/src/domain/model-selection.ts`.
 
 use autopilot_contracts::harness::{
-    empty_harness_model_catalog, HarnessModel, HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL,
+    empty_harness_model_catalog, normalize_harness_model, HarnessModel, HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL,
 };
 use autopilot_contracts::js;
 use indexmap::IndexMap;
@@ -160,10 +160,52 @@ pub fn catalog_for_adapter(catalogs: &IndexMap<String, HarnessModelCatalog>, ada
     })
 }
 
+/// A validated model: the value a run stores (`<adapter>/<model>`), or `None`
+/// when nothing was chosen and the caller decides on a default.
+pub type ModelValidation = Result<Option<String>, String>;
+
+/// Validate a model against a harness catalog: an explicit default is always
+/// accepted, a known list needs its exact id or a unique label, and an
+/// unavailable list accepts the model unverified.
+pub fn validate_model_choice(adapter: &str, requested: Option<&str>, catalog: &HarnessModelCatalog) -> ModelValidation {
+    let Some(normalized) = normalize_harness_model(requested, Some(adapter)) else { return Ok(None) };
+    let qualified = |id: &str| if id.starts_with(&format!("{adapter}/")) { id.to_string() } else { format!("{adapter}/{id}") };
+    if normalized == HARNESS_DEFAULT_MODEL {
+        return Ok(Some(format!("{adapter}/{HARNESS_DEFAULT_MODEL}")));
+    }
+    if catalog.status == HarnessModelStatus::Ok || !catalog.models.is_empty() {
+        let exact = catalog.models.iter().find(|model| model.id == normalized);
+        let by_label: Vec<_> = catalog.models.iter().filter(|model| model.label.to_lowercase() == normalized.to_lowercase()).collect();
+        let found = exact.or(if by_label.len() == 1 { Some(by_label[0]) } else { None });
+        let Some(found) = found else {
+            let stale = if catalog.stale { " (the list may be stale)" } else { "" };
+            let alternatives = catalog.models.iter().map(|model| model.id.as_str()).collect::<Vec<_>>().join(", ");
+            return Err(format!("\"{normalized}\" is not a model {adapter} currently reports{stale}. Choose one of: {alternatives}"));
+        };
+        return Ok(Some(qualified(&found.id)));
+    }
+    Ok(Some(qualified(&normalized)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_model_is_checked_against_the_live_list_only_when_there_is_one() {
+        let catalog = safe_model_catalog(&json!({ "status": "ok", "models": ["sonnet", { "id": "opus", "label": "Opus" }] }), None);
+        assert_eq!(validate_model_choice("claude", Some("claude/sonnet"), &catalog), Ok(Some("claude/sonnet".into())));
+        assert_eq!(validate_model_choice("claude", Some("OPUS"), &catalog), Ok(Some("claude/opus".into())));
+        assert_eq!(validate_model_choice("claude", Some(" "), &catalog), Ok(None));
+        assert_eq!(validate_model_choice("claude", Some("harness-default"), &catalog), Ok(Some("claude/default".into())));
+        assert_eq!(
+            validate_model_choice("claude", Some("gpt"), &catalog),
+            Err("\"gpt\" is not a model claude currently reports. Choose one of: sonnet, opus".into())
+        );
+        let unknown = safe_model_catalog(&Value::Null, None);
+        assert_eq!(validate_model_choice("claude", Some("gpt"), &unknown), Ok(Some("claude/gpt".into())));
+    }
 
     #[test]
     fn models_are_read_from_every_shape_a_harness_reports() {

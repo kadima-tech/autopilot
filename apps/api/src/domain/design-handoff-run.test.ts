@@ -11,7 +11,6 @@ import { WorkstreamTurnSource } from "./chat/sources/workstream";
 import { CommandService } from "./commands";
 import { DESIGN_MISSING } from "./design-handoff";
 import { RepoManager } from "./repo-manager";
-import { workstreamTaskSnapshot } from "./run-task-snapshot";
 import { EventStore } from "./store";
 
 const run = promisify(execFile);
@@ -85,9 +84,7 @@ test("a design-gated run without its design stops with the missing-design state,
   const payload = typeof failed?.payload === "string" ? JSON.parse(failed.payload) : failed?.payload;
   assert.match(String(payload?.error), /^Missing design: /, "the chat names the state, not a lease fault");
 
-  const snapshot = await workstreamTaskSnapshot(f.db, workstreamId);
-  assert.equal(snapshot.runId, runId);
-  assert.equal(snapshot.designMissing, stopped.error, "the inspector reads the named state");
-  assert.equal(snapshot.snapshot?.taskId, "ptask_feature", "the ticket the run was given is still recorded");
-  assert.equal(snapshot.context, null, "nothing was handed to a harness");
+  const recorded = (await f.db.one<Row>(`select task_snapshot, context_snapshot from runs where id = $1`, [runId]))!;
+  assert.equal(recorded.task_snapshot?.taskId, "ptask_feature", "the ticket the run was given is still recorded");
+  assert.equal(recorded.context_snapshot, null, "nothing was handed to a harness");
 });

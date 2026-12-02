@@ -352,7 +352,7 @@ async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result
 }
 
 /// A JSON column as `parseJson` read it: absent or unparsable is `{}`.
-fn parse_json(value: Option<Value>) -> Value {
+pub fn parse_json(value: Option<Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
         Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or_else(|_| json!({})),
@@ -493,6 +493,18 @@ async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Val
 pub async fn load_workstream_view(db: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
     let Some(row) = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.id = $1")).bind(id).fetch_optional(db).await? else { return Ok(None) };
     Ok(workstream_views(db, vec![row]).await?.pop())
+}
+
+/// The unarchived workstreams of these tickets, most recently updated first.
+pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &[String]) -> sqlx::Result<Vec<Value>> {
+    if project_task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.project_task_id = any($1) and w.archived = false order by w.updated_at desc"))
+        .bind(project_task_ids)
+        .fetch_all(db)
+        .await?;
+    workstream_views(db, rows).await
 }
 
 /// The normal list leaves archived workstreams out; `archived` reads the archive instead.

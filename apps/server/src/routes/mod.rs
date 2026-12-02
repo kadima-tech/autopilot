@@ -16,6 +16,7 @@ mod memory;
 mod note_captures;
 mod project_mcps;
 mod project_notes;
+mod project_tasks;
 mod project_workflow;
 mod projects;
 mod references;
@@ -49,6 +50,7 @@ pub fn router() -> Router<AppState> {
         .merge(note_captures::routes())
         .merge(project_mcps::routes())
         .merge(project_notes::routes())
+        .merge(project_tasks::routes())
         .merge(project_workflow::routes())
         .merge(projects::routes())
         .merge(references::routes())

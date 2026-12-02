@@ -1,0 +1,3161 @@
+[
+  {
+    "step": "GET /api/project-tasks",
+    "request": null,
+    "status": 200,
+    "response": {
+      "tasks": [
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_other",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Elsewhere",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "dsh",
+            "blocking": "\"dsh\" is not installed on any online runtime (available: claude)",
+            "explicit": true,
+            "label": "DeepSeek Harness · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_text",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_text",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Text project",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": {
+            "email": "ada@example.com",
+            "id": "u1",
+            "name": "Ada"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": true,
+            "label": "Linear",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": null,
+            "source": "linear"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "choiceLine": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "label": "Needs you · Missing access",
+            "missingAccess": "prod logs",
+            "open": true,
+            "optionCards": [],
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "",
+            "workstreamId": null
+          },
+          "externalId": "lin-uuid",
+          "externalIdentifier": "LIN-7",
+          "externalNumber": 7.0,
+          "externalSource": "linear",
+          "externalState": {
+            "id": "st_1",
+            "name": "Todo",
+            "type": "unstarted"
+          },
+          "externalUrl": "https://linear.app/x/LIN-7",
+          "id": "ptask_lin",
+          "ignored": true,
+          "investigation": {
+            "earlier": [
+              "Earlier: #1 Crash"
+            ],
+            "evidence": [],
+            "label": "Needs you · Missing access to investigate",
+            "missingAccess": "logs",
+            "open": true,
+            "status": "blocked",
+            "updatedAt": "",
+            "whyEarlierFixesDidNotHold": "",
+            "workstreamId": null
+          },
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 1.0,
+            "running": 0.0,
+            "total": 1.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": "start failed",
+            "lastSyncedAt": "<generated>",
+            "pending": true,
+            "provider": "linear"
+          },
+          "title": "From Linear",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "claude",
+            "blocking": "The requested model cannot be used: \"gpt-9\" is not a model claude currently reports. Choose one of: sonnet, opus. Choose a supported model in the harness settings.",
+            "explicit": true,
+            "label": "Claude Code · gpt-9",
+            "model": "gpt-9",
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "lin/1",
+              "changeRequest": null,
+              "ci": null,
+              "id": "ws_b3",
+              "latestRun": {
+                "adapter": "claude",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "run_b3",
+                "model": null,
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "completed",
+                "summary": null,
+                "taskId": "task_b3",
+                "usage": null,
+                "workstreamId": "ws_b3",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "needs_action",
+              "title": "Needs me",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "github",
+            "reason": "No GitHub Issues connection is configured for this project; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Handed off",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "in_progress",
+            "title": "Design: Handed off"
+          },
+          "discovery": null,
+          "externalId": "55",
+          "externalIdentifier": "acme/web#5",
+          "externalNumber": 5.0,
+          "externalSource": "github",
+          "externalState": {
+            "id": "",
+            "name": "Open",
+            "type": ""
+          },
+          "externalUrl": null,
+          "id": "ptask_gh",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": null,
+            "lastSyncedAt": null,
+            "pending": false,
+            "provider": "github"
+          },
+          "title": "From GitHub",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": "\"codex\" has no account set up. Add one in Settings → Accounts, then try again.",
+            "explicit": true,
+            "label": "Codex CLI · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_skip",
+            "featureTaskTitle": "Skipped design",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": null,
+            "reviewId": "rev_skip",
+            "stage": "brief",
+            "status": "in_progress"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_skip",
+          "designForTaskTitle": "Skipped design",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_skipd",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 3.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Design: Skipped",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": {
+            "attachedAt": "<generated>",
+            "directionId": null,
+            "mode": "annotated-spec",
+            "reviewId": "rev_on_feature",
+            "title": "Design spec",
+            "version": 1.0,
+            "versionId": "dv_legacy"
+          },
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "spec",
+            "status": "in_review",
+            "title": "Design: On a feature"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_legacy",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 4.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Legacy feature",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": {
+            "email": "x@y.z",
+            "id": null,
+            "name": "x@y.z"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "\"jira\" is not a supported tracker; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": "J-1",
+          "externalIdentifier": "J-1",
+          "externalNumber": 1.5,
+          "externalSource": "jira",
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_jira",
+          "ignored": true,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 5.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": null,
+            "lastSyncedAt": null,
+            "pending": false,
+            "provider": "jira"
+          },
+          "title": "From Jira",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "opencode",
+            "blocking": "\"opencode\" is not assigned to this project (allowed: claude, codex)",
+            "explicit": true,
+            "label": "OpenCode · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": {
+            "reason": "No UI change",
+            "skippedAt": "<generated>",
+            "skippedBy": "local-user"
+          },
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "ptask_skipd",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "todo",
+            "title": "Design: Skipped"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_skip",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 5.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Skipped design",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "claude",
+            "blocking": "The account chosen for \"claude\" has no working stored credential, so it cannot be relied on. Finish setting it up in Settings → Accounts, or choose another account.",
+            "explicit": true,
+            "label": "Claude Code · harness default",
+            "model": null,
+            "profileId": "prof_missing",
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "iteration",
+            "mode": "html-prototype",
+            "stage": "spec",
+            "status": "done",
+            "title": "Design: A legacy review with a title long enough"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 6.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Implement design: A legacy review with a title long enough",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": "g2",
+            "featureTaskId": "ptask_feat",
+            "featureTaskTitle": "Pin notes",
+            "intent": "iteration",
+            "mode": "html-prototype",
+            "packId": "pack_1",
+            "pinnedSpecVersionId": null,
+            "reviewId": "rev_feat",
+            "stage": "directions",
+            "status": "in_progress"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_feat",
+          "designForTaskTitle": "Pin notes",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_design",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_progress",
+          "sync": null,
+          "title": "Design: Pin notes",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "claude",
+            "blocking": null,
+            "explicit": true,
+            "label": "Claude Code · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": "site",
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": "g2",
+            "designTaskId": "ptask_design",
+            "designTaskTitle": "Design: Pin notes",
+            "stage": "directions"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": "g2",
+            "id": "ptask_design",
+            "intent": "iteration",
+            "mode": "html-prototype",
+            "stage": "directions",
+            "status": "in_progress",
+            "title": "Design: Pin notes"
+          },
+          "discovery": {
+            "asked": [],
+            "bug": true,
+            "choice": {
+              "decidedAt": "",
+              "decidedBy": "me",
+              "option": 2.0,
+              "text": "",
+              "title": "B"
+            },
+            "choiceLine": "2. B",
+            "constraints": [
+              "no downtime"
+            ],
+            "couldNotInspect": [],
+            "decision": {
+              "accepted": [
+                "a"
+              ],
+              "createdTaskIds": [],
+              "decidedAt": "",
+              "decidedBy": "",
+              "kind": "accept_risk",
+              "packages": []
+            },
+            "failed": false,
+            "inspected": [
+              "api",
+              "3"
+            ],
+            "label": "Needs you · Choose an approach",
+            "missingAccess": null,
+            "open": true,
+            "optionCards": [
+              {
+                "breaks": "Breaks your constraint: \"no downtime\"",
+                "changes": "Changes: api",
+                "hasManualSteps": true,
+                "manual": "You would still do by hand: migrate",
+                "number": 1.0,
+                "repositories": "Repositories: this repository only",
+                "risk": "Risk: slow",
+                "size": "Large",
+                "title": "A"
+              },
+              {
+                "breaks": null,
+                "changes": "Changes: web",
+                "hasManualSteps": false,
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "number": 2.0,
+                "repositories": "Repositories: this repository only",
+                "risk": null,
+                "size": "Medium",
+                "title": "B"
+              }
+            ],
+            "options": [
+              {
+                "changes": "api",
+                "manualSteps": [
+                  "migrate"
+                ],
+                "repositories": [],
+                "risk": "slow",
+                "size": "large",
+                "title": "A",
+                "violates": [
+                  "no downtime"
+                ]
+              },
+              {
+                "changes": "web",
+                "manualSteps": [],
+                "repositories": [],
+                "risk": "",
+                "size": "medium",
+                "title": "B",
+                "violates": []
+              }
+            ],
+            "packages": [
+              {
+                "repoId": "repo_notes",
+                "risk": "x",
+                "title": "Split"
+              },
+              {
+                "risk": "",
+                "title": ""
+              }
+            ],
+            "recommendation": "options",
+            "reproduction": {
+              "after": null,
+              "before": "fail",
+              "command": "npm test",
+              "how": "test",
+              "provedAt": null,
+              "target": null
+            },
+            "risks": [
+              "data"
+            ],
+            "status": "options_proposed",
+            "summary": "Two ways",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_b1"
+          },
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_feat",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 1.0,
+            "needsAction": 0.0,
+            "running": 1.0,
+            "total": 2.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 2.0,
+          "stats": {
+            "additions": 13.0,
+            "commits": 1.0,
+            "deletions": 1.0,
+            "filesChanged": 3.0,
+            "testsFailed": 1.0,
+            "testsPassed": 4.0
+          },
+          "status": "in_progress",
+          "sync": null,
+          "title": "Pin notes",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "claude",
+            "blocking": null,
+            "explicit": true,
+            "label": "Claude Code · opus",
+            "model": "opus",
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "pin/2",
+              "changeRequest": null,
+              "ci": null,
+              "id": "ws_b2",
+              "latestRun": {
+                "adapter": "claude",
+                "attempt": 2.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "run_b2b",
+                "model": null,
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "queued",
+                "summary": null,
+                "taskId": "task_b2",
+                "usage": null,
+                "workstreamId": "ws_b2",
+                "worktreePath": null
+              },
+              "prNumber": 2.0,
+              "prProvider": "github",
+              "prUrl": "https://x/pr/2",
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 2.0,
+              "stats": {
+                "additions": 3.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 1.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 1.0,
+                "testsPassed": 0.0
+              },
+              "status": "done",
+              "title": "Attempt two",
+              "updatedAt": "<generated>"
+            },
+            {
+              "branch": "pin/1",
+              "changeRequest": null,
+              "ci": null,
+              "id": "ws_b1",
+              "latestRun": {
+                "adapter": "claude",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "run_b1",
+                "model": null,
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "completed",
+                "summary": null,
+                "taskId": "task_b1",
+                "usage": null,
+                "workstreamId": "ws_b1",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": {
+                "additions": 10.0,
+                "deletions": 1.5,
+                "files": 2.0
+              },
+              "resultFollowUps": [
+                "Share it"
+              ],
+              "resultImages": [],
+              "resultSummary": "Pinned",
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 10.0,
+                "commits": 1.0,
+                "deletions": 1.0,
+                "filesChanged": 2.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 4.0
+              },
+              "status": "running",
+              "title": "Attempt one",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_gh",
+            "featureTaskTitle": "From GitHub",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": null,
+            "reviewId": "rev_handoff",
+            "stage": "brief",
+            "status": "in_progress"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_gh",
+          "designForTaskTitle": "From GitHub",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 3.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_progress",
+          "sync": null,
+          "title": "Design: Handed off",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_legacy",
+            "featureTaskTitle": "Legacy feature",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": "dv_legacy",
+            "reviewId": "rev_on_feature",
+            "stage": "spec",
+            "status": "approved"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_legacy",
+          "designForTaskTitle": "Legacy feature",
+          "designSkip": null,
+          "designSpecSummary": {
+            "attachedAt": "<generated>",
+            "directionId": null,
+            "mode": "annotated-spec",
+            "reviewId": "rev_on_feature",
+            "title": "Design spec",
+            "version": 1.0,
+            "versionId": "dv_legacy"
+          },
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_review",
+          "sync": null,
+          "title": "Design: On a feature",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": {
+            "attachedAt": "<generated>",
+            "directionId": "d2",
+            "mode": "generated-image",
+            "reviewId": "rev_spec",
+            "title": "The spec",
+            "version": 3.0,
+            "versionId": "dv_spec"
+          },
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "ptask_specd",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "spec",
+            "status": "cancelled",
+            "title": "Design: Spec"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_spec",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 1.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "done",
+          "sync": null,
+          "title": "Spec attached",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "scripted",
+            "blocking": null,
+            "explicit": true,
+            "label": "scripted · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "spec/1",
+              "changeRequest": null,
+              "ci": null,
+              "id": "ws_b4",
+              "latestRun": {
+                "adapter": "claude",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "run_b4",
+                "model": null,
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "failed",
+                "summary": null,
+                "taskId": "task_b4",
+                "usage": null,
+                "workstreamId": "ws_b4",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "failed",
+              "title": "Spec run",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "<generated>",
+            "featureTaskTitle": "Implement design: A legacy review with a title long enough",
+            "intent": "iteration",
+            "mode": "html-prototype",
+            "packId": "pack_2",
+            "pinnedSpecVersionId": null,
+            "reviewId": "rev_orphan",
+            "stage": "spec",
+            "status": "handed_off"
+          },
+          "designBlock": null,
+          "designForTaskId": "<generated>",
+          "designForTaskTitle": "Implement design: A legacy review with a title long enough",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "done",
+          "sync": null,
+          "title": "Design: A legacy review with a title long enough",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_spec",
+            "featureTaskTitle": "Spec attached",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": "dv_spec",
+            "reviewId": "rev_spec",
+            "stage": "spec",
+            "status": "approved"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_spec",
+          "designForTaskTitle": "Spec attached",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_specd",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "cancelled",
+          "sync": null,
+          "title": "Design: Spec",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        }
+      ]
+    }
+  },
+  {
+    "step": "legacy reviews moved into tickets",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_spec_review_id": null,
+        "design_spec_version_id": null,
+        "feature_id": "ptask_feat",
+        "feature_spec": null,
+        "feature_status": "in_progress",
+        "feature_title": "Pin notes",
+        "handoff": null,
+        "id": "rev_feat",
+        "kind": "design",
+        "needs_design": true,
+        "objective": "",
+        "owned": true,
+        "status": "in_progress",
+        "title": "Design: Pin notes"
+      },
+      {
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": null,
+        "design_spec_review_id": null,
+        "design_spec_version_id": null,
+        "feature_id": "ptask_gh",
+        "feature_spec": null,
+        "feature_status": "weird",
+        "feature_title": "From GitHub",
+        "handoff": "ptask_gh",
+        "id": "rev_handoff",
+        "kind": "design",
+        "needs_design": true,
+        "objective": "",
+        "owned": true,
+        "status": "in_progress",
+        "title": "Design: Handed off"
+      },
+      {
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": null,
+        "design_spec_review_id": "rev_on_feature",
+        "design_spec_version_id": "dv_legacy",
+        "feature_id": "ptask_legacy",
+        "feature_spec": "dv_legacy",
+        "feature_status": "todo",
+        "feature_title": "Legacy feature",
+        "handoff": "ptask_legacy",
+        "id": "rev_on_feature",
+        "kind": "design",
+        "needs_design": true,
+        "objective": "Feature brief",
+        "owned": true,
+        "status": "in_review",
+        "title": "Design: On a feature"
+      },
+      {
+        "design_intent": "iteration",
+        "design_mode": "html-prototype",
+        "design_pack_id": "pack_2",
+        "design_spec_review_id": null,
+        "design_spec_version_id": null,
+        "feature_id": "<generated>",
+        "feature_spec": null,
+        "feature_status": "backlog",
+        "feature_title": "Implement design: A legacy review with a title long enough",
+        "handoff": "<generated>",
+        "id": "rev_orphan",
+        "kind": "design",
+        "needs_design": true,
+        "objective": "Old brief",
+        "owned": true,
+        "status": "done",
+        "title": "Design: A legacy review with a title long enough"
+      },
+      {
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_spec_review_id": null,
+        "design_spec_version_id": null,
+        "feature_id": "ptask_skip",
+        "feature_spec": null,
+        "feature_status": "backlog",
+        "feature_title": "Skipped design",
+        "handoff": null,
+        "id": "rev_skip",
+        "kind": "design",
+        "needs_design": true,
+        "objective": "",
+        "owned": true,
+        "status": "todo",
+        "title": "Design: Skipped"
+      },
+      {
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_spec_review_id": null,
+        "design_spec_version_id": null,
+        "feature_id": "ptask_spec",
+        "feature_spec": "dv_spec",
+        "feature_status": "done",
+        "feature_title": "Spec attached",
+        "handoff": null,
+        "id": "rev_spec",
+        "kind": "design",
+        "needs_design": true,
+        "objective": "",
+        "owned": true,
+        "status": "cancelled",
+        "title": "Design: Spec"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/project-tasks?projectId=proj_other",
+    "request": null,
+    "status": 200,
+    "response": {
+      "tasks": [
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_other",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Elsewhere",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "dsh",
+            "blocking": "\"dsh\" is not installed on any online runtime (available: claude)",
+            "explicit": true,
+            "label": "DeepSeek Harness · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/project-tasks?projectIds=proj_text,%20proj_missing,,proj_other&projectId=proj_text",
+    "request": null,
+    "status": 200,
+    "response": {
+      "tasks": [
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_other",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Elsewhere",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "dsh",
+            "blocking": "\"dsh\" is not installed on any online runtime (available: claude)",
+            "explicit": true,
+            "label": "DeepSeek Harness · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_text",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_text",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Text project",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/project-tasks?projectId=proj_missing",
+    "request": null,
+    "status": 200,
+    "response": {
+      "tasks": []
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_feat",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": "site",
+        "assignee": null,
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": false,
+          "label": "Platform",
+          "needsReauthorization": false,
+          "provider": "linear",
+          "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+          "source": "platform"
+        },
+        "design": null,
+        "designBlock": {
+          "awaitingGate": "g2",
+          "designTaskId": "ptask_design",
+          "designTaskTitle": "Design: Pin notes",
+          "stage": "directions"
+        },
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "designSkip": null,
+        "designSpec": null,
+        "designTicket": {
+          "awaitingGate": "g2",
+          "id": "ptask_design",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Design: Pin notes"
+        },
+        "discovery": {
+          "asked": [],
+          "bug": true,
+          "choice": {
+            "decidedAt": "",
+            "decidedBy": "me",
+            "option": 2.0,
+            "text": "",
+            "title": "B"
+          },
+          "choiceLine": "2. B",
+          "constraints": [
+            "no downtime"
+          ],
+          "couldNotInspect": [],
+          "decision": {
+            "accepted": [
+              "a"
+            ],
+            "createdTaskIds": [],
+            "decidedAt": "",
+            "decidedBy": "",
+            "kind": "accept_risk",
+            "packages": []
+          },
+          "failed": false,
+          "inspected": [
+            "api",
+            "3"
+          ],
+          "label": "Needs you · Choose an approach",
+          "missingAccess": null,
+          "open": true,
+          "optionCards": [
+            {
+              "breaks": "Breaks your constraint: \"no downtime\"",
+              "changes": "Changes: api",
+              "hasManualSteps": true,
+              "manual": "You would still do by hand: migrate",
+              "number": 1.0,
+              "repositories": "Repositories: this repository only",
+              "risk": "Risk: slow",
+              "size": "Large",
+              "title": "A"
+            },
+            {
+              "breaks": null,
+              "changes": "Changes: web",
+              "hasManualSteps": false,
+              "manual": "No manual steps: nothing is left for a person to do by hand.",
+              "number": 2.0,
+              "repositories": "Repositories: this repository only",
+              "risk": null,
+              "size": "Medium",
+              "title": "B"
+            }
+          ],
+          "options": [
+            {
+              "changes": "api",
+              "manualSteps": [
+                "migrate"
+              ],
+              "repositories": [],
+              "risk": "slow",
+              "size": "large",
+              "title": "A",
+              "violates": [
+                "no downtime"
+              ]
+            },
+            {
+              "changes": "web",
+              "manualSteps": [],
+              "repositories": [],
+              "risk": "",
+              "size": "medium",
+              "title": "B",
+              "violates": []
+            }
+          ],
+          "packages": [
+            {
+              "repoId": "repo_notes",
+              "risk": "x",
+              "title": "Split"
+            },
+            {
+              "risk": "",
+              "title": ""
+            }
+          ],
+          "recommendation": "options",
+          "reproduction": {
+            "after": null,
+            "before": "fail",
+            "command": "npm test",
+            "how": "test",
+            "provedAt": null,
+            "target": null
+          },
+          "risks": [
+            "data"
+          ],
+          "status": "options_proposed",
+          "summary": "Two ways",
+          "unrequestable": null,
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_b1"
+        },
+        "externalId": null,
+        "externalIdentifier": null,
+        "externalNumber": null,
+        "externalSource": null,
+        "externalState": null,
+        "externalUrl": null,
+        "id": "ptask_feat",
+        "ignored": false,
+        "investigation": null,
+        "kind": "feature",
+        "needsDesign": true,
+        "objective": "Let a note be pinned.",
+        "originNote": {
+          "id": "pnote_linked",
+          "status": "archived",
+          "title": "Pinning"
+        },
+        "progress": {
+          "done": 1.0,
+          "needsAction": 0.0,
+          "running": 1.0,
+          "total": 2.0
+        },
+        "projectId": "proj_notes",
+        "sortOrder": 2.0,
+        "stats": {
+          "additions": 13.0,
+          "commits": 1.0,
+          "deletions": 1.0,
+          "filesChanged": 3.0,
+          "testsFailed": 1.0,
+          "testsPassed": 4.0
+        },
+        "status": "in_progress",
+        "sync": null,
+        "title": "Pin notes",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": "claude",
+          "blocking": null,
+          "explicit": true,
+          "label": "Claude Code · opus",
+          "model": "opus",
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": [
+          {
+            "branch": "pin/2",
+            "changeRequest": null,
+            "ci": null,
+            "id": "ws_b2",
+            "latestRun": {
+              "adapter": "claude",
+              "attempt": 2.0,
+              "baseSha": null,
+              "billing": null,
+              "branch": null,
+              "createdAt": "<generated>",
+              "error": null,
+              "finishedAt": null,
+              "id": "run_b2b",
+              "model": null,
+              "profileId": null,
+              "runtimeId": null,
+              "startedAt": null,
+              "status": "queued",
+              "summary": null,
+              "taskId": "task_b2",
+              "usage": null,
+              "workstreamId": "ws_b2",
+              "worktreePath": null
+            },
+            "prNumber": 2.0,
+            "prProvider": "github",
+            "prUrl": "https://x/pr/2",
+            "resultDiffstat": null,
+            "resultFollowUps": [],
+            "resultImages": [],
+            "resultSummary": null,
+            "resultVisualEvidence": null,
+            "runCount": 2.0,
+            "stats": {
+              "additions": 3.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 1.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 1.0,
+              "testsPassed": 0.0
+            },
+            "status": "done",
+            "title": "Attempt two",
+            "updatedAt": "<generated>"
+          },
+          {
+            "branch": "pin/1",
+            "changeRequest": null,
+            "ci": null,
+            "id": "ws_b1",
+            "latestRun": {
+              "adapter": "claude",
+              "attempt": 1.0,
+              "baseSha": null,
+              "billing": null,
+              "branch": null,
+              "createdAt": "<generated>",
+              "error": null,
+              "finishedAt": null,
+              "id": "run_b1",
+              "model": null,
+              "profileId": null,
+              "runtimeId": null,
+              "startedAt": null,
+              "status": "completed",
+              "summary": null,
+              "taskId": "task_b1",
+              "usage": null,
+              "workstreamId": "ws_b1",
+              "worktreePath": null
+            },
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "resultDiffstat": {
+              "additions": 10.0,
+              "deletions": 1.5,
+              "files": 2.0
+            },
+            "resultFollowUps": [
+              "Share it"
+            ],
+            "resultImages": [],
+            "resultSummary": "Pinned",
+            "resultVisualEvidence": null,
+            "runCount": 1.0,
+            "stats": {
+              "additions": 10.0,
+              "commits": 1.0,
+              "deletions": 1.0,
+              "filesChanged": 2.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 4.0
+            },
+            "status": "running",
+            "title": "Attempt one",
+            "updatedAt": "<generated>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_lin",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": null,
+        "assignee": {
+          "email": "ada@example.com",
+          "id": "u1",
+          "name": "Ada"
+        },
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": true,
+          "label": "Linear",
+          "needsReauthorization": false,
+          "provider": "linear",
+          "reason": null,
+          "source": "linear"
+        },
+        "design": null,
+        "designBlock": null,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "designSkip": null,
+        "designSpec": null,
+        "designTicket": null,
+        "discovery": {
+          "asked": [],
+          "bug": false,
+          "choice": null,
+          "choiceLine": null,
+          "constraints": [],
+          "couldNotInspect": [],
+          "decision": null,
+          "failed": false,
+          "inspected": [],
+          "label": "Needs you · Missing access",
+          "missingAccess": "prod logs",
+          "open": true,
+          "optionCards": [],
+          "options": [],
+          "packages": [],
+          "recommendation": null,
+          "reproduction": null,
+          "risks": [],
+          "status": "blocked",
+          "summary": "",
+          "unrequestable": null,
+          "updatedAt": "",
+          "workstreamId": null
+        },
+        "externalId": "lin-uuid",
+        "externalIdentifier": "LIN-7",
+        "externalNumber": 7.0,
+        "externalSource": "linear",
+        "externalState": {
+          "id": "st_1",
+          "name": "Todo",
+          "type": "unstarted"
+        },
+        "externalUrl": "https://linear.app/x/LIN-7",
+        "id": "ptask_lin",
+        "ignored": true,
+        "investigation": {
+          "earlier": [
+            "Earlier: #1 Crash"
+          ],
+          "evidence": [],
+          "label": "Needs you · Missing access to investigate",
+          "missingAccess": "logs",
+          "open": true,
+          "status": "blocked",
+          "updatedAt": "",
+          "whyEarlierFixesDidNotHold": "",
+          "workstreamId": null
+        },
+        "kind": "feature",
+        "needsDesign": false,
+        "objective": "Synced",
+        "originNote": {
+          "id": "pnote_legacy",
+          "status": "promoted",
+          "title": ""
+        },
+        "progress": {
+          "done": 0.0,
+          "needsAction": 1.0,
+          "running": 0.0,
+          "total": 1.0
+        },
+        "projectId": "proj_notes",
+        "sortOrder": 1.0,
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "backlog",
+        "sync": {
+          "error": "start failed",
+          "lastSyncedAt": "<generated>",
+          "pending": true,
+          "provider": "linear"
+        },
+        "title": "From Linear",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": "claude",
+          "blocking": "The requested model cannot be used: \"gpt-9\" is not a model claude currently reports. Choose one of: sonnet, opus. Choose a supported model in the harness settings.",
+          "explicit": true,
+          "label": "Claude Code · gpt-9",
+          "model": "gpt-9",
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": [
+          {
+            "branch": "lin/1",
+            "changeRequest": null,
+            "ci": null,
+            "id": "ws_b3",
+            "latestRun": {
+              "adapter": "claude",
+              "attempt": 1.0,
+              "baseSha": null,
+              "billing": null,
+              "branch": null,
+              "createdAt": "<generated>",
+              "error": null,
+              "finishedAt": null,
+              "id": "run_b3",
+              "model": null,
+              "profileId": null,
+              "runtimeId": null,
+              "startedAt": null,
+              "status": "completed",
+              "summary": null,
+              "taskId": "task_b3",
+              "usage": null,
+              "workstreamId": "ws_b3",
+              "worktreePath": null
+            },
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "resultDiffstat": null,
+            "resultFollowUps": [],
+            "resultImages": [],
+            "resultSummary": null,
+            "resultVisualEvidence": null,
+            "runCount": 1.0,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "needs_action",
+            "title": "Needs me",
+            "updatedAt": "<generated>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_gh",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": null,
+        "assignee": null,
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": false,
+          "label": "Platform",
+          "needsReauthorization": false,
+          "provider": "github",
+          "reason": "No GitHub Issues connection is configured for this project; the Autopilot board is the source of truth.",
+          "source": "platform"
+        },
+        "design": null,
+        "designBlock": {
+          "awaitingGate": null,
+          "designTaskId": "<generated>",
+          "designTaskTitle": "Design: Handed off",
+          "stage": "brief"
+        },
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "designSkip": null,
+        "designSpec": null,
+        "designTicket": {
+          "awaitingGate": null,
+          "id": "<generated>",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "Design: Handed off"
+        },
+        "discovery": null,
+        "externalId": "55",
+        "externalIdentifier": "acme/web#5",
+        "externalNumber": 5.0,
+        "externalSource": "github",
+        "externalState": {
+          "id": "",
+          "name": "Open",
+          "type": ""
+        },
+        "externalUrl": null,
+        "id": "ptask_gh",
+        "ignored": false,
+        "investigation": null,
+        "kind": "feature",
+        "needsDesign": true,
+        "objective": "",
+        "originNote": {
+          "id": "pnote_shared",
+          "status": "archived",
+          "title": "Shared"
+        },
+        "progress": {
+          "done": 0.0,
+          "needsAction": 0.0,
+          "running": 0.0,
+          "total": 0.0
+        },
+        "projectId": "proj_notes",
+        "sortOrder": 1.0,
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "backlog",
+        "sync": {
+          "error": null,
+          "lastSyncedAt": null,
+          "pending": false,
+          "provider": "github"
+        },
+        "title": "From GitHub",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": "codex",
+          "blocking": "\"codex\" has no account set up. Add one in Settings → Accounts, then try again.",
+          "explicit": true,
+          "label": "Codex CLI · harness default",
+          "model": null,
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_spec",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": null,
+        "assignee": null,
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": false,
+          "label": "Platform",
+          "needsReauthorization": false,
+          "provider": "linear",
+          "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+          "source": "platform"
+        },
+        "design": null,
+        "designBlock": null,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "designSkip": null,
+        "designSpec": {
+          "attachedAt": "<generated>",
+          "body": "Do it",
+          "directionId": "d2",
+          "mode": "generated-image",
+          "reviewId": "rev_spec",
+          "title": "The spec",
+          "version": 3.0,
+          "versionId": "dv_spec"
+        },
+        "designTicket": {
+          "awaitingGate": null,
+          "id": "ptask_specd",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "stage": "spec",
+          "status": "cancelled",
+          "title": "Design: Spec"
+        },
+        "discovery": null,
+        "externalId": null,
+        "externalIdentifier": null,
+        "externalNumber": null,
+        "externalSource": null,
+        "externalState": null,
+        "externalUrl": null,
+        "id": "ptask_spec",
+        "ignored": false,
+        "investigation": null,
+        "kind": "feature",
+        "needsDesign": true,
+        "objective": "",
+        "originNote": null,
+        "progress": {
+          "done": 0.0,
+          "needsAction": 0.0,
+          "running": 0.0,
+          "total": 1.0
+        },
+        "projectId": "proj_notes",
+        "sortOrder": 0.0,
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "done",
+        "sync": null,
+        "title": "Spec attached",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": "scripted",
+          "blocking": null,
+          "explicit": true,
+          "label": "scripted · harness default",
+          "model": null,
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": [
+          {
+            "branch": "spec/1",
+            "changeRequest": null,
+            "ci": null,
+            "id": "ws_b4",
+            "latestRun": {
+              "adapter": "claude",
+              "attempt": 1.0,
+              "baseSha": null,
+              "billing": null,
+              "branch": null,
+              "createdAt": "<generated>",
+              "error": null,
+              "finishedAt": null,
+              "id": "run_b4",
+              "model": null,
+              "profileId": null,
+              "runtimeId": null,
+              "startedAt": null,
+              "status": "failed",
+              "summary": null,
+              "taskId": "task_b4",
+              "usage": null,
+              "workstreamId": "ws_b4",
+              "worktreePath": null
+            },
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "resultDiffstat": null,
+            "resultFollowUps": [],
+            "resultImages": [],
+            "resultSummary": null,
+            "resultVisualEvidence": null,
+            "runCount": 1.0,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "failed",
+            "title": "Spec run",
+            "updatedAt": "<generated>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_design",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": null,
+        "assignee": null,
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": false,
+          "label": "Platform",
+          "needsReauthorization": false,
+          "provider": "linear",
+          "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+          "source": "platform"
+        },
+        "design": {
+          "awaitingGate": "g2",
+          "featureTaskId": "ptask_feat",
+          "featureTaskTitle": "Pin notes",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "packId": "pack_1",
+          "pinnedSpecVersionId": null,
+          "reviewId": "rev_feat",
+          "stage": "directions",
+          "status": "in_progress"
+        },
+        "designBlock": null,
+        "designForTaskId": "ptask_feat",
+        "designForTaskTitle": "Pin notes",
+        "designSkip": null,
+        "designSpec": null,
+        "designTicket": null,
+        "discovery": null,
+        "externalId": null,
+        "externalIdentifier": null,
+        "externalNumber": null,
+        "externalSource": null,
+        "externalState": null,
+        "externalUrl": null,
+        "id": "ptask_design",
+        "ignored": false,
+        "investigation": null,
+        "kind": "design",
+        "needsDesign": false,
+        "objective": "",
+        "originNote": null,
+        "progress": {
+          "done": 0.0,
+          "needsAction": 0.0,
+          "running": 0.0,
+          "total": 0.0
+        },
+        "projectId": "proj_notes",
+        "sortOrder": 0.0,
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "in_progress",
+        "sync": null,
+        "title": "Design: Pin notes",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": "claude",
+          "blocking": null,
+          "explicit": true,
+          "label": "Claude Code · harness default",
+          "model": null,
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_legacy",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": null,
+        "assignee": null,
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": false,
+          "label": "Platform",
+          "needsReauthorization": false,
+          "provider": "linear",
+          "reason": "No ticket is linked yet; the Autopilot board is the source of truth until Linear adopts this card.",
+          "source": "platform"
+        },
+        "design": null,
+        "designBlock": null,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "designSkip": null,
+        "designSpec": {
+          "attachedAt": "<generated>",
+          "body": "5",
+          "directionId": null,
+          "mode": "annotated-spec",
+          "reviewId": "rev_on_feature",
+          "title": "Design spec",
+          "version": 1.0,
+          "versionId": "dv_legacy"
+        },
+        "designTicket": {
+          "awaitingGate": null,
+          "id": "<generated>",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "stage": "spec",
+          "status": "in_review",
+          "title": "Design: On a feature"
+        },
+        "discovery": null,
+        "externalId": null,
+        "externalIdentifier": null,
+        "externalNumber": null,
+        "externalSource": null,
+        "externalState": null,
+        "externalUrl": null,
+        "id": "ptask_legacy",
+        "ignored": false,
+        "investigation": null,
+        "kind": "feature",
+        "needsDesign": true,
+        "objective": "Old work",
+        "originNote": null,
+        "progress": {
+          "done": 0.0,
+          "needsAction": 0.0,
+          "running": 0.0,
+          "total": 0.0
+        },
+        "projectId": "proj_notes",
+        "sortOrder": 4.0,
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "backlog",
+        "sync": null,
+        "title": "Legacy feature",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": null,
+          "blocking": null,
+          "explicit": false,
+          "label": "Project default · automatic routing",
+          "model": null,
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_text",
+    "request": null,
+    "status": 200,
+    "response": {
+      "task": {
+        "applicationId": null,
+        "assignee": null,
+        "createdAt": "<generated>",
+        "delivery": {
+          "active": false,
+          "label": "Platform",
+          "needsReauthorization": false,
+          "provider": null,
+          "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+          "source": "platform"
+        },
+        "design": null,
+        "designBlock": null,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "designSkip": null,
+        "designSpec": null,
+        "designTicket": null,
+        "discovery": null,
+        "externalId": null,
+        "externalIdentifier": null,
+        "externalNumber": null,
+        "externalSource": null,
+        "externalState": null,
+        "externalUrl": null,
+        "id": "ptask_text",
+        "ignored": false,
+        "investigation": null,
+        "kind": "feature",
+        "needsDesign": false,
+        "objective": "",
+        "originNote": null,
+        "progress": {
+          "done": 0.0,
+          "needsAction": 0.0,
+          "running": 0.0,
+          "total": 0.0
+        },
+        "projectId": "proj_text",
+        "sortOrder": 0.0,
+        "stats": {
+          "additions": 0.0,
+          "commits": 0.0,
+          "deletions": 0.0,
+          "filesChanged": 0.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "backlog",
+        "sync": null,
+        "title": "Text project",
+        "updatedAt": "<generated>",
+        "worker": {
+          "adapter": null,
+          "blocking": null,
+          "explicit": false,
+          "label": "Project default · automatic routing",
+          "model": null,
+          "profileId": null,
+          "project": {
+            "adapter": null,
+            "label": "automatic routing",
+            "model": null,
+            "profileId": null
+          }
+        },
+        "workstreams": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/project-tasks/ptask_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown task",
+      "ok": false
+    }
+  }
+]

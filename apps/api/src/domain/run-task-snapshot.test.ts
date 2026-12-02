@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunTaskSnapshot } from "@autopilot/contracts";
+import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
-import { captureRunTaskSnapshot, TICKET_BRIEF_MAX_CHARS, ticketBriefPrompt, workstreamTaskSnapshot } from "./run-task-snapshot";
+import { captureRunTaskSnapshot, TICKET_BRIEF_MAX_CHARS, ticketBriefPrompt } from "./run-task-snapshot";
 
 async function fixture(t: test.TestContext) {
   const db = await openMemoryDb();
@@ -26,25 +27,21 @@ async function fixture(t: test.TestContext) {
 
 const image = { id: "att_1", name: "shot.png", mimeType: "image/png", size: 12, readable: true, reason: null };
 
-test("a run records the ticket as it started, untruncated, and the notice appears only after a content change", async (t) => {
+/** The snapshot stored on a run, as the server's `task-snapshot` route reads it. */
+async function stored(db: Db, runId: string): Promise<RunTaskSnapshot | null> {
+  const row = await db.one<{ task_snapshot: RunTaskSnapshot | null }>(`select task_snapshot from runs where id = $1`, [runId]);
+  return row?.task_snapshot ?? null;
+}
+
+test("a run records the ticket as it started, untruncated, with a content fingerprint", async (t) => {
   const db = await fixture(t);
   await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: "ptask_1", attachments: [image] });
 
-  const fresh = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(fresh.snapshot?.title, "Fix login");
-  assert.equal(fresh.snapshot?.description, "Users cannot sign in.\n\nSteps: open the page.");
-  assert.deepEqual(fresh.snapshot?.attachments, [image]);
-  assert.equal(fresh.changed, false);
-
-  // Ordering and status are not content.
-  await db.rows(`update project_tasks set status = 'in_progress', sort_order = 5 where id = 'ptask_1'`);
-  assert.equal((await workstreamTaskSnapshot(db, "ws_1")).changed, false);
-
-  await db.rows(`update project_tasks set objective = 'Rewritten.' where id = 'ptask_1'`);
-  const edited = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(edited.changed, true);
-  assert.equal(edited.snapshot?.description, "Users cannot sign in.\n\nSteps: open the page.");
-  assert.equal(edited.current?.id, "ptask_1");
+  const fresh = await stored(db, "run_1");
+  assert.equal(fresh?.title, "Fix login");
+  assert.equal(fresh?.description, "Users cannot sign in.\n\nSteps: open the page.");
+  assert.deepEqual(fresh?.attachments, [image]);
+  assert.match(String(fresh?.fingerprint), /^[0-9a-f]{64}$/);
 });
 
 test("a re-lease keeps the first capture", async (t) => {
@@ -52,31 +49,13 @@ test("a re-lease keeps the first capture", async (t) => {
   await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: "ptask_1", attachments: [] });
   await db.rows(`update project_tasks set title = 'Renamed' where id = 'ptask_1'`);
   await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: "ptask_1", attachments: [] });
-  assert.equal((await workstreamTaskSnapshot(db, "ws_1")).snapshot?.title, "Fix login");
+  assert.equal((await stored(db, "run_1"))?.title, "Fix login");
 });
 
-test("a run with no snapshot reports none rather than the live ticket", async (t) => {
+test("a run with no ticket records no snapshot", async (t) => {
   const db = await fixture(t);
-  const older = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(older.snapshot, null);
-  assert.equal(older.changed, false);
-  assert.equal(older.taskId, "ptask_1");
-  assert.equal(older.current?.title, "Fix login");
-
-  await captureRunTaskSnapshot(db, { runId: "run_plain", projectTaskId: null, attachments: [] });
-  const plain = await workstreamTaskSnapshot(db, "ws_plain");
-  assert.equal(plain.taskId, null);
-  assert.equal(plain.snapshot, null);
-});
-
-test("a deleted ticket still shows its snapshot and is flagged as changed", async (t) => {
-  const db = await fixture(t);
-  await captureRunTaskSnapshot(db, { runId: "run_1", projectTaskId: "ptask_1", attachments: [] });
-  await db.rows(`delete from project_tasks where id = 'ptask_1'`);
-  const gone = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(gone.snapshot?.title, "Fix login");
-  assert.equal(gone.current, null);
-  assert.equal(gone.changed, true);
+  assert.equal(await captureRunTaskSnapshot(db, { runId: "run_plain", projectTaskId: null, attachments: [] }), null);
+  assert.equal(await stored(db, "run_plain"), null);
 });
 
 test("a run is briefed with its ticket unless the objective already carries it", () => {
