@@ -20,3 +20,57 @@ pub fn access_grant_state_labels() -> std::collections::BTreeMap<&'static str, &
     .into_iter()
     .collect()
 }
+
+/// A step the user owns; `credential` is satisfied when the credential is in the vault (`AccessSetupStep`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AccessSetupStep {
+    pub id: String,
+    pub owner: String,
+    pub text: String,
+    /// `manual` or `credential`.
+    pub kind: &'static str,
+    pub done: bool,
+}
+
+/// One grant as the app reads it, never its ciphertext (`AccessGrantView`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessGrantView {
+    pub id: String,
+    pub project_id: String,
+    pub environment: String,
+    pub kind: String,
+    pub identity: String,
+    pub state: String,
+    pub state_label: String,
+    pub setup_mode: String,
+    pub setup: Vec<AccessSetupStep>,
+    pub approved_by: Option<String>,
+    pub approved_at: Option<String>,
+    pub last_used_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub created_at: String,
+}
+
+/// One write approved through a grant (`AccessInventoryWrite`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessInventoryWrite {
+    pub operation: String,
+    pub target: String,
+    pub approved_by: Option<String>,
+    pub approved_at: Option<String>,
+}
+
+/// One row of Settings › External access (`AccessInventoryEntry`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessInventoryEntry {
+    #[serde(flatten)]
+    pub grant: AccessGrantView,
+    pub project_name: String,
+    pub read_scope: String,
+    pub source: Option<String>,
+    pub pending_approval_id: Option<String>,
+    pub writes: Vec<AccessInventoryWrite>,
+}

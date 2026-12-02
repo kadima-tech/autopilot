@@ -217,6 +217,22 @@ pub fn iso_opt(value: Option<chrono::DateTime<chrono::Utc>>) -> Option<String> {
     value.map(iso)
 }
 
+/// A JSON column as the TypeScript API read it: JSON text is parsed (`null` when it is not JSON).
+pub fn stored_json(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => serde_json::from_str(text).unwrap_or(serde_json::Value::Null),
+        other => other.clone(),
+    }
+}
+
+/// A JSON column read as an object; anything else is empty.
+pub fn stored_object(value: Option<serde_json::Value>) -> serde_json::Map<String, serde_json::Value> {
+    match value.as_ref().map(stored_json) {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -80,6 +80,11 @@ pub fn refused(err: &anyhow::Error) -> ApiError {
     ApiError::bad_request(message)
 }
 
+/// `?projectId=`, trimmed; absent or blank is no project.
+pub fn query_project_id(query: &std::collections::HashMap<String, String>) -> Option<String> {
+    query.get("projectId").map(|value| autopilot_contracts::js::trim(value).to_string()).filter(|value| !value.is_empty())
+}
+
 /// A JSON request body, read leniently like the TypeScript routes read
 /// `req.body`: no body is `null`, never an error.
 pub struct JsonBody(pub Value);

@@ -5,9 +5,8 @@ import test from "node:test";
 import { createVaultKey, encryptHarnessCredential } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { completeSetupStep, revokeAccess, storeAccessCredential, verifySetup } from "./access-grants";
-import { listGrants } from "./access-grant-store";
-import { listAccessInventory } from "./access-inventory";
+import { completeSetupStep, storeAccessCredential, verifySetup } from "./access-grants";
+import { projectAccessInventory } from "./access-inventory";
 import { rotateVault } from "./harness-credentials";
 import { project } from "./projector";
 import { RepoManager } from "./repo-manager";
@@ -306,22 +305,22 @@ test("two environments of one kind are separate identities and grants", async (t
   const again = (await f.propose(run.tool)).result as any;
   assert.equal(again.grant.id, prod);
   assert.equal(again.approvalId, null);
-  const grants = await listGrants(f.db, "proj_1");
+  const grants = await f.db.rows<{ environment: string; identity: string }>(
+    `select environment, identity from access_grants where project_id = 'proj_1' order by created_at, id`,
+  );
   assert.deepEqual(grants.map((g) => g.environment), [PROD, STAGING]);
   assert.notEqual(grants[0]!.identity, grants[1]!.identity);
 });
 
-test("revoking removes the credential, so no later run can read", async (t) => {
+test("a revoked grant gives no later run a read", async (t) => {
   const f = await fixture(t);
   const grantId = await readyGrant(f);
-  const revoked = await revokeAccess(f.ctx, grantId);
-  assert.equal(revoked.ok && revoked.grant.state, "revoked");
-  const [row] = await f.db.rows<any>(`select ciphertext from access_grants where id = $1`, [grantId]);
-  assert.equal(row.ciphertext, null);
+  await f.db.rows(
+    `update access_grants set state = 'revoked', ciphertext = null, revoked_at = now(), updated_at = now() where id = $1`,
+    [grantId],
+  );
   const run = await f.startRun();
   assert.equal((await run.tool("read", { environment: PROD })).ok, false);
-  const audit = await f.db.rows(`select id from settings_audit where action = 'access.revoke'`);
-  assert.equal(audit.length, 1);
 });
 
 test("a credential is stored only after the identity is approved, and only as ciphertext", async (t) => {
@@ -363,7 +362,7 @@ test("the inventory lists every grant with its pending request and the writes ap
   assert.equal(write.ok, true, write.error);
   assert.equal((await f.decide((write.result as any).approvalId, "approved")).ok, true);
 
-  const entries = await listAccessInventory(f.db);
+  const entries = await projectAccessInventory(f.db, "proj_1");
   const ready = entries.find((entry) => entry.id === grantId)!;
   assert.equal(ready.projectName, "Autopilot");
   assert.equal(ready.state, "ready");

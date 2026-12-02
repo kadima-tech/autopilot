@@ -2,6 +2,9 @@
 //! TypeScript module and with the same names. Contract types and rules come
 //! from `autopilot-contracts`, never a copy.
 
+pub mod access_grant_store;
+pub mod access_grants;
+pub mod access_inventory;
 pub mod accounts;
 pub mod app_settings;
 pub mod approvals;

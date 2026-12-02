@@ -104,11 +104,7 @@ fn clean(value: Option<&Value>) -> String {
 
 /// `config.apiKey ?? config.api_key`, from a config object or its JSON text.
 fn key_from_config(value: Option<Value>) -> String {
-    let config = match value {
-        Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or(Value::Null),
-        Some(other) => other,
-        None => Value::Null,
-    };
+    let config = value.as_ref().map_or(Value::Null, crate::db::stored_json);
     let Some(config) = config.as_object() else { return String::new() };
     clean(config.get("apiKey").filter(|value| !value.is_null()).or_else(|| config.get("api_key")))
 }

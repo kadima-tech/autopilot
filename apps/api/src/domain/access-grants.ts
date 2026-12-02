@@ -297,25 +297,6 @@ export async function storeAccessCredential(
   return { ok: true, grant: await settleSetup(ctx, grantId) };
 }
 
-/** Revoke through the vault: the ciphertext is deleted, so no later run can read. */
-export async function revokeAccess(ctx: AccessContext, grantId: string): Promise<AccessResult<{ grant: AccessGrantView }>> {
-  const row = await loadGrantRow(ctx.db, grantId);
-  if (!row) return { ok: false, error: "Unknown access grant" };
-  const grant = mapGrant(row);
-  if (grant.state === "revoked") return { ok: true, grant };
-  await ctx.db.rows(
-    `update access_grants set state = 'revoked', ciphertext = null, revoked_at = now(), updated_at = now() where id = $1`,
-    [grantId],
-  );
-  await recordAudit(ctx.db, {
-    action: "access.revoke",
-    subjectKind: "credential",
-    subjectId: grantId,
-    subjectLabel: `${grant.identity} · ${grant.environment}`,
-  });
-  return { ok: true, grant: mapGrant((await loadGrantRow(ctx.db, grantId))!) };
-}
-
 /** The user's decision on an identity proposal. Called from the approval resolver. */
 async function decideIdentity(
   ctx: AccessContext,

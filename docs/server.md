@@ -216,6 +216,7 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Workstream events (`GET /api/workstreams/:id/events`) | Rust, held to recorded answers |
 | Project applications and routing (`project.application.save`, `project.routing.save`) | Rust, held to recorded answers; the `projects` hint reaches open clients through the stream bridge. `project.reorder` stays TypeScript: it answers with the project views, which need the tracker registry |
 | `GET /api/version`, `GET /api/chat/:surface/:id` | Still TypeScript: the version is the commit and start time the TypeScript process read when it started, and a chat page is the chat engine's projection |
+| Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke) | Rust, held to recorded answers with the revoke's audit entry. Still TypeScript: storing a credential and completing a setup step (finishing setup resolves the run's "Verify setup" approval, a workstream event), the agent's access tools, and the per-project inventory the run context snapshot reads |
 | Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |

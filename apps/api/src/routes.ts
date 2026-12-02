@@ -19,11 +19,9 @@ import {
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { WorkerHub } from "./domain/worker-hub";
-import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
+import { completeSetupStep, storeAccessCredential } from "./domain/access-grants";
 import { listProjectMcps } from "./domain/project-mcps";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
-import { listGrants } from "./domain/access-grant-store";
-import { listAccessInventory } from "./domain/access-inventory";
 import { getVaultRotation } from "./domain/vault-settings";
 import {
   getBrokerSettings,
@@ -318,20 +316,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/vault/rotation", async () => getVaultRotation(db));
 
   /**
-   * Environment access grants. The app reads them, stores an issued credential
-   * (ciphertext only), marks a setup step the user performed, and revokes.
-   * Identity and write decisions are approvals, decided where every approval
-   * is; they are not routes.
+   * Environment access grants: storing an issued credential (ciphertext only)
+   * and marking a setup step the user performed. Reading and revoking grants
+   * are the Rust server's. Identity and write decisions are approvals, decided
+   * where every approval is; they are not routes.
    */
-  app.get("/api/access-grants", async (req, reply) => {
-    const projectId = String((req.query as Record<string, unknown>)?.projectId ?? "").trim();
-    if (!projectId) return reply.code(400).send({ ok: false, error: "projectId is required" });
-    return { grants: await listGrants(db, projectId) };
-  });
-
-  /** Settings › External access: every grant across projects, with pending requests and approved writes. */
-  app.get("/api/access-inventory", async () => ({ grants: await listAccessInventory(db) }));
-
   app.post(
     "/api/access-grants/:id/credential",
     async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
@@ -347,15 +336,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     async (req: FastifyRequest<{ Params: { id: string; stepId: string } }>, reply) => {
       const result = await completeSetupStep({ db, store }, req.params.id, req.params.stepId);
       if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      return { ok: true, grant: result.grant };
-    },
-  );
-
-  app.post(
-    "/api/access-grants/:id/revoke",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const result = await revokeAccess({ db, store }, req.params.id);
-      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
       return { ok: true, grant: result.grant };
     },
   );

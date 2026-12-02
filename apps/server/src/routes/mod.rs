@@ -1,6 +1,7 @@
 //! The routes this server answers itself. Everything else is forwarded to
 //! the TypeScript API (see `proxy`).
 
+mod access_grants;
 mod client_devices;
 mod commands;
 mod design;
@@ -27,8 +28,26 @@ use axum::Router;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new().merge(client_devices::routes()).merge(commands::routes()).merge(health::routes()).merge(investigations::routes()).merge(mcp::routes()).merge(memory::routes())
-        .merge(note_captures::routes())        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(runtimes::routes())
-        .merge(settings::routes()).merge(stages::routes()).merge(tools::routes()).merge(usage::routes()).merge(vault::routes())
-        .merge(design::routes()).merge(harnesses::routes()).merge(workstreams::routes())
+    Router::new()
+        .merge(access_grants::routes())
+        .merge(client_devices::routes())
+        .merge(commands::routes())
+        .merge(design::routes())
+        .merge(harnesses::routes())
+        .merge(health::routes())
+        .merge(investigations::routes())
+        .merge(mcp::routes())
+        .merge(memory::routes())
+        .merge(note_captures::routes())
+        .merge(project_notes::routes())
+        .merge(project_workflow::routes())
+        .merge(references::routes())
+        .merge(routing::routes())
+        .merge(runtimes::routes())
+        .merge(settings::routes())
+        .merge(stages::routes())
+        .merge(tools::routes())
+        .merge(usage::routes())
+        .merge(vault::routes())
+        .merge(workstreams::routes())
 }

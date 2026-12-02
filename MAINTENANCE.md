@@ -9,6 +9,12 @@
 - **Not moved:** the board read model (`GET /api/project-tasks`, `…/:id`) needs the tracker registry (each ticket's `delivery` reads the integrations through the Linear/GitHub/GitLab drivers), the harness resolver (each ticket's `worker`) and runs the legacy design-review migration on read. Other ticket commands start runs, dispatch workflow events, or answer with that read model; `initiative.edit` brings the whole initiative module and moves best with its read route.
 - **Found, not fixed here:** the `memory` and `memory-writes` parity groups fail on main: the fixtures hold `<date>` in citations, while the live answer masks the `citation` key to `<generated>`.
 - **Verified:** `cargo test -p autopilot-server` (only the memory groups above fail; a changed capture or skip message fails at its step), clippy; `tsc -p apps/api`; the API's node tests for note capture, design tickets and the suites that build the routes (83 pass).
+### 2026-12-02 — Environment access grant reads and revoke moved to the Rust server
+
+- **Moved, recorded from TypeScript (`PARITY_RECORD_GROUPS=access-grants`), then deleted there:** `GET /api/access-grants`, `GET /api/access-inventory` and `POST /api/access-grants/:id/revoke` (with its `access.revoke` audit entry). Rust modules follow the TypeScript names: `access_grant_store`, `access_inventory`, `access_grants`.
+- **Stayed TypeScript:** storing a credential and completing a setup step. Finishing setup closes the run's open "Verify setup" approvals with an `approval.resolved` workstream event, and workstream rows still update TypeScript's projection. The run snapshot's per-project inventory (`projectAccessInventory`) and the agent's access tools stay too.
+- **Shared:** the grant and inventory views were added to `autopilot-contracts`; the "JSON column that may hold JSON text" reader exists once (`db::stored_json`, `db::stored_object`) and `?projectId=` parsing once (`http::query_project_id`).
+- **Shared target caveat:** parallel worktrees building into one `CARGO_TARGET_DIR` overwrite each other's `autopilot-contracts` artifact (cargo hashes workspace path crates relative to the workspace root), so a build can link another branch's contracts. Touch the crate and rebuild when imports added on this branch are reported missing.
 
 ### 2026-12-02 — Settings and access moved to the Rust server
 
