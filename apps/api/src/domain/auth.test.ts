@@ -4,7 +4,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
+import { DEFAULT_PROFILE_ID } from "@autopilot/contracts";
 import {
+  actingProfile,
   assertSafeBind,
   authorize,
   isLoopbackHost,
@@ -100,6 +102,24 @@ test("routes with their own scoped tokens stay reachable", () => {
   }
 });
 
+test("every request let through acts as the default profile, and none other does", async () => {
+  assert.equal(actingProfile("bearer"), DEFAULT_PROFILE_ID);
+  assert.equal(actingProfile("session"), DEFAULT_PROFILE_ID);
+  assert.equal(actingProfile("public"), DEFAULT_PROFILE_ID);
+  assert.equal(actingProfile("denied"), null);
+  assert.equal(actingProfile("forbidden"), null);
+
+  const app = Fastify();
+  registerAuth(app, ON);
+  app.get("/api/whoami", async (req) => ({ profileId: req.profileId }));
+  try {
+    const seen = await app.inject({ method: "GET", url: "/api/whoami", headers: { authorization: `Bearer ${TOKEN}` } });
+    assert.deepEqual(seen.json(), { profileId: DEFAULT_PROFILE_ID });
+  } finally {
+    await app.close();
+  }
+});
+
 test("a worker is admitted by the enrollment secret when auth is on, by its stored token otherwise", () => {
   assert.ok(workerAuthorized(ON, WORKER, null));
   assert.ok(!workerAuthorized(ON, "dev-local-token", "dev-local-token"));
@@ -134,7 +154,9 @@ test("login sets a session cookie that then authorizes requests", async () => {
     const ok = await app.inject({ method: "GET", url: "/api/snapshot", headers: { cookie } });
     assert.equal(ok.statusCode, 200);
     const session = await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } });
-    assert.deepEqual(session.json(), { required: true, authenticated: true });
+    assert.deepEqual(session.json(), { required: true, authenticated: true, profileId: DEFAULT_PROFILE_ID });
+    const anonymous = await app.inject({ method: "GET", url: "/api/auth/session" });
+    assert.deepEqual(anonymous.json(), { required: true, authenticated: false, profileId: null });
   } finally {
     await app.close();
   }

@@ -23,8 +23,8 @@ test("system and session routes answer as documented", async (t) => {
 
   // Public routes: health and the session, without and with credentials.
   assert.equal((await api.call("get", "/api/health")).status, 200);
-  assert.deepEqual((await api.call("get", "/api/auth/session")).body, { required: true, authenticated: false });
-  assert.equal((await call("get", "/api/auth/session")).body.authenticated, true);
+  assert.deepEqual((await api.call("get", "/api/auth/session")).body, { required: true, authenticated: false, profileId: null });
+  assert.deepEqual((await call("get", "/api/auth/session")).body, { required: true, authenticated: true, profileId: "profile_default" });
   assert.equal((await api.call("post", "/api/auth/login", { body: { token: "not-the-token" } })).status, 401);
   const login = await api.call("post", "/api/auth/login", { body: { token: TOKEN } });
   assert.equal(login.status, 200);

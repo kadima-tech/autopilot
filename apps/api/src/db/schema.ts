@@ -1,3 +1,5 @@
+import { DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME } from "@autopilot/contracts";
+
 /**
  * C1 — Domain & event model.
  *
@@ -14,6 +16,19 @@
  * Every projection below can be rebuilt by replaying it.
  */
 export const SCHEMA = /* sql */ `
+-- Who data belongs to (packages/contracts/src/profiles.ts). The id is stable:
+-- renaming a profile never changes it, and every profile-owned row names it in
+-- owner_profile_id (added in MIGRATIONS, after the default profile exists, so
+-- an existing install's rows are backfilled to it). Not a harness profile.
+create table if not exists profiles (
+  id          text primary key,
+  name        text not null,
+  status      text not null default 'active',
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  check (status in ('active','disabled'))
+);
+
 create table if not exists projects (
   id          text primary key,
   name        text not null,
@@ -1680,6 +1695,26 @@ create index if not exists chat_pending_messages_chat_idx on chat_pending_messag
  * keeps one PGlite dir per install. Every statement here must be a no-op when
  * already applied so boot stays replayable.
  */
+/**
+ * The tables whose rows belong to one profile directly. Everything else hangs
+ * off one of these (a repository off its project, an event off its
+ * workstream) and belongs to the same profile through it.
+ */
+export const PROFILE_OWNED_TABLES = [
+  "projects",
+  "project_tasks",
+  "project_notes",
+  "memories",
+  "workstreams",
+  "tasks",
+  "runs",
+  "worktrees",
+  "harness_profiles",
+  "harness_credentials",
+  "broker_accounts",
+  "credential_vaults",
+] as const;
+
 export const MIGRATIONS: string[] = [
   // Which application an environment belongs to, how its deployed version is
   // read (release flow) and what automatic detection found. Null for an
@@ -2682,6 +2717,16 @@ export const MIGRATIONS: string[] = [
  error text,
  primary key (workstream_id, kind)
 );`,
+  // Profiles (packages/contracts/src/profiles.ts). The default profile is the
+  // single-user setup every install had before profiles; it exists before any
+  // owner column so the column's default can backfill existing rows to it.
+  `insert into profiles (id, name) values ('${DEFAULT_PROFILE_ID}', '${DEFAULT_PROFILE_NAME}') on conflict (id) do nothing`,
+  // Every profile-owned row names its profile. Rows that predate profiles, and
+  // writers that do not name one yet, belong to the default profile.
+  ...PROFILE_OWNED_TABLES.map(
+    (table) =>
+      `alter table ${table} add column if not exists owner_profile_id text not null default '${DEFAULT_PROFILE_ID}' references profiles(id)`,
+  ),
 ];
 
 /**
