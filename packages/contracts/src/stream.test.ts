@@ -16,6 +16,8 @@ test("a chat hint and the refresh hints pass as they are", () => {
     conversationId: "c1",
   });
   assert.deepEqual(readBridgedMessage('{"kind":"projects"}'), { kind: "projects" });
+  assert.deepEqual(readBridgedMessage('{"kind":"ticket-access","projectId":"p1"}'), { kind: "ticket-access", projectId: "p1" });
+  assert.equal(readBridgedMessage('{"kind":"ticket-access","projectId":""}'), null);
 });
 
 test("anything else is not published", () => {

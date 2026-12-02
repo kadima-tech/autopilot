@@ -2,6 +2,27 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — The capture tray and the design-gate skip moved to the Rust server
+
+- **Moved, recorded from TypeScript, then deleted there:** `GET /api/note-captures` and `…/:id` (with `NoteCaptureService.list` and `MAX_NOTE_CAPTURES`, which only that route used, and the routes' `noteCaptures` dependency). `note.capture.ack` and `projectTask.skipDesign` run in Rust; their TypeScript cases stay for in-process callers. Groups `note-captures` and `project-task-commands`; the stream check sees the skip's `board` and `projects` hints.
+- **Shared:** a capture and a note read their routing columns through one `note_capture::routing_info`.
+- **Not moved:** the board read model (`GET /api/project-tasks`, `…/:id`) needs the tracker registry (each ticket's `delivery` reads the integrations through the Linear/GitHub/GitLab drivers), the harness resolver (each ticket's `worker`) and runs the legacy design-review migration on read. Other ticket commands start runs, dispatch workflow events, or answer with that read model; `initiative.edit` brings the whole initiative module and moves best with its read route.
+- **Found, not fixed here:** the `memory` and `memory-writes` parity groups fail on main: the fixtures hold `<date>` in citations, while the live answer masks the `citation` key to `<generated>`.
+- **Verified:** `cargo test -p autopilot-server` (only the memory groups above fail; a changed capture or skip message fails at its step), clippy; `tsc -p apps/api`; the API's node tests for note capture, design tickets and the suites that build the routes (83 pass).
+### 2026-12-02 — Environment access grant reads and revoke moved to the Rust server
+
+- **Moved, recorded from TypeScript (`PARITY_RECORD_GROUPS=access-grants`), then deleted there:** `GET /api/access-grants`, `GET /api/access-inventory` and `POST /api/access-grants/:id/revoke` (with its `access.revoke` audit entry). Rust modules follow the TypeScript names: `access_grant_store`, `access_inventory`, `access_grants`.
+- **Stayed TypeScript:** storing a credential and completing a setup step. Finishing setup closes the run's open "Verify setup" approvals with an `approval.resolved` workstream event, and workstream rows still update TypeScript's projection. The run snapshot's per-project inventory (`projectAccessInventory`) and the agent's access tools stay too.
+- **Shared:** the grant and inventory views were added to `autopilot-contracts`; the "JSON column that may hold JSON text" reader exists once (`db::stored_json`, `db::stored_object`) and `?projectId=` parsing once (`http::query_project_id`).
+- **Shared target caveat:** parallel worktrees building into one `CARGO_TARGET_DIR` overwrite each other's `autopilot-contracts` artifact (cargo hashes workspace path crates relative to the workspace root), so a build can link another branch's contracts. Touch the crate and rebuild when imports added on this branch are reported missing.
+### 2026-12-02 — The credential broker's Settings routes and the vault reads moved to the Rust server
+
+- **Moved, recorded from TypeScript (`PARITY_RECORD_GROUPS=broker`), then deleted there:** `GET /api/broker/settings`, `POST /api/broker/vault-key`, `POST /api/broker/accounts`, `…/accounts/:id/reconnect`, `revoke`, `billing-evidence`, `GET /api/vault/rotation` and `GET /api/projects/:id/vault`, with `apps/api/src/domain/vault-settings.ts`. `POST /api/broker/mint` stays TypeScript: it spends the vendor's single-use refresh token over the network under a refresh lease.
+- **Reverse bridge:** `runtime-control` gains `push-vault`, which names no runtime. The broker's connect, reconnect and revoke send it in their transaction; the hub pushes the vault to every approved connection, and again after each bridge reconnect. `tests/runtime_control.rs` checks a connected worker receives it.
+- **Parity:** the server under test gets a fixed `AUTOPILOT_BROKER_SECRET_KEY`, so the broker's public key is recorded. Generated `bracct_` ids are masked.
+- **Shared worktree target:** cargo fingerprints compare mtimes, so building several worktrees into one `CARGO_TARGET_DIR` can reuse another worktree's build of a changed crate (touch the changed sources before building), and another worktree's build can replace `target/debug/autopilot-server` while tests run. The server's tests accept `AUTOPILOT_SERVER_BIN`, as the contract tests do, to run a copied build.
+- **Verified:** all `autopilot-server` test targets (a changed broker message fails at its three steps); the parity run's only differences are the `memory`/`memory-writes` citation-date ones already on main. Clippy; `autopilot-contracts` lib tests; the API's broker, project vault, harness credentials, stream bridge, worker hub and auth tests (92 pass); contracts stream and fixtures tests; the access, agent and projects contract tests; `tsc` for `apps/api` and `packages/contracts`; `pnpm docs:check`.
+
 ### 2026-12-02 — Settings and access moved to the Rust server
 
 - **PR review fixes:** a real Postgres listener disconnect plus a live WebSocket worker reproduced a lost revocation: removal returned 200 but the socket stayed open. The hub now rereads persisted decisions for each notification and reconciles every live worker after reconnect (retrying failed reads). `tests/runtime_control.rs` exercises the same outage. The existing memory parity recordings also expired with the day: citation dates are now checked against `assessedAt` and masked as generated data on both sides of the comparison, retaining the rest of the citation.

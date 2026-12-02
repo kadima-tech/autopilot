@@ -1,17 +1,22 @@
 //! The credential vault as Settings reads it: the vault (ciphertext and who
 //! holds a wrapped copy of its key), the stored credentials, the devices and
 //! computers that may hold it, and the audit ledger. No credential value or
-//! ciphertext is returned. Writes are the TypeScript API's
+//! ciphertext is returned, except by the rotation read, which hands the
+//! native app every envelope it must re-encrypt. Writes, including the
+//! rotation itself, are the TypeScript API's
 //! (`apps/api/src/domain/harness-credentials.ts`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use autopilot_contracts::computers::{group_computers, InstallableHarnessRef, RuntimeHarnessSummary};
-use autopilot_contracts::harness_credentials::{credential_spec_for_kind, RecoveryWrap, VaultRecipientKind, VaultRecipientSummary, VaultView};
+use autopilot_contracts::harness_credentials::{
+    credential_spec_for_kind, CredentialCiphertext, RecoveryWrap, VaultRecipientKind, VaultRecipientSummary, VaultView,
+};
 use autopilot_contracts::harnesses::harness_catalog;
 use autopilot_contracts::parse_opt;
 use autopilot_contracts::vault_settings::{
-    CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultAuditSubjectKind, VaultDeviceView, VaultSettingsView,
+    CredentialProfileRef, HarnessCredentialView, VaultAuditEntry, VaultAuditSubjectKind, VaultDeviceView, VaultRotationAccessGrant,
+    VaultRotationBrokerAccount, VaultRotationCredential, VaultRotationRecipientRef, VaultRotationView, VaultSettingsView,
 };
 use autopilot_contracts::views::{RuntimeStatus, RuntimeView};
 use chrono::{DateTime, Utc};
@@ -20,7 +25,8 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::{iso, iso_opt};
-use crate::domain::{accounts, client_devices, runtimes};
+use crate::domain::{accounts, client_devices, project_vault, runtimes};
+use crate::plugins::refresh_harness_registry;
 
 pub const INSTALL_VAULT_ID: &str = "vault_install";
 
@@ -193,6 +199,64 @@ pub fn runtime_harness_summaries(runtimes: &[RuntimeView], with_accounts: &BTree
             (runtime.id.clone(), summary)
         })
         .collect()
+}
+
+/// A stored envelope, or `None` when it is not the native app's ciphertext.
+pub fn stored_ciphertext(value: &Value) -> Option<CredentialCiphertext> {
+    serde_json::from_value::<CredentialCiphertext>(value.clone()).ok().filter(CredentialCiphertext::valid)
+}
+
+/// Everything a vault-key rotation must re-encrypt, as ciphertext, and who holds the key now.
+pub async fn rotation(db: &PgPool) -> anyhow::Result<VaultRotationView> {
+    refresh_harness_registry(db).await?;
+    let credentials: Vec<(String, String, String, String, Value)> = sqlx::query_as(
+        "select hc.id, hc.profile_id, hp.name as profile_name, hc.kind, hc.ciphertext
+           from harness_credentials hc
+           join harness_profiles hp on hp.id = hc.profile_id
+          order by hc.harness_id, hc.kind, hp.name",
+    )
+    .fetch_all(db)
+    .await?;
+    let brokers: Vec<(String, String, String, Value)> = sqlx::query_as(
+        "select id, harness_id, display_name, ciphertext from broker_accounts
+          where status <> 'revoked' and ciphertext is not null order by id",
+    )
+    .fetch_all(db)
+    .await?;
+    let grants: Vec<(String, Value)> =
+        sqlx::query_as("select id, ciphertext from access_grants where ciphertext is not null order by id").fetch_all(db).await?;
+    Ok(VaultRotationView {
+        credentials: credentials
+            .into_iter()
+            .filter_map(|(id, profile_id, profile_name, kind, value)| {
+                let spec = credential_spec_for_kind(&kind)?;
+                Some(VaultRotationCredential {
+                    id,
+                    profile_id,
+                    profile_name,
+                    harness_name: harness_name(&spec.harness_id),
+                    harness_id: spec.harness_id,
+                    kind: spec.kind,
+                    ciphertext: stored_ciphertext(&value)?,
+                })
+            })
+            .collect(),
+        broker_accounts: brokers
+            .into_iter()
+            .filter_map(|(id, harness_id, display_name, value)| {
+                Some(VaultRotationBrokerAccount { id, harness_id, display_name, ciphertext: stored_ciphertext(&value)? })
+            })
+            .collect(),
+        project_files: project_vault::rotation_project_files(db).await?,
+        access_grants: grants.into_iter().filter_map(|(id, value)| Some(VaultRotationAccessGrant { id, ciphertext: stored_ciphertext(&value)? })).collect(),
+        recipients: vault(db)
+            .await?
+            .map(|vault| vault.recipients)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|recipient| VaultRotationRecipientRef { kind: recipient.kind, id: recipient.id, fingerprint: recipient.fingerprint })
+            .collect(),
+    })
 }
 
 /// The Settings screen: credentials, devices and computers, the vault and its ledger.

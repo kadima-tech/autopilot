@@ -1,0 +1,1630 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "name": "X",
+        "projectId": "nope",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "  ",
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "A stdio MCP server needs the command that starts it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "http",
+        "url": "ftp://x"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "An HTTP MCP server needs its http:// or https:// URL.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "auth": "oauth",
+        "command": "npx",
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only an HTTP MCP server can sign in with OAuth.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "auth": "oauth",
+        "credentials": [
+          {
+            "envVar": "T",
+            "label": "T"
+          }
+        ],
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "http",
+        "url": "https://x"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "An OAuth MCP server signs in through the browser; it lists no credentials.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "credentials": [
+          {
+            "envVar": "T",
+            "label": "a"
+          },
+          {
+            "envVar": "T",
+            "label": "b"
+          }
+        ],
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "T is listed twice.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "access": [
+          "pm",
+          "ghost",
+          "nobody"
+        ],
+        "command": "npx",
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "ghost, nobody cannot use MCP servers. Choose from: claude, codex, pm.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "credentials": [
+          {
+            "envVar": "1BAD",
+            "label": "x"
+          }
+        ],
+        "name": "X",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Use a variable name: letters, digits and underscores",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "access": [
+          "pm",
+          "claude",
+          "pm"
+        ],
+        "args": [
+          "-y",
+          "docs-mcp"
+        ],
+        "command": " npx ",
+        "credentials": [
+          {
+            "envVar": "TOKEN",
+            "label": "API token"
+          },
+          {
+            "envVar": "SECRET",
+            "label": "Secret"
+          }
+        ],
+        "description": " Reads the docs ",
+        "name": " Docs ",
+        "oauthClientId": "ignored",
+        "projectId": "proj_mcpc",
+        "transport": "stdio",
+        "url": "https://ignored.example"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": true,
+        "mcp": {
+          "access": [
+            "pm",
+            "claude"
+          ],
+          "args": [
+            "-y",
+            "docs-mcp"
+          ],
+          "auth": "credentials",
+          "command": "npx",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "TOKEN",
+              "label": "API token",
+              "stored": false
+            },
+            {
+              "envVar": "SECRET",
+              "label": "Secret",
+              "stored": false
+            }
+          ],
+          "description": "Reads the docs",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Docs",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcpc",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "args": [
+          "x"
+        ],
+        "auth": "oauth",
+        "command": "x",
+        "name": "Linear",
+        "oauthClientId": " cid ",
+        "projectId": "proj_mcpc",
+        "transport": "http",
+        "url": " https://mcp.linear.app/sse "
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": true,
+        "mcp": {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": false,
+            "error": null,
+            "expiresAt": null
+          },
+          "oauthClientId": "cid",
+          "projectId": "proj_mcpc",
+          "status": "needs_sign_in",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "name": "DOCS",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "This project already has an MCP server called DOCS.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "mcpId": "pmcp_nope",
+        "name": "Gone",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown MCP server",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "command": "npx",
+        "mcpId": "<generated>",
+        "name": "Linear",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "This project already has an MCP server called Linear.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "TOKEN",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · TOKEN",
+          "id": "<generated>",
+          "key": "mcp:<generated>:TOKEN",
+          "name": "Docs · API token",
+          "projectId": "proj_mcpc",
+          "purpose": "The api token the Docs MCP server reads as TOKEN.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": null,
+          "setBy": null,
+          "status": "pending",
+          "updatedAt": "<generated>",
+          "valueScope": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "TOKEN",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · TOKEN",
+          "id": "<generated>",
+          "key": "mcp:<generated>:TOKEN",
+          "name": "Docs · API token",
+          "projectId": "proj_mcpc",
+          "purpose": "The api token the Docs MCP server reads as TOKEN.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": null,
+          "setBy": null,
+          "status": "pending",
+          "updatedAt": "<generated>",
+          "valueScope": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "OTHER",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 400,
+    "response": {
+      "error": "Docs does not read OTHER.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "TOKEN",
+        "mcpId": "pmcp_nope",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown MCP server",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "TOKEN",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 400,
+    "response": {
+      "error": "Linear does not read TOKEN.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "not valid",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 400,
+    "response": {
+      "error": "Use a variable name: letters, digits and underscores",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "SECRET",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · SECRET",
+          "id": "<generated>",
+          "key": "mcp:<generated>:SECRET",
+          "name": "Docs · Secret",
+          "projectId": "proj_mcpc",
+          "purpose": "The secret the Docs MCP server reads as SECRET.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": null,
+          "setBy": null,
+          "status": "pending",
+          "updatedAt": "<generated>",
+          "valueScope": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>",
+        "scope": "project",
+        "value": "   "
+      },
+      "type": "config.value.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Enter a value before saving.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "cfg_nope000000",
+        "scope": "project",
+        "value": "x"
+      },
+      "type": "config.value.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown configuration request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>",
+        "scope": "project",
+        "value": ""
+      },
+      "type": "config.value.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>",
+        "scope": "galaxy",
+        "value": "x"
+      },
+      "type": "config.value.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"project\"|\"account\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>",
+        "scope": "project",
+        "value": "s3cret"
+      },
+      "type": "config.value.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · TOKEN",
+          "id": "<generated>",
+          "key": "mcp:<generated>:TOKEN",
+          "name": "Docs · API token",
+          "projectId": "proj_mcpc",
+          "purpose": "The api token the Docs MCP server reads as TOKEN.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": "<generated>",
+          "setBy": "local-user",
+          "status": "set",
+          "updatedAt": "<generated>",
+          "valueScope": "project"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>",
+        "scope": "account",
+        "value": "shared"
+      },
+      "type": "config.value.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · SECRET",
+          "id": "<generated>",
+          "key": "mcp:<generated>:SECRET",
+          "name": "Docs · Secret",
+          "projectId": "proj_mcpc",
+          "purpose": "The secret the Docs MCP server reads as SECRET.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": "<generated>",
+          "setBy": "local-user",
+          "status": "set",
+          "updatedAt": "<generated>",
+          "valueScope": "account"
+        }
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_mcpc/mcps",
+    "request": null,
+    "status": 200,
+    "response": {
+      "agents": [
+        {
+          "key": "claude",
+          "label": "Claude Code"
+        },
+        {
+          "key": "codex",
+          "label": "Codex CLI"
+        },
+        {
+          "key": "pm",
+          "label": "Project manager"
+        }
+      ],
+      "projectId": "proj_mcpc",
+      "servers": [
+        {
+          "access": [
+            "pm",
+            "claude"
+          ],
+          "args": [
+            "-y",
+            "docs-mcp"
+          ],
+          "auth": "credentials",
+          "command": "npx",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "TOKEN",
+              "label": "API token",
+              "stored": true
+            },
+            {
+              "envVar": "SECRET",
+              "label": "Secret",
+              "stored": false
+            }
+          ],
+          "description": "Reads the docs",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Docs",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcpc",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        },
+        {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": false,
+            "error": null,
+            "expiresAt": null
+          },
+          "oauthClientId": "cid",
+          "projectId": "proj_mcpc",
+          "status": "needs_sign_in",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        }
+      ]
+    }
+  },
+  {
+    "step": "stored values",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        {
+          "enabled": true,
+          "name": "mcp:<generated>:TOKEN",
+          "provider": "config",
+          "set_by": "local-user",
+          "value": "s3cret"
+        }
+      ],
+      [
+        {
+          "key": "config:mcp:<generated>:SECRET",
+          "set_by": "local-user",
+          "value": "shared"
+        }
+      ]
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>",
+        "scope": "project",
+        "value": "mine"
+      },
+      "type": "config.value.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · SECRET",
+          "id": "<generated>",
+          "key": "mcp:<generated>:SECRET",
+          "name": "Docs · Secret",
+          "projectId": "proj_mcpc",
+          "purpose": "The secret the Docs MCP server reads as SECRET.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": "<generated>",
+          "setBy": "local-user",
+          "status": "set",
+          "updatedAt": "<generated>",
+          "valueScope": "project"
+        }
+      }
+    }
+  },
+  {
+    "step": "stored values after a move",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        {
+          "enabled": true,
+          "name": "mcp:<generated>:SECRET",
+          "provider": "config",
+          "set_by": "local-user",
+          "value": "mine"
+        },
+        {
+          "enabled": true,
+          "name": "mcp:<generated>:TOKEN",
+          "provider": "config",
+          "set_by": "local-user",
+          "value": "s3cret"
+        }
+      ],
+      []
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>"
+      },
+      "type": "config.value.revoke"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · SECRET",
+          "id": "<generated>",
+          "key": "mcp:<generated>:SECRET",
+          "name": "Docs · Secret",
+          "projectId": "proj_mcpc",
+          "purpose": "The secret the Docs MCP server reads as SECRET.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": null,
+          "setBy": null,
+          "status": "revoked",
+          "updatedAt": "<generated>",
+          "valueScope": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "<generated>"
+      },
+      "type": "config.value.revoke"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · SECRET",
+          "id": "<generated>",
+          "key": "mcp:<generated>:SECRET",
+          "name": "Docs · Secret",
+          "projectId": "proj_mcpc",
+          "purpose": "The secret the Docs MCP server reads as SECRET.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": null,
+          "setBy": null,
+          "status": "revoked",
+          "updatedAt": "<generated>",
+          "valueScope": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "requestId": "cfg_nope000000"
+      },
+      "type": "config.value.revoke"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown configuration request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "config.value.revoke"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "stored values after a revoke",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        {
+          "enabled": true,
+          "name": "mcp:<generated>:TOKEN",
+          "provider": "config",
+          "set_by": "local-user",
+          "value": "s3cret"
+        }
+      ],
+      []
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "envVar": "SECRET",
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.credential"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "request": {
+          "conversationId": "<generated>",
+          "createdAt": "<generated>",
+          "destination": "MCP server Docs · SECRET",
+          "id": "<generated>",
+          "key": "mcp:<generated>:SECRET",
+          "name": "Docs · Secret",
+          "projectId": "proj_mcpc",
+          "purpose": "The secret the Docs MCP server reads as SECRET.",
+          "requestedScope": "project",
+          "required": true,
+          "secret": true,
+          "setAt": "<generated>",
+          "setBy": "someone",
+          "status": "set",
+          "updatedAt": "<generated>",
+          "valueScope": "account"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "access": [
+          "pm"
+        ],
+        "command": "npx",
+        "credentials": [
+          {
+            "envVar": "TOKEN",
+            "label": "API token"
+          },
+          {
+            "envVar": "SECRET",
+            "label": "Secret"
+          }
+        ],
+        "mcpId": "<generated>",
+        "name": "Docs",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": false,
+        "mcp": {
+          "access": [
+            "pm"
+          ],
+          "args": [],
+          "auth": "credentials",
+          "command": "npx",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "TOKEN",
+              "label": "API token",
+              "stored": true
+            },
+            {
+              "envVar": "SECRET",
+              "label": "Secret",
+              "stored": false
+            }
+          ],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": "<generated>",
+          "lastError": "refused",
+          "name": "Docs",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcpc",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "access": [
+          "pm"
+        ],
+        "command": "uvx",
+        "credentials": [
+          {
+            "envVar": "TOKEN",
+            "label": "API token"
+          },
+          {
+            "envVar": "SECRET",
+            "label": "Secret"
+          }
+        ],
+        "mcpId": "<generated>",
+        "name": "Docs",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": false,
+        "mcp": {
+          "access": [
+            "pm"
+          ],
+          "args": [],
+          "auth": "credentials",
+          "command": "uvx",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "TOKEN",
+              "label": "API token",
+              "stored": true
+            },
+            {
+              "envVar": "SECRET",
+              "label": "Secret",
+              "stored": false
+            }
+          ],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Docs",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcpc",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "access": [
+          "pm"
+        ],
+        "command": "uvx",
+        "credentials": [
+          {
+            "envVar": "SECRET",
+            "label": "Secret"
+          }
+        ],
+        "mcpId": "<generated>",
+        "name": "Docs",
+        "projectId": "proj_mcpc",
+        "transport": "stdio"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": false,
+        "mcp": {
+          "access": [
+            "pm"
+          ],
+          "args": [],
+          "auth": "credentials",
+          "command": "uvx",
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "envVar": "SECRET",
+              "label": "Secret",
+              "stored": false
+            }
+          ],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Docs",
+          "oauth": null,
+          "oauthClientId": null,
+          "projectId": "proj_mcpc",
+          "status": "missing_credentials",
+          "transport": "stdio",
+          "updatedAt": "<generated>",
+          "url": null
+        }
+      }
+    }
+  },
+  {
+    "step": "requests after a dropped credential",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "destination": "MCP server Docs · TOKEN",
+        "name": "Docs · API token",
+        "purpose": "The api token the Docs MCP server reads as TOKEN.",
+        "request_key": "mcp:<generated>:TOKEN",
+        "requested_scope": "project",
+        "required": true,
+        "secret": true,
+        "set_by": null,
+        "status": "revoked",
+        "turn_id": null,
+        "value_scope": null
+      },
+      {
+        "destination": "MCP server Docs · SECRET",
+        "name": "Docs · Secret",
+        "purpose": "The secret the Docs MCP server reads as SECRET.",
+        "request_key": "mcp:<generated>:SECRET",
+        "requested_scope": "project",
+        "required": true,
+        "secret": true,
+        "set_by": "someone",
+        "status": "set",
+        "turn_id": null,
+        "value_scope": "account"
+      }
+    ]
+  },
+  {
+    "step": "stored values after a dropped credential",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "auth": "oauth",
+        "mcpId": "<generated>",
+        "name": "Linear",
+        "oauthClientId": "cid",
+        "projectId": "proj_mcpc",
+        "transport": "http",
+        "url": "https://mcp.linear.app/sse"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": false,
+        "mcp": {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": true,
+            "error": null,
+            "expiresAt": "<generated>"
+          },
+          "oauthClientId": "cid",
+          "projectId": "proj_mcpc",
+          "status": "configured",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        }
+      }
+    }
+  },
+  {
+    "step": "sign-in kept by an unchanged save",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expired": false,
+        "flows": 1.0,
+        "oauth_connected": true,
+        "oauth_error": null,
+        "tokens": 1.0
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "auth": "oauth",
+        "mcpId": "<generated>",
+        "name": "Linear",
+        "oauthClientId": "other",
+        "projectId": "proj_mcpc",
+        "transport": "http",
+        "url": "https://mcp.linear.app/sse"
+      },
+      "type": "project.mcp.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "created": false,
+        "mcp": {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": false,
+            "error": null,
+            "expiresAt": null
+          },
+          "oauthClientId": "other",
+          "projectId": "proj_mcpc",
+          "status": "needs_sign_in",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        }
+      }
+    }
+  },
+  {
+    "step": "sign-in forgotten by a new client id",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expired": true,
+        "flows": 0.0,
+        "oauth_connected": false,
+        "oauth_error": null,
+        "tokens": 0.0
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.oauth.disconnect"
+    },
+    "status": 400,
+    "response": {
+      "error": "Docs does not sign in with OAuth.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "mcpId": "pmcp_nope",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.oauth.disconnect"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown MCP server",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.oauth.disconnect"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "mcp": {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": false,
+            "error": null,
+            "expiresAt": null
+          },
+          "oauthClientId": "other",
+          "projectId": "proj_mcpc",
+          "status": "needs_sign_in",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        }
+      }
+    }
+  },
+  {
+    "step": "sign-in forgotten by a disconnect",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expired": true,
+        "flows": 0.0,
+        "oauth_connected": false,
+        "oauth_error": null,
+        "tokens": 0.0
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "mcpId": "pmcp_nope",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown MCP server",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.remove"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "mcpId": "<generated>",
+        "name": "Docs"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "mcpId": "<generated>",
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown MCP server",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_mcpc"
+      },
+      "type": "project.mcp.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "requests after a remove",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "destination": "MCP server Docs · TOKEN",
+        "name": "Docs · API token",
+        "purpose": "The api token the Docs MCP server reads as TOKEN.",
+        "request_key": "mcp:<generated>:TOKEN",
+        "requested_scope": "project",
+        "required": true,
+        "secret": true,
+        "set_by": null,
+        "status": "revoked",
+        "turn_id": null,
+        "value_scope": null
+      },
+      {
+        "destination": "MCP server Docs · SECRET",
+        "name": "Docs · Secret",
+        "purpose": "The secret the Docs MCP server reads as SECRET.",
+        "request_key": "mcp:<generated>:SECRET",
+        "requested_scope": "project",
+        "required": true,
+        "secret": true,
+        "set_by": null,
+        "status": "revoked",
+        "turn_id": null,
+        "value_scope": null
+      }
+    ]
+  },
+  {
+    "step": "stored values after a remove",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "GET /api/projects/proj_mcpc/mcps",
+    "request": null,
+    "status": 200,
+    "response": {
+      "agents": [
+        {
+          "key": "claude",
+          "label": "Claude Code"
+        },
+        {
+          "key": "codex",
+          "label": "Codex CLI"
+        },
+        {
+          "key": "pm",
+          "label": "Project manager"
+        }
+      ],
+      "projectId": "proj_mcpc",
+      "servers": [
+        {
+          "access": [],
+          "args": [],
+          "auth": "oauth",
+          "command": null,
+          "createdAt": "<generated>",
+          "credentials": [],
+          "description": "",
+          "id": "<generated>",
+          "lastCheckedAt": null,
+          "lastError": null,
+          "name": "Linear",
+          "oauth": {
+            "connected": false,
+            "error": null,
+            "expiresAt": null
+          },
+          "oauthClientId": "other",
+          "projectId": "proj_mcpc",
+          "status": "needs_sign_in",
+          "transport": "http",
+          "updatedAt": "<generated>",
+          "url": "https://mcp.linear.app/sse"
+        }
+      ]
+    }
+  },
+  {
+    "step": "config.updated events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "chat_surface": "planning",
+        "payload": {
+          "requestId": "<generated>",
+          "scope": "project",
+          "setAt": "<generated>",
+          "setBy": "local-user",
+          "status": "set"
+        },
+        "turn_id": null,
+        "type": "config.updated"
+      },
+      {
+        "actor_id": "local-user",
+        "chat_surface": "planning",
+        "payload": {
+          "requestId": "<generated>",
+          "scope": "account",
+          "setAt": "<generated>",
+          "setBy": "local-user",
+          "status": "set"
+        },
+        "turn_id": null,
+        "type": "config.updated"
+      },
+      {
+        "actor_id": "local-user",
+        "chat_surface": "planning",
+        "payload": {
+          "requestId": "<generated>",
+          "scope": "project",
+          "setAt": "<generated>",
+          "setBy": "local-user",
+          "status": "set"
+        },
+        "turn_id": null,
+        "type": "config.updated"
+      },
+      {
+        "actor_id": "local-user",
+        "chat_surface": "planning",
+        "payload": {
+          "requestId": "<generated>",
+          "scope": null,
+          "setAt": null,
+          "setBy": null,
+          "status": "revoked"
+        },
+        "turn_id": null,
+        "type": "config.updated"
+      },
+      {
+        "actor_id": "local-user",
+        "chat_surface": "planning",
+        "payload": {
+          "requestId": "<generated>",
+          "scope": null,
+          "setAt": null,
+          "setBy": null,
+          "status": "revoked"
+        },
+        "turn_id": null,
+        "type": "config.updated"
+      }
+    ]
+  }
+]

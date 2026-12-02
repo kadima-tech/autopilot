@@ -13,10 +13,7 @@ const SCRIPTED: &str = "scripted";
 /// any other harness is dropped wherever capabilities are read. The stored
 /// report is left whole, so turning a plugin back on needs no new report.
 pub fn offered_capabilities(reported: &Value) -> Map<String, Value> {
-    let parsed = match reported {
-        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-        other => other.clone(),
-    };
+    let parsed = crate::db::stored_json(reported);
     let Value::Object(caps) = parsed else { return Map::new() };
     let definitions = harness_definitions();
     let harness_ids: HashSet<&str> = definitions.iter().map(|definition| definition.id()).collect();

@@ -51,13 +51,6 @@ export interface ChatPage {
   hasMore: boolean;
 }
 
-export interface WorkstreamEventPage {
-  /** Oldest first, so a backwards page can be prepended as-is. */
-  events: StoredEvent[];
-  /** True when events older than `events[0]` still exist. */
-  hasMore: boolean;
-}
-
 const EVENT_COLUMNS = `seq, workstream_id, run_id, type, payload, actor_id, created_at`;
 const CHAT_COLUMNS = `seq, chat_surface, chat_id, turn_id, type, payload, actor_id, created_at`;
 
@@ -422,36 +415,5 @@ export class EventStore {
       [workstreamId, after, limit],
     );
     return rows.map(mapEventRow);
-  }
-
-  /**
-   * A bounded page of one workstream's events, read backwards from the newest.
-   *
-   * The activity panel only needs the newest events, so `before` pages towards
-   * older history instead of replaying the whole workstream. The extra row
-   * tells the caller whether an older page exists without a second count.
-   */
-  async forWorkstreamPage(
-    workstreamId: string,
-    options: { before?: number | null; limit?: number } = {},
-  ): Promise<WorkstreamEventPage> {
-    const limit = Math.max(1, Math.min(2000, Math.trunc(options.limit ?? 500)));
-    const before = options.before ?? null;
-    const rows =
-      before === null
-        ? await this.db.rows<Record<string, any>>(
-            `select ${EVENT_COLUMNS}
-               from events where workstream_id = $1 order by seq desc limit $2`,
-            [workstreamId, limit + 1],
-          )
-        : await this.db.rows<Record<string, any>>(
-            `select ${EVENT_COLUMNS}
-               from events where workstream_id = $1 and seq < $2 order by seq desc limit $3`,
-            [workstreamId, before, limit + 1],
-          );
-
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    return { events: page.reverse().map(mapEventRow), hasMore };
   }
 }

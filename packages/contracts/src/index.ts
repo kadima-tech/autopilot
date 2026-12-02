@@ -1027,6 +1027,14 @@ export const StoredEvent = z.object({
 });
 export type StoredEvent = z.infer<typeof StoredEvent>;
 
+/** A page of one workstream's events (`GET /api/workstreams/:id/events`). */
+export interface WorkstreamEventPage {
+  /** Oldest first, so a backwards page can be prepended as-is. */
+  events: StoredEvent[];
+  /** True when events older than `events[0]` still exist. */
+  hasMore: boolean;
+}
+
 export function parseEvent(input: { type: string; payload: unknown }): EventInput {
   const schema = (EventPayloads as Record<string, z.ZodTypeAny>)[input.type];
   if (!schema) throw new Error(`Unknown event type: ${input.type}`);

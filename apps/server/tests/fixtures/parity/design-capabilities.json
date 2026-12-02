@@ -1,0 +1,913 @@
+[
+  {
+    "step": "GET /api/design/capabilities",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required"
+    }
+  },
+  {
+    "step": "GET /api/design/capabilities?projectId=",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required"
+    }
+  },
+  {
+    "step": "GET /api/design/capabilities?projectId=%20%20",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required"
+    }
+  },
+  {
+    "step": "GET /api/design/capabilities?projectId=nope",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown project"
+    }
+  },
+  {
+    "step": "GET /api/design/capabilities?projectId=%20proj_notes%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capabilities": {
+        "builtin": {
+          "available": false,
+          "availableModes": [
+            {
+              "available": false,
+              "id": "annotated-spec",
+              "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+            },
+            {
+              "available": false,
+              "id": "html-prototype",
+              "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+            },
+            {
+              "available": false,
+              "id": "generated-image",
+              "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+            }
+          ],
+          "label": "Built-in stage prompts",
+          "reason": "No output mode is currently available, so the built-in prompts cannot run."
+        },
+        "generatedAt": "<generated>",
+        "harnesses": [
+          {
+            "adapter": "opencode",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"opencode\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "OpenCode",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "claude",
+            "allowed": true,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"claude\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Claude Code",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "codex",
+            "allowed": true,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"codex\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Codex CLI",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "antigravity",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"antigravity\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Antigravity",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "grok",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"grok\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Grok Build",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "dsh",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"dsh\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "DeepSeek Harness",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          }
+        ],
+        "modes": [
+          {
+            "available": false,
+            "description": "A Markdown specification with wireframe sections, numbered annotations and acceptance criteria. Opens in the review surface and is easy to pin.",
+            "id": "annotated-spec",
+            "label": "Annotated low-fi spec",
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+          },
+          {
+            "available": false,
+            "description": "A self-contained HTML prototype previewed in a sandboxed frame. Useful for validating the flow and states before implementation.",
+            "id": "html-prototype",
+            "label": "Interactive HTML prototype",
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+          },
+          {
+            "available": false,
+            "description": "A rendered visual direction. Only offered when a configured harness can actually generate images; otherwise it stays visibly unavailable.",
+            "id": "generated-image",
+            "label": "Generated image",
+            "qualifiedHarnesses": [],
+            "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+          }
+        ],
+        "packs": [
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "discovery-shotgun",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Elephant–Goldfish + Design Shotgun",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "brief",
+              "critique",
+              "directions",
+              "spec"
+            ],
+            "summary": "Frame the whole problem, challenge assumptions with fresh eyes, then produce the requested number of materially different visual designs and hand the chosen one to engineering."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "elephant-goldfish",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Google Elephant-Goldfish Model",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "brief",
+              "critique"
+            ],
+            "summary": "Frame the whole problem like an elephant, then critique it from a deliberately forgetful, adversarial point of view that cannot coast on the author's assumptions. Covers Brief and Critique; the remaining stages use the built-in prompts."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "design-shotgun",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Design Shotgun",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "directions",
+              "critique"
+            ],
+            "summary": "Generate the requested number of materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "generated-image",
+                "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+              }
+            ],
+            "id": "image-explorations",
+            "modes": [
+              "generated-image"
+            ],
+            "name": "Image explorations (reference)",
+            "needs": [
+              "image"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "directions",
+              "spec"
+            ],
+            "summary": "A reference pack that intentionally requires generated-image output. It is listed in the pack picker so an unrunnable pack is visible as unavailable instead of being hidden or faked."
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/capabilities?projectId=proj_other",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capabilities": {
+        "builtin": {
+          "available": false,
+          "availableModes": [
+            {
+              "available": false,
+              "id": "annotated-spec",
+              "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+            },
+            {
+              "available": false,
+              "id": "html-prototype",
+              "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+            },
+            {
+              "available": false,
+              "id": "generated-image",
+              "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+            }
+          ],
+          "label": "Built-in stage prompts",
+          "reason": "No output mode is currently available, so the built-in prompts cannot run."
+        },
+        "generatedAt": "<generated>",
+        "harnesses": [
+          {
+            "adapter": "opencode",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"opencode\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "OpenCode",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "claude",
+            "allowed": true,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"claude\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Claude Code",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "codex",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"codex\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Codex CLI",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "antigravity",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"antigravity\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Antigravity",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "grok",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"grok\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Grok Build",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "dsh",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"dsh\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "DeepSeek Harness",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          }
+        ],
+        "modes": [
+          {
+            "available": false,
+            "description": "A Markdown specification with wireframe sections, numbered annotations and acceptance criteria. Opens in the review surface and is easy to pin.",
+            "id": "annotated-spec",
+            "label": "Annotated low-fi spec",
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+          },
+          {
+            "available": false,
+            "description": "A self-contained HTML prototype previewed in a sandboxed frame. Useful for validating the flow and states before implementation.",
+            "id": "html-prototype",
+            "label": "Interactive HTML prototype",
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+          },
+          {
+            "available": false,
+            "description": "A rendered visual direction. Only offered when a configured harness can actually generate images; otherwise it stays visibly unavailable.",
+            "id": "generated-image",
+            "label": "Generated image",
+            "qualifiedHarnesses": [],
+            "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+          }
+        ],
+        "packs": [
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "discovery-shotgun",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Elephant–Goldfish + Design Shotgun",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "brief",
+              "critique",
+              "directions",
+              "spec"
+            ],
+            "summary": "Frame the whole problem, challenge assumptions with fresh eyes, then produce the requested number of materially different visual designs and hand the chosen one to engineering."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "elephant-goldfish",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Google Elephant-Goldfish Model",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "brief",
+              "critique"
+            ],
+            "summary": "Frame the whole problem like an elephant, then critique it from a deliberately forgetful, adversarial point of view that cannot coast on the author's assumptions. Covers Brief and Critique; the remaining stages use the built-in prompts."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "design-shotgun",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Design Shotgun",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "directions",
+              "critique"
+            ],
+            "summary": "Generate the requested number of materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "generated-image",
+                "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+              }
+            ],
+            "id": "image-explorations",
+            "modes": [
+              "generated-image"
+            ],
+            "name": "Image explorations (reference)",
+            "needs": [
+              "image"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "directions",
+              "spec"
+            ],
+            "summary": "A reference pack that intentionally requires generated-image output. It is listed in the pack picker so an unrunnable pack is visible as unavailable instead of being hidden or faked."
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/capabilities?projectId=proj_design",
+    "request": null,
+    "status": 200,
+    "response": {
+      "capabilities": {
+        "builtin": {
+          "available": false,
+          "availableModes": [
+            {
+              "available": false,
+              "id": "annotated-spec",
+              "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+            },
+            {
+              "available": false,
+              "id": "html-prototype",
+              "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+            },
+            {
+              "available": false,
+              "id": "generated-image",
+              "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+            }
+          ],
+          "label": "Built-in stage prompts",
+          "reason": "No output mode is currently available, so the built-in prompts cannot run."
+        },
+        "generatedAt": "<generated>",
+        "harnesses": [
+          {
+            "adapter": "opencode",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"opencode\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "OpenCode",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "claude",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"claude\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Claude Code",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "codex",
+            "allowed": true,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"codex\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Codex CLI",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "antigravity",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"antigravity\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Antigravity",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "grok",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"grok\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "Grok Build",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          },
+          {
+            "adapter": "dsh",
+            "allowed": false,
+            "models": {
+              "checkedAt": null,
+              "detail": "No live model list has been reported for \"dsh\".",
+              "models": [],
+              "stale": false,
+              "status": "unavailable"
+            },
+            "modes": [],
+            "name": "DeepSeek Harness",
+            "needs": [],
+            "reason": "Not installed on any online computer. Install it from Settings → Computers.",
+            "status": "missing"
+          }
+        ],
+        "modes": [
+          {
+            "available": false,
+            "description": "A Markdown specification with wireframe sections, numbered annotations and acceptance criteria. Opens in the review surface and is easy to pin.",
+            "id": "annotated-spec",
+            "label": "Annotated low-fi spec",
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+          },
+          {
+            "available": false,
+            "description": "A self-contained HTML prototype previewed in a sandboxed frame. Useful for validating the flow and states before implementation.",
+            "id": "html-prototype",
+            "label": "Interactive HTML prototype",
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+          },
+          {
+            "available": false,
+            "description": "A rendered visual direction. Only offered when a configured harness can actually generate images; otherwise it stays visibly unavailable.",
+            "id": "generated-image",
+            "label": "Generated image",
+            "qualifiedHarnesses": [],
+            "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+          }
+        ],
+        "packs": [
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "discovery-shotgun",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Elephant–Goldfish + Design Shotgun",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "brief",
+              "critique",
+              "directions",
+              "spec"
+            ],
+            "summary": "Frame the whole problem, challenge assumptions with fresh eyes, then produce the requested number of materially different visual designs and hand the chosen one to engineering."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "elephant-goldfish",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Google Elephant-Goldfish Model",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "brief",
+              "critique"
+            ],
+            "summary": "Frame the whole problem like an elephant, then critique it from a deliberately forgetful, adversarial point of view that cannot coast on the author's assumptions. Covers Brief and Critique; the remaining stages use the built-in prompts."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "annotated-spec",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              },
+              {
+                "available": false,
+                "id": "html-prototype",
+                "reason": "No online computer has a harness installed. Install one from Settings → Computers before starting a review."
+              }
+            ],
+            "id": "design-shotgun",
+            "modes": [
+              "annotated-spec",
+              "html-prototype"
+            ],
+            "name": "Design Shotgun",
+            "needs": [
+              "text",
+              "files"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No online computer has a harness installed.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "directions",
+              "critique"
+            ],
+            "summary": "Generate the requested number of materially different directions with visual previews, compare them against the same criteria, then feed the comparison into the critique. Covers Directions and Critique; other stages use the built-in prompts."
+          },
+          {
+            "available": false,
+            "availableModes": [
+              {
+                "available": false,
+                "id": "generated-image",
+                "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead."
+              }
+            ],
+            "id": "image-explorations",
+            "modes": [
+              "generated-image"
+            ],
+            "name": "Image explorations (reference)",
+            "needs": [
+              "image"
+            ],
+            "qualifiedHarnesses": [],
+            "reason": "No configured harness can generate images. The detected harnesses emit text and files only; choose the annotated low-fi spec or the interactive HTML prototype instead.",
+            "reference": null,
+            "registered": true,
+            "source": "reference",
+            "stages": [
+              "directions",
+              "spec"
+            ],
+            "summary": "A reference pack that intentionally requires generated-image output. It is listed in the pack picker so an unrunnable pack is visible as unavailable instead of being hidden or faked."
+          }
+        ]
+      }
+    }
+  }
+]

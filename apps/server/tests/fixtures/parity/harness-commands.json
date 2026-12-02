@@ -1,0 +1,480 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "  Bypass  ",
+        "settings": {
+          "allowedTools": "Edit",
+          "openshell": "true",
+          "permissionMode": "bypassPermissions"
+        }
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 0.0,
+          "harnessId": "claude",
+          "id": "<generated>",
+          "name": "Bypass",
+          "settings": {
+            "allowedTools": "Edit",
+            "openshell": true,
+            "permissionMode": "bypassPermissions"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "Bypass"
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "A profile named \"Bypass\" already exists for Claude Code",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "nope",
+        "name": "X"
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown harness: nope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "   "
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "A profile name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "Bad",
+        "settings": {
+          "permissionMode": "yolo"
+        }
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Permission mode must be one of: acceptEdits, bypassPermissions, dontAsk, plan",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "Old",
+        "settings": {
+          "approvalPolicy": "never",
+          "openshell": 1.0,
+          "permissionMode": "manual"
+        }
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 0.0,
+          "harnessId": "claude",
+          "id": "<generated>",
+          "name": "Old",
+          "settings": {
+            "openshell": false,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "Typo",
+        "settings": {
+          "modle": "x",
+          "other": "y"
+        }
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown setting \"modle\" for this harness (known: model, extraArgs, openshell, openshellImage, openshellPolicy, openshellAllowHosts, permissionMode, allowedTools, disallowedTools)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "codex",
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnné"
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CODEX_HOME",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 0.0,
+          "harnessId": "codex",
+          "id": "<generated>",
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "settings": {
+            "openshell": false,
+            "sandbox": "workspace-write"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "codex"
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "harnessId": "codex",
+        "name": "Settings",
+        "settings": {
+          "extraArgs": {
+            "x": 1.0
+          },
+          "model": [
+            "a",
+            "b"
+          ],
+          "openshellImage": ""
+        }
+      },
+      "type": "harness.profile.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CODEX_HOME",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 0.0,
+          "harnessId": "codex",
+          "id": "<generated>",
+          "name": "Settings",
+          "settings": {
+            "extraArgs": "[object Object]",
+            "model": "a,b",
+            "openshell": false,
+            "sandbox": "workspace-write"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>",
+        "settings": {
+          "allowedTools": 5.0,
+          "openshell": true,
+          "skipPermissions": true
+        }
+      },
+      "type": "harness.profile.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 0.0,
+          "harnessId": "claude",
+          "id": "<generated>",
+          "name": "Bypass",
+          "settings": {
+            "allowedTools": "5",
+            "openshell": true,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>",
+        "settings": {
+          "permissionMode": "auto"
+        }
+      },
+      "type": "harness.profile.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 0.0,
+          "harnessId": "claude",
+          "id": "<generated>",
+          "name": "Bypass",
+          "settings": {
+            "openshell": false,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>",
+        "settings": {
+          "permissionMode": "nope"
+        }
+      },
+      "type": "harness.profile.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Permission mode must be one of: acceptEdits, bypassPermissions, dontAsk, plan",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "prof_missing",
+        "settings": {}
+      },
+      "type": "harness.profile.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown profile",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "prof_claude",
+        "settings": {}
+      },
+      "type": "harness.profile.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": null,
+          "createdAt": "<generated>",
+          "credentials": [
+            {
+              "createdAt": "<generated>",
+              "envVar": "CLAUDE_CODE_OAUTH_TOKEN",
+              "kind": "claude_code_oauth_token"
+            }
+          ],
+          "fileCount": 0.0,
+          "harnessId": "claude",
+          "id": "prof_claude",
+          "name": "Work",
+          "settings": {
+            "openshell": false,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": null
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>"
+      },
+      "type": "harness.profile.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected record, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>"
+      },
+      "type": "harness.profile.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profileId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>"
+      },
+      "type": "harness.profile.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profileId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>"
+      },
+      "type": "harness.profile.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profileId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>"
+      },
+      "type": "harness.profile.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profileId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "<generated>"
+      },
+      "type": "harness.profile.delete"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown profile",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "harness.profile.delete"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  }
+]

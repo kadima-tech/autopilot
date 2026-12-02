@@ -1,0 +1,399 @@
+[
+  {
+    "step": "GET /api/workstreams/ws_events/events",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "payload": {
+            "goal": "Ship it"
+          },
+          "runId": null,
+          "seq": 900001.0,
+          "type": "workstream.created",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "half"
+          },
+          "runId": "run_ev",
+          "seq": 900002.0,
+          "type": "run.progress",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "args": {
+              "a": 1.0
+            },
+            "output": "ok"
+          },
+          "runId": "run_ev",
+          "seq": 900004.0,
+          "type": "tool.call",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?limit=2",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "args": {
+              "a": 1.0
+            },
+            "output": "ok"
+          },
+          "runId": "run_ev",
+          "seq": 900004.0,
+          "type": "tool.call",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": true
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?limit=2&before=900004",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "payload": {
+            "goal": "Ship it"
+          },
+          "runId": null,
+          "seq": 900001.0,
+          "type": "workstream.created",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "half"
+          },
+          "runId": "run_ev",
+          "seq": 900002.0,
+          "type": "run.progress",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?before=900002",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "payload": {
+            "goal": "Ship it"
+          },
+          "runId": null,
+          "seq": 900001.0,
+          "type": "workstream.created",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?before=",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "payload": {
+            "goal": "Ship it"
+          },
+          "runId": null,
+          "seq": 900001.0,
+          "type": "workstream.created",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "half"
+          },
+          "runId": "run_ev",
+          "seq": 900002.0,
+          "type": "run.progress",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "args": {
+              "a": 1.0
+            },
+            "output": "ok"
+          },
+          "runId": "run_ev",
+          "seq": 900004.0,
+          "type": "tool.call",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?before=abc&limit=abc",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "payload": {
+            "goal": "Ship it"
+          },
+          "runId": null,
+          "seq": 900001.0,
+          "type": "workstream.created",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "half"
+          },
+          "runId": "run_ev",
+          "seq": 900002.0,
+          "type": "run.progress",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "args": {
+              "a": 1.0
+            },
+            "output": "ok"
+          },
+          "runId": "run_ev",
+          "seq": 900004.0,
+          "type": "tool.call",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?limit=0",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": true
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?limit=99999",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "local-user",
+          "createdAt": "<generated>",
+          "payload": {
+            "goal": "Ship it"
+          },
+          "runId": null,
+          "seq": 900001.0,
+          "type": "workstream.created",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "half"
+          },
+          "runId": "run_ev",
+          "seq": 900002.0,
+          "type": "run.progress",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "args": {
+              "a": 1.0
+            },
+            "output": "ok"
+          },
+          "runId": "run_ev",
+          "seq": 900004.0,
+          "type": "tool.call",
+          "workstreamId": "ws_events"
+        },
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?before=-3",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "hasMore": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?before=900004.9&limit=1.7",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "half"
+          },
+          "runId": "run_ev",
+          "seq": 900002.0,
+          "type": "run.progress",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": true
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_events/events?limit=%201%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actorId": "worker",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "runId": "run_ev",
+          "seq": 900005.0,
+          "type": "run.completed",
+          "workstreamId": "ws_events"
+        }
+      ],
+      "hasMore": true
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_missing/events",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "hasMore": false
+    }
+  }
+]

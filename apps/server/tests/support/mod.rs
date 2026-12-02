@@ -46,7 +46,9 @@ fn free_port() -> u16 {
 
 pub async fn start(data_dir: &Path, database_url: &str) -> Server {
     let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_autopilot-server"))
+    // `AUTOPILOT_SERVER_BIN` runs a copied build, as the contract tests allow, when several checkouts share one target directory.
+    let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
+    let child = Command::new(binary)
         .current_dir(repo_root())
         .env("DATA_DIR", data_dir)
         .env("PORT", port.to_string())
@@ -57,6 +59,9 @@ pub async fn start(data_dir: &Path, database_url: &str) -> Server {
         .env("AUTOPILOT_REPO_ROOT", repo_root())
         // Nothing here should reach a tracker or a forge.
         .env("AUTOPILOT_TRACKER_SYNC_MS", "0")
+        // A fixed broker key, so the broker's public key is the same in every recording.
+        .env("AUTOPILOT_BROKER_SECRET_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
+        .env_remove("AUTOPILOT_BROKER_SECRET_KEY_FILE")
         .env_remove("AUTOPILOT_API_TOKEN_FILE")
         .env_remove("AUTOPILOT_LEGACY_API_URL")
         .stdin(Stdio::null())

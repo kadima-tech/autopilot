@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-104 command types, 10 of them served by Rust.
+104 command types, 23 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -226,7 +226,7 @@ Served by the TypeScript API.
 
 ### harness.profile.delete
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -258,7 +258,7 @@ Served by the TypeScript API.
 
 ### harness.profile.create
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -268,7 +268,7 @@ Served by the TypeScript API.
 
 ### harness.profile.update
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -533,7 +533,7 @@ The Jev key is written to the project credential store and never returned. `null
 
 Add, rename or remove one of the project's applications. With no `applicationId`, `name` adds a new one. Removing needs `remove: true`.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -545,7 +545,7 @@ Served by the TypeScript API.
 
 ### project.routing.save
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -557,7 +557,7 @@ Served by the TypeScript API.
 
 Add (no `mcpId`) or change one of the project's MCP servers, including which agents may use it. The PM's `save_mcp` proposal applies this same command once the project's autonomy allows it.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -580,7 +580,7 @@ Served by the TypeScript API.
 
 Remove one of the project's MCP servers and its stored credentials.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -591,7 +591,7 @@ Served by the TypeScript API.
 
 Ask for one of a server's credentials through the protected reply. The answer is the configuration request to fill with `config.value.save`; no value is ever returned.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -616,7 +616,7 @@ Served by the TypeScript API.
 
 Forget an OAuth MCP server's tokens; it then shows that it needs a sign-in.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -821,7 +821,7 @@ Served by the TypeScript API.
 
 A human skips the design gate of one ticket, with a reason. Only the current gate is skipped; the design ticket stays, and the skip is stored as a skip, never as an approval.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1010,7 +1010,7 @@ Store the value the user entered in a protected reply for one request.
 
 The value is written to the existing credential store and never returned, logged or echoed into the conversation. The card only learns presence.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1022,7 +1022,7 @@ Served by the TypeScript API.
 
 Delete a stored value so dependent work reports it as missing again.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1325,7 +1325,7 @@ Served by the TypeScript API.
 
 Mark a filed/failed notification as seen.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

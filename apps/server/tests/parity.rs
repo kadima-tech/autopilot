@@ -30,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_", "prof_", "bracct_", "pmcp_", "cfg_", "pconv_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -43,6 +43,10 @@ fn normalize(value: &Value, mask: bool) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),
         Value::String(text) if mask && is_generated(text) => json!("<generated>"),
+        // A credential store key embeds its server's id (`mcp:pmcp_…:TOKEN`).
+        Value::String(text) if mask && text.split(':').any(is_generated) => {
+            json!(text.split(':').map(|part| if is_generated(part) { "<generated>" } else { part }).collect::<Vec<_>>().join(":"))
+        }
         Value::Array(items) => Value::Array(items.iter().map(|item| normalize(item, mask)).collect()),
         Value::Object(map) => {
             let mut sorted: Vec<_> = map.iter().collect();
@@ -281,6 +285,17 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(runtimes(&server, &db).await);
     failures.extend(investigations(&server, &db).await);
     failures.extend(vault(&server, &db).await);
+    failures.extend(broker(&server, &db).await);
+    failures.extend(note_captures(&server, &db).await);
+    failures.extend(project_task_commands(&server, &db).await);
+    failures.extend(design_capabilities(&server, &db).await);
+    failures.extend(harnesses(&server, &db).await);
+    failures.extend(harness_commands(&server).await);
+    failures.extend(project_commands(&server, &db).await);
+    failures.extend(workstream_events(&server, &db).await);
+    failures.extend(access_grants(&server, &db).await);
+    failures.extend(project_mcps(&server, &db).await);
+    failures.extend(project_mcp_commands(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -789,6 +804,13 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     assert_eq!(reset.0, 200, "{}", reset.1);
     wait_for("the workspace hint", &|message| message == &json!({ "kind": "workspace" })).await;
 
+    for payload in [json!({ "projectId": "proj_notes" }), json!({ "projectId": "proj_notes", "name": "Stream check" })] {
+        let kind = if payload.get("name").is_some() { "project.application.save" } else { "project.routing.save" };
+        let saved = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+        assert_eq!(saved.0, 200, "{}", saved.1);
+        wait_for("the projects hint", &|message| message == &json!({ "kind": "projects" })).await;
+    }
+
     let created = server
         .call(Side::Rust, "POST", "/api/commands", Some(&command("projectNote.create", json!({ "projectId": "proj_notes", "title": "Stream check" }))))
         .await;
@@ -806,6 +828,34 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     wait_for("the source project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
     wait_for("the target project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_other" })).await;
     wait_for("the capture tray hint", &|message| message == &json!({ "kind": "note-captures" })).await;
+
+    for statement in [
+        "insert into project_tasks (id, project_id, title) values ('ptask_stream', 'proj_notes', 'Stream feature')",
+        "insert into project_tasks (id, project_id, title, kind, design_for_task_id) values ('ptask_stream_d', 'proj_notes', 'Design: stream', 'design', 'ptask_stream')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let skipped = server
+        .call(Side::Rust, "POST", "/api/commands", Some(&command("projectTask.skipDesign", json!({ "taskId": "ptask_stream", "reason": "Stream check" }))))
+        .await;
+    assert_eq!(skipped.0, 200, "{}", skipped.1);
+    wait_for("the board hint", &|message| message == &json!({ "kind": "board" })).await;
+    wait_for("the projects hint after a skip", &|message| message == &json!({ "kind": "projects" })).await;
+    let mcp = command("project.mcp.save", json!({ "projectId": "proj_notes", "name": "Stream", "transport": "stdio", "command": "npx", "credentials": [{ "envVar": "KEY", "label": "Key" }] }));
+    let saved = server.call(Side::Rust, "POST", "/api/commands", Some(&mcp)).await;
+    assert_eq!(saved.0, 200, "{}", saved.1);
+    wait_for("the MCP save's projects hint", &|message| message == &json!({ "kind": "projects" })).await;
+    let ask = command("project.mcp.credential", json!({ "projectId": "proj_notes", "mcpId": saved.1["result"]["mcp"]["id"], "envVar": "KEY" }));
+    let asked = server.call(Side::Rust, "POST", "/api/commands", Some(&ask)).await;
+    assert_eq!(asked.0, 200, "{}", asked.1);
+    let request = asked.1["result"]["request"].clone();
+    let stored = server
+        .call(Side::Rust, "POST", "/api/commands", Some(&command("config.value.save", json!({ "requestId": request["id"], "value": "k", "scope": "project" }))))
+        .await;
+    assert_eq!(stored.0, 200, "{}", stored.1);
+    let chat = wait_for("the value's config.updated row", &|message| message["kind"] == "chat" && message["event"]["type"] == "config.updated").await;
+    assert_eq!((chat["surface"].as_str(), &chat["id"]), (Some("planning"), &request["conversationId"]));
+    assert_eq!(chat["event"]["payload"]["status"], "set");
     reader.abort();
 }
 
@@ -1314,5 +1364,724 @@ async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("GET", "/api/vault", None).await;
     check.same("GET", "/api/accounts", None).await;
     check.same("GET", "/api/vault/settings", None).await;
+    check.finish()
+}
+
+/// The capture tray: the recent captures (bounded, newest first, with the
+/// stored routing and candidates read leniently), one capture, and
+/// acknowledging one.
+async fn note_captures(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "note-captures");
+    for statement in [
+        "insert into note_captures (id, title, body, status, created_at, updated_at)
+           select 'ncap_old' || n, '', 'Old capture ' || n, 'pending', now() - make_interval(days => n), now() - make_interval(days => n)
+             from generate_series(1, 30) as n",
+        "insert into note_captures (id, title, body, status, project_id, project_note_id, route_basis, route_confidence, route_shorthand,
+                                    reason, candidates, filed_at, created_at, updated_at) values
+           ('ncap_filed', 'Search', '# Search\nFind notes **by title**.', 'filed', 'proj_notes', 'pnote_search', 'shorthand', 1, '#notes',
+            'Matched #notes.', '[]'::jsonb, now() - interval '1 minute', now() - interval '2 minutes', now() - interval '1 minute')",
+        "insert into note_captures (id, title, body, status, route_basis, route_confidence, reason, candidates, created_at, updated_at) values
+           ('ncap_unsure', '', 'Could be either project.', 'needs_project', 'content', 0.450, 'The note could point to more than one project.',
+            '[{\"projectId\": \"proj_notes\", \"projectName\": \"Notes\", \"score\": 4, \"reason\": \"name\"},
+              {\"project_id\": \"proj_other\", \"project_name\": \"Other\", \"score\": \"2.5\"},
+              {\"projectName\": \"No id\"}, \"not an object\", null, {\"projectId\": 7, \"score\": \"many\"}]'::jsonb,
+            now() - interval '3 minutes', now() - interval '3 minutes')",
+        "insert into note_captures (id, title, body, status, route_basis, error, candidates, created_at, updated_at) values
+           ('ncap_failed', 'Broken', 'Routing failed.', 'failed', 'guess', 'The router crashed.', '{\"not\": \"a list\"}'::jsonb,
+            now() - interval '4 minutes', now() - interval '4 minutes')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/note-captures", None).await;
+    for id in ["ncap_filed", "ncap_unsure", "ncap_failed", "ncap_old30", "ncap_missing"] {
+        check.same("GET", &format!("/api/note-captures/{id}"), None).await;
+    }
+    for payload in [json!({ "captureId": "ncap_unsure" }), json!({ "captureId": "ncap_missing" }), json!({ "captureId": "" }), json!({})] {
+        check.same("POST", "/api/commands", Some(command("note.capture.ack", payload))).await;
+    }
+    check.same("GET", "/api/note-captures/ncap_unsure", None).await;
+    check.finish()
+}
+
+/// Skipping a ticket's design gate: only a feature its design still blocks
+/// can be skipped, once, with a reason.
+async fn project_task_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "project-task-commands");
+    for statement in [
+        "insert into project_tasks (id, project_id, title, kind) values
+           ('ptask_blocked', 'proj_notes', 'Blocked feature', 'feature'),
+           ('ptask_free', 'proj_notes', 'No design', 'feature'),
+           ('ptask_cancelled', 'proj_notes', 'Design cancelled', 'feature'),
+           ('ptask_approved', 'proj_notes', 'Design approved', 'feature'),
+           ('ptask_pinned', 'proj_notes', 'Spec pinned on the review', 'feature'),
+           ('ptask_specced', 'proj_notes', 'Spec attached', 'feature'),
+           ('ptask_reviewing', 'proj_notes', 'Design in review', 'feature')",
+        "update project_tasks set design_spec_version_id = 'dver_1' where id = 'ptask_specced'",
+        "insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values
+           ('ptask_d_blocked', 'proj_notes', 'Design: blocked', 'design', 'planned', 'ptask_blocked'),
+           ('ptask_d_cancelled', 'proj_notes', 'Design: cancelled', 'design', 'cancelled', 'ptask_cancelled'),
+           ('ptask_d_approved', 'proj_notes', 'Design: approved', 'design', 'planned', 'ptask_approved'),
+           ('ptask_d_pinned', 'proj_notes', 'Design: pinned', 'design', 'planned', 'ptask_pinned'),
+           ('ptask_d_specced', 'proj_notes', 'Design: specced', 'design', 'planned', 'ptask_specced'),
+           ('ptask_d_reviewing', 'proj_notes', 'Design: reviewing', 'design', 'planned', 'ptask_reviewing')",
+        "insert into design_reviews (id, project_id, project_task_id, design_for_task_id, title, brief, mode, status, pinned_spec_version_id) values
+           ('drev_approved', 'proj_notes', 'ptask_d_approved', 'ptask_approved', 'x', 'x', 'ui', 'approved', null),
+           ('drev_pinned', 'proj_notes', 'ptask_d_pinned', null, 'x', 'x', 'ui', 'in_progress', 'dver_2'),
+           ('drev_reviewing', 'proj_notes', null, 'ptask_reviewing', 'x', 'x', 'ui', 'in_progress', null)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let skip = |task: &str, reason: &str| command("projectTask.skipDesign", json!({ "taskId": task, "reason": reason }));
+    for payload in [
+        skip("ptask_blocked", "  Shipping the copy change first  "),
+        skip("ptask_blocked", "again"),
+        skip("ptask_free", "x"),
+        skip("ptask_cancelled", "x"),
+        skip("ptask_approved", "x"),
+        skip("ptask_pinned", "x"),
+        skip("ptask_specced", "x"),
+        skip("ptask_d_blocked", "x"),
+        skip("ptask_reviewing", "Reviewed on paper"),
+        skip("ptask_missing", "x"),
+        skip("ptask_free", "   "),
+        command("projectTask.skipDesign", json!({ "taskId": "ptask_free" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    let skipped: Vec<(String, Option<String>, Option<String>, bool)> = sqlx::query_as(
+        "select id, design_skipped_by, design_skip_reason, design_skipped_at is not null from project_tasks
+          where id in ('ptask_blocked', 'ptask_free', 'ptask_cancelled', 'ptask_approved', 'ptask_pinned', 'ptask_specced', 'ptask_reviewing', 'ptask_d_blocked')
+          order by id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    check.observe("the skips stored", None, (200, json!(skipped)));
+    check.finish()
+}
+
+/// What a project can run for a design review, from the online runtimes and
+/// the project's harness policy.
+async fn design_capabilities(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "design-capabilities");
+    sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_design', 'Design', 'design', '{\"allowedHarnesses\": [\"codex\"]}'::jsonb)")
+        .execute(db)
+        .await
+        .unwrap();
+    for query in ["", "?projectId=", "?projectId=%20%20", "?projectId=nope", "?projectId=%20proj_notes%20", "?projectId=proj_other", "?projectId=proj_design"] {
+        check.same("GET", &format!("/api/design/capabilities{query}"), None).await;
+    }
+    sqlx::query("delete from projects where id = 'proj_design'").execute(db).await.unwrap();
+    check.finish()
+}
+
+/// Every harness in effect, with each runtime's report overlaid and the
+/// accounts set up for it. The rows it seeds are removed afterwards.
+async fn harnesses(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "harnesses");
+    check.same("GET", "/api/harnesses", None).await;
+    let online = json!({
+        "adapters": ["claude"],
+        "harnesses": [
+            { "id": "claude", "name": "Claude Code", "installed": true, "status": "ready", "path": "/bin/claude", "others": [], "version": "1.0",
+              "adapter": "claude", "detail": "ok", "homepage": "https://claude.ai", "checkedAt": "2026-12-01T00:00:00.000Z",
+              "models": { "status": "ok", "models": ["sonnet"] }, "extra": "kept" },
+            { "id": "codex", "status": "broken", "detail": "bad" },
+        ],
+        "instances": [
+            { "id": "claude-default", "harnessId": "claude", "name": "", "account": " Me@Example.com  ", "configPath": null,
+              "usage": { "status": "ok", "allowance": "windowed", "fetchedAt": "2026-12-01T00:00:00.000Z",
+                         "windows": [{ "key": "5h", "label": "", "usedPercent": 140, "resetsAt": "2026-12-01T05:00:00.000Z", "unlimited": true }, { "key": "" }] } },
+            { "id": "claude-work", "harnessId": "claude", "name": "Work dir", "configPath": "/Users/me/.claude-work/", "usage": { "status": "weird", "allowance": "weekly" } },
+            { "id": "codex-local", "harnessId": "codex", "configPath": "/Users/me/.codex/", "usage": null },
+            { "id": "claude-default", "harnessId": "claude", "name": "Duplicate" },
+            { "id": "ghost-1", "harnessId": "ghost" },
+        ],
+        "configCandidates": [
+            { "harnessId": "codex", "path": "/Users/me/.codex", "label": "Codex", "kind": "dir", "files": 3 },
+            { "harnessId": "claude", "path": "/Users/me/.claude", "label": "Claude", "kind": "dir", "files": 2 },
+            { "harnessId": "claude", "path": "/Users/me/.claude", "label": "Again", "kind": "dir", "files": 9 },
+        ],
+        "credentialProfiles": { "prof_claude": { "ready": true }, "prof_refused": { "ready": false, "detail": "bad key" }, "junk": 5 },
+        "profileUsage": {
+            "prof_claude": { "status": "ok", "allowance": "weekly", "windows": [], "fetchedAt": "2026-12-01T01:00:00.000Z" },
+            "prof_sub": { "status": "error", "detail": "boom" },
+        },
+        "sandbox": { "id": "openshell", "name": "OpenShell", "installed": false, "status": "missing", "path": null, "version": null,
+                     "gateway": null, "detail": "", "homepage": "https://openshell.dev", "checkedAt": "2026-12-01T00:00:00.000Z" },
+    });
+    let offline = json!({
+        "harnesses": [
+            { "id": "claude", "status": "broken", "detail": "stale" },
+            { "id": "codex", "name": "Codex CLI", "status": "ready", "models": { "status": "ok", "models": ["gpt-5"] } },
+        ],
+        "instances": [{ "id": "codex-off", "harnessId": "codex", "name": "Off", "account": "x", "usage": { "status": "ok", "allowance": "total", "windows": [] } }],
+        "profileUsage": { "prof_claude": { "status": "ok", "allowance": "weekly", "windows": [], "fetchedAt": "2026-12-02T00:00:00.000Z" } },
+    });
+    sqlx::query(
+        "insert into runtimes (id, name, token, status, capabilities, created_at) values
+           ('rt_harn_on', 'On', 'tok_on', 'online', $1, now() + interval '1 day'),
+           ('rt_harn_off', 'Off', 'tok_off', 'offline', $2, now() + interval '2 days')",
+    )
+    .bind(&online)
+    .bind(&offline)
+    .execute(db)
+    .await
+    .unwrap();
+    for statement in [
+        "insert into harness_profiles (id, harness_id, name, source_path, created_at) values ('prof_work', 'claude', 'Work folder', '/Users/me/.claude-work', now() + interval '1 day')",
+        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values ('hcred_work', 'prof_work', 'claude', 'claude_code_oauth_token', 'vault_install', '{}'::jsonb)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/harnesses", None).await;
+    for statement in ["delete from runtimes where id in ('rt_harn_on', 'rt_harn_off')", "delete from harness_profiles where id = 'prof_work'"] {
+        sqlx::query(statement).execute(db).await.unwrap();
+    }
+    check.finish()
+}
+
+/// Creating, editing and deleting harness profiles, with every refusal.
+async fn harness_commands(server: &Server) -> Vec<String> {
+    let mut check = Check::new(server, "harness-commands");
+    let mut created = Vec::new();
+    for payload in [
+        json!({ "harnessId": "claude", "name": "  Bypass  ", "settings": { "permissionMode": "bypassPermissions", "allowedTools": "Edit", "openshell": "true" } }),
+        json!({ "harnessId": "claude", "name": "Bypass" }),
+        json!({ "harnessId": "nope", "name": "X" }),
+        json!({ "harnessId": "claude", "name": "   " }),
+        json!({ "harnessId": "claude", "name": "Bad", "settings": { "permissionMode": "yolo" } }),
+        json!({ "harnessId": "claude", "name": "Old", "settings": { "permissionMode": "manual", "approvalPolicy": "never", "openshell": 1 } }),
+        json!({ "harnessId": "claude", "name": "Typo", "settings": { "modle": "x", "other": "y" } }),
+        json!({ "harnessId": "codex", "name": format!("{}é", "n".repeat(85)) }),
+        json!({ "harnessId": "codex" }),
+        json!({ "harnessId": "codex", "name": "Settings", "settings": { "model": ["a", "b"], "extraArgs": { "x": 1 }, "openshellImage": "" } }),
+    ] {
+        let (status, answer) = check.call("POST", "/api/commands", Some(command("harness.profile.create", payload))).await;
+        if status == 200 {
+            created.push(id_of(&answer, "/result/profile/id"));
+        }
+    }
+    let first = created[0].clone();
+    for (profile, settings) in [
+        (first.as_str(), json!({ "allowedTools": 5, "openshell": true, "skipPermissions": true })),
+        (first.as_str(), json!({ "permissionMode": "auto" })),
+        (first.as_str(), json!({ "permissionMode": "nope" })),
+        ("prof_missing", json!({})),
+        ("prof_claude", json!({})),
+    ] {
+        check.same("POST", "/api/commands", Some(command("harness.profile.update", json!({ "profileId": profile, "settings": settings })))).await;
+    }
+    check.same("POST", "/api/commands", Some(command("harness.profile.update", json!({ "profileId": first })))).await;
+    for profile in created.iter().chain(created.iter().take(1)) {
+        check.same("POST", "/api/commands", Some(command("harness.profile.delete", json!({ "profileId": profile })))).await;
+    }
+    check.same("POST", "/api/commands", Some(command("harness.profile.delete", json!({})))).await;
+    check.finish()
+}
+
+/// A project's applications and its model-routing settings.
+async fn project_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "project-commands");
+    for statement in [
+        "insert into projects (id, name, slug, configuration) values ('proj_apps', 'Apps', 'apps', '{\"applications\": [{\"id\": \"legacy\", \"name\": \"Legacy\"}, \"junk\"], \"keep\": 1}'::jsonb)",
+        "insert into repos (id, project_id, name, mirror_path) values ('repo_apps', 'proj_apps', 'apps', '/tmp/apps.git'), ('repo_elsewhere', 'proj_notes', 'notes', '/tmp/notes.git')",
+        "insert into project_tasks (id, project_id, title, application_id) values ('ptask_apps', 'proj_apps', 'Uses legacy', 'legacy')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let p = "proj_apps";
+    for payload in [
+        json!({ "projectId": p, "name": "Web App" }),
+        json!({ "projectId": p, "name": "web app" }),
+        json!({ "projectId": p, "name": "  Admin  ", "repoId": "repo_apps" }),
+        json!({ "projectId": p, "name": "Elsewhere", "repoId": "repo_elsewhere" }),
+        json!({ "projectId": "nope", "name": "X" }),
+        json!({ "projectId": p, "applicationId": "web-app", "name": "Website", "repoId": "repo_apps" }),
+        json!({ "projectId": p, "applicationId": "web-app", "name": "ADMIN" }),
+        json!({ "projectId": p, "applicationId": "ghost", "name": "X" }),
+        json!({ "projectId": p, "applicationId": "admin", "repoId": null }),
+        json!({ "projectId": p }),
+        json!({ "projectId": p, "name": "!!!" }),
+        json!({ "projectId": p, "applicationId": "legacy", "remove": true }),
+        json!({ "projectId": p, "name": "" }),
+    ] {
+        check.same("POST", "/api/commands", Some(command("project.application.save", payload))).await;
+    }
+    let task: Option<String> = sqlx::query_scalar("select application_id from project_tasks where id = 'ptask_apps'").fetch_one(db).await.unwrap();
+    check.observe("the removed application's ticket", None, (200, json!(task)));
+    let stored: Value = sqlx::query_scalar("select configuration from projects where id = 'proj_apps'").fetch_one(db).await.unwrap();
+    check.observe("the stored configuration", None, (200, stored));
+    for payload in [
+        json!({ "projectId": p, "autoRouteModels": false }),
+        json!({ "projectId": p, "jevApiKey": "  a-project-key  " }),
+        json!({ "projectId": p, "autoRouteModels": true, "jevApiKey": "second" }),
+        json!({ "projectId": p, "jevApiKey": null }),
+        json!({ "projectId": p, "jevApiKey": "" }),
+        json!({ "projectId": p }),
+        json!({ "projectId": "nope" }),
+        json!({ "projectId": p, "autoRouteModels": "no" }),
+    ] {
+        check.same("POST", "/api/commands", Some(command("project.routing.save", payload))).await;
+    }
+    let jev: i64 = sqlx::query_scalar("select count(*) from project_integrations where project_id = 'proj_apps' and provider = 'jev'").fetch_one(db).await.unwrap();
+    check.observe("the project's Jev keys", None, (200, json!(jev)));
+    for statement in ["delete from repos where id = 'repo_elsewhere'", "delete from projects where id = 'proj_apps'"] {
+        sqlx::query(statement).execute(db).await.unwrap();
+    }
+    check.finish()
+}
+
+/// A workstream's events, a page at a time from the newest.
+async fn workstream_events(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "workstream-events");
+    for statement in [
+        "insert into workstreams (id, project_id, title, branch) values ('ws_events', 'proj_notes', 'Events', 'events')",
+        "insert into events (seq, workstream_id, run_id, type, payload, actor_id, created_at) values
+           (900001, 'ws_events', null, 'workstream.created', '{\"goal\": \"Ship it\"}', 'local-user', '2026-11-01T00:00:00Z'),
+           (900002, 'ws_events', 'run_ev', 'run.progress', '{\"message\": \"half\"}', 'worker', '2026-11-01T00:01:00Z'),
+           (900003, 'ws_other', null, 'user.message', '{\"text\": \"elsewhere\"}', 'local-user', '2026-11-01T00:02:00Z'),
+           (900004, 'ws_events', 'run_ev', 'tool.call', '{\"args\": {\"a\": 1}, \"output\": \"ok\"}', 'worker', '2026-11-01T00:03:00Z'),
+           (900005, 'ws_events', 'run_ev', 'run.completed', '{\"summary\": \"done\"}', 'worker', '2026-11-01T00:04:00.123Z')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    for query in [
+        "", "?limit=2", "?limit=2&before=900004", "?before=900002", "?before=", "?before=abc&limit=abc", "?limit=0", "?limit=99999",
+        "?before=-3", "?before=900004.9&limit=1.7", "?limit=%201%20",
+    ] {
+        check.same("GET", &format!("/api/workstreams/ws_events/events{query}"), None).await;
+    }
+    check.same("GET", "/api/workstreams/ws_missing/events", None).await;
+    sqlx::query("delete from events where seq between 900001 and 900005").execute(db).await.unwrap();
+    sqlx::query("delete from workstreams where id = 'ws_events'").execute(db).await.unwrap();
+    check.finish()
+}
+
+/// Environment access grants: a project's grants, the install-wide inventory
+/// with its identity requests and approved writes, and revoking.
+async fn access_grants(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "access-grants");
+    for statement in [
+        r#"insert into workstreams (id, project_id, title, branch) values
+             ('ws_access', 'proj_notes', 'Read the production logs', 'access'),
+             ('ws_access_other', 'proj_other', 'Check the database', 'access-other')"#,
+        r#"insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, setup_mode, setup, ciphertext, approved_by, approved_at, last_used_at, revoked_at, created_at) values
+             ('gnt_ready', 'proj_notes', 'Acme / Production', 'acme-production', 'cloud project', 'autopilot-reader', 'ready', 'both',
+              '[{"id": "step_1", "owner": "Repository maintainer", "text": "Merge the PR", "kind": "manual", "done": true},
+                {"id": "step_2", "text": "No owner", "kind": "odd", "done": "yes"},
+                {"id": 3, "text": "numeric id"}, "not a step", null,
+                {"id": "credential", "owner": "Environment administrator", "text": "Store it", "kind": "credential", "done": true}]'::jsonb,
+              '{}'::jsonb, 'local-user', now() - interval '2 days', now() - interval '1 hour', null, now() - interval '3 days'),
+             ('gnt_pending', 'proj_other', 'Database', 'database', 'postgres', 'reader', 'setup_pending', 'manual',
+              to_jsonb('[{"id": "credential", "owner": "Admin", "text": "Store it", "kind": "credential", "done": false}]'::text),
+              null, 'someone', now() - interval '1 day', null, null, now() - interval '2 days'),
+             ('gnt_await', 'proj_notes', 'Staging', 'staging', 'cluster', 'autopilot-staging', 'awaiting_identity', 'pull_request', '{}'::jsonb,
+              null, null, null, null, null, now() - interval '1 day'),
+             ('gnt_gone', 'proj_orphan', 'Old', 'old', 'api', 'old-bot', 'revoked', 'manual', '[]'::jsonb,
+              null, null, null, null, now() - interval '5 hours', now() - interval '6 hours'),
+             ('gnt_odd', 'proj_notes', 'Odd', 'odd', 'thing', 'odd-bot', 'mystery', 'sideways', '[]'::jsonb,
+              null, null, null, null, null, now() - interval '6 hours')"#,
+        r#"insert into approvals (id, workstream_id, action, scope, status, requested_at, resolved_at, resolved_by) values
+             ('apv_id_ready', 'ws_access', 'access_identity', '{"grantId": "gnt_ready", "explanation": "  Read the request logs  "}', 'approved', now() - interval '3 days', now() - interval '2 days', 'local-user'),
+             ('apv_id_await', 'ws_access', 'access_identity', '{"grantId": "gnt_await", "explanation": "   "}', 'pending', now() - interval '20 hours', null, null),
+             ('apv_id_await_old', 'ws_access', 'access_identity', '{"grantId": "gnt_await", "explanation": "An older review"}', 'denied', now() - interval '10 hours', now() - interval '9 hours', 'local-user'),
+             ('apv_id_pending', 'ws_access_other', 'access_identity', to_jsonb('{"grantId": "gnt_pending", "explanation": "Scope stored as text"}'::text), 'approved', now() - interval '2 days', now() - interval '1 day', 'someone'),
+             ('apv_write_1', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "operation": "restart api", "target": "api-1"}', 'approved', now() - interval '2 hours', now() - interval '1 hour', 'local-user'),
+             ('apv_write_2', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "target": 3}', 'approved', now() - interval '3 hours', null, null),
+             ('apv_write_open', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "operation": "drop table", "target": "db"}', 'pending', now() - interval '30 minutes', null, null),
+             ('apv_write_denied', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "operation": "scale", "target": "api"}', 'denied', now() - interval '40 minutes', now(), 'local-user'),
+             ('apv_followup', 'ws_access', 'access_followup', '{"grantId": "gnt_ready", "next": "verify_setup"}', 'pending', now(), null, null),
+             ('apv_numeric', 'ws_access', 'access_identity', '{"grantId": 42}', 'pending', now(), null, null),
+             ('apv_none', 'ws_access', 'access_write', '[1, 2]', 'approved', now(), now(), 'local-user')"#,
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    for query in ["", "?projectId=%20%20", "?projectId=proj_notes", "?projectId=%20proj_other%20", "?projectId=proj_orphan", "?projectId=nope"] {
+        check.same("GET", &format!("/api/access-grants{query}"), None).await;
+    }
+    check.same("GET", "/api/access-inventory", None).await;
+    check.same("POST", "/api/access-grants/gnt_ready/revoke", None).await;
+    check.same("POST", "/api/access-grants/gnt_ready/revoke", None).await;
+    check.same("POST", "/api/access-grants/gnt_gone/revoke", None).await;
+    check.same("POST", "/api/access-grants/gnt_missing/revoke", None).await;
+    check.same("GET", "/api/access-inventory", None).await;
+    let ciphertext: Option<Value> = sqlx::query_scalar("select ciphertext from access_grants where id = 'gnt_ready'").fetch_one(db).await.unwrap();
+    check.observe("revoked ciphertext", None, (200, json!(ciphertext)));
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where action like 'access.%' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("access audit entries", None, (200, audit));
+    check.finish()
+}
+
+/// The credential broker in Settings (its read, the sealed vault key,
+/// connecting, reconnecting and revoking accounts, billing evidence), a
+/// project's vault and the vault-key rotation read, with the ledger entries
+/// and the refresh lineage each write ends.
+async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "broker");
+    let ciphertext = |text: &str| json!({ "v": 1, "alg": "xchacha20poly1305-ietf", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ciphertext": text });
+    let sealed = json!({ "v": 1, "alg": "x25519-xsalsa20-poly1305-sealedbox", "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "ciphertext": "c2VhbGVk" });
+    let valid = ciphertext("Y2lwaGVy").to_string();
+    for statement in [
+        format!("update harness_credentials set ciphertext = '{valid}'::jsonb where id = 'hcred_1'"),
+        format!("update broker_accounts set ciphertext = '{valid}'::jsonb where id in ('brk_sub', 'brk_gone')"),
+        "insert into repos (id, project_id, name, mirror_path, sort_order, created_at) values
+           ('repo_web', 'proj_notes', 'web', '/tmp/web', 1, now() - interval '1 day'),
+           ('repo_api', 'proj_notes', 'api', '/tmp/api', 0, now())".to_string(),
+        format!(
+            "insert into project_vault_files (id, project_id, repo_id, rel_path, vault_id, ciphertext, size, sha256, mode, source_machine, created_at, updated_at) values
+               ('pvf_env', 'proj_notes', 'repo_web', '.env', 'vault_install', '{valid}'::jsonb, 12, '{sha}', 384, 'mach_studio', now() - interval '1 hour', now()),
+               ('pvf_local', 'proj_notes', 'repo_api', 'config/local.json', 'vault_install', '{{}}'::jsonb, 3, '{sha}', 420, '', now(), now()),
+               ('pvf_lost', 'proj_notes', 'repo_api', '.env', 'vault_install', '{valid}'::jsonb, 5, '{sha}', 384, 'mach_gone', now(), now())",
+            sha = "a".repeat(64)
+        ),
+        "insert into repo_local_sources (repo_id, machine_id, path, created_at) values
+           ('repo_web', 'mach_studio', '/Users/me/web', now() - interval '1 hour'),
+           ('repo_web', 'mach_other', '/Users/other/web', now() - interval '1 hour'),
+           ('repo_api', 'mach_gone', '/srv/api', now())".to_string(),
+        "insert into client_devices (id, name, host, public_key, fingerprint, approval_state, machine_id)
+           values ('cdev_other', '  ', 'Laptop.local', 'x25519:MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8', 'rtfp-other', 'approved', 'mach_other')".to_string(),
+        format!(
+            "insert into access_grants (id, project_id, environment, environment_key, kind, identity, ciphertext) values
+               ('agr_ok', 'proj_notes', 'Production', 'production', 'database', 'reader', '{valid}'::jsonb),
+               ('agr_bad', 'proj_notes', 'Staging', 'staging', 'database', 'reader', '{{\"v\": 2}}'::jsonb)"
+        ),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/broker/settings", None).await;
+    check.same("GET", "/api/vault/rotation", None).await;
+    check.same("GET", "/api/projects/proj_notes/vault", None).await;
+    check.same("GET", "/api/projects/proj_other/vault", None).await;
+    check.same("GET", "/api/projects/proj_missing/vault", None).await;
+
+    for body in [
+        None,
+        Some(json!({ "envelope": { "v": 1 } })),
+        Some(json!({ "envelope": sealed, "fingerprint": 42 })),
+        Some(json!({ "envelope": sealed, "fingerprint": format!("  bkfp-{}  ", "f".repeat(300)) })),
+    ] {
+        check.same("POST", "/api/broker/vault-key", body).await;
+    }
+
+    sqlx::query("insert into harness_profiles (id, harness_id, name) values ('prof_grok', 'grok', 'Grok work')").execute(db).await.unwrap();
+    for body in [
+        json!({}),
+        json!({ "harnessId": "claude", "accountId": "a", "ciphertext": ciphertext("Y2lwaGVy") }),
+        json!({ "harnessId": "codex", "accountId": "   ", "ciphertext": ciphertext("Y2lwaGVy") }),
+        json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": { "v": 1 } }),
+        json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("Y2lwaGVy"), "profileId": "prof_grok" }),
+        json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("Y2lwaGVy"), "profileId": "prof_missing" }),
+    ] {
+        check.same("POST", "/api/broker/accounts", Some(body)).await;
+    }
+    let grok = check
+        .same(
+            "POST",
+            "/api/broker/accounts",
+            Some(json!({
+                "harnessId": "grok", "accountId": "  acct_grok  ", "ciphertext": ciphertext("Z3Jvaw"), "profileId": " prof_grok ",
+                "displayName": format!("  {}  ", "Grök ".repeat(30)), "planType": "  ", "tokenEndpoint": "https://grok.example/token", "clientId": 7,
+            })),
+        )
+        .await;
+    let grok = id_of(&grok, "/account/id");
+    let codex = check
+        .same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("Y29kZXg"), "planType": "pro" })))
+        .await;
+    let codex = id_of(&codex, "/account/id");
+    for statement in [
+        format!("insert into broker_refresh_leases (account_id, owner_id, generation, expires_at) values ('{codex}', 'broker_owner_x', 1, now() + interval '1 minute')"),
+        format!("insert into broker_refresh_attempts (id, account_id, owner_id, generation_before) values ('bratt_1', '{codex}', 'broker_owner_x', 1)"),
+        format!("update broker_accounts set status = 'needs_reconnect', status_reason = 'refresh_token_reused' where id = '{codex}'"),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/broker/settings", None).await;
+    // Enrolling the same vendor account again is a reconnect of the same row.
+    check
+        .same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("YWdhaW4"), "displayName": "Again" })))
+        .await;
+
+    check.same("POST", &format!("/api/broker/accounts/{grok}/reconnect"), Some(json!({ "ciphertext": ciphertext("bmV3") }))).await;
+    check
+        .same(
+            "POST",
+            &format!("/api/broker/accounts/{codex}/reconnect"),
+            Some(json!({ "ciphertext": ciphertext("bmV3"), "displayName": null, "planType": "team", "oauthScope": "openid" })),
+        )
+        .await;
+    check.same("POST", &format!("/api/broker/accounts/{codex}/reconnect"), Some(json!({ "ciphertext": "plain" }))).await;
+    check.same("POST", &format!("/api/broker/accounts/{codex}/reconnect"), None).await;
+    check.same("POST", "/api/broker/accounts/brk_missing/reconnect", Some(json!({ "ciphertext": ciphertext("bmV3") }))).await;
+
+    check.same("POST", &format!("/api/broker/accounts/{codex}/billing-evidence"), None).await;
+    check.same("POST", "/api/broker/accounts/brk_missing/billing-evidence", None).await;
+    check.same("POST", &format!("/api/broker/accounts/{grok}/revoke"), None).await;
+    check.same("POST", "/api/broker/accounts/brk_old/revoke", None).await;
+    check.same("POST", "/api/broker/accounts/brk_missing/revoke", None).await;
+    // A revoked account is connected again by enrolling it.
+    check.same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "grok", "accountId": "acct_grok", "ciphertext": ciphertext("YmFjaw") }))).await;
+    // The rotation read lists accounts by id, so leave one generated id in it.
+    check.same("POST", &format!("/api/broker/accounts/{codex}/revoke"), None).await;
+
+    check.same("GET", "/api/broker/settings", None).await;
+    check.same("GET", "/api/vault/rotation", None).await;
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select json_build_array(account_id, display_name, profile_id, generation, ciphertext, token_endpoint, oauth_scope, client_id,
+                access_ciphertext is null, live_billing_tested_at is not null)
+           from broker_accounts order by account_id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    check.observe("broker accounts as stored", None, (200, Value::Array(rows)));
+    let lineage: Vec<(String, Option<String>)> =
+        sqlx::query_as("select outcome, (select owner_id from broker_refresh_leases) from broker_refresh_attempts order by id").fetch_all(db).await.unwrap();
+    check.observe("refresh lineage after the reconnect", None, (200, json!(lineage)));
+    let sealed_row: Vec<(String, Value, Option<String>)> = sqlx::query_as("select id, envelope, fingerprint from broker_vault_keys").fetch_all(db).await.unwrap();
+    check.observe("sealed vault key", None, (200, json!(sealed_row)));
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where action like 'broker.%' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("broker audit entries", None, (200, audit));
+    // Later groups were recorded without the rows this one adds.
+    for statement in [
+        "delete from broker_refresh_attempts where account_id in (select id from broker_accounts where profile_id = 'prof_grok')",
+        "delete from broker_refresh_leases where account_id in (select id from broker_accounts where profile_id = 'prof_grok')",
+        "delete from broker_accounts where profile_id = 'prof_grok'",
+        "delete from harness_profiles where id = 'prof_grok'",
+        "delete from access_grants where id in ('agr_ok', 'agr_bad')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.finish()
+}
+
+/// Rows a step left behind, as JSON, for `observe`.
+async fn rows_json(db: &sqlx::PgPool, sql: &str) -> Value {
+    let wrapped = format!("select coalesce(json_agg(r), '[]'::json) from ({sql}) r");
+    sqlx::query_scalar::<_, Value>(&wrapped).fetch_one(db).await.unwrap_or_else(|err| panic!("{err}: {sql}"))
+}
+
+/// A project's MCPs tab: every server state the list reports (stored and
+/// missing credentials, signed-in and signed-out OAuth, a run's error) and
+/// rows written leniently by older builds.
+async fn project_mcps(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "project-mcps");
+    check.same("GET", "/api/projects/nope/mcps", None).await;
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_mcps', 'MCPs', 'mcps')",
+        "insert into project_mcp_servers (id, project_id, name, description, transport, command, args, url, credentials, access, created_at)
+           values ('pmcp_stdio', 'proj_mcps', 'Docs', 'Reads the docs', 'stdio', 'npx', '[\"-y\", \"docs-mcp\"]'::jsonb, null,
+                   '[{\"envVar\": \"TOKEN\", \"label\": \"API token\"}, {\"envVar\": \"SECRET\", \"label\": \"Secret\"}]'::jsonb,
+                   '[\"pm\", \"claude\"]'::jsonb, now() - interval '5 days')",
+        "insert into project_mcp_servers (id, project_id, name, transport, url, auth, oauth_client_id, oauth_connected, oauth_expires_at, created_at)
+           values ('pmcp_oauth', 'proj_mcps', 'Linear', 'http', 'https://mcp.linear.app/sse', 'oauth', 'cid', true, now() + interval '1 hour', now() - interval '4 days')",
+        "insert into project_mcp_servers (id, project_id, name, transport, url, auth, oauth_error, created_at)
+           values ('pmcp_signin', 'proj_mcps', 'Notion', 'http', 'https://mcp.notion.com', 'oauth', 'The sign-in was refused', now() - interval '3 days')",
+        "insert into project_mcp_servers (id, project_id, name, transport, url, last_error, last_checked_at, created_at)
+           values ('pmcp_down', 'proj_mcps', 'Down', 'http', 'https://down.example', 'connection refused', now() - interval '1 hour', now() - interval '2 days')",
+        "insert into project_mcp_servers (id, project_id, name, transport, command, args, credentials, access, auth, created_at)
+           values ('pmcp_odd', 'proj_mcps', 'Odd', 'stdio', 'run', '[1, \"two\", null]'::jsonb,
+                   '[{\"envVar\": \"ONLY\"}, {\"label\": \"no variable\"}, {\"envVar\": \"NUM\", \"label\": 7}, \"x\"]'::jsonb,
+                   '\"[\\\"pm\\\"]\"'::jsonb, 'weird', now() - interval '1 day')",
+        "insert into project_integrations (id, project_id, provider, name, enabled, config) values
+           ('int_tok', 'proj_mcps', 'config', 'mcp:pmcp_stdio:TOKEN', true, '{\"value\": \"t\"}'::jsonb),
+           ('int_sec', 'proj_mcps', 'config', 'mcp:pmcp_stdio:SECRET', true, '{\"value\": \"\"}'::jsonb),
+           ('int_only', 'proj_mcps', 'config', 'mcp:pmcp_odd:ONLY', false, '{\"value\": \"o\"}'::jsonb),
+           ('int_num', 'proj_mcps', 'config', 'mcp:pmcp_odd:NUM', true, '{\"value\": \"n\"}'::jsonb)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/projects/proj_mcps/mcps", None).await;
+    check.finish()
+}
+
+/// The `project.mcp.*` commands this server runs and the protected reply's
+/// `config.value.*`, with their refusals and what each leaves in the
+/// credential store, the request ledger and the PM conversation.
+async fn project_mcp_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "project-mcp-commands");
+    sqlx::query("insert into projects (id, name, slug) values ('proj_mcpc', 'MCP commands', 'mcpc')").execute(db).await.unwrap();
+    let p = "proj_mcpc";
+    let save = |extra: Value| {
+        let mut payload = json!({ "projectId": p });
+        payload.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        command("project.mcp.save", payload)
+    };
+    for body in [
+        command("project.mcp.save", json!({ "projectId": "nope", "name": "X", "transport": "stdio", "command": "npx" })),
+        save(json!({ "name": "X", "transport": "stdio", "command": "  " })),
+        save(json!({ "name": "X", "transport": "http", "url": "ftp://x" })),
+        save(json!({ "name": "X", "transport": "stdio", "command": "npx", "auth": "oauth" })),
+        save(json!({ "name": "X", "transport": "http", "url": "https://x", "auth": "oauth", "credentials": [{ "envVar": "T", "label": "T" }] })),
+        save(json!({ "name": "X", "transport": "stdio", "command": "npx", "credentials": [{ "envVar": "T", "label": "a" }, { "envVar": "T", "label": "b" }] })),
+        save(json!({ "name": "X", "transport": "stdio", "command": "npx", "access": ["pm", "ghost", "nobody"] })),
+        save(json!({ "transport": "stdio", "command": "npx" })),
+        save(json!({ "name": "X", "transport": "stdio", "command": "npx", "credentials": [{ "envVar": "1BAD", "label": "x" }] })),
+    ] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+    let docs = check
+        .same(
+            "POST",
+            "/api/commands",
+            Some(save(json!({
+                "name": " Docs ", "description": " Reads the docs ", "transport": "stdio", "command": " npx ", "args": ["-y", "docs-mcp"],
+                "url": "https://ignored.example", "credentials": [{ "envVar": "TOKEN", "label": "API token" }, { "envVar": "SECRET", "label": "Secret" }],
+                "access": ["pm", "claude", "pm"], "oauthClientId": "ignored",
+            }))),
+        )
+        .await;
+    let docs_id = id_of(&docs, "/result/mcp/id");
+    let linear = check
+        .same(
+            "POST",
+            "/api/commands",
+            Some(save(json!({ "name": "Linear", "transport": "http", "url": " https://mcp.linear.app/sse ", "auth": "oauth", "oauthClientId": " cid ", "args": ["x"], "command": "x" }))),
+        )
+        .await;
+    let linear_id = id_of(&linear, "/result/mcp/id");
+    for body in [
+        save(json!({ "name": "DOCS", "transport": "stdio", "command": "npx" })),
+        save(json!({ "mcpId": "pmcp_nope", "name": "Gone", "transport": "stdio", "command": "npx" })),
+        save(json!({ "mcpId": docs_id, "name": "Linear", "transport": "stdio", "command": "npx" })),
+    ] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+
+    // Credentials are asked for in the PM conversation, which is opened for the first.
+    let credential = |mcp: &str, env_var: &str| command("project.mcp.credential", json!({ "projectId": p, "mcpId": mcp, "envVar": env_var }));
+    let token = check.same("POST", "/api/commands", Some(credential(&docs_id, "TOKEN"))).await;
+    let token_request = id_of(&token, "/result/request/id");
+    let conversation = id_of(&token, "/result/request/conversationId");
+    for body in [
+        credential(&docs_id, "TOKEN"),
+        credential(&docs_id, "OTHER"),
+        credential("pmcp_nope", "TOKEN"),
+        credential(&linear_id, "TOKEN"),
+        command("project.mcp.credential", json!({ "projectId": p, "mcpId": docs_id, "envVar": "not valid" })),
+    ] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+    let secret = check.same("POST", "/api/commands", Some(credential(&docs_id, "SECRET"))).await;
+    let secret_request = id_of(&secret, "/result/request/id");
+
+    // The protected reply stores values and reports only their presence.
+    let value = |request: &str, value: &str, scope: &str| command("config.value.save", json!({ "requestId": request, "value": value, "scope": scope }));
+    for body in [
+        value(&token_request, "   ", "project"),
+        value("cfg_nope000000", "x", "project"),
+        value(&token_request, "", "project"),
+        value(&token_request, "x", "galaxy"),
+        value(&token_request, "s3cret", "project"),
+        value(&secret_request, "shared", "account"),
+    ] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+    check.same("GET", "/api/projects/proj_mcpc/mcps", None).await;
+    let stored = "select provider, name, enabled, config->>'value' as value, config->>'setBy' as set_by from project_integrations
+                   where project_id = 'proj_mcpc' order by name";
+    let account = "select key, value->>'value' as value, value->>'setBy' as set_by from app_settings where key like 'config:mcp:%' order by key";
+    check.observe("stored values", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
+    // Moving a value to the other scope removes the old copy.
+    check.same("POST", "/api/commands", Some(value(&secret_request, "mine", "project"))).await;
+    check.observe("stored values after a move", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
+    for body in [
+        command("config.value.revoke", json!({ "requestId": secret_request })),
+        command("config.value.revoke", json!({ "requestId": secret_request })),
+        command("config.value.revoke", json!({ "requestId": "cfg_nope000000" })),
+        command("config.value.revoke", json!({})),
+    ] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+    check.observe("stored values after a revoke", None, (200, json!([rows_json(db, stored).await, rows_json(db, account).await])));
+    // A credential asked for after an account value exists is reported set.
+    sqlx::query("delete from configuration_requests where id = $1").bind(&secret_request).execute(db).await.unwrap();
+    sqlx::query("insert into app_settings (key, value) values ($1, '{\"value\": \"acct\", \"setBy\": \"someone\", \"setAt\": \"2026-11-01T00:00:00.000Z\"}'::jsonb)")
+        .bind(format!("config:mcp:{docs_id}:SECRET"))
+        .execute(db)
+        .await
+        .unwrap();
+    check.same("POST", "/api/commands", Some(credential(&docs_id, "SECRET"))).await;
+
+    // Changing a server: a new way to reach it clears the last report, and a dropped credential leaves the store.
+    sqlx::query("update project_mcp_servers set last_error = 'refused', last_checked_at = now() where id = $1").bind(&docs_id).execute(db).await.unwrap();
+    let docs_fields = |command_line: &str, credentials: Value| {
+        save(json!({ "mcpId": docs_id, "name": "Docs", "transport": "stdio", "command": command_line, "credentials": credentials, "access": ["pm"] }))
+    };
+    let both = json!([{ "envVar": "TOKEN", "label": "API token" }, { "envVar": "SECRET", "label": "Secret" }]);
+    check.same("POST", "/api/commands", Some(docs_fields("npx", both.clone()))).await;
+    check.same("POST", "/api/commands", Some(docs_fields("uvx", both))).await;
+    check.same("POST", "/api/commands", Some(docs_fields("uvx", json!([{ "envVar": "SECRET", "label": "Secret" }])))).await;
+    let ledger = "select request_key, name, purpose, destination, secret, required, requested_scope, status, value_scope, set_by, turn_id
+                   from configuration_requests where project_id = 'proj_mcpc' order by created_at, request_key";
+    check.observe("requests after a dropped credential", None, (200, rows_json(db, ledger).await));
+    check.observe("stored values after a dropped credential", None, (200, rows_json(db, stored).await));
+
+    // An OAuth server's sign-in is forgotten when anything about signing in changes, and on disconnect.
+    let sign_in = |id: &str| {
+        [
+            format!("update project_mcp_servers set oauth_connected = true, oauth_error = null, oauth_expires_at = now() + interval '1 hour' where id = '{id}'"),
+            format!(
+                "insert into project_integrations (id, project_id, provider, name, config) values ('int_{id}', 'proj_mcpc', 'config', 'mcp:{id}:oauth', '{{\"value\": \"tok\"}}'::jsonb)
+                   on conflict (project_id, provider, name) do update set config = excluded.config"
+            ),
+            format!(
+                "insert into project_mcp_oauth_flows (state, project_id, mcp_id, verifier, redirect_uri, client, expires_at)
+                   values ('state_{id}', 'proj_mcpc', '{id}', 'v', 'http://localhost/cb', '{{}}'::jsonb, now() + interval '10 minutes')
+                   on conflict (state) do nothing"
+            ),
+        ]
+    };
+    let oauth_state = format!(
+        "select s.oauth_connected, s.oauth_error, s.oauth_expires_at is null as expired,
+                (select count(*) from project_integrations i where i.name = 'mcp:' || s.id || ':oauth') as tokens,
+                (select count(*) from project_mcp_oauth_flows f where f.mcp_id = s.id) as flows
+           from project_mcp_servers s where s.id = '{linear_id}'"
+    );
+    let linear_fields =
+        |client: &str| save(json!({ "mcpId": linear_id, "name": "Linear", "transport": "http", "url": "https://mcp.linear.app/sse", "auth": "oauth", "oauthClientId": client }));
+    for statement in sign_in(&linear_id) {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("POST", "/api/commands", Some(linear_fields("cid"))).await;
+    check.observe("sign-in kept by an unchanged save", None, (200, rows_json(db, &oauth_state).await));
+    check.same("POST", "/api/commands", Some(linear_fields("other"))).await;
+    check.observe("sign-in forgotten by a new client id", None, (200, rows_json(db, &oauth_state).await));
+    for statement in sign_in(&linear_id) {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let disconnect = |mcp: &str| command("project.mcp.oauth.disconnect", json!({ "projectId": p, "mcpId": mcp }));
+    for body in [disconnect(&docs_id), disconnect("pmcp_nope"), disconnect(&linear_id)] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+    check.observe("sign-in forgotten by a disconnect", None, (200, rows_json(db, &oauth_state).await));
+
+    // Removing deletes the server with its credentials and tokens.
+    let remove = |mcp: &str| command("project.mcp.remove", json!({ "projectId": p, "mcpId": mcp }));
+    for body in [remove("pmcp_nope"), remove(&docs_id), remove(&docs_id), command("project.mcp.remove", json!({ "projectId": p }))] {
+        check.same("POST", "/api/commands", Some(body)).await;
+    }
+    check.observe("requests after a remove", None, (200, rows_json(db, ledger).await));
+    check.observe("stored values after a remove", None, (200, rows_json(db, stored).await));
+    check.same("GET", "/api/projects/proj_mcpc/mcps", None).await;
+
+    // Each value write left one masked chat event in the PM conversation.
+    let events = format!("select type, chat_surface, turn_id, actor_id, payload from events where chat_id = '{conversation}' and type = 'config.updated' order by seq");
+    check.observe("config.updated events", None, (200, rows_json(db, &events).await));
     check.finish()
 }
