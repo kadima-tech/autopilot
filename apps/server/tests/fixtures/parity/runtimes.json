@@ -1,0 +1,1787 @@
+[
+  {
+    "step": "GET /api/runtimes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": 3.0
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 3.0,
+          "maxConcurrentSetting": 3.0,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": "4"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": 4.0,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": 0.0
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose a whole number from 1 to 64.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": 2.5
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose a whole number from 1 to 64.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": 65.0
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose a whole number from 1 to 64.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": "many"
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose a whole number from 1 to 64.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {
+      "maxConcurrent": null
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/limit",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_missing/limit",
+    "request": {
+      "maxConcurrent": 2.0
+    },
+    "status": 404,
+    "response": {
+      "error": "Unknown runtime",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_named/reject",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "rejected",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": "<generated>",
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_named/approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_named/remove",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "approved",
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "removed",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": "<generated>",
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_pending/reject",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "runtimes": [
+        {
+          "activeRuns": 0.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "scripted",
+              "opencode"
+            ],
+            "cwdWorktrees": true,
+            "models": [
+              "scripted/deterministic",
+              "deepseek/deepseek-chat"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": "localhost",
+          "id": "rt_local",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "local-runtime",
+          "os": "darwin",
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 1.0,
+          "approvalState": "pending",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {
+            "adapters": [
+              "claude",
+              "codex",
+              "scripted"
+            ],
+            "harnesses": [
+              {
+                "adapter": "claude",
+                "id": "claude",
+                "models": {
+                  "checkedAt": "<generated>",
+                  "models": [
+                    {
+                      "default": true,
+                      "id": "sonnet",
+                      "label": "Sonnet"
+                    },
+                    "opus",
+                    {
+                      "displayName": "Haiku",
+                      "model": "haiku"
+                    }
+                  ],
+                  "status": "ok"
+                }
+              },
+              {
+                "adapter": "opencode",
+                "id": "opencode",
+                "models": {
+                  "detail": "probe failed",
+                  "models": [],
+                  "status": "error"
+                }
+              }
+            ],
+            "models": [
+              "codex/gpt-5",
+              "codex/default"
+            ]
+          },
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_parity",
+          "keyChangedAt": null,
+          "lastSeen": "<generated>",
+          "machineId": null,
+          "maxConcurrent": 4.0,
+          "maxConcurrentSetting": null,
+          "name": "parity",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": null,
+          "status": "online"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "rejected",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": "arm64",
+          "capabilities": {
+            "adapters": [
+              "claude"
+            ],
+            "harnesses": [
+              {
+                "id": "claude",
+                "name": "Claude Code"
+              }
+            ],
+            "maxConcurrent": 5.0
+          },
+          "createdAt": "<generated>",
+          "fingerprint": "rtfp-0123-4567",
+          "host": "studio.local",
+          "id": "rt_pending",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": "m_studio",
+          "maxConcurrent": 5.0,
+          "maxConcurrentSetting": null,
+          "name": "Studio",
+          "os": "darwin",
+          "publicKey": "x25519:ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoM",
+          "rejectedAt": "<generated>",
+          "removedAt": null,
+          "status": "offline"
+        },
+        {
+          "activeRuns": 0.0,
+          "approvalState": "removed",
+          "approvedAt": null,
+          "approvedBy": null,
+          "arch": null,
+          "capabilities": {},
+          "createdAt": "<generated>",
+          "fingerprint": null,
+          "host": null,
+          "id": "rt_named",
+          "keyChangedAt": null,
+          "lastSeen": null,
+          "machineId": null,
+          "maxConcurrent": 2.0,
+          "maxConcurrentSetting": 2.0,
+          "name": "",
+          "os": null,
+          "publicKey": null,
+          "rejectedAt": null,
+          "removedAt": "<generated>",
+          "status": "offline"
+        }
+      ]
+    }
+  },
+  {
+    "step": "wrapped runtime keys after the refusal",
+    "request": null,
+    "status": 200,
+    "response": 0.0
+  },
+  {
+    "step": "POST /api/runtimes/rt_missing/approve",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown runtime",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_missing/reject",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown runtime",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/runtimes/rt_missing/remove",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown runtime",
+      "ok": false
+    }
+  },
+  {
+    "step": "runtime audit entries",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "runtime.approve",
+        "rt_pending",
+        "Studio",
+        "local-user",
+        {
+          "fingerprint": "rtfp-0123-4567"
+        }
+      ],
+      [
+        "runtime.reject",
+        "rt_named",
+        "",
+        "local-user",
+        {
+          "fingerprint": null
+        }
+      ],
+      [
+        "runtime.approve",
+        "rt_named",
+        "",
+        "local-user",
+        {
+          "fingerprint": null
+        }
+      ],
+      [
+        "runtime.revoke",
+        "rt_named",
+        "",
+        "local-user",
+        {
+          "fingerprint": null
+        }
+      ],
+      [
+        "runtime.reject",
+        "rt_pending",
+        "Studio",
+        "local-user",
+        {
+          "fingerprint": "rtfp-0123-4567"
+        }
+      ]
+    ]
+  }
+]

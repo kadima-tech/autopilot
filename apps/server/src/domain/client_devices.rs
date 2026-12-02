@@ -6,12 +6,10 @@ use autopilot_contracts::commands::DeviceRegister;
 use autopilot_contracts::harness_credentials::VaultRecipientKind;
 use autopilot_contracts::runtime_identity::{normalize_runtime_public_key, runtime_fingerprint, RuntimeApprovalState};
 use autopilot_contracts::vault_settings::VaultDeviceView;
-use serde_json::json;
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use crate::db::{iso, iso_opt};
-use crate::domain::settings_audit::{self, AuditInput};
 
 /// A stable id from the fingerprint, so registering the same key again is idempotent.
 pub fn device_id(fingerprint: &str) -> String {
@@ -118,75 +116,6 @@ pub async fn register(db: &PgPool, input: &DeviceRegister) -> sqlx::Result<Resul
         Some(row) => Ok(view(&row)?),
         None => Err("The client device could not be read after registering".into()),
     })
-}
-
-/// The operator's decision about one device.
-#[derive(Clone, Copy)]
-pub enum Decision {
-    Approve,
-    Reject,
-    Remove,
-}
-
-/// Approve, reject or remove a device, with its audit entry. Rejecting or
-/// removing one deletes its wrapped copy of the vault key at once. `false`
-/// when no device has that id.
-pub async fn decide(db: &PgPool, id: &str, decision: Decision, actor: &str) -> sqlx::Result<bool> {
-    let Some(row) = sqlx::query("select name, fingerprint, os from client_devices where id = $1").bind(id).fetch_optional(db).await? else {
-        return Ok(false);
-    };
-    let label = non_empty(row.try_get("name")?).unwrap_or_else(|| id.to_string());
-    let fingerprint: Option<String> = row.try_get("fingerprint")?;
-    let os: Option<String> = row.try_get("os")?;
-    let mut tx = db.begin().await?;
-    match decision {
-        Decision::Approve => {
-            sqlx::query(
-                "update client_devices set approval_state = 'approved', approved_by = $2, approved_at = now(),
-                        rejected_at = null, removed_at = null
-                  where id = $1",
-            )
-            .bind(id)
-            .bind(actor)
-            .execute(&mut *tx)
-            .await?;
-        }
-        Decision::Reject | Decision::Remove => {
-            let update = if matches!(decision, Decision::Reject) {
-                "update client_devices set approval_state = 'rejected', approved_by = null, approved_at = null,
-                        rejected_at = now(), removed_at = null
-                  where id = $1"
-            } else {
-                "update client_devices set approval_state = 'removed', approved_by = null, approved_at = null,
-                        removed_at = now()
-                  where id = $1"
-            };
-            sqlx::query(update).bind(id).execute(&mut *tx).await?;
-            sqlx::query("delete from credential_vault_recipients where recipient_kind = 'device' and recipient_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-    }
-    let action = match decision {
-        Decision::Approve => "device.approve",
-        Decision::Reject => "device.reject",
-        Decision::Remove => "device.revoke",
-    };
-    settings_audit::record(
-        &mut *tx,
-        AuditInput {
-            action,
-            subject_kind: "device",
-            subject_id: id,
-            subject_label: &label,
-            actor_id: actor,
-            detail: json!({ "fingerprint": fingerprint, "os": os }),
-        },
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(true)
 }
 
 #[cfg(test)]

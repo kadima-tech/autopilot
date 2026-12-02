@@ -127,6 +127,11 @@ async function main() {
   const supervisor = new SupervisorService(db, store, planning, () => chat, DATA_DIR,
     (turnId,runtimeId) => hub.cancelPlanningRun(turnId,runtimeId));
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory, supervisor.agent);
+  // The Rust server decides about runtimes (apps/server/src/routes/runtimes.rs); the hub holds their connections.
+  bridge?.onRuntimeControl(
+    (message) => hub.reconcileRuntimes(message.runtimeId),
+    () => hub.reconcileRuntimes(),
+  );
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
   hub.configureNodeWorkspace(DATA_DIR);

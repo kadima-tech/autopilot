@@ -9,6 +9,10 @@
  * a refresh hint travels as it is. The Rust server writes these
  * (`crates/contracts/src/stream.rs`); the TypeScript API, which still serves
  * the stream, reads them.
+ *
+ * A `runtime-control` message is not for clients: it tells the worker hub,
+ * which holds the runtimes' live connections in the TypeScript API, about a
+ * decision the Rust server made about one of them.
  */
 
 export const STREAM_NOTIFY_CHANNEL = "autopilot_stream";
@@ -27,7 +31,21 @@ export const STREAM_HINT_KINDS = [
 ] as const;
 export type StreamHintKind = (typeof STREAM_HINT_KINDS)[number];
 
+/** What the worker hub does about one runtime after another process decided about it. */
+export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect"] as const;
+export type RuntimeControlAction = (typeof RUNTIME_CONTROL_ACTIONS)[number];
+
+export interface RuntimeControlMessage {
+  kind: "runtime-control";
+  runtimeId: string;
+  /** `approved`: trust the open connection; `limit`: reread its agent limit; `disconnect`: close it with `code` and `reason`. */
+  action: RuntimeControlAction;
+  code?: number;
+  reason?: string;
+}
+
 export type BridgedStreamMessage =
+  | RuntimeControlMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
   /** A chat's turn or cards changed without a stored row; clients refetch its view. */
@@ -44,6 +62,17 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const message = value as Record<string, unknown>;
+  if (message.kind === "runtime-control") {
+    if (typeof message.runtimeId !== "string" || !message.runtimeId) return null;
+    if (!(RUNTIME_CONTROL_ACTIONS as readonly unknown[]).includes(message.action)) return null;
+    return {
+      kind: "runtime-control",
+      runtimeId: message.runtimeId,
+      action: message.action as RuntimeControlAction,
+      ...(typeof message.code === "number" ? { code: message.code } : {}),
+      ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
+    };
+  }
   if (message.kind === "chat") {
     if (typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0) {
       return { kind: "chat-row", seq: message.seq };

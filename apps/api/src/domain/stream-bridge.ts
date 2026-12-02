@@ -1,5 +1,5 @@
 import pg from "pg";
-import { STREAM_NOTIFY_CHANNEL, readBridgedMessage } from "@autopilot/contracts";
+import { STREAM_NOTIFY_CHANNEL, readBridgedMessage, type RuntimeControlMessage } from "@autopilot/contracts";
 import type { EventStore, StreamMessage } from "./store";
 
 /**
@@ -10,9 +10,16 @@ import type { EventStore, StreamMessage } from "./store";
  * API still serves `/api/stream`, so it listens and publishes each message on
  * its bus like its own. See `packages/contracts/src/stream.ts`.
  */
-export async function publishBridged(store: EventStore, payload: string): Promise<boolean> {
+export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
+
+export async function publishBridged(store: EventStore, payload: string, runtimeControl?: RuntimeControlHandler): Promise<boolean> {
   const message = readBridgedMessage(payload);
   if (!message) return false;
+  if (message.kind === "runtime-control") {
+    if (!runtimeControl) return false;
+    await runtimeControl(message);
+    return true;
+  }
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
   store.bus.emit("message", message as StreamMessage);
   return true;
@@ -27,8 +34,11 @@ export function listenForBridgedMessages(
   url: string,
   store: EventStore,
   log: (message: string) => void = (message) => console.warn(message),
-): { stop(): void } {
+): { stop(): void; onRuntimeControl(handler: RuntimeControlHandler, reconcile: () => Promise<void>): void } {
   let stopped = false;
+  // Set once the worker hub exists; a runtime decision before then has no live connection to act on.
+  let runtimeControl: RuntimeControlHandler | undefined;
+  let reconcileRuntimes: (() => Promise<void>) | undefined;
   let client: pg.Client | null = null;
   let retry: NodeJS.Timeout | null = null;
   let delay = 500;
@@ -51,16 +61,20 @@ export function listenForBridgedMessages(
     delay = Math.min(delay * 2, 30_000);
   };
 
+  const enqueue = (apply: () => Promise<unknown>) => {
+    queue = queue.then(apply).catch((error) => {
+      // Runtime decisions cannot be discarded like a refresh hint: retry
+      // from persisted state even if the listening connection is healthy.
+      reconnect(`could not apply a message: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+
   const connect = async () => {
     const next = new pg.Client({ connectionString: url });
     next.on("notification", (notification) => {
       const payload = notification.payload;
       if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
-      queue = queue
-        .then(() => publishBridged(store, payload))
-        .catch((error) =>
-          log(`[api] stream bridge: could not publish a message: ${error instanceof Error ? error.message : String(error)}`),
-        );
+      enqueue(() => publishBridged(store, payload, runtimeControl));
     });
     next.on("error", (error) => reconnect(error.message));
     next.on("end", () => reconnect("the connection closed"));
@@ -73,6 +87,9 @@ export function listenForBridgedMessages(
       }
       client = next;
       delay = 500;
+      // NOTIFY has no replay. Recover approval/limit changes committed while
+      // disconnected before relying on future notifications again.
+      enqueue(async () => reconcileRuntimes?.());
     } catch (error) {
       await next.end().catch(() => undefined);
       reconnect(error instanceof Error ? error.message : String(error));
@@ -81,6 +98,11 @@ export function listenForBridgedMessages(
 
   void connect();
   return {
+    onRuntimeControl(handler, reconcile) {
+      runtimeControl = handler;
+      reconcileRuntimes = reconcile;
+      if (client) enqueue(reconcile);
+    },
     stop() {
       stopped = true;
       if (retry) clearTimeout(retry);

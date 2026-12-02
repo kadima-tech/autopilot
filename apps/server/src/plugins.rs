@@ -123,6 +123,23 @@ pub async fn plugin_tools_in_effect(db: &PgPool) -> sqlx::Result<HashSet<String>
         .unwrap_or_default())
 }
 
+/// Put the built-in harness plugins in effect, as the server does at start. Tests only.
+#[cfg(test)]
+pub fn register_builtin_harnesses() {
+    autopilot_contracts::harnesses::set_harness_definitions(harnesses_in_effect(
+        &builtin_server_plugins()
+            .iter()
+            .map(|plugin| autopilot_contracts::workspace::InstalledPlugin {
+                manifest: plugin.manifest.clone(),
+                enabled: true,
+                builtin: true,
+                server: None,
+                provides: None,
+            })
+            .collect::<Vec<_>>(),
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,3 +180,4 @@ mod tests {
         assert_eq!(without.len() + 1, all.len());
     }
 }
+

@@ -23,6 +23,7 @@ import { EventStore } from "./store";
 import { DUPLICATE_RUNTIME_CLOSE, WorkerHub } from "./worker-hub";
 import { saveCredential, saveVault } from "./harness-credentials";
 import { until } from "../test-support";
+import { decideApproval } from "./testing";
 
 type LeaseMessage = Extract<ControlToWorker, { type: "lease" }>;
 
@@ -938,9 +939,8 @@ test("an unknown runtime with only the shared worker token stays connected but p
   assert.equal(worker.leases().length, 0, "a pending runtime receives no leases");
   assert.equal(await runStatus(f.db, "run_pending"), "queued");
 
-  const { approveRuntime } = await import("./runtime-identity");
-  assert.ok(await approveRuntime(f.db, "rt_pending", "test-user"));
-  f.hub.runtimeApproved("rt_pending");
+  await decideApproval(f.db, "runtime", "rt_pending", "approved");
+  await f.hub.reconcileRuntimes("rt_pending");
   f.hub.wake();
   const lease = await worker.next(isLease);
   assert.equal(lease.runId, "run_pending");
@@ -1000,10 +1000,9 @@ test("an existing pre-key runtime is grandfathered once onto its first key", asy
 
 test("rejecting a runtime disconnects it and refuses its key on reconnect", async (t) => {
   const f = await fixture(t);
-  const { rejectRuntime } = await import("./runtime-identity");
   const worker = await f.connect("rt_reject");
   assert.ok(worker.identity);
-  assert.ok(await rejectRuntime(f.db, "rt_reject", "test-user"));
+  await decideApproval(f.db, "runtime", "rt_reject", "rejected");
   f.hub.disconnectRuntime("rt_reject", 4003, "runtime rejected");
   await until(async () => (await runtimeRow(f.db, "rt_reject"))?.approval_state === "rejected");
 
@@ -1020,11 +1019,10 @@ test("rejecting a runtime disconnects it and refuses its key on reconnect", asyn
 
 test("removing an approved runtime disconnects it and it returns pending until approved again", async (t) => {
   const f = await fixture(t);
-  const { approveRuntime, removeRuntime } = await import("./runtime-identity");
   const worker = await f.connect("rt_remove");
   assert.ok(worker.identity);
-  assert.ok(await removeRuntime(f.db, "rt_remove"));
-  f.hub.disconnectRuntime("rt_remove", 4004, "runtime removed");
+  await decideApproval(f.db, "runtime", "rt_remove", "removed");
+  await f.hub.reconcileRuntimes("rt_remove");
   await until(async () => (await runtimeRow(f.db, "rt_remove"))?.approval_state === "removed");
 
   const { ws } = await f.open();
@@ -1040,8 +1038,8 @@ test("removing an approved runtime disconnects it and it returns pending until a
   await sleep(300);
   assert.equal(reconnected.leases().length, 0);
 
-  assert.ok(await approveRuntime(f.db, "rt_remove", "test-user"));
-  f.hub.runtimeApproved("rt_remove");
+  await decideApproval(f.db, "runtime", "rt_remove", "approved");
+  await f.hub.reconcileRuntimes("rt_remove");
   f.hub.wake();
   const lease = await reconnected.next(isLease);
   assert.equal(lease.runId, "run_removed");

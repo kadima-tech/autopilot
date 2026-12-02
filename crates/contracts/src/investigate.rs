@@ -1068,6 +1068,75 @@ pub fn investigation_target_kind_label(kind: &str) -> &'static str {
     investigation_target_kind_labels().get(kind).copied().unwrap_or("App")
 }
 
+/// A stored target kind, or `app` for anything else (`investigationTargetKind`).
+pub fn investigation_target_kind(value: &str) -> &'static str {
+    INVESTIGATION_TARGET_KINDS.iter().copied().find(|kind| *kind == value).unwrap_or("app")
+}
+
+/// A stored reach, read leniently: anything but `project` is `computer` (`investigationReach`).
+pub fn investigation_reach(value: Option<&str>) -> InvestigationReach {
+    if value == Some("project") {
+        InvestigationReach::Project
+    } else {
+        InvestigationReach::Computer
+    }
+}
+
+/// One investigation target as Settings › Access lists it (`InvestigationTargetView`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestigationTargetView {
+    pub id: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub name: String,
+    /// One of [`INVESTIGATION_TARGET_KINDS`].
+    pub kind: &'static str,
+    /// The computer it was asked for.
+    pub runtime_id: String,
+    pub computer: String,
+    /// What and why, in the agent's words.
+    pub scope: String,
+    pub logs: Vec<String>,
+    pub data_dir: Option<String>,
+    pub process: Option<String>,
+    pub port: Option<i64>,
+    /// Where relative paths resolve.
+    pub cwd: Option<String>,
+    pub grant_id: Option<String>,
+    pub environment: Option<String>,
+    pub env_var: Option<String>,
+    pub login: Option<String>,
+    pub reach: InvestigationReach,
+    /// `awaiting_approval`, `approved`, `declined` or `revoked`, as stored.
+    pub state: String,
+    pub approved_by: Option<String>,
+    pub approved_at: Option<String>,
+    pub last_used_at: Option<String>,
+    pub last_used_for: Option<String>,
+    pub created_at: String,
+}
+
+/// One investigation rule as Settings › Access lists it (`InvestigationRuleView`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvestigationRuleView {
+    pub id: String,
+    /// `user`, `project` or `computer`, as stored.
+    pub level: String,
+    /// `allow`, `ask` or `deny`, as stored.
+    pub behavior: String,
+    pub pattern: String,
+    /// `None`: every project (a user or computer rule).
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    /// `None`: every computer the rule's project uses.
+    pub runtime_id: Option<String>,
+    pub computer: Option<String>,
+    pub created_by: Option<String>,
+    pub created_at: String,
+}
+
 /// The name a login target has: "gcloud login".
 pub fn investigation_login_target_name(login: &str) -> String {
     format!("{login} login")

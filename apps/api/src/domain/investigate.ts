@@ -39,11 +39,8 @@ import {
   INVESTIGATION_BEHAVIORS,
   INVESTIGATION_CREDENTIAL_ENV,
   INVESTIGATION_LOGINS,
-  INVESTIGATION_MODE_KEY,
   INVESTIGATION_MODE_LABELS,
-  INVESTIGATION_MODES,
   INVESTIGATION_REACHES,
-  INVESTIGATION_RULE_LEVELS,
   capInvestigationOutput,
   checkInvestigation,
   investigationDeclinedMessage,
@@ -68,8 +65,6 @@ import {
   type InvestigationOp,
   type InvestigationReach,
   type InvestigationRule,
-  type InvestigationRuleLevel,
-  type InvestigationRuleView,
   type InvestigationTargetKind,
   type InvestigationTargetState,
   type InvestigationTargetView,
@@ -361,45 +356,6 @@ export class Investigations {
         createdAt: toIso(row.created_at) ?? "",
       };
     });
-  }
-
-  private async ruleViews(rows: Row[]): Promise<InvestigationRuleView[]> {
-    const computers = await this.names("runtimes", [...new Set(rows.map((row) => row.runtime_id).filter(Boolean).map(String))]);
-    const projects = await this.names("projects", [...new Set(rows.map((row) => row.project_id).filter(Boolean).map(String))]);
-    return rows.map((row) => ({
-      id: String(row.id),
-      level: String(row.level) as InvestigationRuleLevel,
-      behavior: String(row.behavior) as InvestigationBehavior,
-      pattern: String(row.pattern),
-      projectId: row.project_id ?? null,
-      projectName: row.project_id ? (projects.get(String(row.project_id)) ?? String(row.project_id)) : null,
-      runtimeId: row.runtime_id ?? null,
-      computer: row.runtime_id ? (computers.get(String(row.runtime_id)) ?? String(row.runtime_id)) : null,
-      createdBy: row.created_by ?? null,
-      createdAt: toIso(row.created_at) ?? "",
-    }));
-  }
-
-  /** Settings › Access: every target and rule, the projects' modes and the computers a rule can name. */
-  async overview(): Promise<{
-    targets: InvestigationTargetView[];
-    rules: InvestigationRuleView[];
-    projects: Array<{ id: string; name: string; mode: InvestigationMode }>;
-    computers: Array<{ runtimeId: string; name: string; online: boolean }>;
-  }> {
-    const targets = await this.db.rows<Row>(`select * from investigation_targets where state <> 'revoked' order by created_at desc`);
-    const rules = await this.db.rows<Row>(`select * from investigation_rules order by created_at asc, id asc`);
-    const projects = await this.db.rows<Row>(`select id, name, configuration from projects order by name asc`);
-    const online = this.hub()?.onlineRuntimeIds() ?? new Set<string>();
-    const computers = await this.db.rows<Row>(
-      `select id, name from runtimes where approval_state = 'approved' and removed_at is null order by name asc`,
-    );
-    return {
-      targets: await this.targetViews(targets),
-      rules: await this.ruleViews(rules),
-      projects: projects.map((row) => ({ id: String(row.id), name: String(row.name), mode: projectInvestigationMode(parseObject(row.configuration)) })),
-      computers: computers.map((row) => ({ runtimeId: String(row.id), name: String(row.name ?? row.id), online: online.has(String(row.id)) })),
-    };
   }
 
   /** The rules that apply to one project on one computer: user, project and computer rules merged. */
@@ -1455,80 +1411,5 @@ export class Investigations {
 
   private async audit(action: string, subjectKind: AuditSubjectKind, subjectId: string, subjectLabel: string, actorId: string, detail: Record<string, unknown>): Promise<void> {
     await recordAudit(this.db, { action, subjectKind, subjectId, subjectLabel, actorId, detail }).catch(() => undefined);
-  }
-
-  /* ---------------------------------------------------------------- */
-  /* Settings › Access                                                 */
-  /* ---------------------------------------------------------------- */
-
-  async setTargetReach(id: string, reach: unknown, actorId: string): Promise<InvestigateResult> {
-    if (!INVESTIGATION_REACHES.includes(reach as InvestigationReach)) return { ok: false, error: "Reach is computer or project" };
-    const row = await this.db.one<Row>(`select name, state from investigation_targets where id = $1`, [id]);
-    if (!row || row.state === "revoked") return { ok: false, error: "Unknown target" };
-    await this.db.rows(`update investigation_targets set reach = $2 where id = $1`, [id, reach]);
-    await this.audit("investigation.target.reach", "investigation_target", id, String(row.name), actorId, { reach });
-    return { ok: true };
-  }
-
-  /** Revoke a target: the next read asks for approval again, including in a running run. */
-  async revokeTarget(id: string, actorId: string): Promise<InvestigateResult> {
-    const row = await this.db.one<Row>(`select name from investigation_targets where id = $1`, [id]);
-    if (!row) return { ok: false, error: "Unknown target" };
-    await this.db.rows(`update investigation_targets set state = 'revoked', revoked_at = now() where id = $1`, [id]);
-    await this.audit("investigation.target.revoke", "investigation_target", id, String(row.name), actorId, {});
-    return { ok: true };
-  }
-
-  async addRule(body: Record<string, unknown>, actorId: string): Promise<InvestigateResult<{ id?: string }>> {
-    const level = body.level as InvestigationRuleLevel;
-    const behavior = body.behavior as InvestigationBehavior;
-    const pattern = text(body.pattern, 2000);
-    if (!INVESTIGATION_RULE_LEVELS.includes(level)) return { ok: false, error: "Level is user, project or computer" };
-    if (!INVESTIGATION_BEHAVIORS.includes(behavior)) return { ok: false, error: "Behavior is allow, ask or deny" };
-    if (!parseInvestigationRule(pattern)) return { ok: false, error: "A rule is Run(…), Read(…) or Fetch(…), such as Run(git status) or Read(~/Library/Logs/**)" };
-    const projectId = text(body.projectId, 80) || null;
-    const runtimeId = text(body.runtimeId, 80) || null;
-    if (level === "project" && !projectId) return { ok: false, error: "A project rule names its project" };
-    if (level === "computer" && !runtimeId) return { ok: false, error: "A computer rule names its computer" };
-    const id = newId("irl");
-    await this.db.rows(
-      `insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id, source, created_by)
-       values ($1,$2,$3,$4,$5,$6,$6,'settings',$7)`,
-      [id, level, behavior, pattern, projectId, runtimeId, actorId],
-    );
-    await this.audit("investigation.rule.add", "investigation_rule", id, `${behavior} ${pattern}`, actorId, { level, projectId, runtimeId });
-    return { ok: true, id };
-  }
-
-  /** Narrow a rule to the computer it was written for, or widen it to every computer of its project. */
-  async setRuleReach(id: string, reach: unknown, actorId: string): Promise<InvestigateResult> {
-    if (!INVESTIGATION_REACHES.includes(reach as InvestigationReach)) return { ok: false, error: "Reach is computer or project" };
-    const row = await this.db.one<Row>(`select * from investigation_rules where id = $1`, [id]);
-    if (!row) return { ok: false, error: "Unknown rule" };
-    if (reach === "computer" && !row.origin_runtime_id && !row.runtime_id) {
-      return { ok: false, error: "This rule was not written for one computer; add a rule for the computer instead" };
-    }
-    if (reach === "project" && row.level === "computer") return { ok: false, error: "A computer rule stays on its computer" };
-    await this.db.rows(`update investigation_rules set runtime_id = $2 where id = $1`, [id, reach === "computer" ? (row.runtime_id ?? row.origin_runtime_id) : null]);
-    await this.audit("investigation.rule.reach", "investigation_rule", id, `${row.behavior} ${row.pattern}`, actorId, { reach });
-    return { ok: true };
-  }
-
-  async revokeRule(id: string, actorId: string): Promise<InvestigateResult> {
-    const row = await this.db.one<Row>(`select * from investigation_rules where id = $1`, [id]);
-    if (!row) return { ok: false, error: "Unknown rule" };
-    await this.db.rows(`delete from investigation_rules where id = $1`, [id]);
-    await this.audit("investigation.rule.revoke", "investigation_rule", id, `${row.behavior} ${row.pattern}`, actorId, { level: row.level });
-    return { ok: true };
-  }
-
-  async setMode(projectId: string, mode: unknown, actorId: string): Promise<InvestigateResult> {
-    if (!INVESTIGATION_MODES.includes(mode as InvestigationMode)) return { ok: false, error: "Mode is ask, acceptReads or bypass" };
-    const row = await this.db.one<Row>(`select name, configuration from projects where id = $1`, [projectId]);
-    if (!row) return { ok: false, error: "Unknown project" };
-    const next = { ...parseObject(row.configuration), [INVESTIGATION_MODE_KEY]: mode };
-    await this.db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [projectId, JSON.stringify(next)]);
-    await this.audit("investigation.mode", "project", projectId, String(row.name), actorId, { mode });
-    return { ok: true };
   }
 }

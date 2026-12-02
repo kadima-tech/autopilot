@@ -1,0 +1,689 @@
+[
+  {
+    "step": "GET /api/investigations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "computers": [
+        {
+          "name": "Studio",
+          "online": false,
+          "runtimeId": "rt_pending"
+        },
+        {
+          "name": "parity",
+          "online": false,
+          "runtimeId": "rt_parity"
+        }
+      ],
+      "projects": [
+        {
+          "id": "proj_notes",
+          "mode": "ask",
+          "name": "Notes API"
+        },
+        {
+          "id": "proj_other",
+          "mode": "ask",
+          "name": "Other"
+        },
+        {
+          "id": "proj_usage",
+          "mode": "ask",
+          "name": "Usage"
+        }
+      ],
+      "rules": [
+        {
+          "behavior": "allow",
+          "computer": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "id": "irl_user",
+          "level": "user",
+          "pattern": "Run(git status)",
+          "projectId": null,
+          "projectName": null,
+          "runtimeId": null
+        },
+        {
+          "behavior": "deny",
+          "computer": "parity",
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "id": "irl_proj",
+          "level": "project",
+          "pattern": "Read(~/.ssh/**)",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "runtimeId": "rt_parity"
+        },
+        {
+          "behavior": "ask",
+          "computer": "rt_gone",
+          "createdAt": "<generated>",
+          "createdBy": null,
+          "id": "irl_comp",
+          "level": "computer",
+          "pattern": "Fetch(https://example.com)",
+          "projectId": null,
+          "projectName": null,
+          "runtimeId": "rt_gone"
+        }
+      ],
+      "targets": [
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "computer": "Control plane",
+          "createdAt": "<generated>",
+          "cwd": "/srv",
+          "dataDir": null,
+          "envVar": null,
+          "environment": null,
+          "grantId": null,
+          "id": "itg_cp",
+          "kind": "control_plane",
+          "lastUsedAt": null,
+          "lastUsedFor": null,
+          "login": null,
+          "logs": [],
+          "name": "Control plane",
+          "port": null,
+          "process": null,
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "reach": "computer",
+          "runtimeId": "rt_parity",
+          "scope": "",
+          "state": "declined"
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "computer": "rt_gone",
+          "createdAt": "<generated>",
+          "cwd": null,
+          "dataDir": null,
+          "envVar": "DATABASE_URL",
+          "environment": "prod",
+          "grantId": "agr_1",
+          "id": "itg_db",
+          "kind": "system",
+          "lastUsedAt": null,
+          "lastUsedFor": null,
+          "login": null,
+          "logs": [],
+          "name": "Database",
+          "port": null,
+          "process": null,
+          "projectId": "proj_other",
+          "projectName": "Other",
+          "reach": "project",
+          "runtimeId": "rt_gone",
+          "scope": "",
+          "state": "awaiting_approval"
+        },
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "computer": "parity",
+          "createdAt": "<generated>",
+          "cwd": "/var/log/api",
+          "dataDir": null,
+          "envVar": null,
+          "environment": null,
+          "grantId": null,
+          "id": "itg_logs",
+          "kind": "app",
+          "lastUsedAt": null,
+          "lastUsedFor": null,
+          "login": null,
+          "logs": [
+            "/var/log/api/*.log"
+          ],
+          "name": "API logs",
+          "port": 8080.0,
+          "process": "api",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "reach": "computer",
+          "runtimeId": "rt_parity",
+          "scope": "Why requests fail",
+          "state": "approved"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_logs",
+    "request": {
+      "reach": "project"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_logs",
+    "request": {
+      "reach": "everywhere"
+    },
+    "status": 400,
+    "response": {
+      "error": "Reach is computer or project"
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_logs",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Reach is computer or project"
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_old",
+    "request": {
+      "reach": "computer"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown target"
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_missing",
+    "request": {
+      "reach": "computer"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown target"
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_db/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/targets/itg_missing/revoke",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown target"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "allow",
+      "level": "project",
+      "pattern": "  Run(npm test)  ",
+      "projectId": "proj_notes",
+      "runtimeId": "rt_parity"
+    },
+    "status": 200,
+    "response": {
+      "id": "<generated>",
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "ask",
+      "level": "user",
+      "pattern": "Read(/tmp/**)"
+    },
+    "status": 200,
+    "response": {
+      "id": "<generated>",
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "allow",
+      "level": "project",
+      "pattern": "Run(ls)"
+    },
+    "status": 400,
+    "response": {
+      "error": "A project rule names its project"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "allow",
+      "level": "computer",
+      "pattern": "Run(ls)",
+      "projectId": "proj_notes"
+    },
+    "status": 400,
+    "response": {
+      "error": "A computer rule names its computer"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "allow",
+      "level": "team",
+      "pattern": "Run(ls)"
+    },
+    "status": 400,
+    "response": {
+      "error": "Level is user, project or computer"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "maybe",
+      "level": "user",
+      "pattern": "Run(ls)"
+    },
+    "status": 400,
+    "response": {
+      "error": "Behavior is allow, ask or deny"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {
+      "behavior": "allow",
+      "level": "user",
+      "pattern": "rm -rf /"
+    },
+    "status": 400,
+    "response": {
+      "error": "A rule is Run(…), Read(…) or Fetch(…), such as Run(git status) or Read(~/Library/Logs/**)"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Level is user, project or computer"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/<generated>",
+    "request": {
+      "reach": "project"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/<generated>",
+    "request": {
+      "reach": "computer"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_user",
+    "request": {
+      "reach": "computer"
+    },
+    "status": 400,
+    "response": {
+      "error": "This rule was not written for one computer; add a rule for the computer instead"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_comp",
+    "request": {
+      "reach": "project"
+    },
+    "status": 400,
+    "response": {
+      "error": "A computer rule stays on its computer"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_proj",
+    "request": {
+      "reach": "project"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_proj",
+    "request": {
+      "reach": "planet"
+    },
+    "status": 400,
+    "response": {
+      "error": "Reach is computer or project"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_missing",
+    "request": {
+      "reach": "project"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown rule"
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_user/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/rules/irl_user/revoke",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown rule"
+    }
+  },
+  {
+    "step": "POST /api/investigations/mode",
+    "request": {
+      "mode": "acceptReads",
+      "projectId": "proj_notes"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/investigations/mode",
+    "request": {
+      "mode": "yolo",
+      "projectId": "proj_notes"
+    },
+    "status": 400,
+    "response": {
+      "error": "Mode is ask, acceptReads or bypass"
+    }
+  },
+  {
+    "step": "POST /api/investigations/mode",
+    "request": {
+      "mode": "bypass",
+      "projectId": "nope"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project"
+    }
+  },
+  {
+    "step": "POST /api/investigations/mode",
+    "request": {
+      "mode": "ask"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project"
+    }
+  },
+  {
+    "step": "GET /api/investigations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "computers": [
+        {
+          "name": "Studio",
+          "online": false,
+          "runtimeId": "rt_pending"
+        },
+        {
+          "name": "parity",
+          "online": false,
+          "runtimeId": "rt_parity"
+        }
+      ],
+      "projects": [
+        {
+          "id": "proj_notes",
+          "mode": "acceptReads",
+          "name": "Notes API"
+        },
+        {
+          "id": "proj_other",
+          "mode": "ask",
+          "name": "Other"
+        },
+        {
+          "id": "proj_usage",
+          "mode": "ask",
+          "name": "Usage"
+        }
+      ],
+      "rules": [
+        {
+          "behavior": "deny",
+          "computer": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "id": "irl_proj",
+          "level": "project",
+          "pattern": "Read(~/.ssh/**)",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "runtimeId": null
+        },
+        {
+          "behavior": "ask",
+          "computer": "rt_gone",
+          "createdAt": "<generated>",
+          "createdBy": null,
+          "id": "irl_comp",
+          "level": "computer",
+          "pattern": "Fetch(https://example.com)",
+          "projectId": null,
+          "projectName": null,
+          "runtimeId": "rt_gone"
+        },
+        {
+          "behavior": "allow",
+          "computer": "parity",
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "id": "<generated>",
+          "level": "project",
+          "pattern": "Run(npm test)",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "runtimeId": "rt_parity"
+        },
+        {
+          "behavior": "ask",
+          "computer": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "id": "<generated>",
+          "level": "user",
+          "pattern": "Read(/tmp/**)",
+          "projectId": null,
+          "projectName": null,
+          "runtimeId": null
+        }
+      ],
+      "targets": [
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "computer": "Control plane",
+          "createdAt": "<generated>",
+          "cwd": "/srv",
+          "dataDir": null,
+          "envVar": null,
+          "environment": null,
+          "grantId": null,
+          "id": "itg_cp",
+          "kind": "control_plane",
+          "lastUsedAt": null,
+          "lastUsedFor": null,
+          "login": null,
+          "logs": [],
+          "name": "Control plane",
+          "port": null,
+          "process": null,
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "reach": "computer",
+          "runtimeId": "rt_parity",
+          "scope": "",
+          "state": "declined"
+        },
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "computer": "parity",
+          "createdAt": "<generated>",
+          "cwd": "/var/log/api",
+          "dataDir": null,
+          "envVar": null,
+          "environment": null,
+          "grantId": null,
+          "id": "itg_logs",
+          "kind": "app",
+          "lastUsedAt": null,
+          "lastUsedFor": null,
+          "login": null,
+          "logs": [
+            "/var/log/api/*.log"
+          ],
+          "name": "API logs",
+          "port": 8080.0,
+          "process": "api",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "reach": "project",
+          "runtimeId": "rt_parity",
+          "scope": "Why requests fail",
+          "state": "approved"
+        }
+      ]
+    }
+  },
+  {
+    "step": "investigation audit entries",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "investigation.target.reach",
+        "investigation_target",
+        "itg_logs",
+        "API logs",
+        "local-user",
+        {
+          "reach": "project"
+        }
+      ],
+      [
+        "investigation.target.revoke",
+        "investigation_target",
+        "itg_db",
+        "Database",
+        "local-user",
+        {}
+      ],
+      [
+        "investigation.rule.add",
+        "investigation_rule",
+        "<generated>",
+        "allow Run(npm test)",
+        "local-user",
+        {
+          "level": "project",
+          "projectId": "proj_notes",
+          "runtimeId": "rt_parity"
+        }
+      ],
+      [
+        "investigation.rule.add",
+        "investigation_rule",
+        "<generated>",
+        "ask Read(/tmp/**)",
+        "local-user",
+        {
+          "level": "user",
+          "projectId": null,
+          "runtimeId": null
+        }
+      ],
+      [
+        "investigation.rule.reach",
+        "investigation_rule",
+        "<generated>",
+        "allow Run(npm test)",
+        "local-user",
+        {
+          "reach": "project"
+        }
+      ],
+      [
+        "investigation.rule.reach",
+        "investigation_rule",
+        "<generated>",
+        "allow Run(npm test)",
+        "local-user",
+        {
+          "reach": "computer"
+        }
+      ],
+      [
+        "investigation.rule.reach",
+        "investigation_rule",
+        "irl_proj",
+        "deny Read(~/.ssh/**)",
+        "local-user",
+        {
+          "reach": "project"
+        }
+      ],
+      [
+        "investigation.rule.revoke",
+        "investigation_rule",
+        "irl_user",
+        "allow Run(git status)",
+        "local-user",
+        {
+          "level": "user"
+        }
+      ],
+      [
+        "investigation.mode",
+        "project",
+        "proj_notes",
+        "Notes API",
+        "local-user",
+        {
+          "mode": "acceptReads"
+        }
+      ]
+    ]
+  }
+]

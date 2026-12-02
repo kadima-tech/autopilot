@@ -2846,6 +2846,11 @@
     "rejected",
     "removed"
   ],
+  "RUNTIME_CONTROL_ACTIONS": [
+    "approved",
+    "limit",
+    "disconnect"
+  ],
   "RUNTIME_FINGERPRINT_BYTES": 10,
   "RUNTIME_FINGERPRINT_DOMAIN": "autopilot.runtime-key.v1",
   "RUNTIME_FINGERPRINT_GROUP_SIZE": 4,
