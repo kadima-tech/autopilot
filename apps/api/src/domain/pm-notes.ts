@@ -306,7 +306,7 @@ function confirmation(input: {
  */
 export async function createPmNotes(
   db: Db,
-  store: Pick<EventStore, "bus">,
+  store: Pick<EventStore, "publish">,
   input: CreatePmNotesInput,
 ): Promise<CreatePmNotesResult> {
   const projects = await loadRouteProjects(db);
@@ -417,7 +417,7 @@ export async function createPmNotes(
   }
 
   for (const projectId of newlyFiledProjects) {
-    store.bus.emit("message", { kind: "notes", projectId });
+    store.publish({ kind: "notes", projectId });
   }
 
   return {

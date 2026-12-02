@@ -8,6 +8,7 @@ use sqlx::PgPool;
 use crate::config::Config;
 use crate::domain::worker_hub::WorkerHub;
 use crate::legacy::Legacy;
+use crate::stream::StreamHub;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,6 +19,8 @@ pub struct AppState {
     pub memory_rebuilds: Arc<Mutex<HashSet<String>>>,
     /// Holds the workers' sockets with `AUTOPILOT_WORKER_HUB=rust`; `None` forwards them to the TypeScript hub.
     pub hub: Option<Arc<WorkerHub>>,
+    /// Hears every announcement with `AUTOPILOT_STREAM=rust`; `None` forwards `/api/stream` to the TypeScript API.
+    pub stream: Option<Arc<StreamHub>>,
 }
 
 impl AppState {

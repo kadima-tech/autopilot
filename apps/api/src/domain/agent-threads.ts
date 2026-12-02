@@ -428,6 +428,6 @@ export class AgentThreads {
 
   /** A line's state changed without a row of its own: its chat refetches. */
   private hint(ref: ChatRef) {
-    this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
+    this.store.publish({ kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
   }
 }

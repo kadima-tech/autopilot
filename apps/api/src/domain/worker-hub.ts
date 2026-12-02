@@ -1004,7 +1004,7 @@ export class WorkerHub {
       console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
     }
 
-    this.store.bus.emit("message", { kind: "runtime" });
+    this.store.publish({ kind: "runtime" });
     this.wake();
   }
 
@@ -1042,7 +1042,7 @@ export class WorkerHub {
       if (msg.sandbox) {
         // A bookkeeping failure must not swallow the install result.
         await this.recordSandbox(runtimeId, msg.sandbox).catch(() => undefined);
-        this.store.bus.emit("message", { kind: "runtime" });
+        this.store.publish({ kind: "runtime" });
       }
       pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
       return;
@@ -1051,7 +1051,7 @@ export class WorkerHub {
     if (msg.type === "harness.install.result") {
       const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
       if (!pending) return;
-      this.store.bus.emit("message", { kind: "runtime" });
+      this.store.publish({ kind: "runtime" });
       pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
       return;
     }
@@ -1063,7 +1063,7 @@ export class WorkerHub {
       // harness list immediately afterwards and must not race the next hello.
       if (msg.catalogs && Object.keys(msg.catalogs).length > 0) {
         await this.recordModelCatalogs(runtimeId, msg.catalogs).catch(() => undefined);
-        this.store.bus.emit("message", { kind: "runtime" });
+        this.store.publish({ kind: "runtime" });
       }
       pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
       return;
@@ -1091,13 +1091,13 @@ export class WorkerHub {
 
     if (msg.type === "credentials.report") {
       await this.recordCredentialReadiness(runtimeId, msg.profiles ?? []);
-      this.store.bus.emit("message", { kind: "runtime" });
+      this.store.publish({ kind: "runtime" });
       return;
     }
 
     if (msg.type === "credentials.usage") {
       await this.recordProfileUsage(runtimeId, Array.isArray(msg.profiles) ? msg.profiles : []);
-      this.store.bus.emit("message", { kind: "runtime" });
+      this.store.publish({ kind: "runtime" });
       return;
     }
 
@@ -1138,7 +1138,7 @@ export class WorkerHub {
         `[api] worker ${runtimeId} disconnected with ${owned} run(s) in flight; keeping leases for ${Math.round(WORKSTREAM_LEASE_TTL_MS / 1000)}s`,
       );
     }
-    this.store.bus.emit("message", { kind: "runtime" });
+    this.store.publish({ kind: "runtime" });
     this.wake();
   }
 
@@ -1182,7 +1182,7 @@ export class WorkerHub {
   }
 
   private chatChanged(ref: ChatRef) {
-    this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
+    this.store.publish({ kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
   }
 
   /**

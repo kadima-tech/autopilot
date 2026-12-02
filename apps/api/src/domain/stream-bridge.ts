@@ -1,5 +1,17 @@
 import pg from "pg";
-import { STREAM_NOTIFY_CHANNEL, readBridgedMessage, type RuntimeControlMessage } from "@autopilot/contracts";
+import {
+  STREAM_API_NOTIFY_CHANNEL,
+  STREAM_NOTIFY_CHANNEL,
+  STREAM_NOTIFY_MAX_BYTES,
+  chatPointer,
+  eventPointer,
+  noteCapturePointer,
+  readBridgedMessage,
+  wholeMessage,
+  workstreamPointer,
+  type RuntimeControlMessage,
+} from "@autopilot/contracts";
+import type { Db } from "../db";
 import { ticketAccessChanged } from "./discovery-requests";
 import type { EventStore, StreamMessage } from "./store";
 
@@ -8,8 +20,10 @@ import type { EventStore, StreamMessage } from "./store";
  *
  * The Rust server (apps/server) writes to the same database and sends
  * `NOTIFY autopilot_stream` in the transaction that made the change; this
- * API still serves `/api/stream`, so it listens and publishes each message on
- * its bus like its own. See `packages/contracts/src/stream.ts`.
+ * API listens and publishes each message on its bus like its own, for its
+ * in-process consumers (the worker hub, PM reports, agent threads) and, with
+ * `AUTOPILOT_STREAM=typescript`, for `/api/stream`. See
+ * `packages/contracts/src/stream.ts`.
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
 
@@ -28,7 +42,9 @@ export async function publishBridged(store: EventStore, payload: string, runtime
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
   if (message.kind === "event-row") return store.publishStoredEvent(message.seq);
   if (message.kind === "workstream-view") return store.publishStoredWorkstream(message.workstreamId);
-  store.bus.emit("message", message as StreamMessage);
+  // Only this API captures notes, so no other process announces a capture.
+  if (message.kind === "note-capture-view") return false;
+  store.bus.emit("message", (message.kind === "message" ? message.message : message) as StreamMessage);
   return true;
 }
 
@@ -116,5 +132,46 @@ export function listenForBridgedMessages(
       void client?.end().catch(() => undefined);
       client = null;
     },
+  };
+}
+
+/**
+ * `message` for the Rust server: whole when it fits in a notification, so it
+ * publishes exactly what was published here; otherwise a pointer it reads
+ * back, which yields the row (immutable) or the view as it is by then.
+ */
+export function bridgedPayload(message: StreamMessage): string {
+  const whole = JSON.stringify(wholeMessage(message));
+  return Buffer.byteLength(whole) <= STREAM_NOTIFY_MAX_BYTES ? whole : JSON.stringify(pointer(message));
+}
+
+function pointer(message: StreamMessage): Record<string, unknown> {
+  switch (message.kind) {
+    case "event":
+      return eventPointer(message.seq);
+    case "workstream":
+      return workstreamPointer(message.workstream.id);
+    case "note-capture":
+      return noteCapturePointer(message.capture.id);
+    case "chat":
+      return message.event ? chatPointer(message.seq) : { kind: "chat", surface: message.surface, id: message.id };
+    default:
+      return message;
+  }
+}
+
+/**
+ * With `AUTOPILOT_STREAM=rust` the Rust server serves `/api/stream`, so this
+ * API's messages go to it through Postgres. They are sent one at a time, in
+ * the order they were published, so a hint never overtakes the row it
+ * follows; each is sent after the write it announces committed.
+ */
+export function forwardToStream(db: Db, log: (message: string) => void = (message) => console.warn(message)): (message: StreamMessage) => void {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (message) => {
+    const payload = bridgedPayload(message);
+    queue = queue
+      .then(() => db.one(`select pg_notify($1, $2)`, [STREAM_API_NOTIFY_CHANNEL, payload]))
+      .catch((error) => log(`[api] stream: could not announce a ${message.kind} message: ${error instanceof Error ? error.message : String(error)}`));
   };
 }

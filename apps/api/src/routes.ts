@@ -132,7 +132,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       error: query.error,
       error_description: query.error_description,
     });
-    store.bus.emit("message", { kind: "projects" });
+    store.publish({ kind: "projects" });
     return reply
       .code(result.ok ? 200 : 400)
       .header("cache-control", "no-store")

@@ -835,7 +835,7 @@ export class CommandService {
               // A single-user install: the person at this app is "You".
               name: actorId === "local-user" ? "You" : actorId,
             });
-            this.store.bus.emit("message", { kind: "planning", projectId, conversationId: "" });
+            this.store.publish({ kind: "planning", projectId, conversationId: "" });
             return { ok: true, result: { message: result.message, initiative: result.initiative } };
           } catch (err) {
             if (err instanceof InitiativeRefusal) return { ok: false, error: err.message };
@@ -1336,14 +1336,14 @@ export class CommandService {
       for (const event of events) {
         await this.store.appendChat({ surface: where.chat.surface, id: where.chat.id }, where.runId, event.type, event.payload as Record<string, unknown>, { actorId });
       }
-      this.store.bus.emit("message", { kind: "planning", projectId: where.chat.projectId, conversationId: where.chat.id });
+      this.store.publish({ kind: "planning", projectId: where.chat.projectId, conversationId: where.chat.id });
       return;
     }
     if (!where.reviewId) return;
     for (const event of events) {
       await this.store.appendChat({ surface: "design", id: where.reviewId }, where.runId, event.type, event.payload as Record<string, unknown>, { actorId });
     }
-    this.store.bus.emit("message", { kind: "design" });
+    this.store.publish({ kind: "design" });
   }
 
   /**
@@ -5167,7 +5167,7 @@ export class CommandService {
    * event.
    */
   private boardChanged() {
-    this.store.bus.emit("message", { kind: "board" });
+    this.store.publish({ kind: "board" });
   }
 
   /**
@@ -5178,17 +5178,17 @@ export class CommandService {
   /** Tell every open client to re-read the workspace configuration. */
   private workspaceChanged(result: WorkspaceResult): CommandResult {
     if (!result.ok) return result;
-    this.store.bus.emit("message", { kind: "workspace" });
+    this.store.publish({ kind: "workspace" });
     return { ok: true, result: { workspace: result.workspace } };
   }
 
   private projectsChanged() {
-    this.store.bus.emit("message", { kind: "projects" });
+    this.store.publish({ kind: "projects" });
   }
 
   /** Note rows are control-plane state; other windows re-read the collection. */
   private notesChanged(projectId: string) {
-    this.store.bus.emit("message", { kind: "notes", projectId });
+    this.store.publish({ kind: "notes", projectId });
   }
 
   private async nextProjectTaskOrder(status: string): Promise<number> {

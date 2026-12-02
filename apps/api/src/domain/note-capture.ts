@@ -480,7 +480,7 @@ export class NoteCaptureService {
   }
 
   private emit(capture: NoteCaptureView) {
-    this.store.bus.emit("message", { kind: "note-capture", capture });
+    this.store.publish({ kind: "note-capture", capture });
   }
 
   /** Accept a note now; route it on the next turn. */
@@ -635,7 +635,7 @@ export class NoteCaptureService {
     });
     const capture = await this.get(id);
     if (capture) this.emit(capture);
-    if (noteId) this.store.bus.emit("message", { kind: "notes", projectId });
+    if (noteId) this.store.publish({ kind: "notes", projectId });
     return capture;
   }
 

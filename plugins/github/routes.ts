@@ -108,8 +108,8 @@ export function registerGithubRoutes(app: FastifyInstance, db: Db, store: EventS
         if (result.state === "complete") {
           // The project tab and the board both read the connection, so refresh
           // clients once the token has been stored.
-          store.bus.emit("message", { kind: "projects" });
-          store.bus.emit("message", { kind: "board" });
+          store.publish({ kind: "projects" });
+          store.publish({ kind: "board" });
         }
         return result;
       } catch (err) {

@@ -109,6 +109,7 @@ impl Legacy {
                 ("AUTOPILOT_API_URL".to_string(), config.public_url.clone()),
                 // It stops itself when this server is gone, even after a SIGKILL.
                 ("AUTOPILOT_SUPERVISOR_PID".to_string(), std::process::id().to_string()),
+                ("AUTOPILOT_STREAM".to_string(), config.stream.as_str().to_string()),
             ]);
         match hub_link {
             Some(token) => command.env(LINK_TOKEN_ENV, token),

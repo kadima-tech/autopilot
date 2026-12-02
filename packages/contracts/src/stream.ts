@@ -8,8 +8,11 @@
  * row travels as a pointer to its `seq`, and a refreshed workstream
  * projection as its id; the listener reads them back and publishes them in
  * full. A refresh hint travels as it is. The Rust server writes these
- * (`crates/contracts/src/stream.rs`); the TypeScript API, which still serves
- * the stream, reads them.
+ * (`crates/contracts/src/stream.rs`). Whichever process serves the stream
+ * (`AUTOPILOT_STREAM`) reads them: the TypeScript API on this channel, or the
+ * Rust server on both, since this API then publishes its own messages on
+ * `STREAM_API_NOTIFY_CHANNEL`, each whole when it fits (`wholeMessage`) and
+ * as a pointer otherwise.
  *
  * A `runtime-control` message is not for clients: it tells the TypeScript
  * worker hub about a decision the Rust server made about one runtime, or
@@ -18,6 +21,22 @@
  */
 
 export const STREAM_NOTIFY_CHANNEL = "autopilot_stream";
+
+/**
+ * Where this API publishes its own messages when the Rust server serves the
+ * stream; its bridge does not listen here, so it never republishes them.
+ */
+export const STREAM_API_NOTIFY_CHANNEL = "autopilot_stream_api";
+
+/** Postgres refuses a payload of 8000 bytes or more. */
+export const STREAM_NOTIFY_MAX_BYTES = 7999;
+
+export const chatPointer = (seq: number) => ({ kind: "chat", seq });
+export const eventPointer = (seq: number) => ({ kind: "event", seq });
+export const workstreamPointer = (workstreamId: string) => ({ kind: "workstream", workstreamId });
+export const noteCapturePointer = (captureId: string) => ({ kind: "note-capture", captureId });
+/** A client message sent whole, when it fits: the listener publishes it as it is, never reading anything back. */
+export const wholeMessage = (message: { kind: string }) => ({ kind: "message", message });
 
 /** Refresh hints: idempotent, small, and meaningful to an open client as they are. */
 export const STREAM_HINT_KINDS = [
@@ -66,6 +85,10 @@ export type BridgedStreamMessage =
   | { kind: "event-row"; seq: number }
   /** A workstream's projection changed: read its view and publish it as `kind: "workstream"`. */
   | { kind: "workstream-view"; workstreamId: string }
+  /** A note capture changed: read its view and publish it as `kind: "note-capture"`. */
+  | { kind: "note-capture-view"; captureId: string }
+  /** A client message sent whole: publish it as it is. */
+  | { kind: "message"; message: { kind: string } & Record<string, unknown> }
   /** A chat's turn or cards changed without a stored row; clients refetch its view. */
   | { kind: "chat"; surface: string; id: string }
   | ({ kind: StreamHintKind } & Record<string, unknown>);
@@ -104,6 +127,15 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   if (message.kind === "workstream") {
     return typeof message.workstreamId === "string" && message.workstreamId
       ? { kind: "workstream-view", workstreamId: message.workstreamId }
+      : null;
+  }
+  if (message.kind === "note-capture") {
+    return typeof message.captureId === "string" && message.captureId ? { kind: "note-capture-view", captureId: message.captureId } : null;
+  }
+  if (message.kind === "message") {
+    const whole = message.message as Record<string, unknown> | null;
+    return whole && typeof whole === "object" && !Array.isArray(whole) && typeof whole.kind === "string"
+      ? { kind: "message", message: whole as { kind: string } & Record<string, unknown> }
       : null;
   }
   if (message.kind === "chat") {

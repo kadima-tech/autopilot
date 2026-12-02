@@ -78,6 +78,7 @@ message is a hint that tells the client which view to re-read:
 | `projects` | — |  |
 | `runtime` | — |  |
 | `workspace` | — |  |
+| `canvas` | `projectId` |  |
 | `ready` | — |  |
 <!-- /generated:stream-messages -->
 
