@@ -65,6 +65,9 @@ pub const PORTED: &[&str] = &[
     "project.vault.file.remove",
     "initiative.edit",
     "projectNote.promote",
+    "project.assignRepository",
+    "project.removeRepository",
+    "project.repository.linkCheckout",
 ];
 
 /// The writes after which connected workers need a fresh vault copy.
@@ -241,6 +244,9 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         CommandInput::HarnessVaultRotate(input) => answer(harness_credentials::rotate_vault(db, input).await?.map(|vault| json!({ "vault": vault }))),
         CommandInput::ProjectVaultFileSave(input) => answer(project_vault::save_vault_file(db, input).await?.map(|file| json!({ "file": file }))),
         CommandInput::ProjectNotePromote(input) => answer(project_notes::promote(db, input).await?),
+        CommandInput::ProjectAssignRepository(input) => answer(projects::assign_repository(db, input).await?),
+        CommandInput::ProjectRemoveRepository(input) => answer(projects::remove_repository(db, input).await?),
+        CommandInput::ProjectRepositoryLinkCheckout(input) => answer(project_vault::link_checkout(db, input).await?),
         CommandInput::InitiativeEdit(input) => {
             let actor = initiatives::InitiativeActor::user(SETTINGS_ACTOR);
             let applied = initiatives::apply_initiative_operation(db, &input.project_id, &input.change, &actor).await?;

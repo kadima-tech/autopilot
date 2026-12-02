@@ -1,13 +1,15 @@
 //! The project vault: a project's files (metadata only) and its
 //! repositories' checkouts, every file's ciphertext for a vault-key rotation,
-//! and saving and removing a file (`project.vault.file.save`, `remove`).
-//! Recording checkouts and handing files to a lease are still the TypeScript
+//! saving and removing a file (`project.vault.file.save`, `remove`) and
+//! recording a checkout (`project.repository.linkCheckout`).
+//! Handing files to a lease is still the TypeScript
 //! API's (`apps/api/src/domain/project-vault.ts`), which keeps its own
 //! `localSourcesByRepo` for its in-process project views.
 
 use std::collections::HashMap;
 
-use autopilot_contracts::commands::{ProjectVaultFileRemove, ProjectVaultFileSave};
+use autopilot_contracts::commands::{ProjectRepositoryLinkCheckout, ProjectVaultFileRemove, ProjectVaultFileSave};
+use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::computers::short_host_name;
 use autopilot_contracts::js;
 use autopilot_contracts::project_vault::{
@@ -23,6 +25,8 @@ use crate::domain::harness_credentials::vault_accepts_secrets;
 use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::{stored_ciphertext, INSTALL_VAULT_ID};
+use crate::domain::views::load_project_view;
+use crate::stream;
 
 const FILE_COLUMNS: &str = "f.id, f.repo_id, r.name as repo_name, f.rel_path, f.size, f.sha256, f.mode, f.source_machine, f.created_at, f.updated_at";
 
@@ -112,6 +116,29 @@ pub async fn local_sources_by_repo(db: &PgPool, repo_ids: &[String]) -> sqlx::Re
         out.entry(repo_id).or_default().push(source);
     }
     Ok(out)
+}
+
+/// `project.repository.linkCheckout`: record (or move) where a repository is checked out on one computer.
+pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -> anyhow::Result<Result<Value, String>> {
+    let repo: Option<i32> =
+        sqlx::query_scalar("select 1 from repos where id = $1 and project_id = $2").bind(&input.repo_id).bind(&input.project_id).fetch_optional(db).await?;
+    if repo.is_none() {
+        return Ok(Err("The repository does not belong to this project".into()));
+    }
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "insert into repo_local_sources (repo_id, machine_id, path) values ($1,$2,$3)
+         on conflict (repo_id, machine_id) do update set path = excluded.path, updated_at = now()",
+    )
+    .bind(&input.repo_id)
+    .bind(&input.local_checkout.machine_id)
+    .bind(&input.local_checkout.path)
+    .execute(&mut *tx)
+    .await?;
+    stream::publish_hint(&mut tx, StreamHintKind::Projects).await?;
+    tx.commit().await?;
+    let project = load_project_view(db, &input.project_id).await?;
+    Ok(Ok(json!({ "projectId": input.project_id, "repoId": input.repo_id, "project": project })))
 }
 
 /// Every vault file's ciphertext, for the one client action that re-encrypts the vault.

@@ -1,7 +1,9 @@
 //! Command types moved to the server answer as recorded: the vault and
 //! credential writes (`harness.vault.save`, `rewrap`, `rotate`,
 //! `harness.credential.save`, `project.vault.file.save`, `remove`),
-//! `initiative.edit` and `projectNote.promote`, with their refusals and the
+//! `initiative.edit`, `projectNote.promote` and moving and removing a
+//! repository (`project.assignRepository`, `removeRepository`,
+//! `repository.linkCheckout`), with their refusals and the
 //! rows each leaves. Also the messages they announce: the vault push the
 //! worker hub acts on, and the `planning` and `board` hints open clients
 //! read. See `tests/support/parity.rs` and `docs/server.md`.
@@ -26,6 +28,7 @@ async fn ported_commands_answer_as_recorded() {
     failures.extend(vault_writes(&server, &db).await);
     failures.extend(initiatives(&server, &db).await);
     failures.extend(note_promotion(&server, &db).await);
+    failures.extend(repositories(&server, &db).await);
     vault_push(&server, &db).await;
     stream(&server, &db).await;
 
@@ -395,6 +398,63 @@ async fn note_promotion(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         ),
         ("the tickets", "select title, objective, status, sort_order, kind, needs_design from project_tasks where id like 'ptask_%' order by sort_order, status"),
         ("the links", "select l.note_id, t.title from project_note_tickets l join project_tasks t on t.id = l.task_id order by l.note_id"),
+    ] {
+        check.observe(step, None, (200, rows_json(db, sql).await));
+    }
+    check.finish()
+}
+
+/// Moving a repository between projects with its work, and removing one no work used.
+async fn repositories(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "command-repositories");
+    run(db, &[
+        "insert into projects (id, name, slug, organization, external_source) values
+           ('proj_repo_dest', 'Dest', 'repo-dest', 'acme', null),
+           ('proj_repo_import', 'Imported', 'repo-import', null, 'conductor'),
+           ('proj_repo_keep', 'Keep', 'repo-keep', null, null),
+           ('proj_repo_empty', 'Empty', 'repo-empty', null, null)",
+        "insert into repos (id, project_id, name, mirror_path, remote_url, sort_order) values
+           ('repo_mv', 'proj_repo_import', 'mv', '/tmp/mv', 'https://github.com/acme-co/mv.git', 0),
+           ('repo_dup_src', 'proj_repo_keep', 'dup', '/tmp/dup', 'git@github.com:Acme/Web.git', 0),
+           ('repo_dup_dest', 'proj_repo_dest', 'web', '/tmp/web', 'https://github.com/acme/web', 3),
+           ('repo_busy', 'proj_repo_keep', 'busy', '/tmp/busy', 'https://gitlab.com/x%20y/busy', 1),
+           ('repo_idle', 'proj_repo_dest', 'idle', '/tmp/idle', null, 4)",
+        "insert into project_tasks (id, project_id, title) values ('task_repo_dest', 'proj_repo_dest', 'Here'), ('task_repo_keep', 'proj_repo_keep', 'There')",
+        "insert into workstreams (id, project_id, repo_id, title, branch, project_task_id) values
+           ('ws_repo_kept', 'proj_repo_import', 'repo_mv', 'Kept link', 'r1', 'task_repo_dest'),
+           ('ws_repo_cut', 'proj_repo_import', 'repo_mv', 'Cut link', 'r2', 'task_repo_keep'),
+           ('ws_repo_free', 'proj_repo_import', 'repo_mv', 'No link', 'r3', null),
+           ('ws_repo_busy', 'proj_repo_keep', 'repo_busy', 'Busy', 'r4', null)",
+    ])
+    .await;
+    let repository = |kind: &str, project: &str, repo: &str| command(kind, json!({ "projectId": project, "repoId": repo }));
+    for (project, repo) in [
+        ("proj_ghost", "repo_mv"),
+        ("proj_repo_dest", "repo_ghost"),
+        ("proj_repo_dest", "repo_dup_dest"),
+        ("proj_repo_dest", "repo_dup_src"),
+        ("proj_repo_dest", "repo_mv"),
+        ("proj_repo_empty", "repo_busy"),
+    ] {
+        post(&mut check, repository("project.assignRepository", project, repo)).await;
+    }
+    for (project, repo) in [("proj_ghost", "repo_idle"), ("proj_repo_keep", "repo_idle"), ("proj_repo_empty", "repo_busy"), ("proj_repo_dest", "repo_idle")] {
+        post(&mut check, repository("project.removeRepository", project, repo)).await;
+    }
+    for (project, repo, path) in [
+        ("proj_repo_keep", "repo_mv", "/src/mv"),
+        ("proj_repo_dest", "repo_mv", "  /src/mv  "),
+        ("proj_repo_dest", "repo_mv", "/elsewhere/mv"),
+        ("proj_repo_dest", "repo_dup_dest", "/src/web"),
+    ] {
+        let link = json!({ "projectId": project, "repoId": repo, "localCheckout": { "machineId": " mach_repo ", "path": path } });
+        post(&mut check, command("project.repository.linkCheckout", link)).await;
+    }
+    for (step, sql) in [
+        ("the projects", "select id, organization from projects where id like 'proj_repo%' order by id"),
+        ("the repositories", "select id, project_id, sort_order from repos where id like 'repo_%' and id not in ('repo_notes', 'repo_vault', 'repo_far') order by id"),
+        ("the workstreams", "select id, project_id, project_task_id from workstreams where id like 'ws_repo%' order by id"),
+        ("the checkouts", "select repo_id, machine_id, path from repo_local_sources where machine_id = 'mach_repo' order by repo_id"),
     ] {
         check.observe(step, None, (200, rows_json(db, sql).await));
     }
