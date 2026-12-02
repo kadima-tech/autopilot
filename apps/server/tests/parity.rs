@@ -37,28 +37,12 @@ fn is_generated(text: &str) -> bool {
     id || timestamp
 }
 
-/// A memory citation ends in the day it was written, which is the day the
-/// test runs; mask it so the recording does not expire at midnight.
-fn mask_citation_date(text: &str) -> String {
-    let Some((head, date)) = text.split_once(" · 20").and_then(|(head, rest)| rest.get(..8).map(|d| (head, d))) else {
-        return text.to_string();
-    };
-    let bytes = date.as_bytes();
-    let is_date = bytes.len() == 8 && bytes[2] == b'-' && bytes[5] == b'-' && date.chars().filter(|c| *c != '-').all(|c| c.is_ascii_digit());
-    if !is_date {
-        return text.to_string();
-    }
-    let rest = &text[head.len() + " · 20".len() + 8..];
-    format!("{head} · <date>{rest}")
-}
-
 /// Numbers compare by value (JavaScript has one number type), and with
 /// `mask` generated ids and timestamps compare as equal.
 fn normalize(value: &Value, mask: bool) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),
         Value::String(text) if mask && is_generated(text) => json!("<generated>"),
-        Value::String(text) if mask => json!(mask_citation_date(text)),
         Value::Array(items) => Value::Array(items.iter().map(|item| normalize(item, mask)).collect()),
         Value::Object(map) => {
             let mut sorted: Vec<_> = map.iter().collect();
@@ -1161,6 +1145,8 @@ async fn runtimes(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
                  '{\"harnesses\": [{\"id\": \"claude\", \"name\": \"Claude Code\"}, {\"id\": \"ghost\"}], \"adapters\": [\"claude\", \"ghost\"], \"maxConcurrent\": 5}'::jsonb,
                  now() + interval '1 second'),
                 ('rt_named', '', 'tok2', null, null, null, '', 'offline', null, null, 'approved', 2, '{}'::jsonb, now() + interval '2 seconds')",
+        // The local runtime reports the machine the test runs on.
+        "update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'",
         "insert into leases (id, run_id, runtime_id, epoch, expires_at, status) values ('lease_rt', 'run_mem', 'rt_parity', 1, now() + interval '1 hour', 'active'),
                 ('lease_old', 'run_bare', 'rt_parity', 1, now() - interval '1 hour', 'released')",
         "insert into credential_vaults (id, recovery_wrap) values ('vault_parity', '{}'::jsonb) on conflict do nothing",
