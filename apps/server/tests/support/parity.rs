@@ -14,7 +14,7 @@ pub fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_", "prof_", "bracct_", "pmcp_", "cfg_", "pconv_", "int_", "ptask_", "dsel_", "cred_", "pvf_", "init_", "item_", "ievt_", "pnt_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_", "prof_", "bracct_", "pmcp_", "cfg_", "pconv_", "int_", "ptask_", "dsel_", "cred_", "pvf_", "init_", "item_", "ievt_", "pnt_", "apv_", "gnt_", "att_", "memcand_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';

@@ -135,6 +135,37 @@ pub fn discovery_option_card(option: &DiscoveryOption, index: usize) -> Discover
     }
 }
 
+/// One option as the conversation and the agent read it (`discoveryOptionText`).
+pub fn discovery_option_text(option: &DiscoveryOption, index: usize) -> String {
+    let card = discovery_option_card(option, index);
+    let facts = [Some(card.changes), Some(card.manual), Some(card.repositories), card.risk, card.breaks];
+    std::iter::once(format!("{}. {} ({})", card.number, card.title, card.size))
+        .chain(facts.into_iter().flatten().map(|fact| format!("   {fact}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What the agent is told once the user chose (`discoveryChoiceBrief`). `option`
+/// is the chosen number, `None` for the user's own approach.
+pub fn discovery_choice_brief(options: &[DiscoveryOption], constraints: &[String], option: Option<f64>, text: &str) -> String {
+    let chosen = option.and_then(|number| {
+        let index = number - 1.0;
+        (index >= 0.0 && index.fract() == 0.0).then(|| options.get(index as usize)).flatten().map(|chosen| (number, chosen))
+    });
+    let mut lines = vec![match chosen {
+        Some((number, chosen)) => format!("The user chose option {}:\n{}", crate::js::number(number), discovery_option_text(chosen, number as usize - 1)),
+        None => format!("The user chose none of the listed options and wrote their own approach:\n{text}"),
+    }];
+    if chosen.is_some() && !text.is_empty() {
+        lines.push(format!("The user added: {text}"));
+    }
+    if !constraints.is_empty() {
+        lines.push(format!("Their constraints still hold: {}", constraints.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join("; ")));
+    }
+    lines.push("Implement this approach as the ticket's plan. Do not run discovery again and do not record another recommendation. If it turns out it cannot be done this way, say so and stop rather than switching to another approach.".into());
+    lines.join("\n\n")
+}
+
 /// The choice in one line: a numbered option, or the user's own approach.
 /// `option` is the chosen number as JavaScript writes it.
 pub fn discovery_choice_line(option: Option<&str>, title: &str, text: &str) -> String {
@@ -173,6 +204,27 @@ mod tests {
         assert_eq!(discovery_choice_line(None, "", "mine"), "Your own approach: mine");
         assert_eq!(discovery_state_label("options_proposed"), Some("Needs you · Choose an approach"));
         assert_eq!(discovery_state_label("nope"), None);
+    }
+
+    #[test]
+    fn a_choice_brief_reads_as_the_typescript_wording() {
+        let option = DiscoveryOption {
+            title: "Resolve mode".into(),
+            changes: "the runner".into(),
+            manual_steps: vec!["merge it".into()],
+            repositories: vec![],
+            size: "small".into(),
+            risk: "slow".into(),
+            violates: vec![],
+        };
+        assert_eq!(
+            discovery_option_text(&option, 0),
+            "1. Resolve mode (Small)\n   Changes: the runner\n   You would still do by hand: merge it\n   Repositories: this repository only\n   Risk: slow"
+        );
+        let brief = discovery_choice_brief(std::slice::from_ref(&option), &["no downtime".into()], Some(1.0), "and test");
+        assert!(brief.starts_with("The user chose option 1:\n1. Resolve mode (Small)"), "{brief}");
+        assert!(brief.contains("\n\nThe user added: and test\n\nTheir constraints still hold: \"no downtime\"\n\nImplement"), "{brief}");
+        assert!(discovery_choice_brief(&[option], &[], Some(3.0), "mine").starts_with("The user chose none of the listed options and wrote their own approach:\nmine\n\nImplement"));
     }
 
     #[test]

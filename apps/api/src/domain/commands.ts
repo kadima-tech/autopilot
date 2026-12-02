@@ -54,17 +54,7 @@ import type { Db } from "../db";
 import { toIso } from "../db";
 import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
 import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
-import {
-  authorizeWrite,
-  completeWrite,
-  precheckAccessApproval,
-  proposeAccess,
-  readAccess,
-  requestWrite,
-  resolveAccessApproval,
-  writeStatus,
-  type AccessRun,
-} from "./access-grants";
+import { precheckAccessApproval, resolveAccessApproval } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
 import { desktopTool, type DesktopHub } from "./virtual-desktop";
 import { configuredAccounts, noteCredentialOutcome } from "./accounts";
@@ -169,7 +159,6 @@ import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesig
 import {
   decideDiscovery,
   chooseDiscoveryOption,
-  discoveryAccessAnswer,
   discoveryAccessRequest,
   discoveryAccessWaiting,
   discoveryChoiceAnswer,
@@ -194,17 +183,7 @@ import {
   investigationPullRequestBlock,
   recordInvestigationNote,
 } from "./repeat-report";
-import {
-  checkRepoSwitch,
-  projectRepos,
-  repoSwitchAccepted,
-  repoSwitchMessage,
-  repoSwitchObjective,
-  repoSwitchOf,
-  saveRepoSwitch,
-  type RepoSwitchRequest,
-} from "./repo-switch";
-import { loadWorkstreamState, workstreamStateLines } from "./workstream-brief";
+import { repoSwitchMessage, repoSwitchObjective, repoSwitchOf, type RepoSwitchRequest } from "./repo-switch";
 import { trackerDriver, trackerForTask, type TrackerWorkLink } from "./trackers";
 import { syncProjectIntegrations as syncIntegrationsForProject } from "./integration-sync";
 import { getProjectNoteView } from "./project-notes";
@@ -244,7 +223,7 @@ import {
   uninstallPlugin,
   type WorkspaceResult,
 } from "./workspace";
-import { keepPlaybookRecords, projectPlaybook, recordPlaybookEntry, verifyCommand } from "./project-playbook";
+import { keepPlaybookRecords, projectPlaybook, verifyCommand } from "./project-playbook";
 import {
   checkoutProvisioner,
   loadCheckoutRequest,
@@ -1470,47 +1449,6 @@ export class CommandService {
   }
 
   /**
-   * The agent's tools for an external environment: propose an identity, read
-   * through a retained grant, and ask to write. The credential is delivered
-   * only by `read`, and only to the runtime holding this run's lease.
-   */
-  async accessTool(input: { token?: string; op: string; body: Record<string, unknown> }): Promise<AccessToolResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const accessRun: AccessRun = {
-      workstreamId: String(ws.id),
-      runId: String(run.id),
-      taskId: run.task_id ? String(run.task_id) : null,
-      projectId: String(ws.project_id),
-      runtimeId: lease.runtime_id ? String(lease.runtime_id) : null,
-    };
-    const ctx = { db: this.db, store: this.store };
-    const { body } = input;
-    const wrap = (result: { ok: boolean; error?: string; needsYou?: string } & Record<string, unknown>): AccessToolResult => {
-      if (!result.ok) return { ok: false, error: result.error, needsYou: result.needsYou };
-      const { ok: _ok, ...rest } = result;
-      return { ok: true, result: rest };
-    };
-    switch (input.op) {
-      case "propose":
-        return wrap(await proposeAccess(ctx, accessRun, body as never));
-      case "read":
-        return wrap(await readAccess(ctx, accessRun, body));
-      case "write":
-        return wrap(await requestWrite(ctx, accessRun, body));
-      case "write-status":
-        return wrap(await writeStatus(ctx, accessRun, String(body.approvalId ?? "")));
-      case "write-authorize":
-        return wrap(await authorizeWrite(ctx, accessRun, String(body.approvalId ?? "")));
-      case "write-complete":
-        return wrap(await completeWrite(ctx, accessRun, String(body.approvalId ?? ""), body.result));
-      default:
-        return { ok: false, error: `Unknown access operation: ${input.op}` };
-    }
-  }
-
-  /**
    * The agent's investigation tool (`autopilot investigate …`): targets,
    * requests, reads, commands and watches on the user's computers, decided
    * by the permission rules and run through the worker there.
@@ -1542,9 +1480,6 @@ export class CommandService {
       case "propose":
         result = await inv.propose(who, body);
         if (ws.project_task_id) await noteAccessRequest(this.db, String(ws.project_task_id), who.workstreamId, accessRequestLine({ ...body, kind: "identity" }, result));
-        break;
-      case "status":
-        result = await inv.status(who, String(body.approvalId ?? ""));
         break;
       case "run":
         result = await inv.run(who, body);
@@ -1733,44 +1668,6 @@ export class CommandService {
   }
 
   /**
-   * `autopilot discovery wait`: the user's answer to the run's access
-   * request or choice of approach, for the agent's command that holds the run
-   * open on it. `decision` speaks the tool-approval words (pending, allow,
-   * deny) and `message` is what the agent reads.
-   */
-  async discoveryAccessStatus(input: { token?: string; approvalId?: unknown }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished");
-    if (!access.ok) return access;
-    const approval = await this.db.one<Row>(
-      `select status, note, action, scope->>'projectTaskId' as project_task_id from approvals
-        where id = $1 and run_id = $2 and action in ($3, $4)`,
-      [String(input.approvalId ?? ""), String(access.run.id), DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION],
-    );
-    if (!approval) return { ok: false, error: "Unknown access request" };
-    const approvalId = String(input.approvalId);
-    const choice = approval.action === DISCOVERY_CHOICE_ACTION;
-    if (approval.status === "pending") {
-      const message = choice ? discoveryChoiceWaiting(approvalId) : discoveryAccessWaiting(approvalId);
-      return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId, message } };
-    }
-    const decided = approval.status === "approved" ? "approved" : "denied";
-    const task = choice && approval.project_task_id
-      ? await this.db.one<Row>(`select * from project_tasks where id = $1`, [approval.project_task_id])
-      : null;
-    return {
-      ok: true,
-      result: {
-        decision: (decided === "approved" ? "allow" : "deny") satisfies ToolApprovalDecision,
-        approvalId,
-        note: approval.note ?? undefined,
-        message: choice
-          ? discoveryChoiceAnswer(task ? discoveryFromRow(task) : null, decided, approval.note)
-          : discoveryAccessAnswer(decided, approval.note),
-      },
-    };
-  }
-
-  /**
    * The user chose among discovery's options (or wrote their own approach).
    * The choice settles discovery on the ticket; while the run waits, its
    * command prints it to the agent. When the run has ended without it, the
@@ -1909,57 +1806,6 @@ export class CommandService {
   }
 
   /**
-   * `autopilot status`: the run's own workstream as the platform recorded it,
-   * the same state its brief was built from, so an agent checks rather than
-   * assumes.
-   */
-  async workstreamStatusTool(input: { token?: string }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot read its state");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "workstream.status", String(ws.project_id));
-    if (denied) return denied;
-    const state = await loadWorkstreamState(this.db, String(ws.id), String(run.id));
-    if (!state) return { ok: false, error: "Unknown workstream" };
-    return { ok: true, result: { state, lines: workstreamStateLines(state) } };
-  }
-
-  /**
-   * `autopilot repo switch`: the agent found its checkout is the wrong
-   * repository of the project. The request is recorded on the run and applied
-   * when the run ends (`completeRun`), so nothing from this checkout is pushed.
-   */
-  async switchRepoTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot switch repository");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "repo.switch", String(ws.project_id));
-    if (denied) return denied;
-    const body = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
-    const repos = await projectRepos(this.db, String(ws.project_id));
-    const checked = checkRepoSwitch(body, { repos, run, ws });
-    if (!checked.ok) return checked;
-    await saveRepoSwitch(this.db, String(run.id), checked.request);
-    const from = checked.request.fromRepoName ? ` from ${checked.request.fromRepoName}` : "";
-    await this.store.append(
-      String(ws.id),
-      [
-        {
-          type: "run.progress",
-          payload: {
-            runId: String(run.id),
-            message: `Switching repository${from} to ${checked.request.repoName} when this run ends.${
-              checked.request.reason ? ` Reason: ${checked.request.reason}` : ""
-            }`,
-          },
-        },
-      ],
-      "worker",
-    );
-    return { ok: true, result: { repoId: checked.request.repoId, message: repoSwitchAccepted(checked.request) } };
-  }
-
-  /**
    * Apply a run's repository switch once it has ended: close the workstream in
    * the wrong repository and start the same work in the chosen one through the
    * ordinary start path. A failure to start is said in the old workstream,
@@ -2007,40 +1853,6 @@ export class CommandService {
       "system",
     );
     this.boardChanged();
-  }
-
-  /**
-   * `autopilot playbook set`: an engineering run records how to run, test or
-   * screenshot its project. It writes one command entry of that project's
-   * playbook and nothing else, marked with the run that recorded it.
-   */
-  async recordPlaybookTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record a playbook entry");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "playbook.record", String(ws.project_id));
-    if (denied) return denied;
-    const project = await this.db.one<Row>(`select id, configuration from projects where id = $1`, [ws.project_id]);
-    if (!project) return { ok: false, error: "Unknown project" };
-    const body = input.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {};
-    const recorded = recordPlaybookEntry(project.configuration, body, {
-      runId: String(run.id),
-      workstreamId: String(ws.id),
-      at: new Date().toISOString(),
-    });
-    if (!recorded.ok) return recorded;
-    await this.db.rows(`update projects set configuration = $2::jsonb, updated_at = now() where id = $1`, [
-      project.id,
-      JSON.stringify(recorded.configuration),
-    ]);
-    this.projectsChanged();
-    return {
-      ok: true,
-      result: {
-        field: recorded.field,
-        message: `${recorded.replaced ? "Replaced" : "Recorded"} the playbook's ${recorded.field} entry. Every later run of this project starts with it, and the user sees that this run recorded it.`,
-      },
-    };
   }
 
   /**
@@ -2256,35 +2068,6 @@ export class CommandService {
   }
 
   /**
-   * Publish a screenshot/image produced during a run.
-   *
-   * This is the server side of the `autopilot image add` tool. Images are
-   * validated and stored exactly like user attachments, then referenced from an
-   * `agent.image` event. Two consumers read that one record: the activity feed
-   * renders it inline, and `completeRun` folds it into `run.completed.images`,
-   * which is the task's visual output.
-   *
-   * It works for every run, including repositories with no review remote, so it
-   * cannot be tied to the pull-request tool token being present for a PR.
-   */
-  async attachImage(input: {
-    token?: string;
-    name?: string;
-    mimeType?: string;
-    data?: string;
-    caption?: string;
-    source?: string;
-  }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot publish an image");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "image.add", String(ws.project_id));
-    if (denied) return denied;
-
-    return this.publishRunImage(run, input);
-  }
-
-  /**
    * Run one of the project's playbook operations in a workstream's checkout on
    * behalf of a reviewer. A capture is kept as the latest run's published image,
    * so the screenshot is on the ticket without any further step.
@@ -2496,35 +2279,6 @@ export class CommandService {
         url: `/api/attachments/${encodeURIComponent(image.id)}`,
         message: "Image published. It appears in the run activity and on the completed task.",
       },
-    };
-  }
-
-  /**
-   * Record that the agent could not capture a screenshot of its change.
-   *
-   * This is the honest-failure half of `autopilot image`: when there is no
-   * runnable app, no display, or the capture failed, the agent says so and
-   * completion reports the missing visual evidence with that reason instead of
-   * a placeholder image or silence. It never blocks the run from completing.
-   */
-  async reportImageUnavailable(input: { token?: string; reason?: string }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot report a missing screenshot");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "image.add", String(ws.project_id));
-    if (denied) return denied;
-
-    const reason = String(input.reason ?? "").trim().slice(0, MAX_CAPTURE_NOTE);
-    if (!reason) return { ok: false, error: "Say why the screenshot could not be captured (--reason)" };
-
-    await this.store.append(
-      run.workstream_id,
-      [{ type: "agent.image.missing", payload: { runId: run.id, reason } }],
-      "worker",
-    );
-    return {
-      ok: true,
-      result: { message: "Recorded. The completion report will say the visual evidence is missing and why." },
     };
   }
 

@@ -401,7 +401,7 @@ fn parse_ci_observation(value: Option<Value>) -> Option<CiObservation> {
 }
 
 /// The stored reading as `workstreamPresentation` reads it.
-fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
+pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
     ChangeRequestStatus {
         provider: text("provider").unwrap_or_default(),

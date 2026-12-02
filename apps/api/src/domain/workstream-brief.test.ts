@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import type { AppUpdater } from "./app-update";
-import { CommandService } from "./commands";
-import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { loadWorkstreamState, runKickoffBrief, workstreamBrief } from "./workstream-brief";
 import { openMemoryDb } from "../db/testing";
@@ -94,27 +89,4 @@ test("commits held on one computer and a refused push are named with the fix; a 
   assert.match(brief, /- The forge refused them, and will again until this is fixed: .*`workflow` scope/);
   assert.match(brief, /- No pull request is open yet\./);
   assert.doesNotMatch(brief, /autopilot status/);
-});
-
-test("autopilot status answers only the live run's own workstream", async (t) => {
-  const { db, store } = await seeded(t);
-  await db.rows(
-    `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token) values ('lease_1','run_1','rt_a',1, now() + interval '1 hour','run-token')`,
-  );
-  await db.rows(`update runs set status = 'running' where id = 'run_1'`);
-  const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-status-tool")), {} as AppUpdater);
-
-  const answered = await commands.workstreamStatusTool({ token: "run-token" });
-  assert.equal(answered.ok, true, answered.error);
-  const result = answered.result as { state: { workstreamId: string; presentation: { state: string } }; lines: string[] };
-  assert.equal(result.state.workstreamId, "ws_1");
-  assert.equal(result.state.presentation.state, "working");
-  assert.ok(result.lines.includes("State: Working."));
-
-  assert.equal((await commands.workstreamStatusTool({ token: "someone-else" })).ok, false);
-  assert.equal((await commands.workstreamStatusTool({})).ok, false);
-  await db.rows(`update runs set status = 'completed' where id = 'run_1'`);
-  const late = await commands.workstreamStatusTool({ token: "run-token" });
-  assert.equal(late.ok, false);
-  assert.match(late.error ?? "", /already finished/);
 });

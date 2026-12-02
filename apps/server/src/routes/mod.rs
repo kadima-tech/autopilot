@@ -2,6 +2,7 @@
 //! the TypeScript API (see `proxy`).
 
 mod access_grants;
+mod agent_tools;
 mod attachments;
 mod broker;
 mod client_devices;
@@ -38,6 +39,7 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(access_grants::routes())
+        .merge(agent_tools::routes())
         .merge(attachments::routes())
         .merge(broker::routes())
         .merge(client_devices::routes())

@@ -2,9 +2,10 @@
 //! secrets a definition may name. Port of the management half of
 //! `apps/api/src/domain/tools.ts`.
 //!
-//! Still in the TypeScript API, with the runs that use them: seeding the
-//! catalog, registering plugin tools, resolving and pinning a lease's tools,
-//! and checking a run's access.
+//! Checking a run's access (`checkToolAccess`, `leaseHasPinnedTools`) is
+//! here too, for the agent tool routes. Still in the TypeScript API, with the
+//! runs that use them: seeding the catalog, registering plugin tools, and
+//! resolving and pinning a lease's tools.
 
 use std::collections::{HashMap, HashSet};
 
@@ -483,6 +484,27 @@ pub async fn effective_tool_grants(db: &PgPool, project_id: &str, role: &str) ->
     let mut grants: Vec<EffectiveToolGrant> = by_key.into_values().collect();
     grants.sort_by(|a, b| js::locale_compare(&a.key, &b.key));
     Ok(grants)
+}
+
+/// Whether a lease predates the shared library and has no pinned tool rows.
+pub async fn lease_has_pinned_tools(db: &PgPool, lease_id: &str) -> sqlx::Result<bool> {
+    let count: i64 = sqlx::query_scalar("select count(*) from tool_leases where lease_id = $1").bind(lease_id).fetch_one(db).await?;
+    Ok(count > 0)
+}
+
+/// Why a run may not call a tool now, or `None` when it may. Revocation is
+/// checked against current grants, not the lease's pins.
+pub async fn check_tool_access(db: &PgPool, lease_id: &str, project_id: &str, role: &str, tool_key: &str) -> sqlx::Result<Option<String>> {
+    let pinned: Option<i32> = sqlx::query_scalar("select version from tool_leases where lease_id = $1 and tool_key = $2")
+        .bind(lease_id)
+        .bind(tool_key)
+        .fetch_optional(db)
+        .await?;
+    if pinned.is_none() {
+        return Ok(Some("This tool was not granted to this run.".into()));
+    }
+    let live = effective_tool_grants(db, project_id, role).await?.iter().any(|grant| grant.key == tool_key);
+    Ok((!live).then(|| "This tool's access has been revoked.".into()))
 }
 
 /// The names of secrets a definition may reference, never their values.

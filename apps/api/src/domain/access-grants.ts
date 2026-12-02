@@ -12,7 +12,8 @@
  * "always allow" rule: this module does not read the project's configuration.
  *
  * The credential is the native app's ciphertext under the install vault key,
- * delivered to a run only through `readAccess`, which applies the same runtime
+ * delivered to a run only through the agent's read tool (the Rust server's
+ * `read_access`, apps/server/src/domain/access_grants.rs), which applies the same runtime
  * gate as every other vault entry. There is no fallback: when no ready grant
  * exists the run is told the exact remaining step, and the user's own login is
  * never consulted.
@@ -23,19 +24,15 @@
 
 import {
   ACCESS_SETUP_MODES,
-  ACCESS_WRITE_NEVER_RETAINED,
   accessEnvironmentKey,
   accessGrantFields,
-  isCredentialCiphertext,
   nextSetupStepText,
   remainingSetupSteps,
   type AccessGrantView,
   type AccessSetupMode,
   type AccessSetupStep,
-  type CredentialCiphertext,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { runtimeVaultAccess } from "./harness-credentials";
 import { loadGrantRow, mapGrant, type Row } from "./access-grant-store";
 import { newId } from "./ids";
 import { recordAudit } from "./settings-audit";
@@ -93,10 +90,6 @@ function proposalSteps(value: unknown): AccessSetupStep[] {
 
 function setupSummary(steps: readonly AccessSetupStep[]): string {
   return steps.map((step, index) => `${index + 1}. ${step.owner}: ${step.text}`).join("\n");
-}
-
-async function appendNote(ctx: AccessContext, run: AccessRun, message: string): Promise<void> {
-  await ctx.store.append(run.workstreamId, [{ type: "run.progress", payload: { runId: run.runId, message } }], "worker");
 }
 
 async function requestApproval(
@@ -473,43 +466,6 @@ export function grantRemainingStep(grant: AccessGrantView): string {
 }
 
 /**
- * Read through a retained grant. A ready grant is delivered to the run with no
- * new approval. Anything else stops with the exact remaining step; the user's
- * own credentials are never a fallback.
- */
-export async function readAccess(
-  ctx: AccessContext,
-  run: AccessRun,
-  selector: { grantId?: unknown; environment?: unknown },
-): Promise<AccessResult<{ grant: AccessGrantView; credential: { ciphertext: CredentialCiphertext } }>> {
-  const row = await pickGrant(ctx, run, selector);
-  if (!row) {
-    return {
-      ok: false,
-      error: "No agent identity is approved for this environment. Propose one; the user's own login is never used.",
-      needsYou: "Propose an agent identity for this environment",
-    };
-  }
-  const grant = mapGrant(row);
-  if (grant.state !== "ready") {
-    const remaining = grantRemainingStep(grant);
-    if (grant.state === "setup_pending" && (await openFollowups(ctx, grant.id, "verify_setup")).length === 0) {
-      await requestFollowup(ctx, run, grant, "verify_setup");
-    }
-    return { ok: false, error: `${grant.stateLabel}. Remaining: ${remaining}`, needsYou: remaining };
-  }
-  if (!isCredentialCiphertext(row.ciphertext)) {
-    return { ok: false, error: "The grant's credential is not in the vault", needsYou: "Store the issued credential in the vault" };
-  }
-  if (!run.runtimeId) return { ok: false, error: "This run has no runtime to deliver the credential to" };
-  const delivery = await runtimeVaultAccess(ctx.db, run.runtimeId, String(row.vault_id ?? ""));
-  if (!delivery.ok) return { ok: false, error: delivery.error, needsYou: "Approve this computer for the vault" };
-  await ctx.db.rows(`update access_grants set last_used_at = now() where id = $1`, [grant.id]);
-  await appendNote(ctx, run, `Read completed · Retained access · ${accessGrantFields(grant, grant.stateLabel).replace(/\n/g, " · ")}`);
-  return { ok: true, grant, credential: { ciphertext: row.ciphertext } };
-}
-
-/**
  * Ask for one write through a grant. `extra` binds it to what performs it
  * (an investigation command keeps its target and exact command here).
  */
@@ -539,26 +495,6 @@ export async function requestWriteApproval(
   });
 }
 
-/** Ask for one write. Always a new approval; nothing earlier covers it. */
-export async function requestWrite(
-  ctx: AccessContext,
-  run: AccessRun,
-  input: { grantId?: unknown; environment?: unknown; target?: unknown; operation?: unknown },
-): Promise<AccessResult<{ approvalId: string }>> {
-  const target = text(input.target, 300);
-  const operation = text(input.operation, 1000);
-  if (!target || !operation) return { ok: false, error: "A write needs a target and the operation to perform" };
-  const row = await pickGrant(ctx, run, input);
-  if (!row) return { ok: false, error: "No agent identity is approved for this environment", needsYou: "Propose an agent identity" };
-  const grant = mapGrant(row);
-  if (grant.state !== "ready") {
-    return { ok: false, error: `${grant.stateLabel}. A write needs a ready grant.`, needsYou: nextSetupStepText(grant.setup) ?? "Finish the access setup" };
-  }
-  return { ok: true, approvalId: await requestWriteApproval(ctx, run, grant, target, operation) };
-}
-
-export type WriteDecision = "pending" | "approved" | "declined" | "performed";
-
 async function writeApproval(ctx: AccessContext, run: AccessRun, approvalId: string): Promise<Row | null> {
   return (
     (await ctx.db.one<Row>(`select * from approvals where id = $1 and run_id = $2 and action = 'access_write'`, [
@@ -566,23 +502,6 @@ async function writeApproval(ctx: AccessContext, run: AccessRun, approvalId: str
       run.runId,
     ])) ?? null
   );
-}
-
-export async function writeStatus(
-  ctx: AccessContext,
-  run: AccessRun,
-  approvalId: string,
-): Promise<AccessResult<{ decision: WriteDecision; note?: string }>> {
-  const approval = await writeApproval(ctx, run, approvalId);
-  if (!approval) return { ok: false, error: "Unknown write approval" };
-  const decision: WriteDecision = scopeOf(approval).performedAt
-    ? "performed"
-    : approval.status === "approved"
-      ? "approved"
-      : approval.status === "denied"
-        ? "declined"
-        : "pending";
-  return { ok: true, decision, note: approval.note ?? undefined };
 }
 
 /**
@@ -607,28 +526,5 @@ export async function authorizeWrite(
     approvalId,
     JSON.stringify({ ...scope, performedAt: new Date().toISOString() }),
   ]);
-  return { ok: true };
-}
-
-/** Record the outcome of an authorized write in the activity. */
-export async function completeWrite(
-  ctx: AccessContext,
-  run: AccessRun,
-  approvalId: string,
-  result: unknown,
-): Promise<AccessResult> {
-  const approval = await writeApproval(ctx, run, approvalId);
-  if (!approval) return { ok: false, error: "Unknown write approval" };
-  const scope = scopeOf(approval);
-  if (!scope.performedAt) return { ok: false, error: "This write was not authorized" };
-  const grant = await loadGrantRow(ctx.db, String(scope.grantId ?? ""));
-  const view = grant ? mapGrant(grant) : null;
-  await appendNote(
-    ctx,
-    run,
-    `Write completed · ${text(result, 300) || String(scope.operation)} · ${
-      view ? accessGrantFields(view, view.stateLabel).replace(/\n/g, " · ") : String(scope.environment)
-    } · ${ACCESS_WRITE_NEVER_RETAINED}`,
-  );
   return { ok: true };
 }

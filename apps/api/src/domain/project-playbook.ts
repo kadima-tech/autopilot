@@ -105,7 +105,6 @@ export const PLAYBOOK_COMMAND_FIELDS = ["toolchains", "setup", "run", "runFake",
 export type PlaybookCommandField = (typeof PLAYBOOK_COMMAND_FIELDS)[number];
 
 const RECORDED_KEY = "recorded";
-const MAX_RECORDED_COMMAND = 2_000;
 const MAX_RECORDED_NOTE = 1_000;
 
 /** Who put an entry there, when it was an agent: shown beside the entry until an operator changes it. */
@@ -180,38 +179,6 @@ export function playbookRecords(configuration: unknown): Partial<Record<Playbook
     };
   }
   return out;
-}
-
-/**
- * A configuration with one playbook entry an agent worked out, or why the
- * entry is refused. The rest of the configuration is untouched.
- */
-export function recordPlaybookEntry(
-  configuration: unknown,
-  input: { field?: unknown; command?: unknown; note?: unknown },
-  source: { runId: string; workstreamId: string; at: string },
-): { ok: true; configuration: Record<string, unknown>; field: PlaybookCommandField; replaced: boolean } | { ok: false; error: string } {
-  const field = String(input.field ?? "").trim() as PlaybookCommandField;
-  if (!PLAYBOOK_COMMAND_FIELDS.includes(field)) {
-    return { ok: false, error: `Unknown playbook entry "${field}". An agent can record: ${PLAYBOOK_COMMAND_FIELDS.join(", ")}.` };
-  }
-  const command = String(input.command ?? "").trim();
-  if (!command) return { ok: false, error: "Give the command to record (--command)." };
-  if (command.length > MAX_RECORDED_COMMAND) return { ok: false, error: `The command is longer than ${MAX_RECORDED_COMMAND} characters.` };
-  if (field === "capture" && !command.includes("{out}")) {
-    return { ok: false, error: "A capture command must contain {out}, the PNG it writes ({route} is the screen to show)." };
-  }
-  const note = String(input.note ?? "").trim().slice(0, MAX_RECORDED_NOTE);
-  const next = { ...asObject(configuration) };
-  const playbook = { ...asObject(next[PLAYBOOK_KEY]) };
-  const replaced = typeof playbook[field] === "string" && String(playbook[field]).trim() !== "";
-  playbook[field] = command;
-  playbook[RECORDED_KEY] = {
-    ...asObject(playbook[RECORDED_KEY]),
-    [field]: { by: "agent", runId: source.runId, workstreamId: source.workstreamId, at: source.at, ...(note ? { note } : {}) },
-  };
-  next[PLAYBOOK_KEY] = playbook;
-  return { ok: true, configuration: next, field, replaced };
 }
 
 /**

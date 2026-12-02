@@ -15,7 +15,6 @@ type Row = Record<string, any>;
  */
 
 export const REPO_SWITCH_COMMAND = "autopilot repo switch";
-export const REPO_SWITCH_REASON_MAX = 1000;
 
 export interface ProjectRepo {
   id: string;
@@ -47,13 +46,6 @@ export function repoSwitchOffered(repos: ProjectRepo[], currentRepoId: string | 
   return repos.length > 1 && repos.some((repo) => repo.id !== currentRepoId);
 }
 
-/** The repository a request names, by id or (case-insensitively) by name. */
-export function findProjectRepo(repos: ProjectRepo[], wanted: string): ProjectRepo | null {
-  const key = wanted.trim();
-  if (!key) return null;
-  return repos.find((repo) => repo.id === key) ?? repos.find((repo) => repo.name.toLowerCase() === key.toLowerCase()) ?? null;
-}
-
 function repoLine(repo: ProjectRepo, current: boolean): string {
   return `- ${repo.name}${repo.remoteUrl ? ` (${repo.remoteUrl})` : ""}${current ? " — this checkout" : ""}`;
 }
@@ -78,52 +70,6 @@ If the ticket targets another of these repositories, do not work around it and d
 Then stop without changing anything: this run opens no pull request, its workstream is closed, and the ticket starts again in that repository. If the repository the ticket needs is not listed, record discovery as blocked and name it.`;
 }
 
-export type RepoSwitchCheck = { ok: true; request: RepoSwitchRequest } | { ok: false; error: string };
-
-/**
- * Whether a run may move to the repository it asked for. Refuses a repository
- * outside the project, the one it is already in, a run whose work is already
- * published, a conflict-fix run (it exists to repair this branch) and a
- * second request.
- */
-export function checkRepoSwitch(
-  input: { repo?: unknown; reason?: unknown },
-  context: { repos: ProjectRepo[]; run: Row; ws: Row; now?: Date },
-): RepoSwitchCheck {
-  const { repos, run, ws } = context;
-  const wanted = typeof input.repo === "string" ? input.repo : "";
-  if (!wanted.trim()) return { ok: false, error: "Name the repository to move to." };
-  if (run.repo_switch) return { ok: false, error: "This run already asked to switch repository. Stop now." };
-  if (String(run.mode ?? "work") === "conflict_fix") {
-    return { ok: false, error: "A conflict-fix run repairs this branch and cannot switch repository." };
-  }
-  if (ws.pr_url) {
-    return { ok: false, error: "This workstream already has a pull request, so its repository is settled. Start a new ticket for the other repository." };
-  }
-  const target = findProjectRepo(repos, wanted);
-  if (!target) {
-    const names = repos.map((repo) => repo.name).join(", ") || "none";
-    return {
-      ok: false,
-      error: `"${wanted.trim()}" is not a repository of this project (it has: ${names}). If the ticket needs a repository the project does not have, record discovery as blocked and name it.`,
-    };
-  }
-  const current = repos.find((repo) => repo.id === ws.repo_id) ?? null;
-  if (target.id === ws.repo_id) return { ok: false, error: `This run is already in ${target.name}.` };
-  const reason = typeof input.reason === "string" ? input.reason.trim().slice(0, REPO_SWITCH_REASON_MAX) : "";
-  return {
-    ok: true,
-    request: {
-      repoId: target.id,
-      repoName: target.name,
-      fromRepoId: current?.id ?? null,
-      fromRepoName: current?.name ?? null,
-      reason,
-      requestedAt: (context.now ?? new Date()).toISOString(),
-    },
-  };
-}
-
 /** The request stored on a run, or null when it made none. */
 export function repoSwitchOf(run: Row | null | undefined): RepoSwitchRequest | null {
   let raw = run?.repo_switch;
@@ -143,15 +89,6 @@ export function repoSwitchOf(run: Row | null | undefined): RepoSwitchRequest | n
     reason: String(raw.reason ?? ""),
     requestedAt: String(raw.requestedAt ?? ""),
   };
-}
-
-export async function saveRepoSwitch(db: Db, runId: string, request: RepoSwitchRequest): Promise<void> {
-  await db.rows(`update runs set repo_switch = $2::jsonb where id = $1`, [runId, JSON.stringify(request)]);
-}
-
-/** What the agent is told once the request is recorded. */
-export function repoSwitchAccepted(request: RepoSwitchRequest): string {
-  return `Recorded. When this run ends the ticket starts again in ${request.repoName}. Stop now: change nothing here, and do not open a pull request or record discovery.`;
 }
 
 /** The old workstream's account of the move; the new one's start message. */
