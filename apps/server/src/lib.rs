@@ -19,6 +19,7 @@ pub mod proxy;
 pub mod routes;
 pub mod state;
 pub mod stream;
+pub mod ws;
 
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn_with_state;
@@ -36,6 +37,7 @@ pub fn app(state: AppState) -> Router {
         // Outside auth, so a refusal carries the CORS headers too.
         .route_layer(from_fn_with_state(state.clone(), proxy::cors))
         .route_layer(axum::middleware::from_fn(proxy::served_by_rust))
+        .merge(routes::workers())
         .fallback(proxy::forward)
         .method_not_allowed_fallback(proxy::forward)
         .layer(from_fn_with_state(state.clone(), proxy::parity))

@@ -21,7 +21,7 @@ import {
   type WorkspaceCheckout,
   type WorkspaceTransport,
 } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, agentsPerComputer, isVirtualDesktopKind, isViewerOp, readLeaseMessage, type VirtualDesktopKind, type VirtualDesktopOp, type VirtualDesktopViewerOp, type WorkerPluginPackage } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, agentsPerComputer, type RuntimeControlMessage, isVirtualDesktopKind, isViewerOp, readLeaseMessage, type VirtualDesktopKind, type VirtualDesktopOp, type VirtualDesktopViewerOp, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
@@ -42,6 +42,7 @@ import { CheckoutLeases, WORKSPACE_EXEC_TIMEOUT_MS, type VerifyRuntime } from ".
 import type { RepoManager } from "./repo-manager";
 import type { AgentSlots } from "./project-task-start";
 import type { EventStore, StreamMessage } from "./store";
+import { HubLink, type LinkSocket, type WorkerSocket } from "./worker-hub-link";
 
 type Row = Record<string, any>;
 
@@ -141,7 +142,7 @@ type WorkspaceMode = WorkspaceTransport | "none" | null;
 
 interface SocketEntry {
   runtimeId: string;
-  ws: WebSocket;
+  ws: WorkerSocket;
   active: number;
   max: number;
   mode: WorkspaceMode;
@@ -225,6 +226,8 @@ const DISPATCH_SWEEP_MS = 5000;
  */
 export class WorkerHub {
   private wss: WebSocketServer | null = null;
+  /** Set when the Rust server holds the workers' sockets (`AUTOPILOT_WORKER_HUB=rust`). */
+  private link: HubLink | null = null;
   private sockets = new Map<string, SocketEntry>();
   private auth: AuthConfig = { apiToken: null, workerToken: null };
   private workspaceProbe: { path: string; id: string } | null = null;
@@ -355,10 +358,36 @@ export class WorkerHub {
     return this.gitTransport && entry.transports.includes("git") ? "git" : "none";
   }
 
-  attach(server: Server) {
+  /**
+   * Serve `/api/worker`, or with `linkToken` accept the Rust server's link
+   * instead: it then holds the sockets and this hub keeps the runs.
+   */
+  attach(server: Server, linkToken?: string) {
     this.stopped = false;
-    this.wss = new WebSocketServer({ server, path: "/api/worker" });
-    this.wss.on("connection", (ws) => this.onConnection(ws));
+    if (linkToken) {
+      this.link = new HubLink(server, linkToken, {
+        opened: () => {
+          this.link?.config({ workspaceProbe: this.workspaceProbe?.path ?? null, heartbeatMs: HEARTBEAT_MS });
+          this.link?.plugins(this.workerPlugins());
+        },
+        connected: (socket, approved, hello) => void this.onLinkedHello(socket, approved, hello),
+        message: (socket, text) => {
+          if (socket.runtimeId) void this.onWorkerFrame(socket, socket.runtimeId, text);
+        },
+        approval: (socket, approved) => {
+          const entry = socket.runtimeId ? this.sockets.get(socket.runtimeId) : undefined;
+          if (entry?.ws !== socket) return;
+          entry.approved = approved;
+          this.wake();
+        },
+        closed: (socket) => {
+          if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
+        },
+      });
+    } else {
+      this.wss = new WebSocketServer({ server, path: "/api/worker" });
+      this.wss.on("connection", (ws) => this.onConnection(ws));
+    }
     this.store.bus.on("message", this.onStoreMessage);
     // Self-heal: a missed event must not strand queued work, so sweep for
     // grantable work on a slow timer as well.
@@ -380,6 +409,7 @@ export class WorkerHub {
     }
     this.runtimeRequests.clear();
     this.wss?.close();
+    this.link?.close();
   }
 
   /** Ask for a dispatch pass on the next turn (cheap and idempotent). */
@@ -736,7 +766,7 @@ export class WorkerHub {
     return pending;
   }
 
-  private send(ws: WebSocket, msg: ControlToWorker) {
+  private send(ws: WorkerSocket, msg: ControlToWorker) {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }
 
@@ -794,6 +824,7 @@ export class WorkerHub {
           if (
             rival &&
             rival.ws !== ws &&
+            rival.ws instanceof WebSocket &&
             rival.incarnation &&
             incoming &&
             rival.incarnation !== incoming &&
@@ -825,206 +856,269 @@ export class WorkerHub {
               typeof msg.machineId === "string" && msg.machineId.trim() ? msg.machineId.trim().slice(0, 80) : null,
             ],
           );
-          // A worker re-registers on rescan and after a reconnect. Keep its
-          // in-flight count: resetting to 0 would over-admit work.
-          const existing = this.sockets.get(msg.runtimeId);
-          const protocol = Math.max(1, Math.floor(Number(msg.capabilities?.protocol)) || 1);
-          this.sockets.set(msg.runtimeId, {
-            runtimeId: msg.runtimeId,
-            ws,
-            active: existing?.active ?? this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0),
-            max: agentsPerComputer(runtime?.max_concurrent, msg.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
-            mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
-            transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
-            forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
-            checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
-            investigate: msg.capabilities?.investigate === true,
-            investigateLive: msg.capabilities?.investigateLive === true,
-            desktopKinds: advertisedDesktopKinds(msg.capabilities),
-            protocol,
-            incarnation:
-              typeof msg.incarnation === "string" && msg.incarnation.trim()
-                ? msg.incarnation.trim().slice(0, 64)
-                : existing?.ws === ws
-                  ? (existing?.incarnation ?? null)
-                  : null,
-            approved: identity.approved,
+          await this.register(ws, msg, runtime, identity.approved, async () => {
+            const delivery = identity.approved
+              ? await this.vaultDeliveryFor(msg.runtimeId, identity.fingerprint)
+              : {};
+            this.send(ws, {
+              type: "hello.ok",
+              runtimeId: msg.runtimeId,
+              heartbeatMs: HEARTBEAT_MS,
+              protocol: WORKER_PROTOCOL_VERSION,
+              ...(this.workspaceProbe ? { workspaceProbe: this.workspaceProbe.path } : {}),
+              approval: {
+                state: identity.state,
+                fingerprint: identity.fingerprint,
+                keyChanged: identity.keyChanged,
+              },
+              ...delivery,
+            });
+            // After the hello so an older worker, which ignores the message, is unaffected.
+            if (identity.approved) this.send(ws, { type: "plugins.update", plugins: this.workerPlugins() });
           });
-          if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
-            console.log(`[api] runtime ${msg.runtimeId} speaks worker protocol v${protocol}; upgrade it before protocol v1 support is removed`);
-          }
-          const delivery = identity.approved
-            ? await this.vaultDeliveryFor(msg.runtimeId, identity.fingerprint)
-            : {};
-          this.send(ws, {
-            type: "hello.ok",
-            runtimeId: msg.runtimeId,
-            heartbeatMs: HEARTBEAT_MS,
-            protocol: WORKER_PROTOCOL_VERSION,
-            ...(this.workspaceProbe ? { workspaceProbe: this.workspaceProbe.path } : {}),
-            approval: {
-              state: identity.state,
-              fingerprint: identity.fingerprint,
-              keyChanged: identity.keyChanged,
-            },
-            ...delivery,
-          });
-          // After the hello so an older worker, which ignores the message, is unaffected.
-          if (identity.approved) this.send(ws, { type: "plugins.update", plugins: this.workerPlugins() });
-
-          let adopted = 0;
-          if (identity.approved) {
-            const incarnation = this.sockets.get(msg.runtimeId)?.incarnation ?? null;
-            const activeRuns = Array.isArray(msg.activeRuns) ? msg.activeRuns.filter((runId): runId is string => typeof runId === "string") : null;
-            for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId, incarnation, activeRuns)) ?? 0;
-          }
-          // Adoption can release a lease it must not take (a restarted process,
-          // or a run the worker finished while disconnected). The slot count is
-          // derived from the live leases, not carried over from the old socket,
-          // or the replacement worker would look busy forever.
-          const live = this.sockets.get(msg.runtimeId);
-          if (live) live.active = this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0);
-          if (adopted > 0) {
-            console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
-          }
-
-          this.store.bus.emit("message", { kind: "runtime" });
-          this.wake();
           return;
         }
         if (!runtimeId) return;
-
-        if (msg.type === "workspace.probe") {
-          const entry = this.sockets.get(runtimeId);
-          if (!entry || entry.ws !== ws) return;
-          const mode = this.modeFor(entry, msg.installId);
-          if (mode !== entry.mode) {
-            const where = this.workspaceProbe?.path;
-            console.log(
-              mode === "shared"
-                ? `[api] runtime ${runtimeId} shares this data directory; it can take leases`
-                : mode === "git"
-                  ? `[api] runtime ${runtimeId} cannot see this data directory (${where}); it takes leases over git`
-                  : `[api] runtime ${runtimeId} cannot see this data directory (${where}) and ${
-                      this.gitTransport ? "does not support the git workspace transport" : "this control plane cannot serve git"
-                    }; it stays connected but receives no leases`,
-            );
-          }
-          const becameGit = mode === "git" && entry.mode !== "git";
-          entry.mode = mode;
-          if (becameGit && entry.approved) void this.releaseFinishedOn(entry);
-          if (mode !== "none") this.wake();
-          return;
-        }
-
-        if (msg.type === "sandbox.install.result") {
-          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
-          if (!pending) return;
-          // Persist the fresh report before resolving: the caller often
-          // refreshes the harness panel immediately afterwards, and it must
-          // not race the runtime's next hello.
-          if (msg.sandbox) {
-            // A bookkeeping failure must not swallow the install result.
-            await this.recordSandbox(runtimeId, msg.sandbox).catch(() => undefined);
-            this.store.bus.emit("message", { kind: "runtime" });
-          }
-          pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
-          return;
-        }
-
-        if (msg.type === "harness.install.result") {
-          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
-          if (!pending) return;
-          this.store.bus.emit("message", { kind: "runtime" });
-          pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
-          return;
-        }
-
-        if (msg.type === "models.refresh.result") {
-          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
-          if (!pending) return;
-          // Persist the fresh catalogs before resolving: the UI refreshes the
-          // harness list immediately afterwards and must not race the next hello.
-          if (msg.catalogs && Object.keys(msg.catalogs).length > 0) {
-            await this.recordModelCatalogs(runtimeId, msg.catalogs).catch(() => undefined);
-            this.store.bus.emit("message", { kind: "runtime" });
-          }
-          pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
-          return;
-        }
-
-        if (msg.type === "workspace.exec.result") {
-          const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
-          if (!pending) return;
-          pending.resolve({
-            ok: Boolean(msg.ok),
-            detail: String(msg.detail ?? ""),
-            ...(typeof msg.output === "string" ? { output: msg.output } : {}),
-            ...(msg.screenshot ? { screenshot: msg.screenshot } : {}),
-            ...(typeof msg.checkout === "string" ? { checkout: msg.checkout } : {}),
-            ...(typeof msg.exitCode === "number" ? { exitCode: msg.exitCode } : {}),
-          });
-          return;
-        }
-
-        if (msg.type === "workspace.exec.progress") {
-          const pending = this.runtimeRequests.get(msg.requestId);
-          if (pending?.runtimeId === runtimeId) pending.onProgress?.(String(msg.detail ?? ""));
-          return;
-        }
-
-        if (msg.type === "credentials.report") {
-          await this.recordCredentialReadiness(runtimeId, msg.profiles ?? []);
-          this.store.bus.emit("message", { kind: "runtime" });
-          return;
-        }
-
-        if (msg.type === "credentials.usage") {
-          await this.recordProfileUsage(runtimeId, Array.isArray(msg.profiles) ? msg.profiles : []);
-          this.store.bus.emit("message", { kind: "runtime" });
-          return;
-        }
-
-        if (msg.type === "broker.token") {
-          await this.answerBrokerToken(ws, runtimeId, msg);
-          return;
-        }
-
-        const leaseMessage = readLeaseMessage(msg);
-        if (leaseMessage) {
-          await this.onLeaseMessage(ws, runtimeId, leaseMessage, msg as LeaseWireMessage);
-          return;
-        }
+        await this.onWorkerMessage(ws, runtimeId, msg);
       } catch (err) {
         this.send(ws, { type: "error", message: err instanceof Error ? err.message : String(err) });
       }
     });
 
-    ws.on("close", async () => {
-      // A socket that a newer one of the same runtime replaced owns nothing.
-      if (!runtimeId || this.sockets.get(runtimeId)?.ws !== ws) return;
-      this.sockets.delete(runtimeId);
-      for (const [requestId, pending] of [...this.runtimeRequests]) {
-        if (pending.runtimeId !== runtimeId) continue;
-        this.runtimeRequests.delete(requestId);
-        clearTimeout(pending.timer);
-        pending.resolve({ ok: false, detail: `The runtime disconnected while ${pending.doing}.` });
-      }
-      for (const lease of this.checkoutLeases.heldBy(runtimeId)) this.checkoutLeases.end(lease.id);
-      await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
-      // A dropped socket is not a dead worker: sockets blip, and a reconnecting
-      // worker is usually still running its adapters. Keep the leases and let the
-      // TTL decide — a reconnect re-adopts them (see the hello handler), and only
-      // a worker that stays away long enough loses its runs.
-      const owned = this.workstream.activeForRuntime(runtimeId);
-      if (owned > 0) {
-        console.warn(
-          `[api] worker ${runtimeId} disconnected with ${owned} run(s) in flight; keeping leases for ${Math.round(WORKSTREAM_LEASE_TTL_MS / 1000)}s`,
+    ws.on("close", () => {
+      if (runtimeId) void this.onSocketClosed(ws, runtimeId, true);
+    });
+  }
+
+  /**
+   * The Rust server admitted a hello and sent `hello.ok`: hold the connection
+   * as this hub's own and take back the runs its worker still has.
+   */
+  private async onLinkedHello(socket: LinkSocket, approved: boolean, text: string) {
+    let msg: Extract<WorkerToControl, { type: "hello" }>;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    socket.runtimeId = msg.runtimeId;
+    try {
+      const runtime = await this.db.one<Row>(`select * from runtimes where id = $1`, [msg.runtimeId]);
+      await this.register(socket, msg, runtime, approved, async () => {});
+    } catch (err) {
+      this.send(socket, { type: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /** A frame from a worker the Rust server holds, after its hello. */
+  private async onWorkerFrame(socket: LinkSocket, runtimeId: string, text: string) {
+    let msg: WorkerToControl;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
+    try {
+      await this.onWorkerMessage(socket, runtimeId, msg);
+    } catch (err) {
+      this.send(socket, { type: "error", message: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /**
+   * Hold an admitted connection: its slots, transports and approval, then
+   * the runs it is still running. `greet` sends what the worker is told
+   * before its runs are adopted.
+   */
+  private async register(
+    ws: WorkerSocket,
+    msg: Extract<WorkerToControl, { type: "hello" }>,
+    runtime: Row | null,
+    approved: boolean,
+    greet: () => Promise<void>,
+  ) {
+    // A worker re-registers on rescan and after a reconnect. Keep its
+    // in-flight count: resetting to 0 would over-admit work.
+    const existing = this.sockets.get(msg.runtimeId);
+    const protocol = Math.max(1, Math.floor(Number(msg.capabilities?.protocol)) || 1);
+    this.sockets.set(msg.runtimeId, {
+      runtimeId: msg.runtimeId,
+      ws,
+      active: existing?.active ?? this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0),
+      max: agentsPerComputer(runtime?.max_concurrent, msg.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
+      mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
+      transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
+      forgeWorkspace: msg.capabilities?.forgeWorkspace === true,
+      checkoutOnDemand: msg.capabilities?.checkoutOnDemand === true,
+      investigate: msg.capabilities?.investigate === true,
+      investigateLive: msg.capabilities?.investigateLive === true,
+      desktopKinds: advertisedDesktopKinds(msg.capabilities),
+      protocol,
+      incarnation:
+        typeof msg.incarnation === "string" && msg.incarnation.trim()
+          ? msg.incarnation.trim().slice(0, 64)
+          : existing?.ws === ws
+            ? (existing?.incarnation ?? null)
+            : null,
+      approved,
+    });
+    if (protocol < WORKER_PROTOCOL_VERSION && existing?.protocol !== protocol) {
+      console.log(`[api] runtime ${msg.runtimeId} speaks worker protocol v${protocol}; upgrade it before protocol v1 support is removed`);
+    }
+    await greet();
+
+    let adopted = 0;
+    if (approved) {
+      const incarnation = this.sockets.get(msg.runtimeId)?.incarnation ?? null;
+      const activeRuns = Array.isArray(msg.activeRuns) ? msg.activeRuns.filter((runId): runId is string => typeof runId === "string") : null;
+      for (const source of this.sources) adopted += (await source.adopt?.(msg.runtimeId, incarnation, activeRuns)) ?? 0;
+    }
+    // Adoption can release a lease it must not take (a restarted process,
+    // or a run the worker finished while disconnected). The slot count is
+    // derived from the live leases, not carried over from the old socket,
+    // or the replacement worker would look busy forever.
+    const live = this.sockets.get(msg.runtimeId);
+    if (live) live.active = this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0);
+    if (adopted > 0) {
+      console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
+    }
+
+    this.store.bus.emit("message", { kind: "runtime" });
+    this.wake();
+  }
+
+  /** Everything a worker sends after its hello. */
+  private async onWorkerMessage(ws: WorkerSocket, runtimeId: string, msg: WorkerToControl) {
+    if (msg.type === "workspace.probe") {
+      const entry = this.sockets.get(runtimeId);
+      if (!entry || entry.ws !== ws) return;
+      const mode = this.modeFor(entry, msg.installId);
+      if (mode !== entry.mode) {
+        const where = this.workspaceProbe?.path;
+        console.log(
+          mode === "shared"
+            ? `[api] runtime ${runtimeId} shares this data directory; it can take leases`
+            : mode === "git"
+              ? `[api] runtime ${runtimeId} cannot see this data directory (${where}); it takes leases over git`
+              : `[api] runtime ${runtimeId} cannot see this data directory (${where}) and ${
+                  this.gitTransport ? "does not support the git workspace transport" : "this control plane cannot serve git"
+                }; it stays connected but receives no leases`,
         );
       }
+      const becameGit = mode === "git" && entry.mode !== "git";
+      entry.mode = mode;
+      if (becameGit && entry.approved) void this.releaseFinishedOn(entry);
+      if (mode !== "none") this.wake();
+      return;
+    }
+
+    if (msg.type === "sandbox.install.result") {
+      const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+      if (!pending) return;
+      // Persist the fresh report before resolving: the caller often
+      // refreshes the harness panel immediately afterwards, and it must
+      // not race the runtime's next hello.
+      if (msg.sandbox) {
+        // A bookkeeping failure must not swallow the install result.
+        await this.recordSandbox(runtimeId, msg.sandbox).catch(() => undefined);
+        this.store.bus.emit("message", { kind: "runtime" });
+      }
+      pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+      return;
+    }
+
+    if (msg.type === "harness.install.result") {
+      const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+      if (!pending) return;
       this.store.bus.emit("message", { kind: "runtime" });
-      this.wake();
-    });
+      pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+      return;
+    }
+
+    if (msg.type === "models.refresh.result") {
+      const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+      if (!pending) return;
+      // Persist the fresh catalogs before resolving: the UI refreshes the
+      // harness list immediately afterwards and must not race the next hello.
+      if (msg.catalogs && Object.keys(msg.catalogs).length > 0) {
+        await this.recordModelCatalogs(runtimeId, msg.catalogs).catch(() => undefined);
+        this.store.bus.emit("message", { kind: "runtime" });
+      }
+      pending.resolve({ ok: Boolean(msg.ok), detail: String(msg.detail ?? "") });
+      return;
+    }
+
+    if (msg.type === "workspace.exec.result") {
+      const pending = this.takeRuntimeRequest(msg.requestId, runtimeId);
+      if (!pending) return;
+      pending.resolve({
+        ok: Boolean(msg.ok),
+        detail: String(msg.detail ?? ""),
+        ...(typeof msg.output === "string" ? { output: msg.output } : {}),
+        ...(msg.screenshot ? { screenshot: msg.screenshot } : {}),
+        ...(typeof msg.checkout === "string" ? { checkout: msg.checkout } : {}),
+        ...(typeof msg.exitCode === "number" ? { exitCode: msg.exitCode } : {}),
+      });
+      return;
+    }
+
+    if (msg.type === "workspace.exec.progress") {
+      const pending = this.runtimeRequests.get(msg.requestId);
+      if (pending?.runtimeId === runtimeId) pending.onProgress?.(String(msg.detail ?? ""));
+      return;
+    }
+
+    if (msg.type === "credentials.report") {
+      await this.recordCredentialReadiness(runtimeId, msg.profiles ?? []);
+      this.store.bus.emit("message", { kind: "runtime" });
+      return;
+    }
+
+    if (msg.type === "credentials.usage") {
+      await this.recordProfileUsage(runtimeId, Array.isArray(msg.profiles) ? msg.profiles : []);
+      this.store.bus.emit("message", { kind: "runtime" });
+      return;
+    }
+
+    if (msg.type === "broker.token") {
+      await this.answerBrokerToken(ws, runtimeId, msg);
+      return;
+    }
+
+    const leaseMessage = readLeaseMessage(msg);
+    if (leaseMessage) {
+      await this.onLeaseMessage(ws, runtimeId, leaseMessage, msg as LeaseWireMessage);
+      return;
+    }
+  }
+
+  /**
+   * A socket closed. One that a newer one of the same runtime replaced owns
+   * nothing. `markOffline` is false when the Rust server, which held it, did.
+   */
+  private async onSocketClosed(ws: WorkerSocket, runtimeId: string, markOffline: boolean) {
+    if (this.sockets.get(runtimeId)?.ws !== ws) return;
+    this.sockets.delete(runtimeId);
+    for (const [requestId, pending] of [...this.runtimeRequests]) {
+      if (pending.runtimeId !== runtimeId) continue;
+      this.runtimeRequests.delete(requestId);
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, detail: `The runtime disconnected while ${pending.doing}.` });
+    }
+    for (const lease of this.checkoutLeases.heldBy(runtimeId)) this.checkoutLeases.end(lease.id);
+    if (markOffline) await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
+    // A dropped socket is not a dead worker: sockets blip, and a reconnecting
+    // worker is usually still running its adapters. Keep the leases and let the
+    // TTL decide — a reconnect re-adopts them (see the hello handler), and only
+    // a worker that stays away long enough loses its runs.
+    const owned = this.workstream.activeForRuntime(runtimeId);
+    if (owned > 0) {
+      console.warn(
+        `[api] worker ${runtimeId} disconnected with ${owned} run(s) in flight; keeping leases for ${Math.round(WORKSTREAM_LEASE_TTL_MS / 1000)}s`,
+      );
+    }
+    this.store.bus.emit("message", { kind: "runtime" });
+    this.wake();
   }
 
   /**
@@ -1036,7 +1130,7 @@ export class WorkerHub {
    * abandon the run.
    */
   private async onLeaseMessage(
-    ws: WebSocket,
+    ws: WorkerSocket,
     runtimeId: string,
     { kind, agent }: NonNullable<ReturnType<typeof readLeaseMessage>>,
     msg: LeaseWireMessage,
@@ -1075,7 +1169,7 @@ export class WorkerHub {
    * approved connection asks; `mintUsageToken` checks the approval again.
    */
   private async answerBrokerToken(
-    ws: WebSocket,
+    ws: WorkerSocket,
     runtimeId: string,
     msg: { requestId?: unknown; profileId?: unknown },
   ) {
@@ -1260,6 +1354,10 @@ export class WorkerHub {
    * receives an explicit null so a stale key cannot outlive its approval.
    */
   async pushVault(): Promise<void> {
+    if (this.link) {
+      this.link.pushVault();
+      return;
+    }
     for (const entry of [...this.sockets.values()]) {
       if (!entry.approved || entry.ws.readyState !== WebSocket.OPEN) continue;
       const row = await this.db.one<Row>(`select fingerprint from runtimes where id = $1`, [entry.runtimeId]);
@@ -1286,6 +1384,8 @@ export class WorkerHub {
       if (this.sockets.get(entry.runtimeId) !== entry) continue;
       const row = stored.get(entry.runtimeId);
       entry.max = agentsPerComputer(row?.max_concurrent, row?.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS);
+      // The Rust server, which holds linked sockets, acts on approval itself.
+      if (this.link) continue;
       if (row?.approval_state === "approved") {
         if (!entry.approved) this.runtimeApproved(entry.runtimeId);
       } else if (row?.approval_state === "removed") {
@@ -1299,6 +1399,25 @@ export class WorkerHub {
     this.wake();
   }
 
+  /**
+   * A `runtime-control` notification from the Rust server. When it holds the
+   * sockets it has already acted on the decision and pushed the vault, so
+   * only the limit, which this side keeps, is reread.
+   */
+  async onRuntimeControl(message: RuntimeControlMessage): Promise<void> {
+    if (message.action === "push-vault") {
+      if (!this.link) await this.pushVault();
+      return;
+    }
+    await this.reconcileRuntimes(message.runtimeId);
+  }
+
+  /** After the stream bridge reconnects: catch up on decisions whose notification was missed. */
+  async onBridgeReconnected(): Promise<void> {
+    await this.reconcileRuntimes();
+    if (!this.link) await this.pushVault();
+  }
+
   private workerPlugins: () => WorkerPluginPackage[] = () => [];
 
   /** Where the worker halves of the installed plugins come from. */
@@ -1308,6 +1427,10 @@ export class WorkerHub {
 
   /** Send every approved runtime the installed plugins it may load. An unapproved runtime gets no plugin code. */
   pushWorkerPlugins(): void {
+    if (this.link) {
+      this.link.plugins(this.workerPlugins());
+      return;
+    }
     for (const entry of [...this.sockets.values()]) {
       if (!entry.approved || entry.ws.readyState !== WebSocket.OPEN) continue;
       this.send(entry.ws, { type: "plugins.update", plugins: this.workerPlugins() });

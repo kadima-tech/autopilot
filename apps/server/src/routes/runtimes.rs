@@ -1,8 +1,9 @@
 //! The worker computers: the list, the operator's approve, reject and remove
 //! decisions, and how many agents each runs at once. Each answers with the
-//! list as it now stands. The worker hub, which holds the live connections
-//! in the TypeScript API, is told in the decision's transaction: approving
-//! trusts the open connection, rejecting or removing closes it.
+//! list as it now stands. The worker hub is told in the decision's
+//! transaction (`runtime-control`, for the TypeScript hub) and, when this
+//! server holds the connections, directly after it commits: approving trusts
+//! the open connection, rejecting or removing closes it.
 
 use autopilot_contracts::computers::MAX_AGENTS_PER_COMPUTER;
 use autopilot_contracts::schema::js_to_number;
@@ -37,6 +38,9 @@ async fn decide(state: &AppState, id: &str, decision: Decision) -> ApiResult {
     };
     if !approvals::decide(&state.db, Subject::Runtime, id, decision, SETTINGS_ACTOR, Some(&notice)).await? {
         return Err(ApiError::not_found(UNKNOWN));
+    }
+    if let Some(hub) = &state.hub {
+        hub.reconcile(Some(id)).await;
     }
     listed(state).await
 }

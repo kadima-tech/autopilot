@@ -47,6 +47,11 @@ fn free_port() -> u16 {
 }
 
 pub async fn start(data_dir: &Path, database_url: &str) -> Server {
+    start_with(data_dir, database_url, &[]).await
+}
+
+/// As [`start`], with extra environment for the server.
+pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
     let port = free_port();
     // `AUTOPILOT_SERVER_BIN` runs a copied build, as the contract tests allow, when several checkouts share one target directory.
     let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
@@ -66,6 +71,7 @@ pub async fn start(data_dir: &Path, database_url: &str) -> Server {
         .env_remove("AUTOPILOT_BROKER_SECRET_KEY_FILE")
         .env_remove("AUTOPILOT_API_TOKEN_FILE")
         .env_remove("AUTOPILOT_LEGACY_API_URL")
+        .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .spawn()
         .expect("starting autopilot-server");
@@ -89,6 +95,10 @@ pub enum Side {
 }
 
 impl Server {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub async fn call(&self, side: Side, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
         self.call_with(side, method, path, body, &[]).await
     }

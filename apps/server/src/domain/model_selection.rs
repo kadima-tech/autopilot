@@ -160,10 +160,49 @@ pub fn catalog_for_adapter(catalogs: &IndexMap<String, HarnessModelCatalog>, ada
     })
 }
 
+/// `mergeModelCatalogWithLastKnown` over the catalogs as a runtime reported
+/// them: a refresh that came back empty keeps the last list, marked stale.
+pub fn merge_model_catalog_with_last_known(previous: &Value, next: &Value) -> Value {
+    let models = |catalog: &Value| catalog.get("models").and_then(Value::as_array).map(Vec::len);
+    if previous.is_null() || models(previous) == Some(0) {
+        return next.clone();
+    }
+    if next.get("status").and_then(Value::as_str) == Some("ok") || models(next).is_some_and(|count| count > 0) {
+        return next.clone();
+    }
+    let detail = js::to_string(next.get("detail")).unwrap_or_else(|| "The model list could not be refreshed.".to_string());
+    let detail = if detail.to_lowercase().contains("may be stale") {
+        next.get("detail").filter(|value| !value.is_null()).cloned().unwrap_or(Value::String(detail))
+    } else {
+        Value::String(format!("{detail} Showing the last known list, which may be stale."))
+    };
+    let mut merged = previous.as_object().cloned().unwrap_or_default();
+    match next.get("status") {
+        Some(status) => merged.insert("status".into(), status.clone()),
+        None => merged.shift_remove("status"),
+    };
+    merged.insert("stale".into(), Value::Bool(true));
+    merged.insert("detail".into(), detail);
+    Value::Object(merged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_empty_refresh_keeps_the_last_known_list() {
+        let previous = json!({ "status": "ok", "models": [{ "id": "a" }], "checkedAt": "x" });
+        let failed = json!({ "status": "error", "models": [], "detail": "timed out" });
+        assert_eq!(
+            merge_model_catalog_with_last_known(&previous, &failed),
+            json!({ "status": "error", "models": [{ "id": "a" }], "checkedAt": "x", "stale": true, "detail": "timed out Showing the last known list, which may be stale." })
+        );
+        let fresh = json!({ "status": "ok", "models": [] });
+        assert_eq!(merge_model_catalog_with_last_known(&previous, &fresh), fresh);
+        assert_eq!(merge_model_catalog_with_last_known(&json!({ "models": [] }), &failed), failed);
+    }
 
     #[test]
     fn models_are_read_from_every_shape_a_harness_reports() {

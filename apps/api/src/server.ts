@@ -129,12 +129,8 @@ async function main() {
   const hub = new WorkerHub(db, store, commands, repos, apiBaseUrl, planning, design, memory, supervisor.agent);
   // The Rust server decides about runtimes and the vault (apps/server/src/routes); the hub holds their connections.
   bridge?.onRuntimeControl(
-    (message) => (message.action === "push-vault" ? hub.pushVault() : hub.reconcileRuntimes(message.runtimeId)),
-    // A vault push missed while the bridge reconnected is resent with the reconciliation.
-    async () => {
-      await hub.reconcileRuntimes();
-      await hub.pushVault();
-    },
+    (message) => hub.onRuntimeControl(message),
+    () => hub.onBridgeReconnected(),
   );
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
@@ -261,7 +257,8 @@ async function main() {
   stage("start plugins");
   await plugins.reload();
   await app.listen({ port: PORT, host: HOST });
-  hub.attach(app.server);
+  // Set by autopilot-server with AUTOPILOT_WORKER_HUB=rust: it holds the workers' sockets and links to this hub.
+  hub.attach(app.server, process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined);
 
   // Move any attachments still stored as base64 out of the database. Batched and
   // idempotent, so a restart resumes it; startup never waits on it.

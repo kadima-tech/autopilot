@@ -26,6 +26,7 @@ mod stages;
 mod tools;
 mod usage;
 mod vault;
+mod worker;
 mod workstreams;
 
 use axum::Router;
@@ -60,4 +61,10 @@ pub fn router() -> Router<AppState> {
         .merge(usage::routes())
         .merge(vault::routes())
         .merge(workstreams::routes())
+        .merge(worker::link_routes())
+}
+
+/// The workers' socket, outside operator auth: a worker proves itself in its `hello`.
+pub fn workers() -> Router<AppState> {
+    worker::routes()
 }
