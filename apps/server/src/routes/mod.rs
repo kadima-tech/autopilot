@@ -3,6 +3,8 @@
 
 mod client_devices;
 mod commands;
+mod design;
+mod harnesses;
 mod health;
 mod investigations;
 mod mcp;
@@ -18,6 +20,7 @@ mod stages;
 mod tools;
 mod usage;
 mod vault;
+mod workstreams;
 
 use axum::Router;
 
@@ -27,4 +30,5 @@ pub fn router() -> Router<AppState> {
     Router::new().merge(client_devices::routes()).merge(commands::routes()).merge(health::routes()).merge(investigations::routes()).merge(mcp::routes()).merge(memory::routes())
         .merge(note_captures::routes())        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(runtimes::routes())
         .merge(settings::routes()).merge(stages::routes()).merge(tools::routes()).merge(usage::routes()).merge(vault::routes())
+        .merge(design::routes()).merge(harnesses::routes()).merge(workstreams::routes())
 }
