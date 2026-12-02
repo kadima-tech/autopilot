@@ -59,7 +59,7 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await ws("/terminals", { ...unknown, body: {} }, "post")).status, 404);
   assert.equal((await ws("/terminals", unknown)).status, 404);
   // A worker's lease puts the workstream's checkout on this machine.
-  const worker = await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2 } });
+  const worker = await connectWorker(t, api, { capabilities: { adapters: ["scripted"], models: ["scripted/deterministic"], cwdWorktrees: true, protocol: 2, desktop: true, desktopKinds: ["container"] } });
   await worker.lease(() => true, "the run's lease");
   assert.ok(existsSync(path.join(api.api.dataDir, "worktrees", id, "home")), "the lease prepared the checkout");
   assert.equal((await ws("/verify-steps")).body.unavailable, null);
@@ -107,8 +107,47 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal(mainShell.status, 200);
   await api.call("delete", "/api/terminals/{id}", { params: { id: mainShell.body.terminal.id } });
 
+  // The kept virtual desktop: nothing is kept yet, so the viewer is told so, and the computer answers what it is asked.
+  const answerDesktop = async (route: string, op: string, reply: Record<string, unknown>, options: Parameters<typeof api.call>[2] = {}, method = "get") => {
+    const seen = worker.messages.length;
+    const call = ws(route, options, method);
+    const request = await worker.waitFor(() => worker.messages.slice(seen).find((message) => message.type === "desktop.exec" && message.op === op), `the desktop ${op}`);
+    assert.equal(request.workstreamId, id, "a viewer operation names the workstream, not a run");
+    assert.equal(request.runId, "");
+    worker.send({ type: "workspace.exec.result", requestId: request.requestId, ok: true, ...reply });
+    return { call: await call, request };
+  };
+  const none = await answerDesktop("/desktop", "state", { detail: "No desktop is kept for this workstream.", output: '{"state":"none"}' });
+  assert.deepEqual(none.call.body, { state: "none", detail: "No desktop is kept for this workstream." });
+  assert.equal((await ws("/desktop", unknown)).status, 404);
+  const opening = await answerDesktop("/desktop/resume", "resume", { detail: "The desktop is open.", output: '{"state":"running"}' }, {}, "post");
+  assert.equal(opening.call.body.state, "running");
+  const frame = await answerDesktop("/desktop/frame", "frame", { detail: "1440×900", screenshot: { name: "desktop.png", mimeType: "image/png", data: "iVBORw0KGgo=" } });
+  assert.equal(frame.call.status, 200);
+  const input = await answerDesktop("/desktop/input", "input", { detail: "Sent 2 input events." }, { body: { events: [{ type: "pointer", x: 5, y: 6, buttons: 1 }, { type: "key", key: "return" }] } }, "post");
+  assert.equal(input.request.args.events.length, 2);
+  assert.equal((await ws("/desktop/input", { body: { events: [{ type: "exec" }] } }, "post")).status, 400);
+  assert.equal((await ws("/desktop/input", { body: {} }, "post")).status, 400);
+  const suspended = await answerDesktop("/desktop/suspend", "suspend", { detail: "Suspended the desktop.", output: '{"state":"suspended"}' }, {}, "post");
+  assert.equal(suspended.call.body.state, "suspended");
+  assert.equal((await ws("/desktop/resume", unknown, "post")).status, 404);
+  for (const [route, op, method, options] of [
+    ["/desktop/resume", "resume", "post", {}],
+    ["/desktop/suspend", "suspend", "post", {}],
+    ["/desktop/frame", "frame", "get", {}],
+    ["/desktop/input", "input", "post", { body: { events: [{ type: "key", key: "return" }] } }],
+  ] as const) {
+    // The computer refuses (nothing is kept, or it is suspended): a conflict, with its words.
+    const refused = await answerDesktop(route, op, { ok: false, detail: "No desktop is kept for this workstream." }, options, method);
+    assert.equal(refused.call.status, 409, route);
+    assert.equal(refused.call.body.error, "No desktop is kept for this workstream.");
+    if (route !== "/desktop/resume") assert.equal((await ws(route, { ...unknown, ...options }, method)).status, 404, route);
+  }
+
   // Archive and restore.
   assert.equal((await ws("/archive", {}, "post")).body.result.archived, true);
+  const released = await worker.waitFor(() => worker.messages.find((message) => message.type === "desktops.release"), "the kept desktop's release");
+  assert.deepEqual(released.workstreamIds, [id], "archiving deletes the workstream's kept desktop");
   assert.equal((await api.call("get", "/api/workstreams", { query: { archived: "1" } })).body.workstreams[0].id, id);
   assert.equal((await ws("/unarchive", {}, "post")).body.result.archived, false);
   assert.equal((await ws("/archive", unknown, "post")).status, 400);

@@ -2105,6 +2105,37 @@ impl ApiClient {
         )
     }
 
+    /// `GET /api/workstreams/:id/desktop`: where the kept virtual desktop stands.
+    pub fn kept_desktop(&self, workstream_id: &str) -> ApiResult<crate::kept_desktop::KeptView> {
+        self.get_fresh(&crate::kept_desktop::state_path(&encode(workstream_id)))
+    }
+
+    /// `POST /api/workstreams/:id/desktop/resume` (open it) or `/suspend`. Opening
+    /// returns once the screen is up, which a micro VM takes seconds to do.
+    pub fn kept_desktop_switch(&self, workstream_id: &str, open: bool) -> ApiResult<crate::kept_desktop::KeptView> {
+        if self.cache_only {
+            return Err(ApiError::NotCached);
+        }
+        let id = encode(workstream_id);
+        let path = if open { crate::kept_desktop::resume_path(&id) } else { crate::kept_desktop::suspend_path(&id) };
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(4 * 60)).build();
+        let value: Value = self.read(self.request_on(&agent, "POST", &path).send_json(serde_json::json!({})))?;
+        serde_json::from_value(value).map_err(|error| ApiError::Decode(error.to_string()))
+    }
+
+    /// `GET /api/workstreams/:id/desktop/frame`: the open desktop's screen, a PNG.
+    pub fn kept_desktop_frame(&self, workstream_id: &str) -> ApiResult<Vec<u8>> {
+        let mut png = Vec::new();
+        self.download(&crate::kept_desktop::frame_path(&encode(workstream_id)), Duration::from_secs(30), &mut png)?;
+        Ok(png)
+    }
+
+    /// `POST /api/workstreams/:id/desktop/input`: mouse and keyboard events for the open desktop.
+    pub fn kept_desktop_input(&self, workstream_id: &str, events: Vec<Value>) -> ApiResult<()> {
+        let path = crate::kept_desktop::input_path(&encode(workstream_id));
+        self.send_json("POST", &path, serde_json::json!({ "events": events })).map(|_| ())
+    }
+
     /// `GET /api/workstreams/:id/verify-status`: what a running `workstream.verify` is doing.
     pub fn verify_status(&self, workstream_id: &str) -> ApiResult<crate::verify::VerifyProgress> {
         self.get_fresh(&crate::verify::status_path(&encode(workstream_id)))

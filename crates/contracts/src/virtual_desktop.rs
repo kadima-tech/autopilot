@@ -31,6 +31,14 @@ pub const VIRTUAL_DESKTOP_DEFAULT_KIND: &str = "container";
 /// What `autopilot desktop` can do, as the `op` of a `desktop.exec` request.
 pub const VIRTUAL_DESKTOP_OPS: &[&str] = &["start", "status", "screenshot", "click", "type", "key", "exec", "open", "stop"];
 
+/// What the user's viewer can do with a workstream's kept desktop, as the `op`
+/// of a `desktop.exec` request: read its state, resume it, show its screen,
+/// send input, suspend it, and delete it. The agent's tool never takes these.
+pub const VIRTUAL_DESKTOP_VIEWER_OPS: &[&str] = &["state", "resume", "frame", "input", "suspend", "release"];
+
+/// How many suspended desktops one computer keeps at once; the oldest is deleted for a new one.
+pub const MAX_KEPT_DESKTOPS: usize = 3;
+
 /// One kind of virtual desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DesktopKind {
@@ -107,6 +115,11 @@ pub fn is_virtual_desktop_op(value: &str) -> bool {
     VIRTUAL_DESKTOP_OPS.contains(&value)
 }
 
+/// Whether a string names an operation of the user's viewer.
+pub fn is_viewer_op(value: &str) -> bool {
+    VIRTUAL_DESKTOP_VIEWER_OPS.contains(&value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +159,7 @@ mod tests {
     fn operations_are_closed() {
         assert!(is_virtual_desktop_op("screenshot"));
         assert!(!is_virtual_desktop_op("format-disk"));
+        assert!(is_viewer_op("frame") && !is_viewer_op("exec"));
+        assert!(!is_virtual_desktop_op("frame"));
     }
 }

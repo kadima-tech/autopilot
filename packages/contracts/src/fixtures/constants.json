@@ -159,6 +159,13 @@
           "handles": []
         },
         {
+          "id": "desktop",
+          "kind": "tab",
+          "title": "Try it",
+          "slot": "autopilot.engineering/detail",
+          "handles": []
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",
@@ -710,7 +717,8 @@
         "autopilot.engineering/changes",
         "autopilot.engineering/memory",
         "autopilot.engineering/ci",
-        "autopilot.engineering/terminal"
+        "autopilot.engineering/terminal",
+        "autopilot.engineering/desktop"
       ],
       "autopilot.design/tabs": [
         "autopilot.design/conversation",
@@ -2312,6 +2320,7 @@
   "MAX_CAPTURE_NOTE": 300,
   "MAX_CONFIGURATION_VALUE": 16384,
   "MAX_IMAGE_CAPTION": 300,
+  "MAX_KEPT_DESKTOPS": 3,
   "MAX_MEMORY_EVIDENCE": 800,
   "MAX_MEMORY_STATEMENT": 1200,
   "MAX_MEMORY_TAGS": 8,
@@ -3018,6 +3027,14 @@
     "exec",
     "open",
     "stop"
+  ],
+  "VIRTUAL_DESKTOP_VIEWER_OPS": [
+    "state",
+    "resume",
+    "frame",
+    "input",
+    "suspend",
+    "release"
   ],
   "VOICE_CHAT_ID": "voice",
   "VOICE_FILLER": [

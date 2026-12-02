@@ -519,7 +519,7 @@ mod tests {
     fn a_layout_saved_before_a_tab_existed_gains_it_after_its_predecessor_once() {
         let saved = with_detail(default_layout(), &["activity", "task", "changes", "memory", "ci"]);
         let upgraded = with_new_defaults(&saved);
-        assert_eq!(upgraded.slots[DETAIL], tabs(&["activity", "task", "stages", "changes", "memory", "ci", "terminal"]));
+        assert_eq!(upgraded.slots[DETAIL], tabs(&["activity", "task", "stages", "changes", "memory", "ci", "terminal", "desktop"]));
         let offered = upgraded.rest[OFFERED_DEFAULTS_KEY].as_array().unwrap();
         assert!(offered.contains(&json!("autopilot.engineering/stages")));
 

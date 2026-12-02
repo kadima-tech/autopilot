@@ -238,7 +238,8 @@ impl Vnc {
         }
     }
 
-    async fn pointer(&mut self, mask: u8, x: u16, y: u16) -> Result<()> {
+    /// The pointer at (x, y) in screen pixels with the buttons in `mask` held (1 left, 2 middle, 4 right, 8 and 16 the wheel).
+    pub async fn pointer(&mut self, mask: u8, x: u16, y: u16) -> Result<()> {
         let mut message = vec![5u8, mask];
         message.extend_from_slice(&x.to_be_bytes());
         message.extend_from_slice(&y.to_be_bytes());
@@ -443,11 +444,21 @@ pub fn parse_chord(spec: &str, keymap: Keymap) -> Result<Chord> {
 
 /// Encode an RGB frame as PNG.
 pub fn png(frame: &Frame) -> Result<Vec<u8>> {
+    encode_png(frame, png::Compression::Default)
+}
+
+/// Encode an RGB frame as PNG quickly, for a live view that sends many a second.
+pub fn png_fast(frame: &Frame) -> Result<Vec<u8>> {
+    encode_png(frame, png::Compression::Fast)
+}
+
+fn encode_png(frame: &Frame, compression: png::Compression) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, frame.width as u32, frame.height as u32);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(compression);
         let mut writer = encoder.write_header()?;
         writer.write_image_data(&frame.rgb)?;
     }

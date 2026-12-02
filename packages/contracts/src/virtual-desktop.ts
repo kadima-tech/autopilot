@@ -6,7 +6,9 @@
  * It is opt-in per project and off by default: the project's configuration
  * carries `virtualDesktop: { enabled: true, kind? }`. Only then does an
  * engineering run get the `desktop` tool (`autopilot desktop …`). The worker
- * owns every desktop it starts and deletes it when the run ends, however it ends.
+ * owns every desktop it starts. A Linux desktop is suspended, not deleted,
+ * when its run ends, and kept for the user to open from the workstream; it is
+ * deleted when the workstream is merged, archived or discarded.
  *
  * Three kinds, lightest first (`virtual_desktop.rs` holds the Rust port):
  * - `container`: a Linux desktop in a container (Docker). Shares the
@@ -43,6 +45,17 @@ export const VIRTUAL_DESKTOP_DEFAULT_KIND: VirtualDesktopKind = "container";
 export const VIRTUAL_DESKTOP_OPS = ["start", "status", "screenshot", "click", "type", "key", "exec", "open", "stop"] as const;
 export type VirtualDesktopOp = (typeof VIRTUAL_DESKTOP_OPS)[number];
 
+/**
+ * What the user's viewer can do with a workstream's kept desktop, as the `op`
+ * of a `desktop.exec` request: read its state, resume it, show its screen,
+ * send input, suspend it, and delete it. The agent's tool never takes these.
+ */
+export const VIRTUAL_DESKTOP_VIEWER_OPS = ["state", "resume", "frame", "input", "suspend", "release"] as const;
+export type VirtualDesktopViewerOp = (typeof VIRTUAL_DESKTOP_VIEWER_OPS)[number];
+
+/** How many suspended desktops one computer keeps at once; the oldest is deleted for a new one. */
+export const MAX_KEPT_DESKTOPS = 3;
+
 /** A project's virtual desktop setting. */
 export interface VirtualDesktopSetting {
   enabled: boolean;
@@ -71,4 +84,9 @@ export function projectVirtualDesktop(configuration: unknown): VirtualDesktopSet
 /** Whether a string names a desktop operation. */
 export function isVirtualDesktopOp(value: unknown): value is VirtualDesktopOp {
   return typeof value === "string" && (VIRTUAL_DESKTOP_OPS as readonly string[]).includes(value);
+}
+
+/** Whether a string names an operation of the user's viewer. */
+export function isViewerOp(value: unknown): value is VirtualDesktopViewerOp {
+  return typeof value === "string" && (VIRTUAL_DESKTOP_VIEWER_OPS as readonly string[]).includes(value);
 }

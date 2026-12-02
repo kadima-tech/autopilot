@@ -3,6 +3,8 @@
 # for it. The worker reads the screen and sends input over VNC only.
 set -eu
 : "${VNC_PASSWORD:?the worker sets VNC_PASSWORD}"
+# A kept desktop that stopped and started again finds the old screen's lock behind.
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
 Xvfb :0 -screen 0 "${SCREEN_SIZE:-1440x900x24}" -nolisten tcp -ac >/tmp/xvfb.log 2>&1 &
 i=0
 until xdpyinfo -display :0 >/dev/null 2>&1; do

@@ -12,7 +12,7 @@ import { WorkstreamTurnSource } from "./chat/sources/workstream";
 import { CommandService } from "./commands";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import type { DesktopHub } from "./virtual-desktop";
+import { workstreamDesktop, type DesktopHub } from "./virtual-desktop";
 import { advertisedDesktopKinds } from "./worker-hub";
 
 const run = promisify(execFile);
@@ -155,4 +155,65 @@ test("a worker's desktop kinds: none without the capability, macOS only from a w
   assert.deepEqual(advertisedDesktopKinds({ desktop: false, desktopKinds: ["container"] }), []);
   assert.deepEqual(advertisedDesktopKinds({ desktop: true }), ["macos"]);
   assert.deepEqual(advertisedDesktopKinds({ desktop: true, desktopKinds: ["container", "microvm", "vmware"] }), ["container", "microvm"]);
+});
+
+test("the brief tells a Linux run to leave the app open for the user and a macOS run it is deleted", async (t) => {
+  const linux = await (await fixture(t, { enabled: true })).lease();
+  assert.match(linux.task.objective, /suspended and kept for the user/);
+  assert.match(linux.task.objective, /do not `stop` the desktop/);
+  const mac = await (await fixture(t, { enabled: true, kind: "macos" })).lease();
+  assert.match(mac.task.objective, /deleted when this run ends/);
+});
+
+test("the agent's tool never takes a viewer operation", async (t) => {
+  const f = await fixture(t, { enabled: true });
+  const lease = await f.lease();
+  for (const op of ["frame", "input", "resume", "release"]) {
+    assert.equal((await f.commands.desktopTool({ token: lease.tools!.token, op, body: {} })).ok, false, op);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test("the user's viewer reads, opens and drives the kept desktop on the computer that ran the work", async (t) => {
+  const f = await fixture(t, { enabled: true, kind: "microvm" });
+  const lease = await f.lease();
+  const workstreamId = String(
+    (await f.db.one<{ workstream_id: string }>(`select workstream_id from runs where id = $1`, [String(lease.runId)]))!.workstream_id,
+  );
+  await f.db.rows(`update runs set runtime_id = 'rt_1' where id = $1`, [String(lease.runId)]);
+  const calls: DesktopCall[] = [];
+  const hub: DesktopHub = {
+    desktopExec: async (input) => {
+      calls.push(input);
+      if (input.op === "frame") return { ok: true, detail: "1440×900", screenshot: { name: "desktop.png", mimeType: "image/png", data: "iVBORw0KGgo=" } };
+      if (input.op === "state") return { ok: true, detail: "The desktop is suspended; open it to try the work.", output: '{"state":"suspended"}' };
+      if (input.op === "resume") return { ok: true, detail: "The desktop is open.", output: '{"state":"running"}' };
+      return { ok: true, detail: `did ${input.op}` };
+    },
+  };
+
+  assert.deepEqual(await workstreamDesktop(f.db, hub, workstreamId, "state"), {
+    ok: true,
+    state: "suspended",
+    detail: "The desktop is suspended; open it to try the work.",
+  });
+  assert.equal(((await workstreamDesktop(f.db, hub, workstreamId, "resume")) as { state: string }).state, "running");
+  const frame = await workstreamDesktop(f.db, hub, workstreamId, "frame");
+  assert.ok("frame" in frame && frame.frame.subarray(1, 4).toString() === "PNG");
+  const sent = await workstreamDesktop(f.db, hub, workstreamId, "input", { events: [{ type: "pointer", x: 3, y: 4, buttons: 1 }, { type: "key", key: "ctrl+a" }] });
+  assert.equal(sent.ok, true);
+
+  assert.deepEqual(
+    calls.map((call) => [call.op, call.runtimeId, call.runId, call.workstreamId]),
+    ["state", "resume", "frame", "input"].map((op) => [op, "rt_1", "", workstreamId]),
+  );
+  assert.equal(calls[3]!.args.events instanceof Array, true);
+
+  const bad = await workstreamDesktop(f.db, hub, workstreamId, "input", { events: [{ type: "exec", command: "rm -rf /" }] });
+  assert.deepEqual([bad.ok, (bad as { status: number }).status], [false, 400]);
+  assert.equal(calls.length, 4, "an event the viewer does not send never reaches the computer");
+  assert.deepEqual(await workstreamDesktop(f.db, hub, "ws_missing", "state"), { ok: false, status: 404, error: "Unknown workstream" });
+  const offline = await workstreamDesktop(f.db, null, workstreamId, "state");
+  assert.equal((offline as { state: string }).state, "unavailable");
+  assert.equal((await workstreamDesktop(f.db, null, workstreamId, "resume")).ok, false);
 });
