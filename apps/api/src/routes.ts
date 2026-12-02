@@ -26,15 +26,7 @@ import { listProjectMcps } from "./domain/project-mcps";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { listGrants } from "./domain/access-grant-store";
 import { listAccessInventory } from "./domain/access-inventory";
-import { getVaultRotation } from "./domain/vault-settings";
-import {
-  getBrokerSettings,
-  mintBrokerToken,
-  recordBillingEvidence,
-  revokeBrokerAccount,
-  saveBrokerAccount,
-  saveBrokerVaultKey,
-} from "./domain/credential-broker";
+import { mintBrokerToken } from "./domain/credential-broker";
 import { trackerDriver } from "./domain/trackers";
 import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
@@ -44,7 +36,6 @@ import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domai
 import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
-import { getProjectVault } from "./domain/project-vault";
 import {
   listHarnessViews,
   listProjectViews,
@@ -220,12 +211,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return { project };
   });
 
-  app.get("/api/projects/:id/vault", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
-    if (!project) return reply.code(404).send({ error: "not found" });
-    return { vault: await getProjectVault(db, req.params.id) };
-  });
-
   /**
    * The project's MCP servers for its MCPs tab: each one's state, which of its
    * credentials are stored (never a value) and the agents granted it, plus the
@@ -349,15 +334,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   /**
-   * Ciphertext for the one client action that rotates the vault key.
-   *
-   * The native app opens each value locally, generates a new key, re-encrypts
-   * and sends the result back as one atomic command. The control plane never
-   * sees a key or a plaintext value on this path.
-   */
-  app.get("/api/vault/rotation", async () => getVaultRotation(db));
-
-  /**
    * Environment access grants. The app reads them, stores an issued credential
    * (ciphertext only), marks a setup step the user performed, and revokes.
    * Identity and write decisions are approvals, decided where every approval
@@ -401,12 +377,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   );
 
   /**
-   * The credential broker's Settings read: accounts, harness readiness and the
-   * broker's public key. Metadata only; a refresh or access token never appears.
-   */
-  app.get("/api/broker/settings", async () => getBrokerSettings(db));
-
-  /**
    * The mint endpoint workers call. It is public at the auth layer because the
    * bearer capability minted for one lease is the authority, not the operator
    * session: a Grok helper runs as a child of the harness and has no session.
@@ -437,85 +407,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     // written to the event stream; the worker keeps it in memory only.
     return { ok: true, ...result.token };
   });
-
-  /** Seal the install vault key to the broker's X25519 public key. */
-  app.post("/api/broker/vault-key", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await saveBrokerVaultKey(db, {
-      envelope: body.envelope,
-      fingerprint: body.fingerprint,
-    });
-    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-    return { ok: true, fingerprint: result.fingerprint };
-  });
-
-  /** Connect (or reconnect) one subscription account. */
-  app.post("/api/broker/accounts", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await saveBrokerAccount(db, {
-      harnessId: body.harnessId,
-      displayName: body.displayName,
-      accountId: body.accountId,
-      planType: body.planType,
-      profileId: body.profileId,
-      ciphertext: body.ciphertext,
-      tokenEndpoint: body.tokenEndpoint,
-      clientId: body.clientId,
-      oauthScope: body.oauthScope,
-    });
-    if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-    void hub.pushVault().catch(() => undefined);
-    return { ok: true, account: result.account };
-  });
-
-  /** Reconnect keeps the same row; the id is the stable identity. */
-  app.post(
-    "/api/broker/accounts/:id/reconnect",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const existing = await db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [
-        req.params.id,
-      ]);
-      if (!existing) return reply.code(404).send({ ok: false, error: "Unknown subscription account" });
-      const result = await saveBrokerAccount(db, {
-        harnessId: existing.harness_id,
-        displayName: body.displayName ?? existing.display_name,
-        accountId: existing.account_id,
-        planType: body.planType ?? existing.plan_type,
-        ciphertext: body.ciphertext,
-        tokenEndpoint: body.tokenEndpoint ?? existing.token_endpoint,
-        clientId: body.clientId ?? existing.client_id,
-        oauthScope: body.oauthScope ?? existing.oauth_scope,
-      });
-      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      void hub.pushVault().catch(() => undefined);
-      return { ok: true, account: result.account };
-    },
-  );
-
-  app.post(
-    "/api/broker/accounts/:id/revoke",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const result = await revokeBrokerAccount(db, req.params.id);
-      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
-      // Connected runtimes learn the change, so they read (or stop reading) its allowance.
-      void hub.pushVault().catch(() => undefined);
-      return { ok: true, account: result.account };
-    },
-  );
-
-  /**
-   * Record that a live billing test passed. Only an explicit operator action
-   * can move a harness from credit-backed labelling to "subscription proven".
-   */
-  app.post(
-    "/api/broker/accounts/:id/billing-evidence",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const result = await recordBillingEvidence(db, req.params.id);
-      if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
-      return { ok: true, account: result.account };
-    },
-  );
 
   // Harnesses are detected on each runtime and overlaid onto the platform's
   // catalogue, so "not installed" is a first-class state rather than a 404.

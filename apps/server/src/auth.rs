@@ -33,7 +33,8 @@ pub struct AuthConfig {
     pub worker_token: Option<String>,
 }
 
-fn secret(read: &impl Fn(&str) -> Option<String>, name: &str) -> anyhow::Result<Option<String>> {
+/// `NAME_FILE`'s contents, else `NAME`: an operator secret kept out of the database.
+pub fn secret(read: &impl Fn(&str) -> Option<String>, name: &str) -> anyhow::Result<Option<String>> {
     if let Some(file) = read(&format!("{name}_FILE")).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
         let value = std::fs::read_to_string(&file)
             .map_err(|err| anyhow::anyhow!("{name}_FILE ({file}) could not be read: {err}"))?

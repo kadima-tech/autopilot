@@ -14,18 +14,14 @@ import {
   billedToApiCredits,
   brokerUsageProfiles,
   exchangeRefreshToken,
-  getBrokerSettings,
   issueBrokerCapability,
   mintBrokerToken,
   mintUsageToken,
-  recordBillingEvidence,
   resolveBilling,
-  revokeBrokerAccount,
-  saveBrokerAccount,
-  saveBrokerVaultKey,
 } from "./credential-broker";
 import { rotateVault } from "./harness-credentials";
 import { listAccounts } from "./accounts";
+import { revokeBrokerAccount, sealBrokerVaultKey, storeBrokerAccount } from "./testing";
 
 interface Fixture {
   db: Db;
@@ -67,18 +63,14 @@ async function fixture(t: test.TestContext, options: { adapter?: "codex" | "grok
       values ('rt_1','Worker','host','darwin','arm64','token','online','x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8','rtfp-0000-0000-0000-0000-0000','approved');
   `);
 
-  const envelope = await sealVaultKeyForRecipient(vaultKey, publicKey);
-  await saveBrokerVaultKey(db, { envelope });
-  const ciphertext = await encryptHarnessCredential(vaultKey, "refresh-token-1");
-  const saved = await saveBrokerAccount(db, {
+  await sealBrokerVaultKey(db, await sealVaultKeyForRecipient(vaultKey, publicKey));
+  const accountId = await storeBrokerAccount(db, {
     harnessId: adapter,
     displayName: "Personal",
     accountId: "acct_1",
     planType: "plus",
-    ciphertext,
+    ciphertext: await encryptHarnessCredential(vaultKey, "refresh-token-1"),
   });
-  assert.equal(saved.ok, true);
-  if (!saved.ok) throw new Error("account was not saved");
 
   const leaseId = "lease_1";
   await db.rows(
@@ -90,16 +82,16 @@ async function fixture(t: test.TestContext, options: { adapter?: "codex" | "grok
     mode: "subscription" as const,
     label: "Subscription usage (unverified)",
     source: "profile" as const,
-    accountId: saved.account.id,
+    accountId,
   };
-  const account = await db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [saved.account.id]);
+  const account = await db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [accountId]);
   const capability = await issueBrokerCapability(db, { leaseId, billing, account });
   assert.ok(capability);
   return {
     db,
     env,
     vaultKey,
-    accountId: saved.account.id,
+    accountId,
     leaseId,
     brokerToken: capability!.token,
   };
@@ -238,8 +230,7 @@ test("a revoked runtime or account cannot mint", async (t) => {
   if (!denied.ok) assert.equal(denied.code, "capability_invalid");
 
   await f.db.rows(`update runtimes set approval_state = 'approved' where id = 'rt_1'`);
-  const revoked = await revokeBrokerAccount(f.db, f.accountId);
-  assert.equal(revoked.ok, true);
+  await revokeBrokerAccount(f.db, f.accountId);
   const row = await f.db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [f.accountId]);
   assert.equal(row?.ciphertext, null);
   const deniedAgain = await mintBrokerToken(f.db, f.brokerToken, { env: f.env });
@@ -295,17 +286,6 @@ test("billing defaults to credits and a subscription failure never falls back", 
     profileSettings: { billingMode: "subscription" },
   });
   assert.equal(unsupported.ok, false);
-});
-
-test("billing evidence stays unproven until an operator records it", async (t) => {
-  const f = await fixture(t);
-  const settings = await getBrokerSettings(f.db, f.env);
-  assert.equal(settings.available, true);
-  assert.equal(settings.vaultKeySealed, true);
-  assert.equal(settings.harnesses.find((h) => h.harnessId === "codex")?.billingLabel, "Subscription usage (unverified)");
-  const recorded = await recordBillingEvidence(f.db, f.accountId);
-  assert.equal(recorded.ok, true);
-  if (recorded.ok) assert.equal(recorded.account.billingLabel, "Subscription usage");
 });
 
 test("vault rotation must cover the broker or it refuses the write", async (t) => {
@@ -472,14 +452,13 @@ test("each account bills itself: a run uses its profile's subscription, an API-k
     insert into harness_profiles (id, harness_id, name) values
       ('prof_personal','codex','Personal'), ('prof_work','codex','Work'), ('prof_key','codex','API key');
   `);
-  const second = await saveBrokerAccount(f.db, {
+  await storeBrokerAccount(f.db, {
     harnessId: "codex",
     displayName: "Work",
     accountId: "acct_2",
     profileId: "prof_work",
     ciphertext: await encryptHarnessCredential(f.vaultKey, "refresh-token-work"),
   });
-  assert.equal(second.ok, true, second.ok ? "" : second.error);
   await f.db.rows(`update broker_accounts set profile_id = 'prof_personal' where account_id = 'acct_1'`);
   await f.db.rows(
     `insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext)

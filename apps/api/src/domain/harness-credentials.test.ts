@@ -29,7 +29,6 @@ import {
 } from "./harness-credentials";
 import { decideApproval, storeClientDevice } from "./testing";
 import { importProfile, listProfiles } from "./harness-profiles";
-import { getVaultRotation } from "./vault-settings";
 
 /** Whether the vault holds a wrapped copy of its key for this runtime or device. */
 async function holdsWrap(db: Db, kind: "runtime" | "device", id: string): Promise<boolean> {
@@ -493,9 +492,9 @@ test("vault rotation re-wraps every remaining device and a revoked runtime canno
   // Revoke one runtime before rotating. Its wrap is gone, and it must never
   // receive the new one.
   await decideApproval(db, "runtime", "rt_revoked", "removed");
-  const rotationRead = await getVaultRotation(db);
-  assert.equal(rotationRead.credentials.length, 1);
-  const rowId = rotationRead.credentials[0]!.id;
+  const stored = await db.rows<any>(`select id from harness_credentials`);
+  assert.equal(stored.length, 1);
+  const rowId = String(stored[0].id);
 
   const newVaultKey = await createVaultKey();
   const newCiphertext = await encryptHarnessCredential(

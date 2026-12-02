@@ -30,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_", "bracct_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -297,6 +297,7 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(runtimes(&server, &db).await);
     failures.extend(investigations(&server, &db).await);
     failures.extend(vault(&server, &db).await);
+    failures.extend(broker(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -1328,5 +1329,145 @@ async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("GET", "/api/vault", None).await;
     check.same("GET", "/api/accounts", None).await;
     check.same("GET", "/api/vault/settings", None).await;
+    check.finish()
+}
+
+/// The credential broker in Settings (its read, the sealed vault key,
+/// connecting, reconnecting and revoking accounts, billing evidence), a
+/// project's vault and the vault-key rotation read, with the ledger entries
+/// and the refresh lineage each write ends.
+async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "broker");
+    let ciphertext = |text: &str| json!({ "v": 1, "alg": "xchacha20poly1305-ietf", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ciphertext": text });
+    let sealed = json!({ "v": 1, "alg": "x25519-xsalsa20-poly1305-sealedbox", "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "ciphertext": "c2VhbGVk" });
+    let valid = ciphertext("Y2lwaGVy").to_string();
+    for statement in [
+        format!("update harness_credentials set ciphertext = '{valid}'::jsonb where id = 'hcred_1'"),
+        format!("update broker_accounts set ciphertext = '{valid}'::jsonb where id in ('brk_sub', 'brk_gone')"),
+        "insert into repos (id, project_id, name, mirror_path, sort_order, created_at) values
+           ('repo_web', 'proj_notes', 'web', '/tmp/web', 1, now() - interval '1 day'),
+           ('repo_api', 'proj_notes', 'api', '/tmp/api', 0, now())".to_string(),
+        format!(
+            "insert into project_vault_files (id, project_id, repo_id, rel_path, vault_id, ciphertext, size, sha256, mode, source_machine, created_at, updated_at) values
+               ('pvf_env', 'proj_notes', 'repo_web', '.env', 'vault_install', '{valid}'::jsonb, 12, '{sha}', 384, 'mach_studio', now() - interval '1 hour', now()),
+               ('pvf_local', 'proj_notes', 'repo_api', 'config/local.json', 'vault_install', '{{}}'::jsonb, 3, '{sha}', 420, '', now(), now()),
+               ('pvf_lost', 'proj_notes', 'repo_api', '.env', 'vault_install', '{valid}'::jsonb, 5, '{sha}', 384, 'mach_gone', now(), now())",
+            sha = "a".repeat(64)
+        ),
+        "insert into repo_local_sources (repo_id, machine_id, path, created_at) values
+           ('repo_web', 'mach_studio', '/Users/me/web', now() - interval '1 hour'),
+           ('repo_web', 'mach_other', '/Users/other/web', now() - interval '1 hour'),
+           ('repo_api', 'mach_gone', '/srv/api', now())".to_string(),
+        "insert into client_devices (id, name, host, public_key, fingerprint, approval_state, machine_id)
+           values ('cdev_other', '  ', 'Laptop.local', 'x25519:MDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSElKS0xNTk8', 'rtfp-other', 'approved', 'mach_other')".to_string(),
+        format!(
+            "insert into access_grants (id, project_id, environment, environment_key, kind, identity, ciphertext) values
+               ('agr_ok', 'proj_notes', 'Production', 'production', 'database', 'reader', '{valid}'::jsonb),
+               ('agr_bad', 'proj_notes', 'Staging', 'staging', 'database', 'reader', '{{\"v\": 2}}'::jsonb)"
+        ),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/broker/settings", None).await;
+    check.same("GET", "/api/vault/rotation", None).await;
+    check.same("GET", "/api/projects/proj_notes/vault", None).await;
+    check.same("GET", "/api/projects/proj_other/vault", None).await;
+    check.same("GET", "/api/projects/proj_missing/vault", None).await;
+
+    for body in [
+        None,
+        Some(json!({ "envelope": { "v": 1 } })),
+        Some(json!({ "envelope": sealed, "fingerprint": 42 })),
+        Some(json!({ "envelope": sealed, "fingerprint": format!("  bkfp-{}  ", "f".repeat(300)) })),
+    ] {
+        check.same("POST", "/api/broker/vault-key", body).await;
+    }
+
+    sqlx::query("insert into harness_profiles (id, harness_id, name) values ('prof_grok', 'grok', 'Grok work')").execute(db).await.unwrap();
+    for body in [
+        json!({}),
+        json!({ "harnessId": "claude", "accountId": "a", "ciphertext": ciphertext("Y2lwaGVy") }),
+        json!({ "harnessId": "codex", "accountId": "   ", "ciphertext": ciphertext("Y2lwaGVy") }),
+        json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": { "v": 1 } }),
+        json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("Y2lwaGVy"), "profileId": "prof_grok" }),
+        json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("Y2lwaGVy"), "profileId": "prof_missing" }),
+    ] {
+        check.same("POST", "/api/broker/accounts", Some(body)).await;
+    }
+    let grok = check
+        .same(
+            "POST",
+            "/api/broker/accounts",
+            Some(json!({
+                "harnessId": "grok", "accountId": "  acct_grok  ", "ciphertext": ciphertext("Z3Jvaw"), "profileId": " prof_grok ",
+                "displayName": format!("  {}  ", "Grök ".repeat(30)), "planType": "  ", "tokenEndpoint": "https://grok.example/token", "clientId": 7,
+            })),
+        )
+        .await;
+    let grok = id_of(&grok, "/account/id");
+    let codex = check
+        .same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("Y29kZXg"), "planType": "pro" })))
+        .await;
+    let codex = id_of(&codex, "/account/id");
+    for statement in [
+        format!("insert into broker_refresh_leases (account_id, owner_id, generation, expires_at) values ('{codex}', 'broker_owner_x', 1, now() + interval '1 minute')"),
+        format!("insert into broker_refresh_attempts (id, account_id, owner_id, generation_before) values ('bratt_1', '{codex}', 'broker_owner_x', 1)"),
+        format!("update broker_accounts set status = 'needs_reconnect', status_reason = 'refresh_token_reused' where id = '{codex}'"),
+    ] {
+        sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/broker/settings", None).await;
+    // Enrolling the same vendor account again is a reconnect of the same row.
+    check
+        .same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "codex", "accountId": "acct_new", "ciphertext": ciphertext("YWdhaW4"), "displayName": "Again" })))
+        .await;
+
+    check.same("POST", &format!("/api/broker/accounts/{grok}/reconnect"), Some(json!({ "ciphertext": ciphertext("bmV3") }))).await;
+    check
+        .same(
+            "POST",
+            &format!("/api/broker/accounts/{codex}/reconnect"),
+            Some(json!({ "ciphertext": ciphertext("bmV3"), "displayName": null, "planType": "team", "oauthScope": "openid" })),
+        )
+        .await;
+    check.same("POST", &format!("/api/broker/accounts/{codex}/reconnect"), Some(json!({ "ciphertext": "plain" }))).await;
+    check.same("POST", &format!("/api/broker/accounts/{codex}/reconnect"), None).await;
+    check.same("POST", "/api/broker/accounts/brk_missing/reconnect", Some(json!({ "ciphertext": ciphertext("bmV3") }))).await;
+
+    check.same("POST", &format!("/api/broker/accounts/{codex}/billing-evidence"), None).await;
+    check.same("POST", "/api/broker/accounts/brk_missing/billing-evidence", None).await;
+    check.same("POST", &format!("/api/broker/accounts/{grok}/revoke"), None).await;
+    check.same("POST", "/api/broker/accounts/brk_old/revoke", None).await;
+    check.same("POST", "/api/broker/accounts/brk_missing/revoke", None).await;
+    // A revoked account is connected again by enrolling it.
+    check.same("POST", "/api/broker/accounts", Some(json!({ "harnessId": "grok", "accountId": "acct_grok", "ciphertext": ciphertext("YmFjaw") }))).await;
+    // The rotation read lists accounts by id, so leave one generated id in it.
+    check.same("POST", &format!("/api/broker/accounts/{codex}/revoke"), None).await;
+
+    check.same("GET", "/api/broker/settings", None).await;
+    check.same("GET", "/api/vault/rotation", None).await;
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select json_build_array(account_id, display_name, profile_id, generation, ciphertext, token_endpoint, oauth_scope, client_id,
+                access_ciphertext is null, live_billing_tested_at is not null)
+           from broker_accounts order by account_id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    check.observe("broker accounts as stored", None, (200, Value::Array(rows)));
+    let lineage: Vec<(String, Option<String>)> =
+        sqlx::query_as("select outcome, (select owner_id from broker_refresh_leases) from broker_refresh_attempts order by id").fetch_all(db).await.unwrap();
+    check.observe("refresh lineage after the reconnect", None, (200, json!(lineage)));
+    let sealed_row: Vec<(String, Value, Option<String>)> = sqlx::query_as("select id, envelope, fingerprint from broker_vault_keys").fetch_all(db).await.unwrap();
+    check.observe("sealed vault key", None, (200, json!(sealed_row)));
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where action like 'broker.%' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("broker audit entries", None, (200, audit));
     check.finish()
 }

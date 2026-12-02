@@ -13,7 +13,6 @@
  */
 
 import {
-  HARNESS_CATALOG,
   credentialSpecForKind,
   isCredentialCiphertext,
   isRecoveryWrap,
@@ -26,7 +25,6 @@ import {
   type RotatedCredential,
   type SealedBoxEnvelope,
   type VaultRecipient,
-  type VaultRotationCredential,
   type VaultView,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -42,10 +40,6 @@ export { INSTALL_VAULT_ID } from "./vault-constants";
 type Row = Record<string, any>;
 
 /** The catalogue name, for a Settings row; the id is the fallback. */
-function harnessName(harnessId: string): string {
-  return HARNESS_CATALOG.find((harness) => harness.id === harnessId)?.name ?? harnessId;
-}
-
 export type CredentialResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 function validRecipient(value: unknown): value is VaultRecipient {
@@ -332,31 +326,6 @@ export async function saveCredential(
       createdAt: toIso(row?.created_at) ?? new Date().toISOString(),
     },
   };
-}
-
-/** Ciphertext only, for the one client action that re-encrypts the vault. */
-export async function listRotationCredentials(db: Db): Promise<VaultRotationCredential[]> {
-  const rows = await db.rows<Row>(
-    `select hc.id, hc.profile_id, hp.name as profile_name, hc.harness_id, hc.kind, hc.ciphertext
-       from harness_credentials hc
-       join harness_profiles hp on hp.id = hc.profile_id
-      order by hc.harness_id, hc.kind, hp.name`,
-  );
-  const out: VaultRotationCredential[] = [];
-  for (const row of rows) {
-    const spec = credentialSpecForKind(row.kind);
-    if (!spec || !isCredentialCiphertext(row.ciphertext)) continue;
-    out.push({
-      id: String(row.id),
-      profileId: String(row.profile_id),
-      profileName: typeof row.profile_name === "string" ? row.profile_name : String(row.profile_id),
-      harnessId: spec.harnessId,
-      harnessName: harnessName(spec.harnessId),
-      kind: spec.kind,
-      ciphertext: row.ciphertext,
-    });
-  }
-  return out;
 }
 
 /**
