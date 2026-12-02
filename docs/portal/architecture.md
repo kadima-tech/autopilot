@@ -132,6 +132,3 @@ forge" is enforced by tests rather than left to review. See
   how it asks for more.
 - [Deployment](../deployment.md): running the control plane and workers as
   containers.
-- Background, not checked by `pnpm docs:check`:
-  [Current architecture assessment](../architecture/05-current-architecture.md),
-  a point-in-time review with line-level citations.

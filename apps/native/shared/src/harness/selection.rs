@@ -628,7 +628,7 @@ mod tests {
             view.instance_labels,
             [
                 "Project default",
-                "Claude Code · sjaak@kadima.tech — Claude Max",
+                "Claude Code · sam@example.com — Claude Max",
                 "Claude Code · home",
                 "Codex · team",
             ]
@@ -637,7 +637,7 @@ mod tests {
             view.instance_short_labels,
             [
                 "Project default",
-                "Claude Code · sjaak@kadima.tech",
+                "Claude Code · sam@example.com",
                 "Claude Code · home",
                 "Codex",
             ]
@@ -667,7 +667,7 @@ mod tests {
             }
         );
         let view = selection.view(&ctx);
-        assert_eq!(view.summary(), "Claude Code · sjaak@kadima.tech · opus");
+        assert_eq!(view.summary(), "Claude Code · sam@example.com · opus");
         assert_eq!(view.adapter, "claude");
         assert_eq!(view.refresh, Some("Refresh"));
         // The project's saved model applies to a newly chosen harness.

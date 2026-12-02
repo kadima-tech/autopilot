@@ -99,7 +99,7 @@ test("without an environment token the provider uses the app's GitHub connection
   process.env.PATH = "/nonexistent"; // no `gh` CLI to fall back to
   globalThis.fetch = (async (_url: string, init?: { headers?: Record<string, string> }) => {
     const ok = init?.headers?.authorization === "Bearer gho_from_app";
-    return new Response(JSON.stringify(ok ? { login: "sjaakiejj" } : {}), { status: ok ? 200 : 401 });
+    return new Response(JSON.stringify(ok ? { login: "octocat" } : {}), { status: ok ? 200 : 401 });
   }) as typeof fetch;
 
   let lookups = 0;
@@ -111,7 +111,7 @@ test("without an environment token the provider uses the app's GitHub connection
   assert.equal(first, "gho_from_app");
   assert.equal(second, "gho_from_app");
   assert.equal(lookups, 1, "concurrent callers share one lookup, so a refresh token is used once");
-  assert.equal((await github.detect()).account, "sjaakiejj");
+  assert.equal((await github.detect()).account, "octocat");
   assert.equal((await github.gitEnv("git@github.com:kadima-tech/autopilot.git")).AUTOPILOT_GITHUB_TOKEN, "gho_from_app");
   assert.deepEqual(await github.gitEnv("https://gitlab.com/a/b.git"), {});
 

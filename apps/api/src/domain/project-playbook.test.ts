@@ -153,7 +153,7 @@ test("an operator's project.update keeps the marks of entries it did not change"
   await f.record({ field: "capture", command: CAPTURE });
   await f.record({ field: "build", command: "pnpm build" });
   const update = (playbook: Record<string, unknown>) =>
-    f.commands.execute(parseCommand({ type: "project.update", payload: { projectId: "proj_1", configuration: { playbook } } } as any), "Sjaak Meulen");
+    f.commands.execute(parseCommand({ type: "project.update", payload: { projectId: "proj_1", configuration: { playbook } } } as any), "Sam Rivera");
 
   assert.equal((await update({ test: "pnpm test", capture: CAPTURE, build: "pnpm build:all" })).ok, true);
   const stored = await f.configuration();

@@ -144,7 +144,7 @@ pub fn machine_id_from_raw(raw: &str) -> Option<String> {
     Some(format!("mach_{}", &hex[..20]))
 }
 
-/// `Sjaaks-MacBook-Pro-2.home` and `sjaaks-macbook-pro-2.local` are one host.
+/// `Sams-MacBook-Pro-2.home` and `sams-macbook-pro-2.local` are one host.
 pub fn short_host_name(host: Option<&str>) -> Option<String> {
     let value = host.unwrap_or_default().trim().to_lowercase();
     if value.is_empty() || value == "localhost" {
@@ -327,7 +327,7 @@ mod tests {
             machine_id_from_raw("abcdef12-3456-7890-abcd-ef1234567890")
         );
         assert_eq!(machine_id_from_raw("   "), None);
-        assert_eq!(short_host_name(Some("Sjaaks-MacBook-Pro-2.home")), Some("sjaaks-macbook-pro-2".into()));
+        assert_eq!(short_host_name(Some("Sams-MacBook-Pro-2.home")), Some("sams-macbook-pro-2".into()));
         assert_eq!(short_host_name(Some("localhost")), None);
     }
 

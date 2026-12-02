@@ -542,7 +542,7 @@ test("a human can skip the design gate with a reason, delegate, and re-enable it
 
 test("an open split refuses to start a worker; accepting the risk records it and starts through the normal path", async (t) => {
   const f = await startFixture(t, { autonomy: "review" });
-  const run = (type: string, payload: Record<string, unknown>, actor = "Sjaak Meulen") =>
+  const run = (type: string, payload: Record<string, unknown>, actor = "Sam Rivera") =>
     f.commands.execute(parseCommand({ type, payload } as any), actor);
   const discovery = {
     status: "split_proposed",
@@ -579,7 +579,7 @@ test("an open split refuses to start a worker; accepting the risk records it and
   assert.equal(view?.discovery?.status, "risk_accepted");
   assert.equal(view?.discovery?.label, "Implementing · Risk accepted");
   assert.equal(view?.discovery?.decision?.kind, "accept_risk");
-  assert.equal(view?.discovery?.decision?.decidedBy, "Sjaak Meulen");
+  assert.equal(view?.discovery?.decision?.decidedBy, "Sam Rivera");
   assert.ok(view?.discovery?.decision?.decidedAt);
   assert.deepEqual(view?.discovery?.decision?.accepted.sort(), [
     "Duplicate customer webhooks on replay",

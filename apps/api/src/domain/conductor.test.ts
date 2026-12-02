@@ -31,31 +31,31 @@ const PNG_1X1 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lz1nWQAAAABJRU5ErkJggg==";
 
 test("organizationFromRemote understands https, scp and ssh remotes", () => {
-  assert.equal(organizationFromRemote("https://github.com/kadima-tech/admin-ui.git"), "kadima-tech");
-  assert.equal(organizationFromRemote("git@github.com:kadima-tech/canvas-ai.git"), "kadima-tech");
+  assert.equal(organizationFromRemote("https://github.com/kadima-tech/back-office.git"), "kadima-tech");
+  assert.equal(organizationFromRemote("git@github.com:kadima-tech/storefront.git"), "kadima-tech");
   assert.equal(organizationFromRemote("ssh://git@gitlab.com/veedstudio/app.git"), "veedstudio");
   assert.equal(organizationFromRemote("https://gitlab.com/group/subgroup/repo.git"), "group");
-  assert.equal(organizationFromRemote("/Volumes/Development/Web/Kadima/admin-ui"), null);
+  assert.equal(organizationFromRemote("/Volumes/Code/acme/back-office"), null);
   assert.equal(organizationFromRemote(null), null);
 });
 
 test("normalizeRemoteUrl makes equivalent spellings compare equal", () => {
   assert.equal(
-    normalizeRemoteUrl("https://github.com/Kadima-Tech/Admin-UI.git"),
-    normalizeRemoteUrl("git@github.com:kadima-tech/admin-ui.git"),
+    normalizeRemoteUrl("https://github.com/Kadima-Tech/Back-Office.git"),
+    normalizeRemoteUrl("git@github.com:kadima-tech/back-office.git"),
   );
   assert.notEqual(
-    normalizeRemoteUrl("https://github.com/kadima-tech/admin-ui.git"),
-    normalizeRemoteUrl("https://github.com/kadima-tech/canvas-ai.git"),
+    normalizeRemoteUrl("https://github.com/kadima-tech/back-office.git"),
+    normalizeRemoteUrl("https://github.com/kadima-tech/storefront.git"),
   );
 });
 
 function row(overrides: Partial<ConductorRepoRow> = {}): ConductorRepoRow {
   return {
     id: "repo-1",
-    name: "admin-ui",
-    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
-    rootPath: "/tmp/admin-ui",
+    name: "back-office",
+    remoteUrl: "https://github.com/kadima-tech/back-office.git",
+    rootPath: "/tmp/back-office",
     defaultBranch: "main",
     displayOrder: 0,
     hidden: false,
@@ -69,7 +69,7 @@ function row(overrides: Partial<ConductorRepoRow> = {}): ConductorRepoRow {
 function existing(overrides: Partial<ExistingProjectRow> = {}): ExistingProjectRow {
   return {
     id: "proj_1",
-    slug: "admin-ui",
+    slug: "back-office",
     organization: "kadima-tech",
     externalSource: null,
     externalId: null,
@@ -100,7 +100,7 @@ test("buildConductorCandidates carries open workspace rows for import", () => {
             name: "warsaw-v2",
             branch: "scroll-to-bottom-btn",
             baseBranch: "main",
-            path: "/tmp/admin-ui/warsaw-v2",
+            path: "/tmp/back-office/warsaw-v2",
             state: "ready",
             archived: false,
             updatedAt: "2026-11-08T01:00:00.000Z",
@@ -118,13 +118,13 @@ test("buildConductorCandidates carries open workspace rows for import", () => {
       name: "warsaw-v2",
       branch: "scroll-to-bottom-btn",
       baseBranch: "main",
-      path: "/tmp/admin-ui/warsaw-v2",
+      path: "/tmp/back-office/warsaw-v2",
       state: "ready",
       archived: false,
       updatedAt: "2026-11-08T01:00:00.000Z",
       status: "in-progress",
       session: null,
-      remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+      remoteUrl: "https://github.com/kadima-tech/back-office.git",
       changes: null,
     },
   ]);
@@ -141,7 +141,7 @@ test("buildConductorCandidates detects imports by external id and by remote spel
 
   const byRemote = buildConductorCandidates(
     [row()],
-    [existing({ remoteUrl: "git@github.com:kadima-tech/admin-ui.git" })],
+    [existing({ remoteUrl: "git@github.com:kadima-tech/back-office.git" })],
     () => true,
   )[0]!;
   assert.equal(byRemote.alreadyImported, true);
@@ -183,7 +183,7 @@ test("readConductorRepos reads the live-shaped catalog and aggregates workspaces
     `);
     database
       .prepare(`insert into repos (id, remote_url, name, default_branch, root_path, display_order, hidden) values (?,?,?,?,?,?,?)`)
-      .run("r1", "https://github.com/kadima-tech/admin-ui.git", "admin-ui", "main", "/tmp/admin-ui", 0, 0);
+      .run("r1", "https://github.com/kadima-tech/back-office.git", "back-office", "main", "/tmp/back-office", 0, 0);
     database
       .prepare(`insert into repos (id, remote_url, name, default_branch, root_path, display_order, hidden) values (?,?,?,?,?,?,?)`)
       .run("r2", null, "notes", "development", null, 1, 1);
@@ -199,9 +199,9 @@ test("readConductorRepos reads the live-shaped catalog and aggregates workspaces
     assert.equal(rows.length, 2);
     assert.deepEqual(rows[0], {
       id: "r1",
-      name: "admin-ui",
-      remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
-      rootPath: "/tmp/admin-ui",
+      name: "back-office",
+      remoteUrl: "https://github.com/kadima-tech/back-office.git",
+      rootPath: "/tmp/back-office",
       defaultBranch: "main",
       displayOrder: 0,
       hidden: false,
@@ -247,7 +247,7 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
       "warsaw-v2",
       "scroll-to-bottom-btn",
       "main",
-      "/tmp/admin-ui/warsaw-v2",
+      "/tmp/back-office/warsaw-v2",
       "ready",
       0,
       "2026-11-08T01:00:00.000Z",
@@ -258,7 +258,7 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
       "tokyo",
       "old-experiment",
       "main",
-      "/tmp/admin-ui/tokyo",
+      "/tmp/back-office/tokyo",
       "archived",
       0,
       "2026-11-06T01:00:00.000Z",
@@ -272,7 +272,7 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
         name: "warsaw-v2",
         branch: "scroll-to-bottom-btn",
         baseBranch: "main",
-        path: "/tmp/admin-ui/warsaw-v2",
+        path: "/tmp/back-office/warsaw-v2",
         state: "ready",
         status: "in-progress",
         activeSessionId: null,
@@ -285,7 +285,7 @@ test("readConductorWorkspaces reads branches and archived state from the live ca
         name: "tokyo",
         branch: "old-experiment",
         baseBranch: "main",
-        path: "/tmp/admin-ui/tokyo",
+        path: "/tmp/back-office/tokyo",
         state: "archived",
         status: "in-progress",
         activeSessionId: null,
@@ -672,11 +672,11 @@ function fakeSyncDb(
 function syncCandidate(): ConductorProjectCandidate {
   return {
     externalId: "repo-1",
-    name: "admin-ui",
-    slug: "admin-ui",
+    name: "back-office",
+    slug: "back-office",
     organization: "kadima-tech",
-    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
-    rootPath: "/tmp/admin-ui",
+    remoteUrl: "https://github.com/kadima-tech/back-office.git",
+    rootPath: "/tmp/back-office",
     rootPathExists: true,
     defaultBranch: "main",
     workspaceCount: 2,
@@ -687,7 +687,7 @@ function syncCandidate(): ConductorProjectCandidate {
         name: "warsaw-v2",
         branch: "scroll-to-bottom-btn",
         baseBranch: "main",
-        path: "/tmp/admin-ui/warsaw-v2",
+        path: "/tmp/back-office/warsaw-v2",
         state: "ready",
         archived: false,
         updatedAt: "2026-11-08T01:00:00.000Z",
@@ -757,7 +757,7 @@ test("syncConductorWorkspaces imports open workspaces idempotently", async () =>
         harness: null,
         model: null,
         sessionId: null,
-        remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+        remoteUrl: "https://github.com/kadima-tech/back-office.git",
       },
     },
   ]);
@@ -877,7 +877,7 @@ test("syncConductorWorkspaces repairs a row even if Conductor archived the works
     harness: null,
     model: null,
     sessionId: null,
-    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+    remoteUrl: "https://github.com/kadima-tech/back-office.git",
   });
 });
 
@@ -1000,7 +1000,7 @@ test("syncConductorWorkspaces backfills images into an already imported transcri
           title: "warsaw-v2",
           branch: "scroll-to-bottom-btn",
           status: "running",
-          external_path: "/tmp/admin-ui/warsaw-v2",
+          external_path: "/tmp/back-office/warsaw-v2",
         },
       ],
       events: new Set(["w-open"]),
@@ -1066,7 +1066,7 @@ test("syncConductorWorkspaces backfills chat for workspaces imported without it"
         title: "warsaw-v2",
         branch: "scroll-to-bottom-btn",
         status: "running",
-        external_path: "/tmp/admin-ui/warsaw-v2",
+        external_path: "/tmp/back-office/warsaw-v2",
       },
     ],
     events: new Set(["w-open"]),
@@ -1249,7 +1249,7 @@ test("syncConductorWorkspaces keeps the imported session and change summary", as
   assert.deepEqual(result, { projects: 1, workstreams: 1, repaired: 0, history: 1, messages: 0 });
   // status, imported_session, stats occupy the middle of the insert.
   assert.equal(fake.inserts[0]?.[4], "ready_for_review");
-  assert.equal(fake.inserts[0]?.[9], "/tmp/admin-ui/warsaw-v2");
+  assert.equal(fake.inserts[0]?.[9], "/tmp/back-office/warsaw-v2");
   assert.deepEqual(JSON.parse(String(fake.inserts[0]?.[8])), {
     id: "session-1",
     harness: "claude",
@@ -1275,7 +1275,7 @@ test("syncConductorWorkspaces keeps the imported session and change summary", as
     harness: "claude",
     model: "sonnet",
     sessionId: "claude-session-1",
-    remoteUrl: "https://github.com/kadima-tech/admin-ui.git",
+    remoteUrl: "https://github.com/kadima-tech/back-office.git",
     hasChanges: true,
   });
 

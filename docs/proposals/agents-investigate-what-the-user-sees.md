@@ -76,7 +76,7 @@ asking.** This is the #398 grant model applied to local and live
 diagnostics:
 
 - **Reading is retained.** The user approves an investigation scope once
-  (for example "read logs and processes of MyApp on Sjaak's MacBook Pro").
+  (for example "read logs and processes of MyApp on Sam's MacBook Pro").
   Later runs in that project use it without asking again, until it is
   revoked in Settings → Access.
 - **Acting is per use.** Restarting a service, writing a file, running a
@@ -96,7 +96,7 @@ any project:
 
 | Kind | Example | Runs through |
 |---|---|---|
-| Computer | "Sjaak's MacBook Pro", "Mac Studio" | the worker on that computer |
+| Computer | "Sam's MacBook Pro", "Mac Studio" | the worker on that computer |
 | App on a computer | "MyApp (dev build) on MacBook Pro": its log paths, data dir, process name, port | the worker on that computer |
 | Live system | a database, an API, a deployment, *the Autopilot control plane itself* | a #398 grant (credential from the vault) |
 

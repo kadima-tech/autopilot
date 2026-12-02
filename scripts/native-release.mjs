@@ -2,8 +2,8 @@
 // its version, build number and commit, wrapped in the app bundle with the
 // worker it starts as this computer's runtime, zipped and checksummed, with
 // the release notes the in-app updater reads.
-// `.github/workflows/native-dev.yml` runs it on the Mac Studio runner for
-// every main commit; it runs the same on any Mac.
+// `.github/workflows/native-dev.yml` runs it on a GitHub-hosted macOS
+// runner for every main commit; it runs the same on any Mac.
 //
 //   node scripts/native-release.mjs --build 42 --commit <sha> [--out target/native-release]
 //
@@ -48,7 +48,7 @@ run("cargo", ["build", "--release", "-p", "autopilot-engineering", "-p", BUNDLE_
   AUTOPILOT_APP_BUILD: build,
   AUTOPILOT_COMMIT: commit,
 });
-// CI keeps its target directory outside the checkout, so builds stay incremental.
+// Honour CARGO_TARGET_DIR when the caller keeps the build elsewhere.
 const targetDir = path.resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const app = bundleApp(path.join(targetDir, "release", BUNDLE_EXECUTABLE), {
   identity,

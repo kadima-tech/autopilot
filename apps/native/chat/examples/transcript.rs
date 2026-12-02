@@ -332,7 +332,7 @@ fn write_approval() -> ChatEntry {
                 "approvalId": "apv_write",
                 "action": "access_write",
                 "title": "Approve one write",
-                "detail": "Environment: Kadima Tech / canvas-ai / Production\nAgent identity: autopilot-canvas-ai-production-readiness\nGrant: gnt_042 · Read access retained\n\nTarget: readiness/access-proof\nOperation: Set the proof marker to verified once.",
+                "detail": "Environment: Acme / storefront / Production\nAgent identity: autopilot-storefront-production-readiness\nGrant: gnt_042 · Read access retained\n\nTarget: readiness/access-proof\nOperation: Set the proof marker to verified once.",
                 "scope": {
                     "approveLabel": "Approve one write",
                     "declineLabel": "Decline write",
@@ -475,7 +475,7 @@ fn discovery_access() -> ChatEntry {
                 "approvalId": "apv_access",
                 "action": "discovery_access",
                 "title": "The agent needs access to continue",
-                "detail": "The agent needs: Approved investigation access to the affected canvas conversation and harness trace on Sjaak's MacBook Pro\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.\nIt could not inspect: Affected session full request; Live reproduction on the reported MacBook",
+                "detail": "The agent needs: Approved investigation access to the affected canvas conversation and harness trace on Sam's MacBook Pro\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.\nIt could not inspect: Affected session full request; Live reproduction on the reported MacBook",
                 "scope": {
                     "projectTaskId": "ptask_1",
                     "approveLabel": "I've given the access, continue",

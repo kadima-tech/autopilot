@@ -113,7 +113,7 @@
           },
           "environment": {
             "type": "string",
-            "description": "Human environment name, e.g. \"Kadima Tech / canvas-ai / Production\"."
+            "description": "Human environment name, e.g. \"Acme / storefront / Production\"."
           },
           "kind": {
             "type": "string",
@@ -222,7 +222,7 @@
           },
           "environment": {
             "type": "string",
-            "description": "Human environment name, e.g. \"Kadima Tech / canvas-ai / Production\"."
+            "description": "Human environment name, e.g. \"Acme / storefront / Production\"."
           },
           "kind": {
             "type": "string",

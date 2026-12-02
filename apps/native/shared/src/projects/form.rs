@@ -291,7 +291,7 @@ mod tests {
             name: "Home Network".into(),
             ..Default::default()
         };
-        for folder in ["/Volumes/Development/home-network", "~/code/app", "file:///Users/me/app", "./app"] {
+        for folder in ["/Volumes/Code/web-app", "~/code/app", "file:///Users/me/app", "./app"] {
             form.first_repo.remote_url = folder.into();
             assert_eq!(form.create_payload(), Err(FOLDER_AS_REMOTE.to_owned()), "{folder}");
             assert_eq!(
@@ -302,19 +302,19 @@ mod tests {
         }
         // What the dialog sends for a folder: the remote git reported, and where the folder is.
         form.first_repo = RepoDraft {
-            name: "home-network".into(),
-            remote_url: "git@github.com:kadima-tech/home-network.git".into(),
+            name: "web-app".into(),
+            remote_url: "git@github.com:acme/web-app.git".into(),
             default_branch: "main".into(),
             local_checkout: Some(LocalCheckout {
-                path: "/Volumes/Development/home-network".into(),
+                path: "/Volumes/Code/web-app".into(),
                 machine_id: "mach_1".into(),
             }),
         };
         let expected = json!({
-            "name": "home-network",
-            "remoteUrl": "git@github.com:kadima-tech/home-network.git",
+            "name": "web-app",
+            "remoteUrl": "git@github.com:acme/web-app.git",
             "defaultBranch": "main",
-            "localCheckout": { "path": "/Volumes/Development/home-network", "machineId": "mach_1" },
+            "localCheckout": { "path": "/Volumes/Code/web-app", "machineId": "mach_1" },
         });
         assert_eq!(form.create_payload().unwrap()["repositories"], json!([expected]));
         let mut added = expected;

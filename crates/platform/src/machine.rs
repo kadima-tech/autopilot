@@ -64,7 +64,7 @@ pub fn host_name() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// "Sjaak's MacBook Pro" on macOS; the short host name elsewhere.
+/// "Sam's MacBook Pro" on macOS; the short host name elsewhere.
 pub fn computer_name() -> Option<String> {
     if cfg!(target_os = "macos") {
         if let Some(name) = command_output("scutil", &["--get", "ComputerName"])

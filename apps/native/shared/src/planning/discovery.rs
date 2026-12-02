@@ -386,14 +386,14 @@ mod tests {
         assert!(receipt(&d).is_none());
         d.decision = Some(DiscoveryDecision {
             kind: "accept_risk".into(),
-            decided_by: "Sjaak Meulen".into(),
+            decided_by: "Sam Rivera".into(),
             decided_at: "2026-11-18T12:54:00.000Z".into(),
             accepted: vec!["Duplicate webhooks".into()],
             ..Default::default()
         });
         assert_eq!(
             receipt(&d).unwrap(),
-            "Sjaak Meulen · 2026-11-18 · Accepted Duplicate webhooks."
+            "Sam Rivera · 2026-11-18 · Accepted Duplicate webhooks."
         );
         d.decision = Some(DiscoveryDecision {
             kind: "split".into(),

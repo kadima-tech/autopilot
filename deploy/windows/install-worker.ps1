@@ -16,7 +16,7 @@
   See docs/windows-runtime.md for the whole setup.
 
 .EXAMPLE
-  .\install-worker.ps1 -Worker .\autopilot-worker.exe -ControlUrl ws://192.168.1.20:3001/api/worker -RuntimeId rt_gaming_pc
+  .\install-worker.ps1 -Worker .\autopilot-worker.exe -ControlUrl ws://192.0.2.10:3001/api/worker -RuntimeId rt_windows_pc
 
 .EXAMPLE
   .\install-worker.ps1 -Uninstall
@@ -27,7 +27,7 @@ param(
   [Parameter(ParameterSetName = "Install", Mandatory = $true)]
   [string]$Worker,
 
-  # The control plane's worker socket, e.g. ws://192.168.1.20:3001/api/worker.
+  # The control plane's worker socket, e.g. ws://192.0.2.10:3001/api/worker.
   [Parameter(ParameterSetName = "Install", Mandatory = $true)]
   [string]$ControlUrl,
 
@@ -82,7 +82,7 @@ if ($Uninstall) {
 }
 
 if (-not (Test-Path $Worker)) { throw "No worker at $Worker" }
-if ($ControlUrl -notmatch "^wss?://") { throw "-ControlUrl must start with ws:// or wss:// (e.g. ws://192.168.1.20:3001/api/worker)" }
+if ($ControlUrl -notmatch "^wss?://") { throw "-ControlUrl must start with ws:// or wss:// (e.g. ws://192.0.2.10:3001/api/worker)" }
 if ($RuntimeId -notmatch "^[A-Za-z0-9_-]+$") { throw "-RuntimeId may only use letters, digits, _ and -" }
 if (-not $DataDir) { $DataDir = Join-Path "C:\autopilot" $RuntimeId }
 

@@ -313,14 +313,14 @@ test("the body names the computer the user was on and its runtime", () => {
     description: "x",
     context: context({
       computer: {
-        name: "Sjaak's MacBook Pro",
+        name: "Sam's MacBook Pro",
         machineId: "mach_abc",
-        host: "sjaak-mbp",
-        runtime: { id: "rt_macbook", name: "Sjaak's MacBook Pro", status: "online" },
+        host: "sam-mbp",
+        runtime: { id: "rt_macbook", name: "Sam's MacBook Pro", status: "online" },
       },
     }),
   });
-  assert.match(body, /\| \*\*Computer\*\* \| Sjaak's MacBook Pro · runtime `rt_macbook` · online · machine `mach_abc` · host `sjaak-mbp` \|/);
+  assert.match(body, /\| \*\*Computer\*\* \| Sam's MacBook Pro · runtime `rt_macbook` · online · machine `mach_abc` · host `sam-mbp` \|/);
 
   const noRuntime = buildBugReportBody({
     description: "x",

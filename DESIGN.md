@@ -164,7 +164,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   `panel_2`. It holds whatever was typed, so one field serves "remote URL or
   folder".
 - **Checkout summary.** Under the field, one small dim line of facts joined by
-  ` · `: `github.com/kadima-tech/home-network · main · 2 local config files
+  ` · `: `github.com/acme/web-app · main · 2 local config files
   found`. A warning banner follows only when it changes what the user should do
   (commits the remote lacks, no remote). Name and branch are filled from the
   folder unless the user typed their own.
@@ -207,7 +207,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 
 ## Native surfaces
 
-Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `theme.tokens.css`. The native app is its own macOS app (Dock icon with the attention count as its badge; Autopilot, File (Capture a Note… ⌘⇧M, Import Projects… ⌘I), View and Window menus; a menu-bar item with the template icon, the count beside it, and a menu of what needs attention, urgent rows marked ●, then Capture a Note…, Show Autopilot and Quit) with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native screen lacks an interaction, the gap is recorded in `docs/workbench-removal-parity.md`.
+Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `theme.tokens.css`. The native app is its own macOS app (Dock icon with the attention count as its badge; Autopilot, File (Capture a Note… ⌘⇧M, Import Projects… ⌘I), View and Window menus; a menu-bar item with the template icon, the count beside it, and a menu of what needs attention, urgent rows marked ●, then Capture a Note…, Show Autopilot and Quit) with a transparent titlebar (traffic lights inset 14px) and does not animate yet.
 
 The native engineering window has the web workbench's shell (`apps/native/engineering/src/shell`):
 

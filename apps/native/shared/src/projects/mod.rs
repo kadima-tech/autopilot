@@ -375,7 +375,7 @@ pub fn repository_sub(repo: &Repository) -> String {
     )
 }
 
-/// `github · 2 workstreams · 1 active · Checkout on Sjaak's MacBook Pro`.
+/// `github · 2 workstreams · 1 active · Checkout on Sam's MacBook Pro`.
 pub fn repository_meta(repo: &Repository, with_provider: bool) -> String {
     let mut text = String::new();
     if with_provider {
@@ -615,12 +615,12 @@ mod tests {
         r.local_sources = vec![crate::api::RepositoryLocalSource {
             repo_id: "r".into(),
             machine_id: "mach_1".into(),
-            computer_name: Some("Sjaak's MacBook Pro".into()),
+            computer_name: Some("Sam's MacBook Pro".into()),
             path: "/Users/me/checkout".into(),
         }];
         assert_eq!(
             repository_meta(&r, false),
-            "1 workstream · 1 active · Checkout on Sjaak's MacBook Pro"
+            "1 workstream · 1 active · Checkout on Sam's MacBook Pro"
         );
         r.local_sources.clear();
         assert_eq!(repository_meta(&r, false), "1 workstream · 1 active");

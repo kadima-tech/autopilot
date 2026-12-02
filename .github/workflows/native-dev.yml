@@ -6,9 +6,8 @@ name: Native dev build
 # plugins/github/app-releases.ts). Stable releases are separate and never
 # carry the dev- prefix.
 #
-# It runs on the user's Mac Studio, a self-hosted runner registered to this
-# repository with the labels below; GitHub-hosted macOS runners are not used.
-# Setting up and checking that runner: docs/native-dev-builds.md.
+# It runs on a GitHub-hosted Apple Silicon macOS runner; see
+# docs/native-dev-builds.md.
 on:
   push:
     branches: [main]
@@ -24,11 +23,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: [self-hosted, macOS, ARM64, mac-studio]
-    timeout-minutes: 60
+    runs-on: macos-latest
+    timeout-minutes: 90
     env:
-      # Outside the checkout, so the runner keeps an incremental build between runs.
-      CARGO_TARGET_DIR: ${{ github.workspace }}/../native-dev-target
       # How many dev builds stay published; older ones are deleted.
       KEEP_DEV_BUILDS: 10
     steps:
@@ -37,6 +34,10 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
+      # Hosted runners start clean; keep the cargo registry and target dir between builds.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native-dev
       - name: Runner
         run: |
           echo "runner: $RUNNER_NAME ($RUNNER_OS $RUNNER_ARCH)"
