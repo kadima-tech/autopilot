@@ -123,8 +123,8 @@ async function production(service: EnvironmentService, db: any, requirements: {
 const readyObservation: EnvironmentObservation = {
   health: "healthy",
   version: "1.4.0",
-  commit: "a1b2c3d4e5f6a7b8",
-  deployedAt: new Date(NOW - 5 * 60 * 1000).toISOString(),
+  commit: "0ddba11c0ffee000",
+  deployedAt: new Date(NOW - 2 * 60 * 60 * 1000).toISOString(),
   checkedAt: new Date(NOW - 60 * 1000).toISOString(),
   checks: [{ key: "health", label: "Health check", state: "passed" }],
   flags: [{ key: "new-checkout", label: "New checkout", enabled: true }],
@@ -202,7 +202,7 @@ test("provider state is shown, then kept as an honest last-known reading", async
   assert.equal(env.state.source, "provider");
   assert.equal(env.state.health, "healthy");
   assert.equal(env.state.version, "1.4.0");
-  assert.equal(env.state.commit, "a1b2c3d4e5f6a7b8");
+  assert.equal(env.state.commit, "0ddba11c0ffee000");
   assert.equal(env.state.stale, false);
   assert.equal(env.blockers.some((blocker) => blocker.kind === "state"), false);
 

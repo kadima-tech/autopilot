@@ -49,6 +49,7 @@ import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
 import { GitHttpBackend } from "./domain/git-http";
 import { EnvironmentService } from "./domain/environments";
+import { RepositoryEnvironments } from "./domain/environment-repository";
 import { registerGitRoutes } from "./git-routes";
 
 // `env-bootstrap` runs before the other imports, so OAuth/provider values from
@@ -106,7 +107,7 @@ async function main() {
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
-  const environments = new EnvironmentService(db);
+  const environments = new EnvironmentService(db, { repositories: new RepositoryEnvironments(db) });
   commands.attachEnvironments(environments);
   const noteCaptures = new NoteCaptureService(db, store);
   commands.attachNoteCapture(noteCaptures);

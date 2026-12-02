@@ -6,7 +6,12 @@ import type {
   EnvironmentFlag,
   EnvironmentHealth,
   EnvironmentKind,
+  EnvironmentConfidence,
+  EnvironmentDetection,
   EnvironmentLedger,
+  EnvironmentReadFrom,
+  EnvironmentReleaseFlow,
+  EnvironmentReleaseFlowInput,
   EnvironmentRequirement,
   EnvironmentStateView,
   EnvironmentView,
@@ -27,8 +32,13 @@ import { toIso } from "../db";
 import { newId } from "./ids";
 import { parseJson } from "./project-integrations";
 import { listProjectTaskViews } from "./project-tasks";
+import { REPOSITORY_ENVIRONMENT_PROVIDER, type RepositoryEnvironments } from "./environment-repository";
+import type { DetectedEnvironment } from "./environment-detection";
 
 type Row = Record<string, any>;
+
+/** How long detection waits before it reads a repository's forge again. */
+const DETECTION_INTERVAL_MS = 10 * 60 * 1000;
 
 /** The state one provider read reports. Missing fields are `null`, never a guess. */
 export interface EnvironmentObservation {
@@ -94,6 +104,8 @@ export const unconfiguredEnvironmentExecutor: EnvironmentReleaseExecutor = {
 };
 
 export interface EnvironmentServiceOptions {
+  /** Detects environments in a project's repositories and reads their deployed state. */
+  repositories?: RepositoryEnvironments;
   providers?: EnvironmentProvider[] | Record<string, EnvironmentProvider>;
   executor?: EnvironmentReleaseExecutor;
   now?: () => number;
@@ -108,6 +120,10 @@ export interface EnvironmentRecord {
   provider: string;
   protected: boolean;
   derived: boolean;
+  repositoryId: string | null;
+  repositoryName: string | null;
+  releaseFlow: EnvironmentReleaseFlow | null;
+  detection: EnvironmentDetection | null;
   sortOrder: number;
   requiredChecks: EnvironmentRequirement[];
   requiredFlags: EnvironmentRequirement[];
@@ -123,6 +139,9 @@ export interface DeclareEnvironmentInput {
   url?: string;
   provider: string;
   protected?: boolean;
+  repositoryId?: string | null;
+  /** How the deployed version is read; null clears it, undefined keeps what is stored. */
+  releaseFlow?: EnvironmentReleaseFlowInput | null;
   requiredChecks: EnvironmentRequirement[];
   requiredFlags: EnvironmentRequirement[];
 }
@@ -175,6 +194,50 @@ function checkStateOf(value: unknown): EnvironmentCheckState {
 function releaseStatusOf(value: unknown): ReleaseStatus {
   const status = text(value, "blocked");
   return (RELEASE_STATUSES.has(status) ? status : "blocked") as ReleaseStatus;
+}
+
+const READ_FROM = new Set(["deployment", "workflow", "tag", "branch"]);
+const CONFIDENCES = new Set(["high", "medium", "low"]);
+
+/** A stored or submitted release flow, or null when it names no way to read state. */
+export function releaseFlowOf(value: unknown): EnvironmentReleaseFlow | null {
+  const data = typeof value === "string" ? parseJson(value) : value;
+  if (!data || typeof data !== "object") return null;
+  const row = data as Record<string, unknown>;
+  const readFrom = text(row.readFrom);
+  if (!READ_FROM.has(readFrom)) return null;
+  return {
+    readFrom: readFrom as EnvironmentReadFrom,
+    branch: optionalText(row.branch),
+    tag: optionalText(row.tag),
+    workflow: optionalText(row.workflow),
+    deployment: optionalText(row.deployment),
+  };
+}
+
+/** Why a release flow cannot be read, or null when it names what its source needs. */
+export function releaseFlowIssue(flow: EnvironmentReleaseFlow): string | null {
+  if (flow.readFrom === "deployment" && !flow.deployment) {
+    return "Name the deployment environment to read deployed state from.";
+  }
+  if (flow.readFrom === "workflow" && !flow.workflow) return "Name the CI workflow that deploys.";
+  if (flow.readFrom === "tag" && !flow.tag) return "Give the tag or tag pattern that marks a release, for example v*.";
+  if (flow.readFrom === "branch" && !flow.branch) return "Name the branch whose head is deployed.";
+  return null;
+}
+
+function detectionOf(value: unknown): EnvironmentDetection | null {
+  const data = typeof value === "string" ? parseJson(value) : value;
+  if (!data || typeof data !== "object") return null;
+  const row = data as Record<string, unknown>;
+  const confidence = text(row.confidence);
+  if (!CONFIDENCES.has(confidence)) return null;
+  return {
+    confidence: confidence as EnvironmentConfidence,
+    source: text(row.source),
+    evidence: Array.isArray(row.evidence) ? row.evidence.map((item) => text(item)).filter(Boolean) : [],
+    detectedAt: toIso(row.detectedAt) ?? new Date(0).toISOString(),
+  };
 }
 
 function requirements(value: unknown): EnvironmentRequirement[] {
@@ -231,6 +294,10 @@ function record(row: Row): EnvironmentRecord {
     provider: text(row.provider, "none") || "none",
     protected: row.protected === true,
     derived: row.derived === true,
+    repositoryId: optionalText(row.repository_id),
+    repositoryName: optionalText(row.repository_name),
+    releaseFlow: releaseFlowOf(row.release_flow),
+    detection: detectionOf(row.detection),
     sortOrder: Number(row.sort_order ?? 0),
     requiredChecks: requirements(row.required_checks),
     requiredFlags: requirements(row.required_flags),
@@ -266,6 +333,9 @@ export class EnvironmentService {
   private providers = new Map<string, EnvironmentProvider>();
   private executor: EnvironmentReleaseExecutor;
   private now: () => number;
+  private repositories: RepositoryEnvironments | null;
+  /** When each repository was last read for environments, so a tab refresh is not a forge read. */
+  private detectedAt = new Map<string, number>();
 
   constructor(
     private db: Db,
@@ -278,6 +348,8 @@ export class EnvironmentService {
     for (const [id, provider] of entries) this.providers.set(id, provider);
     this.executor = options.executor ?? unconfiguredEnvironmentExecutor;
     this.now = options.now ?? Date.now;
+    this.repositories = options.repositories ?? null;
+    if (this.repositories) this.providers.set(REPOSITORY_ENVIRONMENT_PROVIDER, this.repositories.provider());
   }
 
   /** Test hook: a project's provider can be attached after construction. */
@@ -330,17 +402,28 @@ export class EnvironmentService {
 
   private async rows(projectId: string): Promise<EnvironmentRecord[]> {
     const rows = await this.db.rows<Row>(
-      `select * from project_environments
-        where project_id = $1
-        order by sort_order asc, created_at asc, name asc`,
+      `select e.*, r.name as repository_name
+         from project_environments e
+         left join repos r on r.id = e.repository_id
+        where e.project_id = $1
+        order by e.sort_order asc, e.created_at asc, e.name asc`,
       [projectId],
     );
     return rows.map(record);
   }
 
   async ledger(projectId: string): Promise<EnvironmentLedger> {
-    const records = await this.ensureInventory(projectId);
-    const candidate = await this.candidate(projectId);
+    await this.ensureInventory(projectId);
+    await this.detectInventory(projectId);
+    const records = await this.rows(projectId);
+    const states = new Map<string, EnvironmentStateView>();
+    for (const record of records) states.set(record.id, await this.stateFor(record));
+    const productionRecord = records.find((record) => record.kind === "production") ?? null;
+    const candidate = await this.candidate(
+      projectId,
+      productionRecord,
+      productionRecord ? states.get(productionRecord.id) ?? null : null,
+    );
     const tasks =
       candidate.features.length > 0
         ? await listProjectTaskViews(this.db, [projectId])
@@ -351,9 +434,9 @@ export class EnvironmentService {
 
     const environments: EnvironmentView[] = [];
     for (const record of records) {
-      const state = await this.stateFor(record);
+      const state = states.get(record.id) ?? unknownState();
       const blockers =
-        record.kind === "production"
+        record === productionRecord
           ? this.blockersFor(record, state, candidate, taskById, running)
           : [];
       environments.push({
@@ -365,6 +448,10 @@ export class EnvironmentService {
         provider: record.provider,
         protected: record.protected,
         derived: record.derived,
+        repositoryId: record.repositoryId,
+        repositoryName: record.repositoryName,
+        releaseFlow: record.releaseFlow,
+        detection: record.detection,
         sortOrder: record.sortOrder,
         requiredChecks: record.requiredChecks,
         requiredFlags: record.requiredFlags,
@@ -374,8 +461,118 @@ export class EnvironmentService {
         updatedAt: record.updatedAt,
       });
     }
-    const production = environments.find((env) => env.kind === "production") ?? null;
+    const production = environments.find((env) => env.id === productionRecord?.id) ?? null;
     return { projectId, environments, production, candidate, releases };
+  }
+
+  /**
+   * Look in each of the project's repositories for the environments and release
+   * flow its CI and commits describe, and record what is found. A manually
+   * declared environment is never overwritten, and a forge that cannot answer
+   * leaves the inventory as it was. `force` skips the per-repository wait.
+   */
+  async detectInventory(
+    projectId: string,
+    options: { force?: boolean } = {},
+  ): Promise<{ detected: number; errors: string[] }> {
+    const errors: string[] = [];
+    if (!this.repositories) return { detected: 0, errors };
+    const repos = (await this.repositories.repositories(projectId)).filter((repo) => repo.remoteUrl);
+    let detected = 0;
+    for (const repo of repos) {
+      const last = this.detectedAt.get(repo.id) ?? 0;
+      if (!options.force && this.now() - last < DETECTION_INTERVAL_MS) continue;
+      this.detectedAt.set(repo.id, this.now());
+      let found: DetectedEnvironment[];
+      try {
+        found = await this.repositories.detect(repo);
+      } catch (err) {
+        // Retry on the next read rather than waiting out the interval.
+        this.detectedAt.delete(repo.id);
+        errors.push(`${repo.name}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      for (const item of found) {
+        if (await this.recordDetection(projectId, repo, repos.length > 1, item)) detected += 1;
+      }
+    }
+    return { detected, errors };
+  }
+
+  private async recordDetection(
+    projectId: string,
+    repo: { id: string; name: string },
+    several: boolean,
+    item: DetectedEnvironment,
+  ): Promise<boolean> {
+    const detection = JSON.stringify({
+      confidence: item.confidence,
+      source: item.source,
+      evidence: item.evidence,
+      detectedAt: new Date(this.now()).toISOString(),
+    });
+    const flow = JSON.stringify(item.flow);
+    const own = await this.db.one<Row>(
+      `select * from project_environments where project_id = $1 and repository_id = $2 and kind = $3
+        order by sort_order asc limit 1`,
+      [projectId, repo.id, item.kind],
+    );
+    if (own) {
+      // Declared by hand: the user's word stands.
+      if (own.detection == null && own.derived !== true) return false;
+      await this.db.rows(
+        `update project_environments
+            set release_flow = $1::jsonb, detection = $2::jsonb, provider = $3,
+                url = coalesce(url, $4), derived = false, updated_at = now()
+          where id = $5`,
+        [flow, detection, REPOSITORY_ENVIRONMENT_PROVIDER, item.url, own.id],
+      );
+      return true;
+    }
+    // The placeholder inventory row for this kind belongs to the first repository that detects it.
+    const placeholder = await this.db.one<Row>(
+      `select * from project_environments
+        where project_id = $1 and kind = $2 and repository_id is null and derived = true
+          and provider = 'none' and detection is null
+        order by sort_order asc limit 1`,
+      [projectId, item.kind],
+    );
+    const name = several ? `${item.name} · ${repo.name}` : item.name;
+    if (placeholder) {
+      await this.db.rows(
+        `update project_environments
+            set repository_id = $1, release_flow = $2::jsonb, detection = $3::jsonb, provider = $4,
+                url = coalesce(url, $5), derived = false, name = $6, updated_at = now()
+          where id = $7`,
+        [repo.id, flow, detection, REPOSITORY_ENVIRONMENT_PROVIDER, item.url, name, placeholder.id],
+      );
+      return true;
+    }
+    const order = await this.db.one<Row>(
+      `select coalesce(max(sort_order), -1) + 1 as next from project_environments where project_id = $1`,
+      [projectId],
+    );
+    await this.db.rows(
+      `insert into project_environments
+         (id, project_id, name, kind, url, provider, protected, derived, repository_id,
+          release_flow, detection, sort_order)
+       values ($1, $2, $3, $4, $5, $6, $7, false, $8, $9::jsonb, $10::jsonb, $11)
+       on conflict (project_id, name) do nothing`,
+      [
+        newId("env"),
+        projectId,
+        name,
+        item.kind,
+        item.url,
+        REPOSITORY_ENVIRONMENT_PROVIDER,
+        item.kind === "production",
+        repo.id,
+        flow,
+        detection,
+        Number(order?.next ?? 0),
+      ],
+    );
+    return true;
   }
 
   private async stateFor(record: EnvironmentRecord): Promise<EnvironmentStateView> {
@@ -573,14 +770,26 @@ export class EnvironmentService {
   }
 
   /**
-   * The next production candidate: the newest merged change that no successful
-   * release has covered yet. Merges, not a local branch guess, are the source.
+   * The next production candidate: the newest merged change the production
+   * environment does not have yet. What is deployed comes from the
+   * environment's own reading when it has one, and from the last successful
+   * release otherwise; merges, not a local branch guess, are the source. With
+   * several applications, only the production application's merges count.
    */
-  private async candidate(projectId: string): Promise<ReleaseCandidateView> {
-    const merged = await this.mergedChanges(projectId);
-    if (merged.length === 0) {
-      return { version: null, commit: null, source: "unknown", detectedAt: null, features: [] };
-    }
+  private async candidate(
+    projectId: string,
+    production: EnvironmentRecord | null,
+    state: EnvironmentStateView | null,
+  ): Promise<ReleaseCandidateView> {
+    const none: ReleaseCandidateView = {
+      version: null,
+      commit: null,
+      source: "unknown",
+      detectedAt: null,
+      features: [],
+    };
+    const merged = await this.mergedChanges(projectId, production?.repositoryId ?? null);
+    if (merged.length === 0) return none;
     const successful = await this.db.one<Row>(
       `select finished_at, created_at from environment_releases
         where project_id = $1 and status = 'succeeded'
@@ -588,13 +797,23 @@ export class EnvironmentService {
         limit 1`,
       [projectId],
     );
-    const coveredAt = optionalText(successful?.finished_at) ?? optionalText(successful?.created_at);
-    const pending = coveredAt
-      ? merged.filter((row) => (toIso(row.updated_at) ?? "") > coveredAt)
-      : merged;
-    if (pending.length === 0) {
-      return { version: null, commit: null, source: "unknown", detectedAt: null, features: [] };
-    }
+    const released = toIso(successful?.finished_at) ?? toIso(successful?.created_at);
+    const deployed = state && state.source !== "unknown" ? state : null;
+    const deployedCommit = deployed?.commit?.toLowerCase() ?? null;
+    // A deployed commit that is one of our merges anchors exactly what production has; one that
+    // is not (a direct push, a rollback target) can only be placed by when it was deployed.
+    const anchor = deployedCommit
+      ? merged.find((row) => {
+          const commit = String(row.merge_commit_sha).toLowerCase();
+          return commit.startsWith(deployedCommit) || deployedCommit.startsWith(commit);
+        })
+      : null;
+    const deployedAt = anchor ? toIso(anchor.updated_at) : (deployed?.deployedAt ?? null);
+    // The later of the two marks what production already has.
+    const coveredAt = [released, deployedAt].filter((at): at is string => Boolean(at)).sort().pop() ?? null;
+    const pending = merged.filter((row) => (coveredAt ? (toIso(row.updated_at) ?? "") > coveredAt : true));
+    // Everything merged is already deployed: the deployed commit is the newest merge, or nothing is newer.
+    if (pending.length === 0) return none;
 
     const head = pending[0];
     const commit = optionalText(head.merge_commit_sha) ?? optionalText(head.commit);
@@ -626,13 +845,14 @@ export class EnvironmentService {
     };
   }
 
-  private async mergedChanges(projectId: string): Promise<Row[]> {
+  private async mergedChanges(projectId: string, repositoryId: string | null): Promise<Row[]> {
     const rows = await this.db.rows<Row>(
       `select id, project_task_id, title, pr_status, updated_at
          from workstreams
         where project_id = $1 and pr_status is not null
+          and ($2::text is null or repo_id is null or repo_id = $2)
         order by updated_at desc, id desc`,
-      [projectId],
+      [projectId, repositoryId],
     );
     return rows.flatMap((row) => {
       const change = parseJson(row.pr_status);
@@ -680,22 +900,53 @@ export class EnvironmentService {
     const requiredChecks = requirements(input.requiredChecks);
     const requiredFlags = requirements(input.requiredFlags);
 
+    // Manual configuration: an application and a way to read the deployed
+    // version. A flow without a state provider is read through the repository.
+    const repositoryId =
+      input.repositoryId === undefined ? optionalText(existing?.repository_id) : optionalText(input.repositoryId);
+    if (repositoryId) {
+      const repo = await this.db.one<Row>(`select id from repos where id = $1 and project_id = $2`, [
+        repositoryId,
+        input.projectId,
+      ]);
+      if (!repo) return { ok: false, error: "Unknown application for this project." };
+    }
+    const flow =
+      input.releaseFlow === undefined ? releaseFlowOf(existing?.release_flow) : releaseFlowOf(input.releaseFlow);
+    if (flow && !repositoryId) {
+      return { ok: false, error: "Choose the application whose repository the release flow reads from." };
+    }
+    const flowIssue = flow ? releaseFlowIssue(flow) : null;
+    if (flowIssue) return { ok: false, error: flowIssue };
+    const configured = input.releaseFlow !== undefined || input.repositoryId !== undefined;
+    const provider =
+      flow && (!input.provider.trim() || input.provider.trim() === "none")
+        ? REPOSITORY_ENVIRONMENT_PROVIDER
+        : input.provider.trim() || "none";
+    const flowJson = flow ? JSON.stringify(flow) : null;
+
     try {
       if (existing) {
         await this.db.rows(
           `update project_environments
               set name = $1, kind = $2, url = $3, provider = $4, protected = $5,
                   required_checks = $6::jsonb, required_flags = $7::jsonb,
+                  repository_id = $8, release_flow = $9::jsonb,
+                  detection = case when $10 then null else detection end,
+                  derived = case when $10 then false else derived end,
                   updated_at = now()
-            where id = $8 and project_id = $9`,
+            where id = $11 and project_id = $12`,
           [
             input.name.trim(),
             kind,
             url,
-            input.provider.trim() || "none",
+            provider,
             protectedValue,
             JSON.stringify(requiredChecks),
             JSON.stringify(requiredFlags),
+            repositoryId,
+            flowJson,
+            configured,
             existing.id,
             input.projectId,
           ],
@@ -708,16 +959,18 @@ export class EnvironmentService {
         await this.db.rows(
           `insert into project_environments
              (id, project_id, name, kind, url, provider, protected, derived,
-              required_checks, required_flags, sort_order)
-           values ($1, $2, $3, $4, $5, $6, $7, false, $8::jsonb, $9::jsonb, $10)`,
+              repository_id, release_flow, required_checks, required_flags, sort_order)
+           values ($1, $2, $3, $4, $5, $6, $7, false, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12)`,
           [
             newId("env"),
             input.projectId,
             input.name.trim(),
             kind,
             url,
-            input.provider.trim() || "none",
+            provider,
             protectedValue,
+            repositoryId,
+            flowJson,
             JSON.stringify(requiredChecks),
             JSON.stringify(requiredFlags),
             Number(order?.next ?? 0),
