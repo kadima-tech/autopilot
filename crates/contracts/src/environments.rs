@@ -9,6 +9,7 @@ pub const ENVIRONMENT_KEY_MAX: usize = 80;
 pub const ENVIRONMENT_LABEL_MAX: usize = 120;
 pub const ENVIRONMENT_REQUIREMENTS_MAX: usize = 20;
 pub const ENVIRONMENT_VERSION_MAX: usize = 120;
+pub const ENVIRONMENT_FLOW_VALUE_MAX: usize = 120;
 /// How long a reading stays fresh before the surface calls it stale.
 pub const ENVIRONMENT_STALE_AFTER_MS: f64 = 15.0 * 60.0 * 1000.0;
 
@@ -110,6 +111,65 @@ impl ReleaseStatus {
     }
 }
 
+/// Where an environment's deployed version and state are read from.
+#[contract]
+pub enum EnvironmentReadFrom {
+    Deployment,
+    Workflow,
+    Tag,
+    Branch,
+}
+
+impl EnvironmentReadFrom {
+    pub fn label(self) -> &'static str {
+        match self {
+            EnvironmentReadFrom::Deployment => "Deployment records",
+            EnvironmentReadFrom::Workflow => "CI workflow",
+            EnvironmentReadFrom::Tag => "Release tag",
+            EnvironmentReadFrom::Branch => "Branch head",
+        }
+    }
+}
+
+/// How a deployed version and state are read: the source plus what marks a release.
+#[contract]
+pub struct EnvironmentReleaseFlowInput {
+    pub read_from: EnvironmentReadFrom,
+    #[contract(trim, max = ENVIRONMENT_FLOW_VALUE_MAX, nullish)]
+    pub branch: Option<String>,
+    #[contract(trim, max = ENVIRONMENT_FLOW_VALUE_MAX, nullish)]
+    pub tag: Option<String>,
+    #[contract(trim, max = ENVIRONMENT_FLOW_VALUE_MAX, nullish)]
+    pub workflow: Option<String>,
+    #[contract(trim, max = ENVIRONMENT_FLOW_VALUE_MAX, nullish)]
+    pub deployment: Option<String>,
+}
+
+#[view]
+pub struct EnvironmentReleaseFlow {
+    pub read_from: EnvironmentReadFrom,
+    pub branch: Option<String>,
+    pub tag: Option<String>,
+    pub workflow: Option<String>,
+    pub deployment: Option<String>,
+}
+
+#[contract]
+pub enum EnvironmentConfidence {
+    High,
+    Medium,
+    Low,
+}
+
+/// What automatic detection found for an environment, and why.
+#[view]
+pub struct EnvironmentDetection {
+    pub confidence: EnvironmentConfidence,
+    pub source: String,
+    pub evidence: Vec<String>,
+    pub detected_at: String,
+}
+
 /// A check or flag an environment requires before a production release.
 #[contract]
 pub struct EnvironmentRequirement {
@@ -169,6 +229,10 @@ pub struct EnvironmentView {
     pub protected: bool,
     /// True when the inventory was derived on first read instead of declared.
     pub derived: bool,
+    pub repository_id: Option<String>,
+    pub repository_name: Option<String>,
+    pub release_flow: Option<EnvironmentReleaseFlow>,
+    pub detection: Option<EnvironmentDetection>,
     pub sort_order: i64,
     pub required_checks: Vec<EnvironmentRequirement>,
     pub required_flags: Vec<EnvironmentRequirement>,

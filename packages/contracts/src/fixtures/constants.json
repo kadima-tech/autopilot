@@ -1153,6 +1153,7 @@
     "pending": "Pending",
     "unknown": "Unknown"
   },
+  "ENVIRONMENT_FLOW_VALUE_MAX": 120,
   "ENVIRONMENT_HEALTH_LABELS": {
     "healthy": "Healthy",
     "degraded": "Degraded",
@@ -1176,6 +1177,12 @@
   },
   "ENVIRONMENT_LABEL_MAX": 120,
   "ENVIRONMENT_NAME_MAX": 80,
+  "ENVIRONMENT_READ_FROM_LABELS": {
+    "deployment": "Deployment records",
+    "workflow": "CI workflow",
+    "tag": "Release tag",
+    "branch": "Branch head"
+  },
   "ENVIRONMENT_REQUIREMENTS_MAX": 20,
   "ENVIRONMENT_STALE_AFTER_MS": 900000,
   "ENVIRONMENT_URL_MAX": 500,

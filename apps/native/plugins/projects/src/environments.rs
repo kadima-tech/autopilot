@@ -5,11 +5,13 @@
 use super::{empty, panel, prose, ProjectsScreen, WriteStatus};
 use autopilot_kit::screen::{self, ScreenEvent};
 use autopilot_shared::api::{run_command, ApiClient, Project};
+use autopilot_shared::api::Repository;
 use autopilot_shared::environments::{
-    blocker_kind_label, candidate_label, check_state_label, checked_label, declare_command,
-    environment_summary, health_tone, kind_label, release_command, release_line,
-    release_status_label, release_tone, requirement_keys, CandidateFeature, EnvironmentState,
-    EnvironmentView, ReleaseCandidate, ReleaseRecord,
+    blocker_kind_label, candidate_label, check_state_label, checked_label, confidence_tone,
+    declare_command, detect_command, environment_summary, health_tone, kind_label,
+    provenance_line, read_from_label, release_command, release_flow_line, release_line,
+    release_status_label, release_tone, requirement_keys, CandidateFeature, EnvironmentDraft,
+    EnvironmentState, EnvironmentView, ReleaseCandidate, ReleaseRecord, READ_FROM,
 };
 use autopilot_shared::present::{now_seconds, Tone};
 use autopilot_ui::theme::{color, text, theme};
@@ -55,6 +57,42 @@ impl ProjectsScreen {
                 if again {
                     this.load_environments(cx);
                 }
+            },
+        );
+    }
+
+    /// Ask the control plane to look at the project's repositories again for
+    /// environments and the release flow that deploys them.
+    fn detect_environments(&mut self, cx: &mut Context<Self>) {
+        let Some(project_id) = self.open.clone() else {
+            return;
+        };
+        if self.environments_detecting {
+            return;
+        }
+        self.environments_detecting = true;
+        self.environments_error = None;
+        cx.notify();
+        screen::fetch(
+            &self.client,
+            cx,
+            move |client| {
+                let (kind, payload) = detect_command(&project_id);
+                Ok(run_command(
+                    &client,
+                    kind,
+                    payload,
+                    "Could not look for environments.",
+                ))
+            },
+            |this, result, cx| {
+                this.environments_detecting = false;
+                match result {
+                    Ok(Ok(_)) => this.load_environments(cx),
+                    Ok(Err(error)) => this.environments_error = Some(error),
+                    Err(error) => this.environments_error = Some(error.message()),
+                }
+                cx.notify();
             },
         );
     }
@@ -118,21 +156,33 @@ impl ProjectsScreen {
 
         let now = now_seconds();
         let add_project = project_id.clone();
+        let repositories = project.repositories.clone();
+        let detecting = self.environments_detecting;
         let mut inventory = panel(
             "Environments",
             Some(ledger.environments.len()),
-            vec![Button::new("environment-add", "+ Add environment")
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.show_environment_dialog(
-                        EnvironmentDialogMode::Declare {
-                            project_id: add_project.clone(),
-                            existing: None,
-                        },
-                        window,
-                        cx,
-                    )
-                }))
-                .into_any_element()],
+            vec![
+                Button::new("environment-detect", "Detect again")
+                    .pending(detecting)
+                    .pending_label("Looking…")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.detect_environments(cx)
+                    }))
+                    .into_any_element(),
+                Button::new("environment-add", "+ Add environment")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.show_environment_dialog(
+                            EnvironmentDialogMode::Declare {
+                                project_id: add_project.clone(),
+                                existing: None,
+                                repositories: repositories.clone(),
+                            },
+                            window,
+                            cx,
+                        )
+                    }))
+                    .into_any_element(),
+            ],
         );
         if ledger.environments.is_empty() {
             inventory = inventory.child(empty(
@@ -141,7 +191,7 @@ impl ProjectsScreen {
         } else {
             inventory = inventory.child(div().flex().flex_col().gap(px(5.)).children(
                 ledger.environments.iter().map(|environment| {
-                    environment_row(environment, now, cx)
+                    environment_row(environment, &project.repositories, now, cx)
                 }),
             ));
         }
@@ -320,6 +370,7 @@ impl ProjectsScreen {
 
 fn environment_row(
     environment: &EnvironmentView,
+    repositories: &[Repository],
     now: i64,
     cx: &mut Context<ProjectsScreen>,
 ) -> AnyElement {
@@ -327,6 +378,8 @@ fn environment_row(
     let id = environment.id.clone();
     let project_id = environment.project_id.clone();
     let existing = environment.clone();
+    let repositories = repositories.to_vec();
+    let detection = environment.detection.clone();
     div()
         .flex()
         .items_start()
@@ -361,7 +414,10 @@ fn environment_row(
                         )
                         .child(Tag::new(kind_label(&environment.kind)))
                         .when(environment.protected, |el| el.child(Tag::new("protected")))
-                        .when(environment.derived, |el| el.child(Tag::new("derived"))),
+                        .when(environment.derived, |el| el.child(Tag::new("derived")))
+                        .when_some(environment.repository_name.clone(), |el, name| {
+                            el.child(Tag::new(name))
+                        }),
                 )
                 .child(
                     div()
@@ -384,6 +440,33 @@ fn environment_row(
                                 .unwrap_or_default()
                         )),
                 )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(text::small())
+                        .text_color(color(base.faint))
+                        .child(StatusDot::new(
+                            detection
+                                .as_ref()
+                                .map(|found| confidence_tone(&found.confidence))
+                                .unwrap_or(Tone::Faint)
+                                .into(),
+                        ))
+                        .child(provenance_line(environment))
+                        .when_some(environment.release_flow.as_ref(), |el, flow| {
+                            el.child(format!("· {}", release_flow_line(flow)))
+                        }),
+                )
+                .children(detection.iter().flat_map(|found| found.evidence.iter()).take(3).map(
+                    |line| {
+                        div()
+                            .text_size(text::small())
+                            .text_color(color(base.faint))
+                            .child(format!("– {line}"))
+                    },
+                ))
                 .when(!environment.state.checks.is_empty(), |el| {
                     el.child(
                         div()
@@ -400,6 +483,7 @@ fn environment_row(
                         EnvironmentDialogMode::Declare {
                             project_id: project_id.clone(),
                             existing: Some(existing.clone()),
+                            repositories: repositories.clone(),
                         },
                         window,
                         cx,
@@ -493,6 +577,8 @@ pub(super) enum EnvironmentDialogMode {
     Declare {
         project_id: String,
         existing: Option<EnvironmentView>,
+        /// The project's applications an environment can belong to.
+        repositories: Vec<Repository>,
     },
 }
 
@@ -503,9 +589,17 @@ pub(super) struct EnvironmentDialog {
     url: Entity<TextInput>,
     checks: Entity<TextInput>,
     flags: Entity<TextInput>,
+    branch: Entity<TextInput>,
+    tag: Entity<TextInput>,
+    workflow: Entity<TextInput>,
+    deployment: Entity<TextInput>,
     confirm: Entity<TextInput>,
     kind: String,
     provider: String,
+    /// The application's repository id; empty for none.
+    repository_id: String,
+    /// One of `READ_FROM`; empty when no release flow is set.
+    read_from: String,
     status: WriteStatus,
     _inputs: Vec<Subscription>,
 }
@@ -540,6 +634,32 @@ impl EnvironmentDialog {
                 "none".to_owned(),
             ),
         };
+        let (repository_id, flow) = match &mode {
+            EnvironmentDialogMode::Declare {
+                existing: Some(existing),
+                ..
+            } => (
+                existing.repository_id.clone().unwrap_or_default(),
+                existing.release_flow.clone().unwrap_or_default(),
+            ),
+            // A new environment starts on the project's only application, when it has one.
+            EnvironmentDialogMode::Declare { repositories, .. } if repositories.len() == 1 => {
+                (repositories[0].id.clone(), Default::default())
+            }
+            _ => Default::default(),
+        };
+        let flow_input =
+            |placeholder: &'static str, value: Option<String>, cx: &mut Context<Self>| {
+                cx.new(|cx| {
+                    let mut input = TextInput::new(placeholder, cx);
+                    input.set_text(value.unwrap_or_default(), cx);
+                    input
+                })
+            };
+        let branch = flow_input("main", flow.branch.clone(), cx);
+        let tag = flow_input("v*", flow.tag.clone(), cx);
+        let workflow = flow_input("deploy.yml", flow.workflow.clone(), cx);
+        let deployment = flow_input("production", flow.deployment.clone(), cx);
         let name = cx.new(|cx| {
             let mut input = TextInput::new("Staging", cx);
             input.set_text(name_text, cx);
@@ -579,9 +699,15 @@ impl EnvironmentDialog {
             url,
             checks,
             flags,
+            branch,
+            tag,
+            workflow,
+            deployment,
             confirm,
             kind,
             provider,
+            repository_id,
+            read_from: flow.read_from.clone(),
             status: WriteStatus::default(),
             _inputs: inputs,
         }
@@ -623,6 +749,7 @@ impl EnvironmentDialog {
             EnvironmentDialogMode::Declare {
                 project_id,
                 existing,
+                ..
             } => {
                 let name = self.name.read(cx).text().trim().to_owned();
                 if name.is_empty() {
@@ -632,13 +759,21 @@ impl EnvironmentDialog {
                 }
                 let (kind, payload) = declare_command(
                     &project_id,
-                    existing.as_ref().map(|env| env.id.as_str()),
-                    &name,
-                    &self.kind,
-                    self.url.read(cx).text(),
-                    &self.provider,
-                    self.checks.read(cx).text(),
-                    self.flags.read(cx).text(),
+                    &EnvironmentDraft {
+                        environment_id: existing.as_ref().map(|env| env.id.as_str()),
+                        name: &name,
+                        kind: &self.kind,
+                        url: self.url.read(cx).text(),
+                        provider: &self.provider,
+                        checks: self.checks.read(cx).text(),
+                        flags: self.flags.read(cx).text(),
+                        repository_id: &self.repository_id,
+                        read_from: &self.read_from,
+                        branch: self.branch.read(cx).text(),
+                        tag: self.tag.read(cx).text(),
+                        workflow: self.workflow.read(cx).text(),
+                        deployment: self.deployment.read(cx).text(),
+                    },
                 );
                 self.send(kind, payload, "Could not save the environment.", cx);
             }
@@ -736,23 +871,108 @@ impl EnvironmentDialog {
                     }
                 })),
         );
-        vec![
+        let repositories = match &self.mode {
+            EnvironmentDialogMode::Declare { repositories, .. } => repositories.clone(),
+            _ => Vec::new(),
+        };
+        let application_ids: Vec<String> =
+            repositories.iter().map(|repo| repo.id.clone()).collect();
+        let application_names: Vec<String> = std::iter::once("No application".to_owned())
+            .chain(repositories.iter().map(|repo| repo.name.clone()))
+            .collect();
+        let application_selected = application_ids
+            .iter()
+            .position(|id| *id == self.repository_id)
+            .map(|ix| ix + 1)
+            .unwrap_or(0);
+        let application = Field::new(
+            "Application",
+            Select::new("environment-application")
+                .options(application_names)
+                .selected(Some(application_selected))
+                .on_select(cx.listener(move |this, ix: &usize, _, cx| {
+                    this.repository_id = ix
+                        .checked_sub(1)
+                        .and_then(|ix| application_ids.get(ix))
+                        .cloned()
+                        .unwrap_or_default();
+                    cx.notify();
+                })),
+        );
+        let read_options: Vec<&str> = std::iter::once("Not configured")
+            .chain(READ_FROM.iter().map(|source| read_from_label(source)))
+            .collect();
+        let read_selected = READ_FROM
+            .iter()
+            .position(|source| *source == self.read_from)
+            .map(|ix| ix + 1)
+            .unwrap_or(0);
+        let read_from = Field::new(
+            "Read deployed state from",
+            Select::new("environment-read-from")
+                .options(read_options)
+                .selected(Some(read_selected))
+                .on_select(cx.listener(|this, ix: &usize, _, cx| {
+                    this.read_from = ix
+                        .checked_sub(1)
+                        .and_then(|ix| READ_FROM.get(ix))
+                        .map(|source| (*source).to_owned())
+                        .unwrap_or_default();
+                    cx.notify();
+                })),
+        );
+        let mut fields = vec![
             Field::new("Name", self.name.clone()).into_any_element(),
             kind.into_any_element(),
             Field::new("URL", self.url.clone())
                 .hint("Optional; where this environment is reachable.")
                 .into_any_element(),
+            application.into_any_element(),
+            read_from.into_any_element(),
+        ];
+        let (subject, hint) = match self.read_from.as_str() {
+            "deployment" => (
+                Some(Field::new("Deployment environment", self.deployment.clone())),
+                "The environment name on the forge, for example production.",
+            ),
+            "workflow" => (
+                Some(Field::new("Deploy workflow", self.workflow.clone())),
+                "The CI workflow file or name that deploys. Its newest passing run is what is live.",
+            ),
+            "tag" => (
+                Some(Field::new("Release tag", self.tag.clone())),
+                "A tag name or pattern that marks a release, for example v*.",
+            ),
+            "branch" => (None, "The head of the release branch is what is live."),
+            _ => (
+                None,
+                "Choose where the deployed version is read from. Without one the environment stays unknown.",
+            ),
+        };
+        fields.extend(subject.map(|field| field.hint(hint).into_any_element()));
+        if self.read_from.is_empty() || self.read_from == "branch" {
+            fields.push(hint_text(hint).into_any_element());
+        }
+        if !self.read_from.is_empty() {
+            fields.push(
+                Field::new("Release branch", self.branch.clone())
+                    .hint(if self.read_from == "branch" {
+                        "Required: the branch whose head is deployed."
+                    } else {
+                        "Optional: the branch a release is cut from or deployed from."
+                    })
+                    .into_any_element(),
+            );
+        }
+        fields.extend([
             Field::new("Required checks", self.checks.clone())
                 .hint("Comma-separated keys, or key=Label. A missing or unpassed check blocks production.")
                 .into_any_element(),
             Field::new("Required feature flags", self.flags.clone())
                 .hint("Comma-separated keys, or key=Label. An off flag blocks production.")
                 .into_any_element(),
-            hint_text(
-                "State comes from a provider; without one the environment is honestly unknown.",
-            )
-            .into_any_element(),
-        ]
+        ]);
+        fields
     }
 }
 

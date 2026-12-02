@@ -87,6 +87,7 @@ pub struct ProjectsScreen {
     environments: Option<EnvironmentLedger>,
     environments_read: screen::Coalesced,
     environments_error: Option<String>,
+    environments_detecting: bool,
     environment_dialog: Option<(Entity<EnvironmentDialog>, Subscription)>,
     query: Entity<TextInput>,
     stage: Option<Stage>,
@@ -202,6 +203,7 @@ impl ProjectsScreen {
             environments: None,
             environments_read: screen::Coalesced::default(),
             environments_error: None,
+            environments_detecting: false,
             environment_dialog: None,
             query,
             stage: None,
@@ -359,6 +361,22 @@ impl ProjectsScreen {
         }
         self.focus_requested = true;
         cx.emit(ScreenEvent::Changed);
+        cx.notify();
+    }
+
+    /// Show the Environments page with a ledger already read, so a fixture
+    /// example renders it without a control plane.
+    #[doc(hidden)]
+    pub fn show_environments(
+        &mut self,
+        project: String,
+        ledger: EnvironmentLedger,
+        cx: &mut Context<Self>,
+    ) {
+        self.open = Some(project);
+        self.tab = ProjectPage::Tab(DetailTab::Environments);
+        self.environments = Some(ledger);
+        self.environments_error = None;
         cx.notify();
     }
 

@@ -77,6 +77,17 @@ pub struct EnvironmentView {
     pub protected: bool,
     #[serde(deserialize_with = "de::flag")]
     pub derived: bool,
+    /// The application (repository) this environment belongs to.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub repository_id: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub repository_name: Option<String>,
+    /// How its deployed version is read, when detected or configured.
+    #[serde(deserialize_with = "de::opt")]
+    pub release_flow: Option<ReleaseFlow>,
+    /// What automatic detection found, when the environment was not declared by hand.
+    #[serde(deserialize_with = "de::opt")]
+    pub detection: Option<Detection>,
     #[serde(deserialize_with = "de::number")]
     pub sort_order: i64,
     #[serde(deserialize_with = "de::vec")]
@@ -90,6 +101,37 @@ pub struct EnvironmentView {
     pub created_at: String,
     #[serde(deserialize_with = "de::string")]
     pub updated_at: String,
+}
+
+/// Where a deployed version is read from, plus what marks a release.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReleaseFlow {
+    /// `deployment`, `workflow`, `tag` or `branch`.
+    #[serde(deserialize_with = "de::string")]
+    pub read_from: String,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub branch: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub tag: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub workflow: Option<String>,
+    #[serde(deserialize_with = "de::opt_string")]
+    pub deployment: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Detection {
+    /// `high`, `medium` or `low`.
+    #[serde(deserialize_with = "de::string")]
+    pub confidence: String,
+    #[serde(deserialize_with = "de::string")]
+    pub source: String,
+    #[serde(deserialize_with = "de::vec")]
+    pub evidence: Vec<String>,
+    #[serde(deserialize_with = "de::string")]
+    pub detected_at: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -259,6 +301,67 @@ pub fn check_state_label(state: &str) -> &'static str {
         "failed" => "Failed",
         "pending" => "Pending",
         _ => "Unknown",
+    }
+}
+
+/// The source names a release flow can read from, in the order the form offers them.
+pub const READ_FROM: [&str; 4] = ["deployment", "workflow", "tag", "branch"];
+
+pub fn read_from_label(read_from: &str) -> &'static str {
+    match read_from {
+        "deployment" => "Deployment records",
+        "workflow" => "CI workflow",
+        "tag" => "Release tag",
+        "branch" => "Branch head",
+        _ => "Not read",
+    }
+}
+
+pub fn confidence_label(confidence: &str) -> &'static str {
+    match confidence {
+        "high" => "High confidence",
+        "medium" => "Medium confidence",
+        _ => "Low confidence",
+    }
+}
+
+pub fn confidence_tone(confidence: &str) -> Tone {
+    match confidence {
+        "high" => Tone::Green,
+        "medium" => Tone::Amber,
+        _ => Tone::Faint,
+    }
+}
+
+/// `Release tag · v* · on main`: how the deployed version is read.
+pub fn release_flow_line(flow: &ReleaseFlow) -> String {
+    let subject = match flow.read_from.as_str() {
+        "deployment" => flow.deployment.as_deref(),
+        "workflow" => flow.workflow.as_deref(),
+        "tag" => flow.tag.as_deref(),
+        _ => flow.branch.as_deref(),
+    };
+    let mut parts = vec![read_from_label(&flow.read_from).to_owned()];
+    parts.extend(subject.map(str::to_owned));
+    if flow.read_from != "branch" {
+        parts.extend(flow.branch.as_deref().map(|branch| format!("on {branch}")));
+    }
+    parts.join(" · ")
+}
+
+/// Where an environment's configuration came from, for the line under its name.
+pub fn provenance_line(environment: &EnvironmentView) -> String {
+    match (&environment.detection, &environment.release_flow) {
+        (Some(detection), _) => format!(
+            "Detected · {} · {}",
+            confidence_label(&detection.confidence),
+            detection.source
+        ),
+        (None, Some(_)) => "Configured manually".to_owned(),
+        (None, None) if environment.derived => {
+            "Nothing detected yet · configure how it is deployed".to_owned()
+        }
+        (None, None) => "No release flow configured".to_owned(),
     }
 }
 
@@ -461,53 +564,76 @@ pub fn requirement_keys(requirements: &[EnvironmentRequirement]) -> String {
         .join(", ")
 }
 
+/// What the environment form holds: every field as the user typed or chose it.
+#[derive(Debug, Clone, Default)]
+pub struct EnvironmentDraft<'a> {
+    pub environment_id: Option<&'a str>,
+    pub name: &'a str,
+    pub kind: &'a str,
+    pub url: &'a str,
+    pub provider: &'a str,
+    pub checks: &'a str,
+    pub flags: &'a str,
+    /// The application's repository id; empty for none.
+    pub repository_id: &'a str,
+    /// One of [`READ_FROM`]; empty leaves the environment without a release flow.
+    pub read_from: &'a str,
+    pub branch: &'a str,
+    pub tag: &'a str,
+    pub workflow: &'a str,
+    pub deployment: &'a str,
+}
+
+fn text_or_null(value: &str) -> Value {
+    let value = value.trim();
+    if value.is_empty() {
+        Value::Null
+    } else {
+        Value::String(value.to_owned())
+    }
+}
+
+/// The release flow of a draft; null when no source is chosen.
+fn release_flow_value(draft: &EnvironmentDraft) -> Value {
+    if draft.read_from.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "readFrom": draft.read_from,
+        "branch": text_or_null(draft.branch),
+        "tag": text_or_null(draft.tag),
+        "workflow": text_or_null(draft.workflow),
+        "deployment": text_or_null(draft.deployment),
+    })
+}
+
 /// The `/api/commands` payload for a new or edited environment.
-pub fn declare_payload(
-    project_id: &str,
-    environment_id: Option<&str>,
-    name: &str,
-    kind: &str,
-    url: &str,
-    provider: &str,
-    checks: &str,
-    flags: &str,
-) -> Value {
+pub fn declare_payload(project_id: &str, draft: &EnvironmentDraft) -> Value {
     json!({
         "type": "environment.declare",
         "payload": {
             "projectId": project_id,
-            "environmentId": environment_id,
-            "name": name.trim(),
-            "kind": kind,
-            "url": url.trim(),
-            "provider": if provider.trim().is_empty() { "none" } else { provider.trim() },
-            "requiredChecks": requirement_list(checks),
-            "requiredFlags": requirement_list(flags),
+            "environmentId": draft.environment_id,
+            "name": draft.name.trim(),
+            "kind": draft.kind,
+            "url": draft.url.trim(),
+            "provider": if draft.provider.trim().is_empty() { "none" } else { draft.provider.trim() },
+            "repositoryId": text_or_null(draft.repository_id),
+            "releaseFlow": release_flow_value(draft),
+            "requiredChecks": requirement_list(draft.checks),
+            "requiredFlags": requirement_list(draft.flags),
         }
     })
 }
 
-pub fn declare_command(
-    project_id: &str,
-    environment_id: Option<&str>,
-    name: &str,
-    kind: &str,
-    url: &str,
-    provider: &str,
-    checks: &str,
-    flags: &str,
-) -> (&'static str, Value) {
-    let body = declare_payload(
-        project_id,
-        environment_id,
-        name,
-        kind,
-        url,
-        provider,
-        checks,
-        flags,
-    );
+pub fn declare_command(project_id: &str, draft: &EnvironmentDraft) -> (&'static str, Value) {
+    let body = declare_payload(project_id, draft);
     ("environment.declare", body["payload"].clone())
+}
+
+/// The command that asks the control plane to look at the repositories again.
+pub fn detect_command(project_id: &str) -> (&'static str, Value) {
+    ("environment.detect", json!({ "projectId": project_id }))
 }
 
 #[cfg(test)]
@@ -660,13 +786,15 @@ mod tests {
     fn declare_payload_trims_and_reads_requirement_lists() {
         let (kind, body) = declare_command(
             "p1",
-            None,
-            "  Staging ",
-            "staging",
-            " https://staging.test ",
-            "none",
-            " smoke, health=Health check, , smoke ",
-            "new-checkout=New checkout",
+            &EnvironmentDraft {
+                name: "  Staging ",
+                kind: "staging",
+                url: " https://staging.test ",
+                provider: "none",
+                checks: " smoke, health=Health check, , smoke ",
+                flags: "new-checkout=New checkout",
+                ..Default::default()
+            },
         );
         assert_eq!(kind, "environment.declare");
         assert_eq!(body["name"], "Staging");
@@ -678,6 +806,65 @@ mod tests {
         assert_eq!(body["requiredChecks"][1]["label"], "Health check");
         assert_eq!(body["requiredFlags"][0]["key"], "new-checkout");
         assert_eq!(body["environmentId"], Value::Null);
+        assert_eq!(body["repositoryId"], Value::Null);
+        assert_eq!(body["releaseFlow"], Value::Null);
+    }
+
+    #[test]
+    fn a_draft_with_a_source_sends_its_application_and_release_flow() {
+        let (_, body) = declare_command(
+            "p1",
+            &EnvironmentDraft {
+                environment_id: Some("env_1"),
+                name: "Production",
+                kind: "production",
+                repository_id: " repo_1 ",
+                read_from: "tag",
+                branch: "main",
+                tag: " v* ",
+                ..Default::default()
+            },
+        );
+        assert_eq!(body["repositoryId"], "repo_1");
+        assert_eq!(body["releaseFlow"]["readFrom"], "tag");
+        assert_eq!(body["releaseFlow"]["tag"], "v*");
+        assert_eq!(body["releaseFlow"]["branch"], "main");
+        assert_eq!(body["releaseFlow"]["workflow"], Value::Null);
+        assert_eq!(detect_command("p1").0, "environment.detect");
+    }
+
+    #[test]
+    fn detection_and_flow_read_as_plain_sentences() {
+        let environment = environment(json!({
+            "repositoryName": "web",
+            "detection": {
+                "confidence": "high",
+                "source": "GitHub deployments",
+                "evidence": ["GitHub environment production has 3 deployments."],
+                "detectedAt": "2026-11-13T11:00:00.000Z"
+            },
+            "releaseFlow": { "readFrom": "tag", "tag": "v*", "branch": "main" }
+        }));
+        assert_eq!(
+            provenance_line(&environment),
+            "Detected · High confidence · GitHub deployments"
+        );
+        assert_eq!(
+            release_flow_line(environment.release_flow.as_ref().unwrap()),
+            "Release tag · v* · on main"
+        );
+        let manual = super::EnvironmentView {
+            detection: None,
+            ..environment.clone()
+        };
+        assert_eq!(provenance_line(&manual), "Configured manually");
+        let bare = super::EnvironmentView {
+            detection: None,
+            release_flow: None,
+            derived: true,
+            ..environment
+        };
+        assert!(provenance_line(&bare).starts_with("Nothing detected yet"));
     }
 
     #[test]

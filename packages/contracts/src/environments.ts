@@ -18,6 +18,7 @@ export const ENVIRONMENT_KEY_MAX = 80;
 export const ENVIRONMENT_LABEL_MAX = 120;
 export const ENVIRONMENT_REQUIREMENTS_MAX = 20;
 export const ENVIRONMENT_VERSION_MAX = 120;
+export const ENVIRONMENT_FLOW_VALUE_MAX = 120;
 
 /** How long a reading stays fresh before the surface calls it stale. */
 export const ENVIRONMENT_STALE_AFTER_MS = 15 * 60 * 1000;
@@ -73,6 +74,52 @@ export const EnvironmentRequirementSchema = z.object({
 });
 export type EnvironmentRequirement = z.infer<typeof EnvironmentRequirementSchema>;
 
+/**
+ * How a deployed version and state are read for an environment.
+ *
+ * `deployment` follows the forge's deployment records for one named
+ * environment, `workflow` follows the newest finished run of one CI workflow,
+ * `tag` follows the newest release tag and `branch` follows the head of one
+ * branch. Each flow may also name the branch, tag pattern and workflow that
+ * mark a release, which is what a release review is computed against.
+ */
+export const EnvironmentReadFrom = z.enum(["deployment", "workflow", "tag", "branch"]);
+export type EnvironmentReadFrom = z.infer<typeof EnvironmentReadFrom>;
+
+export const EnvironmentReleaseFlowSchema = z.object({
+  readFrom: EnvironmentReadFrom,
+  /** The branch a release is cut from or deployed from. */
+  branch: z.string().trim().max(ENVIRONMENT_FLOW_VALUE_MAX).nullable().optional(),
+  /** A tag name or glob (`v*`) that marks a release. */
+  tag: z.string().trim().max(ENVIRONMENT_FLOW_VALUE_MAX).nullable().optional(),
+  /** The CI workflow (file name or display name) that deploys. */
+  workflow: z.string().trim().max(ENVIRONMENT_FLOW_VALUE_MAX).nullable().optional(),
+  /** The forge's deployment environment name (GitHub environments). */
+  deployment: z.string().trim().max(ENVIRONMENT_FLOW_VALUE_MAX).nullable().optional(),
+});
+export type EnvironmentReleaseFlowInput = z.infer<typeof EnvironmentReleaseFlowSchema>;
+
+export interface EnvironmentReleaseFlow {
+  readFrom: EnvironmentReadFrom;
+  branch: string | null;
+  tag: string | null;
+  workflow: string | null;
+  deployment: string | null;
+}
+
+export const EnvironmentConfidence = z.enum(["high", "medium", "low"]);
+export type EnvironmentConfidence = z.infer<typeof EnvironmentConfidence>;
+
+/** What automatic detection found for an environment, and why it believes it. */
+export interface EnvironmentDetection {
+  confidence: EnvironmentConfidence;
+  /** The strongest signal, in words: "GitHub deployments", "Release workflow". */
+  source: string;
+  /** Every signal that supports the finding, one sentence each. */
+  evidence: string[];
+  detectedAt: string;
+}
+
 export interface EnvironmentCheck {
   key: string;
   label: string;
@@ -119,6 +166,13 @@ export interface EnvironmentView {
   protected: boolean;
   /** True when the inventory was derived on first read instead of declared. */
   derived: boolean;
+  /** The application (repository) this environment belongs to, when it has one. */
+  repositoryId: string | null;
+  repositoryName: string | null;
+  /** How its deployed version is read; null while nothing is detected or configured. */
+  releaseFlow: EnvironmentReleaseFlow | null;
+  /** Set when the environment was found automatically rather than declared. */
+  detection: EnvironmentDetection | null;
   sortOrder: number;
   requiredChecks: EnvironmentRequirement[];
   requiredFlags: EnvironmentRequirement[];
@@ -167,6 +221,29 @@ export interface EnvironmentLedger {
   candidate: ReleaseCandidateView;
   /** Newest first; blocked and failed attempts stay in the record. */
   releases: ReleaseView[];
+}
+
+export const ENVIRONMENT_READ_FROM_LABELS: Record<EnvironmentReadFrom, string> = {
+  deployment: "Deployment records",
+  workflow: "CI workflow",
+  tag: "Release tag",
+  branch: "Branch head",
+};
+
+/** One line saying how an environment's state is read: `Release tag v* on main`. */
+export function releaseFlowLine(flow: EnvironmentReleaseFlow): string {
+  const parts: string[] = [ENVIRONMENT_READ_FROM_LABELS[flow.readFrom]];
+  const subject =
+    flow.readFrom === "deployment"
+      ? flow.deployment
+      : flow.readFrom === "workflow"
+        ? flow.workflow
+        : flow.readFrom === "tag"
+          ? flow.tag
+          : flow.branch;
+  if (subject) parts.push(subject);
+  if (flow.readFrom !== "branch" && flow.branch) parts.push(`on ${flow.branch}`);
+  return parts.join(" · ");
 }
 
 export const ENVIRONMENT_KIND_LABELS: Record<EnvironmentKind, string> = {

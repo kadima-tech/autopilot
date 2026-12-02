@@ -20,6 +20,7 @@ import {
   ENVIRONMENT_URL_MAX,
   ENVIRONMENT_VERSION_MAX,
   EnvironmentKind,
+  EnvironmentReleaseFlowSchema,
   EnvironmentRequirementSchema,
 } from "./environments";
 export * from "./routing";
@@ -2116,6 +2117,10 @@ export const CommandPayloads = {
     /** The integration that reports state; `none` means nothing is connected. */
     provider: z.string().trim().min(1).max(ENVIRONMENT_KEY_MAX).default("none"),
     protected: z.boolean().optional(),
+    /** The application (repository) this environment belongs to. */
+    repositoryId: Id.nullable().optional(),
+    /** How its deployed version and state are read; null clears it. */
+    releaseFlow: EnvironmentReleaseFlowSchema.nullable().optional(),
     requiredChecks: z
       .array(EnvironmentRequirementSchema)
       .max(ENVIRONMENT_REQUIREMENTS_MAX)
@@ -2124,6 +2129,14 @@ export const CommandPayloads = {
       .array(EnvironmentRequirementSchema)
       .max(ENVIRONMENT_REQUIREMENTS_MAX)
       .default([]),
+  }),
+  /**
+   * Look at the project's repositories again for production, staging and
+   * preview environments and the release flow that deploys them. Manually
+   * declared environments are never overwritten.
+   */
+  "environment.detect": z.object({
+    projectId: Id,
   }),
   /**
    * Release the reviewed production candidate to one environment.

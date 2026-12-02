@@ -13,6 +13,7 @@
 import type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import type { CiSource } from "./ci";
+import type { DeploymentSource } from "./deployments";
 
 export type { ChangeRequestStatus, ProviderCapabilities, ProviderStatus };
 
@@ -167,6 +168,8 @@ export interface RepositoryCatalog {
 export interface RepoProvider {
   /** Live CI state for a repository, when this provider runs or reports CI. */
   ci?: CiSource;
+  /** Deployments, releases and tags, when this forge records them: what environment detection reads. */
+  deployments?: DeploymentSource;
   /** What its CI is called ("GitHub Actions", "GitLab CI"); `label` when absent. */
   ciLabel?: string;
   /** Repository discovery and creation on this forge, when it offers them. */
