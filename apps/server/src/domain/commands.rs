@@ -13,7 +13,7 @@ use sqlx::PgPool;
 
 use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
-use crate::domain::{app_settings, client_devices, workspace};
+use crate::domain::{app_settings, client_devices, harness_profiles, jev_routing, projects, workspace};
 
 /// The command types this server runs.
 pub const PORTED: &[&str] = &[
@@ -27,6 +27,11 @@ pub const PORTED: &[&str] = &[
     "projectNote.archive",
     "projectNote.restore",
     "projectNote.transfer",
+    "harness.profile.create",
+    "harness.profile.update",
+    "harness.profile.delete",
+    "project.application.save",
+    "project.routing.save",
 ];
 
 pub fn is_ported(kind: &str) -> bool {
@@ -83,6 +88,20 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Ok(moved) => moved,
             Err(error) => refused(error),
         },
+        CommandInput::HarnessProfileCreate(input) => {
+            crate::plugins::refresh_harness_registry(db).await?;
+            answer(harness_profiles::create_profile(db, &input.harness_id, &input.name, input.settings.as_ref()).await?.map(|profile| json!({ "profile": profile })))
+        }
+        CommandInput::HarnessProfileUpdate(input) => {
+            crate::plugins::refresh_harness_registry(db).await?;
+            answer(harness_profiles::update_settings(db, &input.profile_id, &input.settings).await?.map(|profile| json!({ "profile": profile })))
+        }
+        CommandInput::HarnessProfileDelete(input) => match harness_profiles::delete_profile(db, &input.profile_id).await? {
+            true => done(json!({ "profileId": input.profile_id })),
+            false => refused("Unknown profile"),
+        },
+        CommandInput::ProjectApplicationSave(input) => answer(projects::save_application(db, input).await?),
+        CommandInput::ProjectRoutingSave(input) => answer(jev_routing::save_project_routing(db, input).await?),
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }

@@ -30,7 +30,7 @@ fn is_generated(text: &str) -> bool {
     if text.starts_with("apmcp_") {
         return true;
     }
-    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_"].iter().any(|prefix| {
+    let id = ["rpol_", "rnode_", "redge_", "toolv_", "toolg_", "mcp_", "mcpgrant_", "memshare_", "memver_", "audit_", "pnote_", "pntr_", "irl_", "prof_"].iter().any(|prefix| {
         text.strip_prefix(prefix).is_some_and(|rest| rest.len() == 10 && rest.chars().all(|c| c.is_ascii_hexdigit()))
     });
     let timestamp = text.len() == 24 && text.ends_with('Z') && text.as_bytes()[10] == b'T';
@@ -297,6 +297,11 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(runtimes(&server, &db).await);
     failures.extend(investigations(&server, &db).await);
     failures.extend(vault(&server, &db).await);
+    failures.extend(design_capabilities(&server, &db).await);
+    failures.extend(harnesses(&server, &db).await);
+    failures.extend(harness_commands(&server).await);
+    failures.extend(project_commands(&server, &db).await);
+    failures.extend(workstream_events(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -804,6 +809,13 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
         .await;
     assert_eq!(reset.0, 200, "{}", reset.1);
     wait_for("the workspace hint", &|message| message == &json!({ "kind": "workspace" })).await;
+
+    for payload in [json!({ "projectId": "proj_notes" }), json!({ "projectId": "proj_notes", "name": "Stream check" })] {
+        let kind = if payload.get("name").is_some() { "project.application.save" } else { "project.routing.save" };
+        let saved = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+        assert_eq!(saved.0, 200, "{}", saved.1);
+        wait_for("the projects hint", &|message| message == &json!({ "kind": "projects" })).await;
+    }
 
     let created = server
         .call(Side::Rust, "POST", "/api/commands", Some(&command("projectNote.create", json!({ "projectId": "proj_notes", "title": "Stream check" }))))
@@ -1328,5 +1340,203 @@ async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("GET", "/api/vault", None).await;
     check.same("GET", "/api/accounts", None).await;
     check.same("GET", "/api/vault/settings", None).await;
+    check.finish()
+}
+
+/// What a project can run for a design review, from the online runtimes and
+/// the project's harness policy.
+async fn design_capabilities(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "design-capabilities");
+    sqlx::query("insert into projects (id, name, slug, configuration) values ('proj_design', 'Design', 'design', '{\"allowedHarnesses\": [\"codex\"]}'::jsonb)")
+        .execute(db)
+        .await
+        .unwrap();
+    for query in ["", "?projectId=", "?projectId=%20%20", "?projectId=nope", "?projectId=%20proj_notes%20", "?projectId=proj_other", "?projectId=proj_design"] {
+        check.same("GET", &format!("/api/design/capabilities{query}"), None).await;
+    }
+    sqlx::query("delete from projects where id = 'proj_design'").execute(db).await.unwrap();
+    check.finish()
+}
+
+/// Every harness in effect, with each runtime's report overlaid and the
+/// accounts set up for it. The rows it seeds are removed afterwards.
+async fn harnesses(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "harnesses");
+    check.same("GET", "/api/harnesses", None).await;
+    let online = json!({
+        "adapters": ["claude"],
+        "harnesses": [
+            { "id": "claude", "name": "Claude Code", "installed": true, "status": "ready", "path": "/bin/claude", "others": [], "version": "1.0",
+              "adapter": "claude", "detail": "ok", "homepage": "https://claude.ai", "checkedAt": "2026-12-01T00:00:00.000Z",
+              "models": { "status": "ok", "models": ["sonnet"] }, "extra": "kept" },
+            { "id": "codex", "status": "broken", "detail": "bad" },
+        ],
+        "instances": [
+            { "id": "claude-default", "harnessId": "claude", "name": "", "account": " Me@Example.com  ", "configPath": null,
+              "usage": { "status": "ok", "allowance": "windowed", "fetchedAt": "2026-12-01T00:00:00.000Z",
+                         "windows": [{ "key": "5h", "label": "", "usedPercent": 140, "resetsAt": "2026-12-01T05:00:00.000Z", "unlimited": true }, { "key": "" }] } },
+            { "id": "claude-work", "harnessId": "claude", "name": "Work dir", "configPath": "/Users/me/.claude-work/", "usage": { "status": "weird", "allowance": "weekly" } },
+            { "id": "codex-local", "harnessId": "codex", "configPath": "/Users/me/.codex/", "usage": null },
+            { "id": "claude-default", "harnessId": "claude", "name": "Duplicate" },
+            { "id": "ghost-1", "harnessId": "ghost" },
+        ],
+        "configCandidates": [
+            { "harnessId": "codex", "path": "/Users/me/.codex", "label": "Codex", "kind": "dir", "files": 3 },
+            { "harnessId": "claude", "path": "/Users/me/.claude", "label": "Claude", "kind": "dir", "files": 2 },
+            { "harnessId": "claude", "path": "/Users/me/.claude", "label": "Again", "kind": "dir", "files": 9 },
+        ],
+        "credentialProfiles": { "prof_claude": { "ready": true }, "prof_refused": { "ready": false, "detail": "bad key" }, "junk": 5 },
+        "profileUsage": {
+            "prof_claude": { "status": "ok", "allowance": "weekly", "windows": [], "fetchedAt": "2026-12-01T01:00:00.000Z" },
+            "prof_sub": { "status": "error", "detail": "boom" },
+        },
+        "sandbox": { "id": "openshell", "name": "OpenShell", "installed": false, "status": "missing", "path": null, "version": null,
+                     "gateway": null, "detail": "", "homepage": "https://openshell.dev", "checkedAt": "2026-12-01T00:00:00.000Z" },
+    });
+    let offline = json!({
+        "harnesses": [
+            { "id": "claude", "status": "broken", "detail": "stale" },
+            { "id": "codex", "name": "Codex CLI", "status": "ready", "models": { "status": "ok", "models": ["gpt-5"] } },
+        ],
+        "instances": [{ "id": "codex-off", "harnessId": "codex", "name": "Off", "account": "x", "usage": { "status": "ok", "allowance": "total", "windows": [] } }],
+        "profileUsage": { "prof_claude": { "status": "ok", "allowance": "weekly", "windows": [], "fetchedAt": "2026-12-02T00:00:00.000Z" } },
+    });
+    sqlx::query(
+        "insert into runtimes (id, name, token, status, capabilities, created_at) values
+           ('rt_harn_on', 'On', 'tok_on', 'online', $1, now() + interval '1 day'),
+           ('rt_harn_off', 'Off', 'tok_off', 'offline', $2, now() + interval '2 days')",
+    )
+    .bind(&online)
+    .bind(&offline)
+    .execute(db)
+    .await
+    .unwrap();
+    for statement in [
+        "insert into harness_profiles (id, harness_id, name, source_path, created_at) values ('prof_work', 'claude', 'Work folder', '/Users/me/.claude-work', now() + interval '1 day')",
+        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values ('hcred_work', 'prof_work', 'claude', 'claude_code_oauth_token', 'vault_install', '{}'::jsonb)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/harnesses", None).await;
+    for statement in ["delete from runtimes where id in ('rt_harn_on', 'rt_harn_off')", "delete from harness_profiles where id = 'prof_work'"] {
+        sqlx::query(statement).execute(db).await.unwrap();
+    }
+    check.finish()
+}
+
+/// Creating, editing and deleting harness profiles, with every refusal.
+async fn harness_commands(server: &Server) -> Vec<String> {
+    let mut check = Check::new(server, "harness-commands");
+    let mut created = Vec::new();
+    for payload in [
+        json!({ "harnessId": "claude", "name": "  Bypass  ", "settings": { "permissionMode": "bypassPermissions", "allowedTools": "Edit", "openshell": "true" } }),
+        json!({ "harnessId": "claude", "name": "Bypass" }),
+        json!({ "harnessId": "nope", "name": "X" }),
+        json!({ "harnessId": "claude", "name": "   " }),
+        json!({ "harnessId": "claude", "name": "Bad", "settings": { "permissionMode": "yolo" } }),
+        json!({ "harnessId": "claude", "name": "Old", "settings": { "permissionMode": "manual", "approvalPolicy": "never", "openshell": 1 } }),
+        json!({ "harnessId": "claude", "name": "Typo", "settings": { "modle": "x", "other": "y" } }),
+        json!({ "harnessId": "codex", "name": format!("{}é", "n".repeat(85)) }),
+        json!({ "harnessId": "codex" }),
+        json!({ "harnessId": "codex", "name": "Settings", "settings": { "model": ["a", "b"], "extraArgs": { "x": 1 }, "openshellImage": "" } }),
+    ] {
+        let (status, answer) = check.call("POST", "/api/commands", Some(command("harness.profile.create", payload))).await;
+        if status == 200 {
+            created.push(id_of(&answer, "/result/profile/id"));
+        }
+    }
+    let first = created[0].clone();
+    for (profile, settings) in [
+        (first.as_str(), json!({ "allowedTools": 5, "openshell": true, "skipPermissions": true })),
+        (first.as_str(), json!({ "permissionMode": "auto" })),
+        (first.as_str(), json!({ "permissionMode": "nope" })),
+        ("prof_missing", json!({})),
+        ("prof_claude", json!({})),
+    ] {
+        check.same("POST", "/api/commands", Some(command("harness.profile.update", json!({ "profileId": profile, "settings": settings })))).await;
+    }
+    check.same("POST", "/api/commands", Some(command("harness.profile.update", json!({ "profileId": first })))).await;
+    for profile in created.iter().chain(created.iter().take(1)) {
+        check.same("POST", "/api/commands", Some(command("harness.profile.delete", json!({ "profileId": profile })))).await;
+    }
+    check.same("POST", "/api/commands", Some(command("harness.profile.delete", json!({})))).await;
+    check.finish()
+}
+
+/// A project's applications and its model-routing settings.
+async fn project_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "project-commands");
+    for statement in [
+        "insert into projects (id, name, slug, configuration) values ('proj_apps', 'Apps', 'apps', '{\"applications\": [{\"id\": \"legacy\", \"name\": \"Legacy\"}, \"junk\"], \"keep\": 1}'::jsonb)",
+        "insert into repos (id, project_id, name, mirror_path) values ('repo_apps', 'proj_apps', 'apps', '/tmp/apps.git'), ('repo_elsewhere', 'proj_notes', 'notes', '/tmp/notes.git')",
+        "insert into project_tasks (id, project_id, title, application_id) values ('ptask_apps', 'proj_apps', 'Uses legacy', 'legacy')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let p = "proj_apps";
+    for payload in [
+        json!({ "projectId": p, "name": "Web App" }),
+        json!({ "projectId": p, "name": "web app" }),
+        json!({ "projectId": p, "name": "  Admin  ", "repoId": "repo_apps" }),
+        json!({ "projectId": p, "name": "Elsewhere", "repoId": "repo_elsewhere" }),
+        json!({ "projectId": "nope", "name": "X" }),
+        json!({ "projectId": p, "applicationId": "web-app", "name": "Website", "repoId": "repo_apps" }),
+        json!({ "projectId": p, "applicationId": "web-app", "name": "ADMIN" }),
+        json!({ "projectId": p, "applicationId": "ghost", "name": "X" }),
+        json!({ "projectId": p, "applicationId": "admin", "repoId": null }),
+        json!({ "projectId": p }),
+        json!({ "projectId": p, "name": "!!!" }),
+        json!({ "projectId": p, "applicationId": "legacy", "remove": true }),
+        json!({ "projectId": p, "name": "" }),
+    ] {
+        check.same("POST", "/api/commands", Some(command("project.application.save", payload))).await;
+    }
+    let task: Option<String> = sqlx::query_scalar("select application_id from project_tasks where id = 'ptask_apps'").fetch_one(db).await.unwrap();
+    check.observe("the removed application's ticket", None, (200, json!(task)));
+    let stored: Value = sqlx::query_scalar("select configuration from projects where id = 'proj_apps'").fetch_one(db).await.unwrap();
+    check.observe("the stored configuration", None, (200, stored));
+    for payload in [
+        json!({ "projectId": p, "autoRouteModels": false }),
+        json!({ "projectId": p, "jevApiKey": "  a-project-key  " }),
+        json!({ "projectId": p, "autoRouteModels": true, "jevApiKey": "second" }),
+        json!({ "projectId": p, "jevApiKey": null }),
+        json!({ "projectId": p, "jevApiKey": "" }),
+        json!({ "projectId": p }),
+        json!({ "projectId": "nope" }),
+        json!({ "projectId": p, "autoRouteModels": "no" }),
+    ] {
+        check.same("POST", "/api/commands", Some(command("project.routing.save", payload))).await;
+    }
+    let jev: i64 = sqlx::query_scalar("select count(*) from project_integrations where project_id = 'proj_apps' and provider = 'jev'").fetch_one(db).await.unwrap();
+    check.observe("the project's Jev keys", None, (200, json!(jev)));
+    for statement in ["delete from repos where id = 'repo_elsewhere'", "delete from projects where id = 'proj_apps'"] {
+        sqlx::query(statement).execute(db).await.unwrap();
+    }
+    check.finish()
+}
+
+/// A workstream's events, a page at a time from the newest.
+async fn workstream_events(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "workstream-events");
+    for statement in [
+        "insert into workstreams (id, project_id, title, branch) values ('ws_events', 'proj_notes', 'Events', 'events')",
+        "insert into events (seq, workstream_id, run_id, type, payload, actor_id, created_at) values
+           (900001, 'ws_events', null, 'workstream.created', '{\"goal\": \"Ship it\"}', 'local-user', '2026-11-01T00:00:00Z'),
+           (900002, 'ws_events', 'run_ev', 'run.progress', '{\"message\": \"half\"}', 'worker', '2026-11-01T00:01:00Z'),
+           (900003, 'ws_other', null, 'user.message', '{\"text\": \"elsewhere\"}', 'local-user', '2026-11-01T00:02:00Z'),
+           (900004, 'ws_events', 'run_ev', 'tool.call', '{\"args\": {\"a\": 1}, \"output\": \"ok\"}', 'worker', '2026-11-01T00:03:00Z'),
+           (900005, 'ws_events', 'run_ev', 'run.completed', '{\"summary\": \"done\"}', 'worker', '2026-11-01T00:04:00.123Z')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    for query in [
+        "", "?limit=2", "?limit=2&before=900004", "?before=900002", "?before=", "?before=abc&limit=abc", "?limit=0", "?limit=99999",
+        "?before=-3", "?before=900004.9&limit=1.7", "?limit=%201%20",
+    ] {
+        check.same("GET", &format!("/api/workstreams/ws_events/events{query}"), None).await;
+    }
+    check.same("GET", "/api/workstreams/ws_missing/events", None).await;
+    sqlx::query("delete from events where seq between 900001 and 900005").execute(db).await.unwrap();
+    sqlx::query("delete from workstreams where id = 'ws_events'").execute(db).await.unwrap();
     check.finish()
 }

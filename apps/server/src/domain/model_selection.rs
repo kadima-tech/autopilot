@@ -153,6 +153,13 @@ pub fn catalogs_from_runtimes(capabilities: &[Value]) -> IndexMap<String, Harnes
     by_adapter
 }
 
+/// The catalog for one adapter; missing is an explicit unavailable state.
+pub fn catalog_for_adapter(catalogs: &IndexMap<String, HarnessModelCatalog>, adapter: &str) -> HarnessModelCatalog {
+    catalogs.get(adapter).cloned().unwrap_or_else(|| {
+        empty_harness_model_catalog(Some(&format!("No live model list has been reported for \"{adapter}\".")), None)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

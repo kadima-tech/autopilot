@@ -1,15 +1,95 @@
-//! The Jev routing key. Port of the credential half of
-//! `apps/api/src/domain/jev-routing.ts`; routing a task through Jev is still
-//! in the TypeScript API.
+//! The Jev routing key and a project's routing settings. Port of the
+//! credential and settings half of `apps/api/src/domain/jev-routing.ts`;
+//! routing a task through Jev is still in the TypeScript API.
 
+use autopilot_contracts::commands::ProjectRoutingSave;
 use autopilot_contracts::js;
-use autopilot_contracts::views::{InstallJevView, JevKeySource};
-use serde_json::Value;
+use autopilot_contracts::schema::js_string_to_number;
+use autopilot_contracts::stream::StreamHintKind;
+use autopilot_contracts::views::{project_harness_policy, InstallJevView, JevKeySource, JevRoutingView, ProjectRoutingView};
+use serde_json::{json, Value};
 use sqlx::PgPool;
+
+use crate::domain::app_settings::effective_configuration;
+use crate::domain::ids::new_id;
+use crate::domain::projects::stored_configuration;
 
 /// The `app_settings` key the install-wide key is saved under.
 const INSTALL_KEY: &str = "jev:apiKey";
 const MAX_KEY_CHARS: usize = 512;
+
+const DEFAULT_JEV_ENDPOINT: &str = "https://thejevai.com/v1/systemone";
+const DEFAULT_JEV_MODEL: &str = "typesafe/jev-1.14";
+const DEFAULT_JEV_TIMEOUT_MS: i64 = 2_500;
+const MIN_TIMEOUT_MS: f64 = 250.0;
+const MAX_TIMEOUT_MS: f64 = 10_000.0;
+
+/// The endpoint, model and timeout in force (`JEV_API_URL`, `JEV_MODEL`,
+/// `JEV_TIMEOUT_MS`), without any credential.
+fn resolve_jev_config() -> (String, String, i64) {
+    let env = |name: &str| std::env::var(name).ok();
+    let endpoint = env("JEV_API_URL").map_or_else(|| DEFAULT_JEV_ENDPOINT.to_string(), |value| js::trim(&value).to_string());
+    let model = env("JEV_MODEL").map_or_else(|| DEFAULT_JEV_MODEL.to_string(), |value| js::trim(&value).to_string());
+    let timeout = env("JEV_TIMEOUT_MS").map(|value| js_string_to_number(&value)).filter(|value| value.is_finite() && *value > 0.0);
+    let timeout_ms = timeout.map_or(DEFAULT_JEV_TIMEOUT_MS, |value| value.round().clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS) as i64);
+    let lower = endpoint.to_ascii_lowercase();
+    let endpoint = if lower.starts_with("http://") || lower.starts_with("https://") { endpoint } else { DEFAULT_JEV_ENDPOINT.to_string() };
+    let model = if model.is_empty() { DEFAULT_JEV_MODEL.to_string() } else { model };
+    (endpoint, model, timeout_ms)
+}
+
+/// How a project's model routing is configured; never the key itself.
+pub async fn project_routing_view(db: &PgPool, project_id: &str, configuration: &Value) -> ProjectRoutingView {
+    let (endpoint, model, timeout_ms) = resolve_jev_config();
+    let credential = load_jev_credential(db, project_id).await;
+    ProjectRoutingView {
+        auto_route_models: project_harness_policy(configuration).auto_route_models,
+        jev: JevRoutingView { configured: credential.is_some(), source: credential.map(|credential| credential.source), model, endpoint, timeout_ms },
+    }
+}
+
+/// Store or revoke a project's Jev key; an empty or missing key revokes it.
+async fn save_jev_api_key(db: &PgPool, project_id: &str, api_key: Option<&str>) -> Result<(), &'static str> {
+    let key = clean(api_key.map(|key| Value::String(key.to_string())).as_ref());
+    let saved = if key.is_empty() {
+        sqlx::query("delete from project_integrations where project_id = $1 and provider = 'jev'").bind(project_id).execute(db).await
+    } else {
+        sqlx::query(
+            "insert into project_integrations (id, project_id, provider, name, enabled, config)
+             values ($1,$2,'jev','Jev',true,$3::jsonb)
+             on conflict (project_id, provider, name)
+             do update set enabled = true, config = excluded.config, updated_at = now()",
+        )
+        .bind(new_id("int"))
+        .bind(project_id)
+        .bind(json!({ "apiKey": key }))
+        .execute(db)
+        .await
+    };
+    saved.map(|_| ()).map_err(|_| SAVE_FAILED)
+}
+
+/// `project.routing.save`: the model-routing switch and/or the project's Jev key.
+pub async fn save_project_routing(db: &PgPool, input: &ProjectRoutingSave) -> anyhow::Result<Result<Value, String>> {
+    let project_id = input.project_id.as_str();
+    let Some(mut configuration) = stored_configuration(db, project_id).await? else { return Ok(Err("Unknown project".into())) };
+    if let Some(auto) = input.auto_route_models {
+        configuration.insert("autoRouteModels".to_string(), Value::Bool(auto));
+        sqlx::query("update projects set configuration = $2::jsonb, updated_at = now() where id = $1")
+            .bind(project_id)
+            .bind(Value::Object(configuration.clone()))
+            .execute(db)
+            .await?;
+    }
+    if let Some(key) = &input.jev_api_key {
+        if let Err(error) = save_jev_api_key(db, project_id, key.as_deref()).await {
+            return Ok(Err(error.to_string()));
+        }
+    }
+    crate::stream::publish_hint(&mut *db.acquire().await?, StreamHintKind::Projects).await?;
+    let effective = Value::Object(effective_configuration(db, &Value::Object(configuration)).await?);
+    Ok(Ok(json!({ "routing": project_routing_view(db, project_id, &effective).await })))
+}
 
 /// A key and where it came from. The key never leaves the server.
 pub struct JevCredential {
