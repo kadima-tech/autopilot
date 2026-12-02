@@ -37,12 +37,40 @@ fn is_generated(text: &str) -> bool {
     id || timestamp
 }
 
+/// A calendar date inside text (a memory citation) is the day the seed ran;
+/// a bare date such as an MCP protocol version is kept.
+fn mask_dates(text: &str) -> String {
+    let bytes = text.as_bytes();
+    if bytes.len() == 10 {
+        return text.to_string();
+    }
+    let is_date = |at: usize| {
+        bytes.get(at..at + 10).is_some_and(|window| {
+            window.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() })
+        })
+    };
+    let mut masked = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if is_date(at) {
+            masked.push_str("<date>");
+            at += 10;
+        } else {
+            let next = (at + 1..=bytes.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(bytes.len());
+            masked.push_str(&text[at..next]);
+            at = next;
+        }
+    }
+    masked
+}
+
 /// Numbers compare by value (JavaScript has one number type), and with
 /// `mask` generated ids and timestamps compare as equal.
 fn normalize(value: &Value, mask: bool) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),
         Value::String(text) if mask && is_generated(text) => json!("<generated>"),
+        Value::String(text) if mask => json!(mask_dates(text)),
         Value::Array(items) => Value::Array(items.iter().map(|item| normalize(item, mask)).collect()),
         Value::Object(map) => {
             let mut sorted: Vec<_> = map.iter().collect();
