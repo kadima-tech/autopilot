@@ -4717,7 +4717,7 @@
           "source": "environment"
         },
         {
-          "available": true,
+          "available": false,
           "label": "GH_TOKEN (environment)",
           "ref": "env:GH_TOKEN",
           "source": "environment"
@@ -4762,7 +4762,7 @@
           "source": "environment"
         },
         {
-          "available": true,
+          "available": false,
           "label": "GH_TOKEN (environment)",
           "ref": "env:GH_TOKEN",
           "source": "environment"
