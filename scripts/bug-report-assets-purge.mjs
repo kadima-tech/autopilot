@@ -25,6 +25,10 @@
 //      read back; any that still links one stops the script here;
 //   3. the branch is deleted (refusing when another ref still reaches it);
 //   4. the refs are listed again to prove the branch is gone.
+// With --issues-only (together with --execute) only step 2 runs, with the
+// links withdrawn rather than migrated: the issues stop linking the screenshots,
+// the local copies stay in <out>/images, and the branch is left in place until
+// the user confirms its deletion with a second run without --issues-only.
 // Rewriting history of any other ref is never needed: the inventory fails
 // loudly if a screenshot is reachable from anything but the branch.
 //
@@ -39,7 +43,7 @@ import path from "node:path";
 const STORE_PATH = "/v1/bug-reports/screenshots";
 
 function parseArgs(argv) {
-  const args = { repo: "kadima-tech/autopilot", branch: "bug-report-assets", out: null, execute: false, confirm: "" };
+  const args = { repo: "kadima-tech/autopilot", branch: "bug-report-assets", out: null, execute: false, issuesOnly: false, confirm: "" };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = () => {
@@ -51,6 +55,7 @@ function parseArgs(argv) {
     else if (flag === "--branch") args.branch = value();
     else if (flag === "--out") args.out = path.resolve(value());
     else if (flag === "--execute") args.execute = true;
+    else if (flag === "--issues-only") args.issuesOnly = true;
     else if (flag === "--confirm") args.confirm = value();
     else usage(`unknown argument ${flag}`);
   }
@@ -335,7 +340,7 @@ async function execute(args, inv, store, imagesDir) {
   }
 
   const stored = new Map();
-  if (store) {
+  if (store && !args.issuesOnly) {
     for (const p of new Set(inv.linked.flatMap((i) => i.links.map((l) => l.path)))) {
       const file = inv.files.find((f) => f.path === p);
       if (!file) continue;
@@ -357,6 +362,10 @@ async function execute(args, inv, store, imagesDir) {
     if (item.links.some((link) => after.includes(link.url))) throw new Error(`${item.url} still links a screenshot; stopping before the branch is deleted`);
     console.log(`rewrote ${item.url}`);
   }
+  if (args.issuesOnly) {
+    console.log(`issues rewritten; the branch ${inv.branch} is still in place. Local copies: ${imagesDir}`);
+    return;
+  }
 
   run("gh", ["api", "-X", "DELETE", `repos/${inv.repo}/git/refs/heads/${inv.branch}`, "--silent"]);
   const still = run("git", ["ls-remote", `https://github.com/${inv.repo}.git`, `refs/heads/${inv.branch}`]).trim();
@@ -373,7 +382,7 @@ if (!inv.present) {
   process.exit(0);
 }
 const imagesDir = saveImages(args, mirror, inv);
-const store = (process.env.AUTOPILOT_BUG_REPORT_STORE_URL ?? "").trim().replace(/\/+$/, "") || null;
+const store = args.issuesOnly ? null : (process.env.AUTOPILOT_BUG_REPORT_STORE_URL ?? "").trim().replace(/\/+$/, "") || null;
 writeFileSync(path.join(args.out, "inventory.json"), `${JSON.stringify(inv, null, 2)}\n`);
 writeFileSync(path.join(args.out, "inventory.md"), markdownInventory(inv));
 writeFileSync(path.join(args.out, "plan.md"), plan(args, inv, store));
@@ -397,6 +406,7 @@ console.log(
   ].join("\n"),
 );
 
+if (args.issuesOnly && !args.execute) usage("--issues-only needs --execute");
 if (!args.execute) {
   console.log("dry run: nothing was changed. Re-run with --execute --confirm to apply plan.md.");
   process.exit(0);

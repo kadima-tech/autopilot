@@ -82,14 +82,19 @@ source preparation's history work is unaffected.
    `node scripts/bug-report-assets-purge.mjs --out <dir>`. It writes the
    inventory, `plan.md` (every issue edit), `support-request.md`, and a local
    copy of every image in `<dir>/images`.
-3. **Only after the user confirms in the workstream**:
+3. Withdraw the screenshots from the issues, keeping the local copies and
+   leaving the branch alone (done 2026-12-02 on the user's go-ahead: 126 issue,
+   pull request and comment bodies rewritten, local copies in the run's `--out`
+   directory):
+   `node scripts/bug-report-assets-purge.mjs --out <dir> --execute --issues-only --confirm kadima-tech/autopilot:bug-report-assets`.
+4. **Only after the user confirms in the workstream**:
    `AUTOPILOT_BUG_REPORT_STORE_URL=… node scripts/bug-report-assets-purge.mjs --out <dir> --execute --confirm kadima-tech/autopilot:bug-report-assets`.
    It submits each linked image to the store and points the issue at the
    stored copy. Without a store, it replaces the image with a "withdrawn" note
    and keeps the local copy. It reads every edited body back and stops if any
    still links the branch. Only then does it delete the branch, and it checks
    the branch is gone.
-4. GitHub-side retention, which deleting the branch does not cover:
+5. GitHub-side retention, which deleting the branch does not cover:
    - Commits stay fetchable by SHA (`/commit/<sha>`, `/blob/<sha>/…`,
      `raw.githubusercontent.com`) until GitHub garbage-collects them, and
      camo may have cached the images. Send `support-request.md` (it lists the
