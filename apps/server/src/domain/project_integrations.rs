@@ -1,0 +1,152 @@
+//! A project's tracker connections as the views show them. Port of the read
+//! half of `apps/api/src/domain/project-integrations.ts`.
+//!
+//! What a connection's tracker computes from its config and credentials (the
+//! public config, `configured`, the auth state) is plugin code that runs in
+//! the TypeScript API. It stores the result on the row (`published`) after
+//! every write and plugin reload, and this reads it. A row never published
+//! reads as the TypeScript view reads a connection whose tracker is not in
+//! effect. Saving, syncing and deleting connections are still TypeScript's.
+
+use autopilot_contracts::js;
+use autopilot_contracts::views::{
+    IntegrationSyncState, ProjectIntegrationAuth, ProjectIntegrationAuthState, ProjectIntegrationStatus, ProjectIntegrationView,
+    PublishedIntegration, TrackerInEffect,
+};
+use indexmap::IndexMap;
+use serde_json::{Map, Value};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
+
+use crate::db::{iso, iso_opt, stored_object};
+
+/// Providers that store credentials rather than a tracker connection.
+const INTERNAL_PROVIDERS: &[&str] = &["jev", "config"];
+
+const SECRET_FIELDS: &[&str] = &["apiKey", "api_key", "token", "accessToken", "webhookSecret", "oauthRefreshToken", "value", "secret"];
+
+/// Credentials blanked, with a `has…` flag saying which existed.
+fn redact_config(config: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (key, value) in config {
+        if SECRET_FIELDS.contains(&key.as_str()) {
+            out.insert(key.clone(), Value::String(String::new()));
+            out.insert(format!("has{}", capitalized(key)), Value::Bool(js::truthy(Some(value))));
+            continue;
+        }
+        let redacted = match value {
+            Value::Object(nested) => Value::Object(redact_config(nested)),
+            other => other.clone(),
+        };
+        out.insert(key.clone(), redacted);
+    }
+    out
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+/// A tracker's label, else the provider id capitalized.
+fn default_integration_name(provider: &str, trackers: &[TrackerInEffect]) -> String {
+    trackers.iter().rev().find(|tracker| tracker.provider == provider).map_or_else(|| capitalized(provider), |tracker| tracker.label.clone())
+}
+
+fn sync_state(value: Option<&Value>) -> IntegrationSyncState {
+    match js::to_string(value).as_deref() {
+        Some("ok") => IntegrationSyncState::Ok,
+        Some("error") => IntegrationSyncState::Error,
+        Some("syncing") => IntegrationSyncState::Syncing,
+        _ => IntegrationSyncState::Idle,
+    }
+}
+
+fn non_empty_text(value: Option<&Value>) -> Option<String> {
+    value.and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string)
+}
+
+/// The published computation, with its auth as of now; `None` when the row was never published.
+fn published(row: &PgRow) -> sqlx::Result<Option<PublishedIntegration>> {
+    let Some(value) = row.try_get::<Option<Value>, _>("published")? else { return Ok(None) };
+    let Ok(mut published) = serde_json::from_value::<PublishedIntegration>(value) else { return Ok(None) };
+    if let Some(change) = published.auth_from.take() {
+        if js::parse_date_ms(&change.at).is_some_and(|at| js::now_ms() >= at) {
+            published.auth = change.auth;
+        }
+    }
+    Ok(Some(published))
+}
+
+fn map_view(row: &PgRow, trackers: &[TrackerInEffect]) -> sqlx::Result<ProjectIntegrationView> {
+    let provider: String = row.try_get("provider")?;
+    let (config, configured, auth) = match published(row)? {
+        Some(published) => (published.config, published.configured, published.auth),
+        None => {
+            let raw = stored_object(row.try_get("config")?);
+            let configured = js::truthy(raw.get("apiKey"));
+            let state = if configured { ProjectIntegrationAuthState::Connected } else { ProjectIntegrationAuthState::Disconnected };
+            (redact_config(&raw), configured, ProjectIntegrationAuth { state, message: None, reconnectable: false })
+        }
+    };
+    let stored = stored_object(row.try_get("status")?);
+    let stats = match stored.get("stats") {
+        Some(Value::Object(stats)) => Some(stats.iter().filter_map(|(key, value)| Some((key.clone(), value.as_f64()?))).collect::<IndexMap<_, _>>()),
+        _ => None,
+    };
+    let name: String = row.try_get("name")?;
+    Ok(ProjectIntegrationView {
+        id: row.try_get("id")?,
+        project_id: row.try_get("project_id")?,
+        name: if name.is_empty() { default_integration_name(&provider, trackers) } else { name },
+        provider,
+        enabled: row.try_get("enabled")?,
+        config,
+        configured,
+        auth,
+        status: ProjectIntegrationStatus { state: sync_state(stored.get("state")), message: non_empty_text(stored.get("message")), stats },
+        last_synced_at: iso_opt(row.try_get("last_synced_at")?),
+        created_at: iso(row.try_get("created_at")?),
+        updated_at: iso(row.try_get("updated_at")?),
+    })
+}
+
+/// A project's tracker connections, oldest first. Jev credentials and
+/// requested configuration values share the table but are not connections.
+pub async fn list_project_integration_views(
+    db: &PgPool,
+    project_id: &str,
+    trackers: &[TrackerInEffect],
+) -> sqlx::Result<Vec<ProjectIntegrationView>> {
+    let rows = sqlx::query("select * from project_integrations where project_id = $1 order by created_at asc").bind(project_id).fetch_all(db).await?;
+    let mut views = Vec::new();
+    for row in &rows {
+        let provider: String = row.try_get("provider")?;
+        if !INTERNAL_PROVIDERS.contains(&provider.as_str()) {
+            views.push(map_view(row, trackers)?);
+        }
+    }
+    Ok(views)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn secrets_are_blanked_and_flagged_at_every_depth() {
+        let config = json!({ "apiKey": "lin_x", "teamId": "T", "nested": { "token": "", "keep": [1] }, "list": [{ "token": "x" }] });
+        assert_eq!(
+            Value::Object(redact_config(config.as_object().unwrap())),
+            json!({ "apiKey": "", "hasApiKey": true, "teamId": "T", "nested": { "token": "", "hasToken": false, "keep": [1] }, "list": [{ "token": "x" }] })
+        );
+    }
+
+    #[test]
+    fn a_connection_without_a_name_takes_its_trackers_label() {
+        let trackers = vec![TrackerInEffect { provider: "linear".into(), label: "Linear".into() }];
+        assert_eq!(default_integration_name("linear", &trackers), "Linear");
+        assert_eq!(default_integration_name("jira", &trackers), "Jira");
+    }
+}

@@ -35,7 +35,7 @@ import {
   type CredentialCiphertext,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { getVault, runtimeVaultAccess } from "./harness-credentials";
+import { runtimeVaultAccess } from "./harness-credentials";
 import { loadGrantRow, mapGrant, type Row } from "./access-grant-store";
 import { newId } from "./ids";
 import { recordAudit } from "./settings-audit";
@@ -236,65 +236,6 @@ async function closeSetupFollowups(ctx: AccessContext, grantId: string): Promise
       "system",
     );
   }
-}
-
-async function updateSteps(db: Db, grantId: string, steps: AccessSetupStep[]): Promise<void> {
-  await db.rows(`update access_grants set setup = $2::jsonb, updated_at = now() where id = $1`, [
-    grantId,
-    JSON.stringify(steps),
-  ]);
-}
-
-/** The user marks a manual step they performed (a merged PR, a console step). */
-export async function completeSetupStep(
-  ctx: AccessContext,
-  grantId: string,
-  stepId: string,
-): Promise<AccessResult<{ grant: AccessGrantView }>> {
-  const row = await loadGrantRow(ctx.db, grantId);
-  if (!row) return { ok: false, error: "Unknown access grant" };
-  const grant = mapGrant(row);
-  if (grant.state !== "setup_pending") return { ok: false, error: "This grant is not waiting for setup" };
-  const step = grant.setup.find((candidate) => candidate.id === stepId);
-  if (!step) return { ok: false, error: "Unknown setup step" };
-  // The credential step is satisfied by the vault, never by a claim.
-  if (step.kind === "credential") return { ok: false, error: "Store the credential in the vault to finish this step" };
-  await updateSteps(ctx.db, grantId, grant.setup.map((s) => (s.id === stepId ? { ...s, done: true } : s)));
-  return { ok: true, grant: await settleSetup(ctx, grantId) };
-}
-
-/**
- * Store the issued credential for one grant. The value is the native app's
- * ciphertext under the vault key; this never sees plaintext.
- */
-export async function storeAccessCredential(
-  ctx: AccessContext,
-  grantId: string,
-  ciphertext: unknown,
-): Promise<AccessResult<{ grant: AccessGrantView }>> {
-  const row = await loadGrantRow(ctx.db, grantId);
-  if (!row) return { ok: false, error: "Unknown access grant" };
-  const grant = mapGrant(row);
-  if (grant.state !== "setup_pending" && grant.state !== "ready") {
-    return { ok: false, error: "Approve the agent identity before storing its credential" };
-  }
-  if (!isCredentialCiphertext(ciphertext)) {
-    return { ok: false, error: "The credential must be the native app's ciphertext envelope" };
-  }
-  const vault = await getVault(ctx.db);
-  if (!vault) return { ok: false, error: "Create the vault in the native app before storing a credential" };
-  await ctx.db.rows(
-    `update access_grants set ciphertext = $2::jsonb, vault_id = $3, updated_at = now() where id = $1`,
-    [grantId, JSON.stringify(ciphertext as CredentialCiphertext), vault.id],
-  );
-  await updateSteps(ctx.db, grantId, grant.setup.map((s) => (s.kind === "credential" ? { ...s, done: true } : s)));
-  await recordAudit(ctx.db, {
-    action: row.ciphertext ? "access.credential.rotate" : "access.credential.store",
-    subjectKind: "credential",
-    subjectId: grantId,
-    subjectLabel: `${grant.identity} · ${grant.environment}`,
-  });
-  return { ok: true, grant: await settleSetup(ctx, grantId) };
 }
 
 /** The user's decision on an identity proposal. Called from the approval resolver. */

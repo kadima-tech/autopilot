@@ -1,0 +1,1583 @@
+[
+  {
+    "step": "GET /api/projects",
+    "request": null,
+    "status": 200,
+    "response": {
+      "projects": [
+        {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "global",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "global",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {
+            "allowedHarnesses": [
+              "claude",
+              "codex"
+            ],
+            "defaultHarness": "codex"
+          },
+          "hasRemote": true,
+          "id": "proj_notes",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Notes API",
+          "openWorkspaces": 0.0,
+          "organization": null,
+          "provider": "local",
+          "repoName": "notes-api",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_notes",
+              "localSources": [],
+              "name": "notes-api",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": "/srv/git/notes-api",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 1.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "notes-api",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "global",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "global",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {
+            "allowedHarnesses": [
+              "claude",
+              "codex"
+            ],
+            "defaultHarness": "codex"
+          },
+          "hasRemote": true,
+          "id": "proj_ops",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeId": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "exportTasks": true,
+                "hasApiKey": true,
+                "importIssues": true,
+                "stateMap": {},
+                "statusMap": {},
+                "teamId": "",
+                "teamKey": "OPS"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Linear",
+              "projectId": "proj_ops",
+              "provider": "linear",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "apiKey": "",
+                "hasApiKey": true,
+                "site": {
+                  "hasToken": true,
+                  "token": "",
+                  "url": "https://x"
+                }
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "int_jira000001",
+              "lastSyncedAt": null,
+              "name": "Jira",
+              "projectId": "proj_ops",
+              "provider": "jira",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Ops",
+          "openWorkspaces": 0.0,
+          "organization": "acme-ops",
+          "provider": "gitlab",
+          "repoName": "pinned",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_pinned",
+              "localSources": [],
+              "name": "pinned",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://github.com/acme/pinned",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_local",
+              "localSources": [],
+              "name": "local",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 1.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 2.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": true,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": "project",
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "ops",
+          "sortOrder": 1.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "global",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "global",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {
+            "allowedHarnesses": [
+              "claude",
+              "codex"
+            ],
+            "defaultHarness": "codex"
+          },
+          "hasRemote": false,
+          "id": "proj_bare",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Bare",
+          "openWorkspaces": 0.0,
+          "organization": null,
+          "provider": "local",
+          "repoName": null,
+          "repositories": [],
+          "repositoryCount": 0.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "bare",
+          "sortOrder": 1.0,
+          "source": null,
+          "stage": "archived",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        {
+          "active": true,
+          "activeWorkstreams": 1.0,
+          "applications": [
+            {
+              "id": "site",
+              "name": "Site",
+              "repoId": "repo_web"
+            }
+          ],
+          "configuration": {
+            "applications": [
+              {
+                "id": "site",
+                "name": "Site",
+                "repoId": "repo_web"
+              }
+            ],
+            "autoRouteModels": false,
+            "defaultHarness": "claude"
+          },
+          "configurationSources": {
+            "allowedHarnesses": "global",
+            "autoApproveTools": "default",
+            "autoRouteModels": "project",
+            "billingMode": "default",
+            "defaultHarness": "project",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "The site",
+          "effectiveConfiguration": {
+            "allowedHarnesses": [
+              "claude",
+              "codex"
+            ],
+            "applications": [
+              {
+                "id": "site",
+                "name": "Site",
+                "repoId": "repo_web"
+              }
+            ],
+            "autoRouteModels": false,
+            "defaultHarness": "claude"
+          },
+          "hasRemote": true,
+          "id": "proj_web",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeId": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "exportTasks": true,
+                "hasApiKey": true,
+                "importIssues": true,
+                "stateMap": {
+                  "done": "s1"
+                },
+                "statusMap": {
+                  "s9": "planned"
+                },
+                "teamId": "TEAM",
+                "teamKey": null
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": "<generated>",
+              "name": "Linear",
+              "projectId": "proj_web",
+              "provider": "linear",
+              "status": {
+                "message": "boom",
+                "state": "error",
+                "stats": {
+                  "imported": 3.0,
+                  "updated": 1.0
+                }
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "disconnected"
+              },
+              "config": {
+                "assigneeId": null,
+                "autoStart": true,
+                "conflictPolicy": "remote",
+                "exportTasks": true,
+                "hasApiKey": true,
+                "importIssues": true,
+                "stateMap": {},
+                "statusMap": {},
+                "teamId": "",
+                "teamKey": null
+              },
+              "configured": false,
+              "createdAt": "<generated>",
+              "enabled": false,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Linear (no team)",
+              "projectId": "proj_web",
+              "provider": "linear",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [
+                  "wontfix"
+                ],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 5000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Issues",
+              "projectId": "proj_web",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.",
+                "reconnectable": false,
+                "state": "needs_reauth"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 1000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": "<generated>",
+                "oauthExpiresAt": "<generated>",
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "api",
+                "repository": "acme/api",
+                "sharedCredential": false,
+                "tokenSource": "oauth"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Expired",
+              "projectId": "proj_web",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.",
+                "reconnectable": false,
+                "state": "needs_reauth"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 1000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": "<generated>",
+                "oauthExpiresAt": "<generated>",
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "oauth"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Expiring",
+              "projectId": "proj_web",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": true,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 1000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": "<generated>",
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Renewable",
+              "projectId": "proj_web",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": "<generated>",
+          "name": "Web",
+          "openWorkspaces": 1.0,
+          "organization": "acme co",
+          "provider": "gitlab",
+          "repoName": "api",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_api",
+              "localSources": [],
+              "name": "api",
+              "organization": "acme co",
+              "provider": "gitlab",
+              "remoteUrl": "git@gitlab.example.com:acme%20co/api.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "trunk",
+              "hasRemote": true,
+              "id": "repo_web",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_laptop",
+                  "path": "/Users/me/web",
+                  "repoId": "repo_web"
+                },
+                {
+                  "computerName": "Build box",
+                  "machineId": "mach_build",
+                  "path": "/src/web",
+                  "repoId": "repo_web"
+                }
+              ],
+              "name": "web",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/web.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 2.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_odd",
+              "localSources": [],
+              "name": "odd",
+              "organization": "team",
+              "provider": "local",
+              "remoteUrl": "https://code.example.org:8443/team/odd",
+              "sortOrder": 2.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 3.0,
+          "routing": {
+            "autoRouteModels": false,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "web",
+          "sortOrder": 2.0,
+          "source": "conductor",
+          "stage": "planning",
+          "taskCount": 2.0,
+          "totalWorkspaces": 3.0,
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_web",
+    "request": null,
+    "status": 200,
+    "response": {
+      "project": {
+        "active": true,
+        "activeWorkstreams": 1.0,
+        "applications": [
+          {
+            "id": "site",
+            "name": "Site",
+            "repoId": "repo_web"
+          }
+        ],
+        "configuration": {
+          "applications": [
+            {
+              "id": "site",
+              "name": "Site",
+              "repoId": "repo_web"
+            }
+          ],
+          "autoRouteModels": false,
+          "defaultHarness": "claude"
+        },
+        "configurationSources": {
+          "allowedHarnesses": "global",
+          "autoApproveTools": "default",
+          "autoRouteModels": "project",
+          "billingMode": "default",
+          "defaultHarness": "project",
+          "harnessAccounts": "default",
+          "harnessModels": "default"
+        },
+        "createdAt": "<generated>",
+        "description": "The site",
+        "effectiveConfiguration": {
+          "allowedHarnesses": [
+            "claude",
+            "codex"
+          ],
+          "applications": [
+            {
+              "id": "site",
+              "name": "Site",
+              "repoId": "repo_web"
+            }
+          ],
+          "autoRouteModels": false,
+          "defaultHarness": "claude"
+        },
+        "hasRemote": true,
+        "id": "proj_web",
+        "integrations": [
+          {
+            "auth": {
+              "message": null,
+              "reconnectable": false,
+              "state": "connected"
+            },
+            "config": {
+              "assigneeId": null,
+              "autoStart": true,
+              "conflictPolicy": "local",
+              "exportTasks": true,
+              "hasApiKey": true,
+              "importIssues": true,
+              "stateMap": {
+                "done": "s1"
+              },
+              "statusMap": {
+                "s9": "planned"
+              },
+              "teamId": "TEAM",
+              "teamKey": null
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "<generated>",
+            "lastSyncedAt": "<generated>",
+            "name": "Linear",
+            "projectId": "proj_web",
+            "provider": "linear",
+            "status": {
+              "message": "boom",
+              "state": "error",
+              "stats": {
+                "imported": 3.0,
+                "updated": 1.0
+              }
+            },
+            "updatedAt": "<generated>"
+          },
+          {
+            "auth": {
+              "message": null,
+              "reconnectable": false,
+              "state": "disconnected"
+            },
+            "config": {
+              "assigneeId": null,
+              "autoStart": true,
+              "conflictPolicy": "remote",
+              "exportTasks": true,
+              "hasApiKey": true,
+              "importIssues": true,
+              "stateMap": {},
+              "statusMap": {},
+              "teamId": "",
+              "teamKey": null
+            },
+            "configured": false,
+            "createdAt": "<generated>",
+            "enabled": false,
+            "id": "<generated>",
+            "lastSyncedAt": null,
+            "name": "Linear (no team)",
+            "projectId": "proj_web",
+            "provider": "linear",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          },
+          {
+            "auth": {
+              "message": null,
+              "reconnectable": false,
+              "state": "connected"
+            },
+            "config": {
+              "assigneeLogin": null,
+              "autoStart": true,
+              "conflictPolicy": "local",
+              "excludeLabels": [
+                "wontfix"
+              ],
+              "exportTasks": true,
+              "hasRefreshToken": false,
+              "hasToken": true,
+              "importIssues": true,
+              "maxIssues": 5000.0,
+              "oauthAvailable": false,
+              "oauthConnectedAt": null,
+              "oauthExpiresAt": null,
+              "oauthLogin": null,
+              "oauthMissingScopes": [],
+              "oauthScopes": [],
+              "owner": "acme",
+              "repo": "web",
+              "repository": "acme/web",
+              "sharedCredential": false,
+              "tokenSource": "token"
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "<generated>",
+            "lastSyncedAt": null,
+            "name": "Issues",
+            "projectId": "proj_web",
+            "provider": "github",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          },
+          {
+            "auth": {
+              "message": "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.",
+              "reconnectable": false,
+              "state": "needs_reauth"
+            },
+            "config": {
+              "assigneeLogin": null,
+              "autoStart": true,
+              "conflictPolicy": "local",
+              "excludeLabels": [],
+              "exportTasks": true,
+              "hasRefreshToken": false,
+              "hasToken": true,
+              "importIssues": true,
+              "maxIssues": 1000.0,
+              "oauthAvailable": false,
+              "oauthConnectedAt": "<generated>",
+              "oauthExpiresAt": "<generated>",
+              "oauthLogin": null,
+              "oauthMissingScopes": [],
+              "oauthScopes": [],
+              "owner": "acme",
+              "repo": "api",
+              "repository": "acme/api",
+              "sharedCredential": false,
+              "tokenSource": "oauth"
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "<generated>",
+            "lastSyncedAt": null,
+            "name": "Expired",
+            "projectId": "proj_web",
+            "provider": "github",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          },
+          {
+            "auth": {
+              "message": "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.",
+              "reconnectable": false,
+              "state": "needs_reauth"
+            },
+            "config": {
+              "assigneeLogin": null,
+              "autoStart": true,
+              "conflictPolicy": "local",
+              "excludeLabels": [],
+              "exportTasks": true,
+              "hasRefreshToken": false,
+              "hasToken": true,
+              "importIssues": true,
+              "maxIssues": 1000.0,
+              "oauthAvailable": false,
+              "oauthConnectedAt": "<generated>",
+              "oauthExpiresAt": "<generated>",
+              "oauthLogin": null,
+              "oauthMissingScopes": [],
+              "oauthScopes": [],
+              "owner": "acme",
+              "repo": "web",
+              "repository": "acme/web",
+              "sharedCredential": false,
+              "tokenSource": "oauth"
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "<generated>",
+            "lastSyncedAt": null,
+            "name": "Expiring",
+            "projectId": "proj_web",
+            "provider": "github",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          },
+          {
+            "auth": {
+              "message": null,
+              "reconnectable": false,
+              "state": "connected"
+            },
+            "config": {
+              "assigneeLogin": null,
+              "autoStart": true,
+              "conflictPolicy": "local",
+              "excludeLabels": [],
+              "exportTasks": true,
+              "hasRefreshToken": true,
+              "hasToken": true,
+              "importIssues": true,
+              "maxIssues": 1000.0,
+              "oauthAvailable": false,
+              "oauthConnectedAt": null,
+              "oauthExpiresAt": "<generated>",
+              "oauthLogin": null,
+              "oauthMissingScopes": [],
+              "oauthScopes": [],
+              "owner": "acme",
+              "repo": "web",
+              "repository": "acme/web",
+              "sharedCredential": false,
+              "tokenSource": "token"
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "<generated>",
+            "lastSyncedAt": null,
+            "name": "Renewable",
+            "projectId": "proj_web",
+            "provider": "github",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          }
+        ],
+        "lastActiveAt": "<generated>",
+        "name": "Web",
+        "openWorkspaces": 1.0,
+        "organization": "acme co",
+        "provider": "gitlab",
+        "repoName": "api",
+        "repositories": [
+          {
+            "activeWorkstreams": 0.0,
+            "defaultBranch": "main",
+            "hasRemote": true,
+            "id": "repo_api",
+            "localSources": [],
+            "name": "api",
+            "organization": "acme co",
+            "provider": "gitlab",
+            "remoteUrl": "git@gitlab.example.com:acme%20co/api.git",
+            "sortOrder": 0.0,
+            "workstreamCount": 0.0
+          },
+          {
+            "activeWorkstreams": 1.0,
+            "defaultBranch": "trunk",
+            "hasRemote": true,
+            "id": "repo_web",
+            "localSources": [
+              {
+                "computerName": null,
+                "machineId": "mach_laptop",
+                "path": "/Users/me/web",
+                "repoId": "repo_web"
+              },
+              {
+                "computerName": "Build box",
+                "machineId": "mach_build",
+                "path": "/src/web",
+                "repoId": "repo_web"
+              }
+            ],
+            "name": "web",
+            "organization": "acme",
+            "provider": "github",
+            "remoteUrl": "https://github.com/acme/web.git",
+            "sortOrder": 1.0,
+            "workstreamCount": 2.0
+          },
+          {
+            "activeWorkstreams": 0.0,
+            "defaultBranch": "main",
+            "hasRemote": true,
+            "id": "repo_odd",
+            "localSources": [],
+            "name": "odd",
+            "organization": "team",
+            "provider": "local",
+            "remoteUrl": "https://code.example.org:8443/team/odd",
+            "sortOrder": 2.0,
+            "workstreamCount": 0.0
+          }
+        ],
+        "repositoryCount": 3.0,
+        "routing": {
+          "autoRouteModels": false,
+          "jev": {
+            "configured": false,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": null,
+            "timeoutMs": 2500.0
+          }
+        },
+        "slug": "web",
+        "sortOrder": 2.0,
+        "source": "conductor",
+        "stage": "planning",
+        "taskCount": 2.0,
+        "totalWorkspaces": 3.0,
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_web/integrations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "integrations": [
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeId": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "exportTasks": true,
+            "hasApiKey": true,
+            "importIssues": true,
+            "stateMap": {
+              "done": "s1"
+            },
+            "statusMap": {
+              "s9": "planned"
+            },
+            "teamId": "TEAM",
+            "teamKey": null
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": "<generated>",
+          "name": "Linear",
+          "projectId": "proj_web",
+          "provider": "linear",
+          "status": {
+            "message": "boom",
+            "state": "error",
+            "stats": {
+              "imported": 3.0,
+              "updated": 1.0
+            }
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "disconnected"
+          },
+          "config": {
+            "assigneeId": null,
+            "autoStart": true,
+            "conflictPolicy": "remote",
+            "exportTasks": true,
+            "hasApiKey": true,
+            "importIssues": true,
+            "stateMap": {},
+            "statusMap": {},
+            "teamId": "",
+            "teamKey": null
+          },
+          "configured": false,
+          "createdAt": "<generated>",
+          "enabled": false,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Linear (no team)",
+          "projectId": "proj_web",
+          "provider": "linear",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [
+              "wontfix"
+            ],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 5000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Issues",
+          "projectId": "proj_web",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.",
+            "reconnectable": false,
+            "state": "needs_reauth"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": "<generated>",
+            "oauthExpiresAt": "<generated>",
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "api",
+            "repository": "acme/api",
+            "sharedCredential": false,
+            "tokenSource": "oauth"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Expired",
+          "projectId": "proj_web",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.",
+            "reconnectable": false,
+            "state": "needs_reauth"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": "<generated>",
+            "oauthExpiresAt": "<generated>",
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "oauth"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Expiring",
+          "projectId": "proj_web",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": true,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": "<generated>",
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Renewable",
+          "projectId": "proj_web",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_ops",
+    "request": null,
+    "status": 200,
+    "response": {
+      "project": {
+        "active": false,
+        "activeWorkstreams": 0.0,
+        "applications": [],
+        "configuration": {},
+        "configurationSources": {
+          "allowedHarnesses": "global",
+          "autoApproveTools": "default",
+          "autoRouteModels": "default",
+          "billingMode": "default",
+          "defaultHarness": "global",
+          "harnessAccounts": "default",
+          "harnessModels": "default"
+        },
+        "createdAt": "<generated>",
+        "description": "",
+        "effectiveConfiguration": {
+          "allowedHarnesses": [
+            "claude",
+            "codex"
+          ],
+          "defaultHarness": "codex"
+        },
+        "hasRemote": true,
+        "id": "proj_ops",
+        "integrations": [
+          {
+            "auth": {
+              "message": null,
+              "reconnectable": false,
+              "state": "connected"
+            },
+            "config": {
+              "assigneeId": null,
+              "autoStart": true,
+              "conflictPolicy": "local",
+              "exportTasks": true,
+              "hasApiKey": true,
+              "importIssues": true,
+              "stateMap": {},
+              "statusMap": {},
+              "teamId": "",
+              "teamKey": "OPS"
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "<generated>",
+            "lastSyncedAt": null,
+            "name": "Linear",
+            "projectId": "proj_ops",
+            "provider": "linear",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          },
+          {
+            "auth": {
+              "message": null,
+              "reconnectable": false,
+              "state": "connected"
+            },
+            "config": {
+              "apiKey": "",
+              "hasApiKey": true,
+              "site": {
+                "hasToken": true,
+                "token": "",
+                "url": "https://x"
+              }
+            },
+            "configured": true,
+            "createdAt": "<generated>",
+            "enabled": true,
+            "id": "int_jira000001",
+            "lastSyncedAt": null,
+            "name": "Jira",
+            "projectId": "proj_ops",
+            "provider": "jira",
+            "status": {
+              "message": null,
+              "state": "idle"
+            },
+            "updatedAt": "<generated>"
+          }
+        ],
+        "lastActiveAt": null,
+        "name": "Ops",
+        "openWorkspaces": 0.0,
+        "organization": "acme-ops",
+        "provider": "gitlab",
+        "repoName": "pinned",
+        "repositories": [
+          {
+            "activeWorkstreams": 0.0,
+            "defaultBranch": "main",
+            "hasRemote": true,
+            "id": "repo_pinned",
+            "localSources": [],
+            "name": "pinned",
+            "organization": "acme",
+            "provider": "gitlab",
+            "remoteUrl": "https://github.com/acme/pinned",
+            "sortOrder": 0.0,
+            "workstreamCount": 0.0
+          },
+          {
+            "activeWorkstreams": 0.0,
+            "defaultBranch": "main",
+            "hasRemote": false,
+            "id": "repo_local",
+            "localSources": [],
+            "name": "local",
+            "organization": null,
+            "provider": "local",
+            "remoteUrl": null,
+            "sortOrder": 1.0,
+            "workstreamCount": 0.0
+          }
+        ],
+        "repositoryCount": 2.0,
+        "routing": {
+          "autoRouteModels": true,
+          "jev": {
+            "configured": true,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": "project",
+            "timeoutMs": 2500.0
+          }
+        },
+        "slug": "ops",
+        "sortOrder": 1.0,
+        "source": null,
+        "stage": "active",
+        "taskCount": 0.0,
+        "totalWorkspaces": 0.0,
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_ops/integrations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "integrations": [
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeId": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "exportTasks": true,
+            "hasApiKey": true,
+            "importIssues": true,
+            "stateMap": {},
+            "statusMap": {},
+            "teamId": "",
+            "teamKey": "OPS"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Linear",
+          "projectId": "proj_ops",
+          "provider": "linear",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "apiKey": "",
+            "hasApiKey": true,
+            "site": {
+              "hasToken": true,
+              "token": "",
+              "url": "https://x"
+            }
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "int_jira000001",
+          "lastSyncedAt": null,
+          "name": "Jira",
+          "projectId": "proj_ops",
+          "provider": "jira",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_bare",
+    "request": null,
+    "status": 200,
+    "response": {
+      "project": {
+        "active": false,
+        "activeWorkstreams": 0.0,
+        "applications": [],
+        "configuration": {},
+        "configurationSources": {
+          "allowedHarnesses": "global",
+          "autoApproveTools": "default",
+          "autoRouteModels": "default",
+          "billingMode": "default",
+          "defaultHarness": "global",
+          "harnessAccounts": "default",
+          "harnessModels": "default"
+        },
+        "createdAt": "<generated>",
+        "description": "",
+        "effectiveConfiguration": {
+          "allowedHarnesses": [
+            "claude",
+            "codex"
+          ],
+          "defaultHarness": "codex"
+        },
+        "hasRemote": false,
+        "id": "proj_bare",
+        "integrations": [],
+        "lastActiveAt": null,
+        "name": "Bare",
+        "openWorkspaces": 0.0,
+        "organization": null,
+        "provider": "local",
+        "repoName": null,
+        "repositories": [],
+        "repositoryCount": 0.0,
+        "routing": {
+          "autoRouteModels": true,
+          "jev": {
+            "configured": false,
+            "endpoint": "https://thejevai.com/v1/systemone",
+            "model": "typesafe/jev-1.14",
+            "source": null,
+            "timeoutMs": 2500.0
+          }
+        },
+        "slug": "bare",
+        "sortOrder": 1.0,
+        "source": null,
+        "stage": "archived",
+        "taskCount": 0.0,
+        "totalWorkspaces": 0.0,
+        "updatedAt": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_bare/integrations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "integrations": []
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_missing/integrations",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "nothing secret is published",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "leaks": 0.0
+      }
+    ]
+  }
+]

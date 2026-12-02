@@ -1,4 +1,4 @@
-import { MAX_REPORTED_CHANGED_PATHS, type PushRefusalKind, type WorkspaceDiffStat, type WorkspaceMode, type WorkspaceTransport } from "@autopilot/contracts";
+import { MAX_REPORTED_CHANGED_PATHS, pushRefusalFix, type PushRefusalKind, type WorkspaceDiffStat, type WorkspaceMode, type WorkspaceTransport } from "@autopilot/contracts";
 import type { BranchComparison } from "./providers/types";
 
 
@@ -56,31 +56,9 @@ export function unpushedWorkOf(row: { unpushed_runtime_id?: unknown; unpushed_sh
   return { runtimeId: String(row.unpushed_runtime_id), sha: String(row.unpushed_sha), refused };
 }
 
-/** What has to change before a refused push can succeed. */
-export function pushRefusalFix(kind: PushRefusalKind): string {
-  switch (kind) {
-    case "workflow_scope":
-      return "The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again.";
-    case "credential":
-      return "The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again.";
-    case "rule":
-      return "A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again.";
-    default:
-      return "Try the push again.";
-  }
-}
-
 /** Why a queued run waits while the forge would refuse its workstream's commits again. */
 export function unpushedRefusedWaitReason(computer: string, kind: PushRefusalKind): string {
   return `Waiting for the push to be retried: the forge refused this workstream's commits on ${computer}. ${pushRefusalFix(kind)}`;
-}
-
-/** The attention for commits the forge refused. */
-export function unpushedRefusedAttention(computer: string, sha: string, kind: PushRefusalKind): { title: string; detail: string } {
-  return {
-    title: `The forge refused the push from ${computer}`,
-    detail: `${computer} holds commits of this workstream that the forge refused (${sha.slice(0, 7)}). ${pushRefusalFix(kind)} Or discard them: the next run then starts from what the forge has, without that work.`,
-  };
 }
 
 /** What retrying a refused push did, said back to whoever asked for it. */
@@ -126,11 +104,6 @@ export function unpushedAfterRun(
   }
   if (!current || run.runtimeId !== current.runtimeId) return current;
   return run.headSha || run.status === "completed" ? null : current;
-}
-
-/** What the user is told about commits one computer holds unpushed, with the way out when it will not come back. */
-export function unpushedAttentionDetail(computer: string, sha: string): string {
-  return `${computer} holds commits of this workstream that never reached the forge (${sha.slice(0, 7)}). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work.`;
 }
 
 /** What discarding did, said back to whoever asked for it. */

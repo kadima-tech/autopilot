@@ -25,7 +25,7 @@ async function fixture() {
     {
       id: "fake",
       label: "Fake",
-      matchesRemote: (host: string) => host === "fake.test",
+      remoteHostsContaining: ["fake.test"],
       repositories: {
         async list() {
           return { repositories: [{ forge: "fake", fullName: "acme/billing", owner: "acme", name: "billing", private: true, defaultBranch: "main", description: null, remoteUrl: "https://fake.test/acme/billing.git" }], truncated: false };

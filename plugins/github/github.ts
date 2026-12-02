@@ -17,6 +17,7 @@ import {
   mapProjectIntegrationView,
   markIntegrationStatus,
   parseJson,
+  publishIntegrationViews,
   type ProjectIntegrationDriver,
 } from "../../apps/api/src/domain/project-integrations";
 import { slugify } from "../../apps/api/src/domain/slug";
@@ -164,6 +165,18 @@ function githubCredentialExpiry(config: GithubConfig, now = Date.now()): string 
   return "The GitHub authorization has expired. Reconnect GitHub to authorize this project again.";
 }
 
+/** When `githubCredentialExpiry` starts answering, with nothing written: the token's expiry, once no refresh token can renew it. */
+function githubAuthChangesAt(config: GithubConfig): number | null {
+  if (!config.token || !config.oauthExpiresAt) return null;
+  const expiresAt = Date.parse(config.oauthExpiresAt);
+  if (!Number.isFinite(expiresAt)) return null;
+  const expiring = expiresAt - GITHUB_TOKEN_REFRESH_SKEW_MS;
+  if (!config.refreshToken) return expiring;
+  if (!config.oauthRefreshTokenExpiresAt) return null;
+  const refreshExpiresAt = Date.parse(config.oauthRefreshTokenExpiresAt);
+  return Number.isFinite(refreshExpiresAt) ? Math.max(expiring, refreshExpiresAt) : null;
+}
+
 function mapGithubAuth(
   config: GithubConfig,
   status: {
@@ -172,6 +185,7 @@ function mapGithubAuth(
     auth: "connected" | "needs_reauth" | "disconnected" | null;
     authMessage: string | null;
   },
+  now = Date.now(),
 ): {
   state: "connected" | "needs_reauth" | "disconnected";
   message: string | null;
@@ -180,7 +194,7 @@ function mapGithubAuth(
   if (!config.token) {
     return { state: "disconnected", message: null, reconnectable: config.oauthAvailable };
   }
-  const expiry = githubCredentialExpiry(config);
+  const expiry = githubCredentialExpiry(config, now);
   if (expiry) {
     return { state: "needs_reauth", message: expiry, reconnectable: config.oauthAvailable };
   }
@@ -366,6 +380,7 @@ export const githubIntegrationDriver: TrackerDriver<GithubConfig> = {
     conflictPolicy: config.conflictPolicy,
   }),
   auth: mapGithubAuth,
+  authChangesAt: githubAuthChangesAt,
   withSharedCredential: async (db, row) => {
     const raw = parseJson(row.config) as Record<string, unknown>;
     if (hasOwnGithubToken(raw)) return row;
@@ -1110,6 +1125,7 @@ export async function resolveGithubCredential(
         where id = $1`,
       [String(integration.id), JSON.stringify(patch), Boolean(account)],
     );
+    await publishIntegrationViews(db, { id: String(integration.id) });
   }
   return parseGithubConfig({ ...effective, ...patch }, options.env);
 }

@@ -1,0 +1,278 @@
+{
+  "discovery": [
+    {
+      "status": "discovering",
+      "attention": null
+    },
+    {
+      "status": "blocked",
+      "attention": {
+        "title": "Discovery blocked · Missing access",
+        "detail": "The agent could not inspect what it needs. Supply the access, then start the ticket again."
+      }
+    },
+    {
+      "status": "proceed",
+      "attention": null
+    },
+    {
+      "status": "split_proposed",
+      "attention": {
+        "title": "Discovery needs a decision",
+        "detail": "Discovery recommends splitting this ticket. Split it, adjust the split or accept the risk from the ticket."
+      }
+    },
+    {
+      "status": "risk_accepted",
+      "attention": null
+    },
+    {
+      "status": "split_recorded",
+      "attention": null
+    },
+    {
+      "status": "needs_human",
+      "attention": {
+        "title": "Discovery needs a person",
+        "detail": "Discovery could not settle this ticket on its own. Proceed anyway from the ticket, or start it again to re-run discovery."
+      }
+    },
+    {
+      "status": "options_proposed",
+      "attention": {
+        "title": "Discovery needs your choice",
+        "detail": "Discovery found materially different approaches. Choose one in this workstream, or write your own."
+      }
+    },
+    {
+      "status": "option_chosen",
+      "attention": null
+    }
+  ],
+  "fixes": [
+    {
+      "kind": "branch_moved",
+      "fix": "Try the push again."
+    },
+    {
+      "kind": "credential",
+      "fix": "The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again."
+    },
+    {
+      "kind": "workflow_scope",
+      "fix": "The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again."
+    },
+    {
+      "kind": "rule",
+      "fix": "A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again."
+    },
+    {
+      "kind": "other",
+      "fix": "Try the push again."
+    }
+  ],
+  "unpushed": [
+    {
+      "computer": "build-box",
+      "sha": "0123456789abcdef",
+      "detail": "build-box holds commits of this workstream that never reached the forge (0123456). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work."
+    },
+    {
+      "computer": "another computer",
+      "sha": "abc",
+      "detail": "another computer holds commits of this workstream that never reached the forge (abc). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work."
+    },
+    {
+      "computer": "Ünïcode laptop 🚀",
+      "sha": "🚀🚀🚀abcdef",
+      "detail": "Ünïcode laptop 🚀 holds commits of this workstream that never reached the forge (🚀🚀🚀a). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work."
+    },
+    {
+      "computer": "",
+      "sha": "",
+      "detail": " holds commits of this workstream that never reached the forge (). The next run waits for that computer and pushes them. If it will not come back, discard them: the next run then starts on another computer from what the forge has, without that work."
+    }
+  ],
+  "refused": [
+    {
+      "computer": "build-box",
+      "sha": "0123456789abcdef",
+      "kind": "branch_moved",
+      "attention": {
+        "title": "The forge refused the push from build-box",
+        "detail": "build-box holds commits of this workstream that the forge refused (0123456). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "build-box",
+      "sha": "0123456789abcdef",
+      "kind": "credential",
+      "attention": {
+        "title": "The forge refused the push from build-box",
+        "detail": "build-box holds commits of this workstream that the forge refused (0123456). The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "build-box",
+      "sha": "0123456789abcdef",
+      "kind": "workflow_scope",
+      "attention": {
+        "title": "The forge refused the push from build-box",
+        "detail": "build-box holds commits of this workstream that the forge refused (0123456). The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "build-box",
+      "sha": "0123456789abcdef",
+      "kind": "rule",
+      "attention": {
+        "title": "The forge refused the push from build-box",
+        "detail": "build-box holds commits of this workstream that the forge refused (0123456). A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "build-box",
+      "sha": "0123456789abcdef",
+      "kind": "other",
+      "attention": {
+        "title": "The forge refused the push from build-box",
+        "detail": "build-box holds commits of this workstream that the forge refused (0123456). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "another computer",
+      "sha": "abc",
+      "kind": "branch_moved",
+      "attention": {
+        "title": "The forge refused the push from another computer",
+        "detail": "another computer holds commits of this workstream that the forge refused (abc). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "another computer",
+      "sha": "abc",
+      "kind": "credential",
+      "attention": {
+        "title": "The forge refused the push from another computer",
+        "detail": "another computer holds commits of this workstream that the forge refused (abc). The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "another computer",
+      "sha": "abc",
+      "kind": "workflow_scope",
+      "attention": {
+        "title": "The forge refused the push from another computer",
+        "detail": "another computer holds commits of this workstream that the forge refused (abc). The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "another computer",
+      "sha": "abc",
+      "kind": "rule",
+      "attention": {
+        "title": "The forge refused the push from another computer",
+        "detail": "another computer holds commits of this workstream that the forge refused (abc). A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "another computer",
+      "sha": "abc",
+      "kind": "other",
+      "attention": {
+        "title": "The forge refused the push from another computer",
+        "detail": "another computer holds commits of this workstream that the forge refused (abc). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "Ünïcode laptop 🚀",
+      "sha": "🚀🚀🚀abcdef",
+      "kind": "branch_moved",
+      "attention": {
+        "title": "The forge refused the push from Ünïcode laptop 🚀",
+        "detail": "Ünïcode laptop 🚀 holds commits of this workstream that the forge refused (🚀🚀🚀a). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "Ünïcode laptop 🚀",
+      "sha": "🚀🚀🚀abcdef",
+      "kind": "credential",
+      "attention": {
+        "title": "The forge refused the push from Ünïcode laptop 🚀",
+        "detail": "Ünïcode laptop 🚀 holds commits of this workstream that the forge refused (🚀🚀🚀a). The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "Ünïcode laptop 🚀",
+      "sha": "🚀🚀🚀abcdef",
+      "kind": "workflow_scope",
+      "attention": {
+        "title": "The forge refused the push from Ünïcode laptop 🚀",
+        "detail": "Ünïcode laptop 🚀 holds commits of this workstream that the forge refused (🚀🚀🚀a). The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "Ünïcode laptop 🚀",
+      "sha": "🚀🚀🚀abcdef",
+      "kind": "rule",
+      "attention": {
+        "title": "The forge refused the push from Ünïcode laptop 🚀",
+        "detail": "Ünïcode laptop 🚀 holds commits of this workstream that the forge refused (🚀🚀🚀a). A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "Ünïcode laptop 🚀",
+      "sha": "🚀🚀🚀abcdef",
+      "kind": "other",
+      "attention": {
+        "title": "The forge refused the push from Ünïcode laptop 🚀",
+        "detail": "Ünïcode laptop 🚀 holds commits of this workstream that the forge refused (🚀🚀🚀a). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "",
+      "sha": "",
+      "kind": "branch_moved",
+      "attention": {
+        "title": "The forge refused the push from ",
+        "detail": " holds commits of this workstream that the forge refused (). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "",
+      "sha": "",
+      "kind": "credential",
+      "attention": {
+        "title": "The forge refused the push from ",
+        "detail": " holds commits of this workstream that the forge refused (). The forge refused the credential. Reconnect the forge with an account that can push to the repository, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "",
+      "sha": "",
+      "kind": "workflow_scope",
+      "attention": {
+        "title": "The forge refused the push from ",
+        "detail": " holds commits of this workstream that the forge refused (). The forge credential may not change GitHub Actions workflows (`.github/workflows/`). Reconnect GitHub with the `workflow` scope, or give the token that permission, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "",
+      "sha": "",
+      "kind": "rule",
+      "attention": {
+        "title": "The forge refused the push from ",
+        "detail": " holds commits of this workstream that the forge refused (). A protected branch, hook or repository rule on the forge refused the branch. Change the rule, then try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    },
+    {
+      "computer": "",
+      "sha": "",
+      "kind": "other",
+      "attention": {
+        "title": "The forge refused the push from ",
+        "detail": " holds commits of this workstream that the forge refused (). Try the push again. Or discard them: the next run then starts from what the forge has, without that work."
+      }
+    }
+  ]
+}

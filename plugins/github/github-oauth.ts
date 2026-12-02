@@ -25,6 +25,7 @@ import {
   loadProjectIntegrationView,
   mergeIntegrationConfig,
   parseJson,
+  publishIntegrationViews,
 } from "../../apps/api/src/domain/project-integrations";
 
 export { githubOAuthBaseUrl, parseGithubOAuthSettings } from "./github-oauth-settings";
@@ -469,6 +470,7 @@ export class GithubOAuthService {
 
     const login = await readViewerLogin(this.fetchImpl(), flow.apiBaseUrl, token.accessToken);
     const integration = await this.storeToken(flow, token, login);
+    await publishIntegrationViews(this.db, { id: String(integration.id) });
     this.flows.delete(flowId);
     return {
       state: "complete",

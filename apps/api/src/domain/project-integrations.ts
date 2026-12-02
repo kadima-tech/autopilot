@@ -3,6 +3,7 @@ import type {
   ProjectIntegrationAuthState,
   ProjectIntegrationProvider,
   ProjectIntegrationView,
+  PublishedIntegration,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { trackerDriver } from "./trackers";
@@ -43,7 +44,10 @@ export interface ProjectIntegrationDriver<Config = any> {
       auth: ProjectIntegrationAuthState | null;
       authMessage: string | null;
     },
+    now?: number,
   ): ProjectIntegrationAuth;
+  /** When `auth` may answer differently with nothing written (a token expiring), in epoch ms; null for never. */
+  authChangesAt?(config: Config): number | null;
   /**
    * Fill in a credential the provider keeps outside the project row (the
    * install's shared GitHub account), so the view reports the connection the
@@ -159,6 +163,7 @@ export async function loadProjectIntegrationRow(
 export function mapProjectIntegrationView(
   row: Row,
   driver?: ProjectIntegrationDriver,
+  now = Date.now(),
 ): ProjectIntegrationView {
   const raw = parseJson(row.config) as Record<string, unknown>;
   const provider = String(row.provider) as ProjectIntegrationProvider;
@@ -197,7 +202,7 @@ export function mapProjectIntegrationView(
           message: statusMessage,
           auth: storedAuth,
           authMessage,
-        })
+        }, now)
       : {
           state: configured ? "connected" : "disconnected",
           message: null,
@@ -231,6 +236,46 @@ export async function loadProjectIntegrationView(
 ): Promise<ProjectIntegrationView> {
   const resolved = driver?.withSharedCredential ? await driver.withSharedCredential(db, row) : row;
   return mapProjectIntegrationView(resolved, driver);
+}
+
+function authChange(row: Row, driver: ProjectIntegrationDriver | undefined, now: number): PublishedIntegration["authFrom"] {
+  if (!driver?.authChangesAt) return null;
+  let at: number | null;
+  try {
+    at = driver.authChangesAt(driver.parseConfig(parseJson(row.config)));
+  } catch {
+    return null;
+  }
+  if (at == null || !(at > now)) return null;
+  return { at: new Date(at).toISOString(), auth: mapProjectIntegrationView(row, driver, at).auth };
+}
+
+/**
+ * Store on each connection's row what its tracker computes for the view
+ * (`PublishedIntegration`), which the Rust server serves without running the
+ * plugin. Called after every write to a connection's config or status, to a
+ * credential its tracker shares across projects, and on every plugin reload.
+ */
+export async function publishIntegrationViews(db: Db, only: { id?: string; provider?: string } = {}): Promise<void> {
+  const rows = await db.rows<Row>(
+    `select * from project_integrations
+      where ($1::text is null or id = $1) and ($2::text is null or provider = $2)
+      order by created_at asc`,
+    [only.id ?? null, only.provider ?? null],
+  );
+  const now = Date.now();
+  for (const row of rows.filter((candidate) => !INTERNAL_PROVIDERS.has(String(candidate.provider)))) {
+    const driver = trackerDriver(String(row.provider));
+    const resolved = driver?.withSharedCredential ? await driver.withSharedCredential(db, row) : row;
+    const view = mapProjectIntegrationView(resolved, driver, now);
+    const published: PublishedIntegration = {
+      config: view.config,
+      configured: view.configured,
+      auth: view.auth,
+      authFrom: authChange(resolved, driver, now),
+    };
+    await db.rows(`update project_integrations set published = $2::jsonb where id = $1`, [row.id, JSON.stringify(published)]);
+  }
 }
 
 export async function listProjectIntegrationViews(
@@ -279,6 +324,7 @@ export async function saveProjectIntegration(
         [input.integrationId, input.projectId, input.provider, name, input.enabled, JSON.stringify(config)],
       );
       if (!updated) return { ok: false, error: "Unknown integration for this project" };
+      await publishIntegrationViews(db, { id: String(updated.id) });
       return { ok: true, integration: updated };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -294,6 +340,7 @@ export async function saveProjectIntegration(
       [id, input.projectId, input.provider, name, input.enabled, JSON.stringify(input.config)],
     );
     if (!created) return { ok: false, error: "Could not create the integration" };
+    await publishIntegrationViews(db, { id: String(created.id) });
     return { ok: true, integration: created };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -347,4 +394,5 @@ export async function markIntegrationStatus(
       where id = $1`,
     [integrationId, JSON.stringify(payload), options.lastSyncedAt === true],
   );
+  await publishIntegrationViews(db, { id: integrationId });
 }

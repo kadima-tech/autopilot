@@ -29,7 +29,7 @@ async function fixture() {
   const forge = {
     id: "fake",
     label: "Fake",
-    matchesRemote: (host: string) => host === "fake.test",
+    remoteHostsContaining: ["fake.test"],
     repositories: {
       async list(_project: string, query?: string) {
         calls.list.push(query ?? "");

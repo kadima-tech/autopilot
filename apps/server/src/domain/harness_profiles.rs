@@ -38,14 +38,6 @@ fn removed_setting_value(key: &str, value: &str) -> bool {
     key == "permissionMode" && matches!(value, "manual" | "auto")
 }
 
-fn js_number_value(number: f64) -> Value {
-    if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 {
-        json!(number as i64)
-    } else {
-        serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
-    }
-}
-
 /// Validate and coerce settings against the harness's own fields. Unknown
 /// keys are refused: a typo would otherwise silently do nothing.
 pub fn resolve_settings(harness_id: &str, input: Option<&Map<String, Value>>) -> Result<Map<String, Value>, String> {
@@ -74,7 +66,7 @@ pub fn resolve_settings(harness_id: &str, input: Option<&Map<String, Value>>) ->
                 if number.is_nan() {
                     return Err(format!("{} must be a number", field.label));
                 }
-                settings.insert(field.key.clone(), js_number_value(number));
+                settings.insert(field.key.clone(), js::number_value(number));
             }
             _ => {
                 let text = js::to_string(Some(raw)).unwrap_or_default();

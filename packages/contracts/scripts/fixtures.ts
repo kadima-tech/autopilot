@@ -19,6 +19,7 @@ import { renderInvestigateVectors } from "./investigate-vectors";
 import { renderPresentationVectors } from "./presentation-vectors";
 import { renderMemoryContentVectors } from "./memory-content-vectors";
 import { renderNoteTextVectors } from "./note-text-vectors";
+import { renderWorkstreamAttentionVectors } from "./workstream-attention-vectors";
 
 const FIXTURES = path.resolve(import.meta.dirname, "../src/fixtures");
 
@@ -66,6 +67,8 @@ export function generatedFixtures(): Array<{ file: string; contents: string }> {
     { file: path.join(FIXTURES, "memory-content.json"), contents: renderMemoryContentVectors() },
     // A project note's list excerpt and generated title.
     { file: path.join(FIXTURES, "note-text.json"), contents: renderNoteTextVectors() },
+    // What the projector's attention items say about discovery and unpushed commits.
+    { file: path.join(FIXTURES, "workstream-attention.json"), contents: renderWorkstreamAttentionVectors() },
   ];
 }
 

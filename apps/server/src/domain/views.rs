@@ -1,21 +1,35 @@
-//! Read models. Port of `listHarnessViews` in `apps/api/src/domain/views.ts`;
-//! the project, workstream and snapshot views are still the TypeScript API's.
+//! Read models. Port of `listHarnessViews`, `listProjectViews`,
+//! `loadProjectView`, `loadWorkstreamView` and `listWorkstreamViews` in
+//! `apps/api/src/domain/views.ts`, which keeps its own copies for its
+//! in-process callers (commands answering with a project, planning, the MCP
+//! endpoint, the board, the stream and the snapshot).
 
 use std::collections::{HashMap, HashSet};
 
+use autopilot_contracts::applications::project_applications;
+use autopilot_contracts::change_request::ChangeRequestStatus;
+use autopilot_contracts::credential_broker::BillingMode;
+use autopilot_contracts::domain::ProjectStage;
 use autopilot_contracts::harness::{empty_harness_model_catalog, HarnessModelCatalog, HarnessUsage};
+use autopilot_contracts::harness_settings::effective_project_configuration;
 use autopilot_contracts::harnesses::{harness_catalog, harness_definition};
-use autopilot_contracts::views::RuntimeStatus;
+use autopilot_contracts::schema::{js_string_to_number, js_to_number, json_number};
+use autopilot_contracts::views::{ImportSource, ProjectRepositoryView, ProjectView, RuntimeStatus};
+use autopilot_contracts::workstream_presentation::{workstream_presentation, CiObservation, PresentationInput, ACTIVE_WORKSTREAM_STATUSES};
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
 
+use crate::db::{iso, iso_opt, stored_json, stored_object};
+use crate::domain::conductor::organization_from_remote;
 use crate::domain::harness_instances::{
     annotate_credential_readiness, annotate_profile_credential_status, build_harness_instances, offline_usage, preferred_usage, safe_usage,
     CredentialReadinessReport, HarnessRef,
 };
 use crate::domain::harness_profiles::{list_profiles, setting_fields};
 use crate::domain::model_selection::safe_model_catalog;
-use crate::domain::{accounts, runtimes};
+use crate::domain::providers::provider_for_remote;
+use crate::domain::{accounts, app_settings, jev_routing, project_integrations, project_vault, runtimes};
 
 fn status_rank(status: Option<&Value>) -> u8 {
     match status.and_then(Value::as_str) {
@@ -205,4 +219,413 @@ pub async fn list_harness_views(db: &PgPool) -> anyhow::Result<Vec<Value>> {
 
 fn truthy(value: &Value) -> bool {
     autopilot_contracts::js::truthy(Some(value))
+}
+
+const WORKSTREAM_SELECT: &str = "
+  select w.*,
+         r.id as latest_run_id, r.task_id as latest_run_task_id, r.attempt as latest_run_attempt,
+         r.status as latest_run_status, r.adapter as latest_run_adapter, r.model as latest_run_model,
+         r.profile_id as latest_run_profile_id, r.runtime_id as latest_run_runtime_id, r.branch as latest_run_branch,
+         r.base_sha as latest_run_base_sha, r.worktree_path as latest_run_worktree_path, r.summary as latest_run_summary,
+         r.error as latest_run_error, r.started_at as latest_run_started_at, r.finished_at as latest_run_finished_at,
+         r.input_tokens as latest_run_input_tokens, r.output_tokens as latest_run_output_tokens,
+         r.cost_usd::text as latest_run_cost_usd, r.duration_ms as latest_run_duration_ms,
+         r.usage_source as latest_run_usage_source, r.usage_detail as latest_run_usage_detail,
+         r.usage_recorded_at as latest_run_usage_recorded_at, r.billing_mode as latest_run_billing_mode,
+         r.billing_label as latest_run_billing_label, r.billing_source as latest_run_billing_source,
+         r.created_at as latest_run_created_at,
+         (select r.remote_url from repos r where r.id = w.repo_id) as repo_remote_url,
+         (select r.name from repos r where r.id = w.repo_id) as repo_name,
+         (select r.provider from repos r where r.id = w.repo_id) as repo_provider,
+         (select count(*)::int from runs where workstream_id = w.id) as run_count
+    from workstreams w
+    left join lateral (
+      select * from runs where workstream_id = w.id order by created_at desc limit 1
+    ) r on true
+";
+
+type Timestamp = Option<chrono::DateTime<chrono::Utc>>;
+
+/// `Number(raw)` when finite, else null.
+fn finite_number(raw: Option<f64>) -> Value {
+    raw.filter(|number| number.is_finite()).map_or(Value::Null, json_number)
+}
+
+/// A run's stored consumption, or null for a run from before usage tracking.
+fn run_usage(row: &PgRow, prefix: &str) -> sqlx::Result<Value> {
+    let column = |name: &str| format!("{prefix}{name}");
+    let Some(source) = row.try_get::<Option<String>, _>(column("usage_source").as_str())? else { return Ok(Value::Null) };
+    let count = |name: &str| -> sqlx::Result<Value> { Ok(finite_number(row.try_get::<Option<i64>, _>(column(name).as_str())?.map(|n| n as f64))) };
+    let cost: Option<String> = row.try_get(column("cost_usd").as_str())?;
+    let source = if source == "harness" || source == "platform" { source } else { "unavailable".to_string() };
+    Ok(json!({
+        "inputTokens": count("input_tokens")?,
+        "outputTokens": count("output_tokens")?,
+        "costUsd": finite_number(cost.filter(|text| !text.is_empty()).map(|text| js_string_to_number(&text))),
+        "durationMs": count("duration_ms")?,
+        "source": source,
+        "detail": row.try_get::<Option<String>, _>(column("usage_detail").as_str())?,
+        "recordedAt": iso_opt(row.try_get::<Timestamp, _>(column("usage_recorded_at").as_str())?),
+    }))
+}
+
+/// `mapRun` over the columns named `<prefix><column>`.
+fn run_view(row: &PgRow, prefix: &str, workstream_id: &str) -> sqlx::Result<Value> {
+    let column = |name: &str| format!("{prefix}{name}");
+    let text = |name: &str| row.try_get::<Option<String>, _>(column(name).as_str());
+    let billing = match text("billing_mode")?.as_deref() {
+        Some(mode @ ("subscription" | "credits")) => {
+            let label = text("billing_label")?.filter(|label| !label.is_empty()).unwrap_or_else(|| {
+                if mode == "subscription" { BillingMode::Subscription } else { BillingMode::Credits }.label().to_string()
+            });
+            let source = match text("billing_source")?.as_deref() {
+                Some(source @ ("profile" | "project")) => source.to_string(),
+                _ => "default".to_string(),
+            };
+            json!({ "mode": mode, "label": label, "source": source })
+        }
+        _ => Value::Null,
+    };
+    let created_at: Timestamp = row.try_get(column("created_at").as_str())?;
+    Ok(json!({
+        "id": text("id")?,
+        "taskId": text("task_id")?,
+        "workstreamId": workstream_id,
+        "attempt": row.try_get::<Option<i32>, _>(column("attempt").as_str())?.unwrap_or(1),
+        "status": text("status")?,
+        "adapter": text("adapter")?,
+        "model": text("model")?,
+        "profileId": text("profile_id")?,
+        "runtimeId": text("runtime_id")?,
+        "branch": text("branch")?,
+        "baseSha": text("base_sha")?,
+        "worktreePath": text("worktree_path")?,
+        "summary": text("summary")?,
+        "error": text("error")?,
+        "startedAt": iso_opt(row.try_get(column("started_at").as_str())?),
+        "finishedAt": iso_opt(row.try_get(column("finished_at").as_str())?),
+        "createdAt": iso(created_at.unwrap_or_else(chrono::Utc::now)),
+        "billing": billing,
+        "usage": run_usage(row, prefix)?,
+    }))
+}
+
+fn attention_item(row: &PgRow) -> sqlx::Result<Value> {
+    let mut item = json!({
+        "id": row.try_get::<String, _>("id")?,
+        "workstreamId": row.try_get::<String, _>("workstream_id")?,
+        "dedupeKey": row.try_get::<String, _>("dedupe_key")?,
+        "kind": row.try_get::<String, _>("kind")?,
+        "severity": row.try_get::<String, _>("severity")?,
+        "title": row.try_get::<String, _>("title")?,
+        "detail": row.try_get::<Option<String>, _>("detail")?.unwrap_or_default(),
+        "action": row.try_get::<String, _>("action")?,
+    });
+    for (key, column) in [("approvalId", "approval_id"), ("approvalAction", "approval_action"), ("approvalRule", "approval_rule")] {
+        if let Some(value) = row.try_get::<Option<String>, _>(column)? {
+            item[key] = json!(value);
+        }
+    }
+    item["createdAt"] = json!(iso(row.try_get::<Timestamp, _>("created_at")?.unwrap_or_else(chrono::Utc::now)));
+    Ok(item)
+}
+
+/// Every attention row the workstreams own, most urgent first, in one query.
+async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<Value>>> {
+    let mut grouped: HashMap<String, Vec<Value>> = HashMap::new();
+    if workstream_ids.is_empty() {
+        return Ok(grouped);
+    }
+    let rows = sqlx::query(
+        "select a.*, ap.action as approval_action, ap.scope->>'rule' as approval_rule
+           from attention_items a left join approvals ap on ap.id = a.approval_id
+          where a.workstream_id = any($1)
+          order by case a.severity when 'urgent' then 0 when 'normal' then 1 else 2 end, a.created_at asc",
+    )
+    .bind(workstream_ids)
+    .fetch_all(db)
+    .await?;
+    for row in &rows {
+        grouped.entry(row.try_get("workstream_id")?).or_default().push(attention_item(row)?);
+    }
+    Ok(grouped)
+}
+
+/// A JSON column as `parseJson` read it: absent or unparsable is `{}`.
+fn parse_json(value: Option<Value>) -> Value {
+    match value {
+        None | Some(Value::Null) => json!({}),
+        Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or_else(|_| json!({})),
+        Some(other) => other,
+    }
+}
+
+/// A jsonb column that may hold JSON text; a falsy or unparsable value is `None`.
+fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
+    match stored_json(&value.filter(truthy)?) {
+        Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+/// `parseStoredChange`: the cached provider reading, with `draft` defaulted.
+fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
+    let mut record = stored_record(value)?;
+    let well_formed = record.get("provider").is_some_and(Value::is_string)
+        && record.get("number").is_some_and(Value::is_number)
+        && record.get("state").is_some_and(Value::is_string)
+        && record.get("merged").is_some_and(Value::is_boolean)
+        && record.get("mergeableState").is_some_and(Value::is_string);
+    if !well_formed {
+        return None;
+    }
+    let draft = record.get("draft") == Some(&Value::Bool(true));
+    record.insert("draft".to_string(), json!(draft));
+    Some(record)
+}
+
+fn parse_imported_session(value: Option<Value>) -> Value {
+    let Some(record) = stored_record(value) else { return Value::Null };
+    let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
+    if text("id").is_none() || text("harness").is_none() {
+        return Value::Null;
+    }
+    json!({ "id": text("id"), "harness": text("harness"), "adapter": text("adapter"), "model": text("model"), "sessionId": text("sessionId") })
+}
+
+fn parse_ci_observation(value: Option<Value>) -> Option<CiObservation> {
+    let record = parse_json(value);
+    let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
+    Some(CiObservation { state: text("state")?, status: text("status"), conclusion: text("conclusion"), verified_at: text("verifiedAt") })
+}
+
+/// The stored reading as `workstreamPresentation` reads it.
+fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
+    let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
+    ChangeRequestStatus {
+        provider: text("provider").unwrap_or_default(),
+        number: record.get("number").and_then(Value::as_f64).unwrap_or_default() as i64,
+        url: text("url").unwrap_or_default(),
+        state: text("state").unwrap_or_default(),
+        merged: record.get("merged") == Some(&Value::Bool(true)),
+        draft: Some(record.get("draft") == Some(&Value::Bool(true))),
+        mergeable: record.get("mergeable").and_then(Value::as_bool),
+        mergeable_state: text("mergeableState").unwrap_or_default(),
+        head_branch: text("headBranch"),
+        head_sha: text("headSha"),
+        base_sha: text("baseSha"),
+        merge_commit_sha: text("mergeCommitSha"),
+    }
+}
+
+fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
+    let text = |name: &str| row.try_get::<Option<String>, _>(name);
+    let id: String = row.try_get("id")?;
+    let stats = parse_json(row.try_get("stats")?);
+    let stat = |key: &str| json_number(stats.get(key).map_or(0.0, |value| js_to_number(Some(value))));
+    let change = parse_stored_change(row.try_get("pr_status")?);
+    let ci = parse_ci_observation(row.try_get("ci_status")?);
+    let latest_run = if text("latest_run_id")?.is_some() { run_view(row, "latest_run_", &id)? } else { Value::Null };
+    let pr_url = text("pr_url")?;
+    let pr_number = row.try_get::<Option<i32>, _>("pr_number")?.map(i64::from);
+    let archived = row.try_get::<Option<bool>, _>("archived")?.unwrap_or(false);
+    let status = text("status")?.unwrap_or_default();
+    let branch = text("branch")?.unwrap_or_default();
+    let presentation = workstream_presentation(&PresentationInput {
+        status: status.clone(),
+        archived,
+        branch: branch.clone(),
+        pr_number,
+        pr_url: pr_url.clone(),
+        change_request: change.as_ref().map(presented_change),
+        ci: ci.clone(),
+        attention_count: attentions.len() as i64,
+        latest_run_status: latest_run.get("status").and_then(Value::as_str).map(str::to_string),
+    });
+    let now = chrono::Utc::now;
+    Ok(json!({
+        "id": id,
+        "projectId": text("project_id")?,
+        "projectTaskId": text("project_task_id")?,
+        "title": text("title")?,
+        "objective": text("objective")?.unwrap_or_default(),
+        "status": status,
+        "branch": branch,
+        "baseBranch": text("base_branch")?,
+        "repoId": text("repo_id")?,
+        "repoName": text("repo_name")?,
+        "repoUrl": text("repo_remote_url")?,
+        "repoProvider": text("repo_provider")?,
+        "source": (text("external_source")?.as_deref() == Some("conductor")).then_some("conductor"),
+        "importedSession": parse_imported_session(row.try_get("imported_session")?),
+        "createdAt": iso(row.try_get::<Timestamp, _>("created_at")?.unwrap_or_else(now)),
+        "updatedAt": iso(row.try_get::<Timestamp, _>("updated_at")?.unwrap_or_else(now)),
+        "version": row.try_get::<Option<i64>, _>("version")?.unwrap_or(0),
+        "prUrl": pr_url,
+        "prNumber": pr_number,
+        "prProvider": text("pr_provider")?,
+        "changeRequest": change,
+        "ci": ci,
+        "archived": archived,
+        "latestRun": latest_run,
+        "runCount": row.try_get::<Option<i32>, _>("run_count")?.unwrap_or(0),
+        "attentions": attentions,
+        "stats": {
+            "filesChanged": stat("filesChanged"),
+            "additions": stat("additions"),
+            "deletions": stat("deletions"),
+            "commits": stat("commits"),
+            "testsPassed": stat("testsPassed"),
+            "testsFailed": stat("testsFailed"),
+            "stepsDone": stat("stepsDone"),
+            "stepsTotal": stat("stepsTotal"),
+        },
+        "presentation": to_value(&presentation),
+    }))
+}
+
+async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Value>> {
+    let ids = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
+    let mut attentions = load_attentions(db, &ids).await?;
+    rows.iter().zip(&ids).map(|(row, id)| workstream_view(row, attentions.remove(id).unwrap_or_default())).collect()
+}
+
+pub async fn load_workstream_view(db: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
+    let Some(row) = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.id = $1")).bind(id).fetch_optional(db).await? else { return Ok(None) };
+    Ok(workstream_views(db, vec![row]).await?.pop())
+}
+
+/// The normal list leaves archived workstreams out; `archived` reads the archive instead.
+pub async fn list_workstream_views(db: &PgPool, archived: bool) -> sqlx::Result<Vec<Value>> {
+    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.archived = $1 order by w.updated_at desc")).bind(archived).fetch_all(db).await?;
+    workstream_views(db, rows).await
+}
+
+/// The project read model: each project with its ordered repositories, its
+/// configuration resolved against the global harness defaults, its routing
+/// and its tracker connections. Every project when `project_ids` is empty.
+pub async fn list_project_views(db: &PgPool, project_ids: &[String]) -> anyhow::Result<Vec<ProjectView>> {
+    let harness_defaults = app_settings::load_app_settings(db).await?.harness_defaults;
+    let active = ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| format!("'{status}'")).collect::<Vec<_>>().join(",");
+    let project_rows = sqlx::query(&format!(
+        "select p.id, p.name, p.slug, p.description, p.stage, p.configuration, p.created_at, p.updated_at,
+                p.organization, p.sort_order::float8 as sort_order,
+                p.external_source, p.workspace_count, p.open_workspace_count, p.last_active_at,
+                (select r.remote_url from repos r where r.project_id = p.id order by r.created_at asc limit 1) as remote_url,
+                (select r.provider from repos r where r.project_id = p.id order by r.created_at asc limit 1) as provider,
+                (select count(*)::int from workstreams w
+                  where w.project_id = p.id and w.archived = false and w.status in ({active})) as active_workstreams
+           from projects p
+          order by p.sort_order asc, p.created_at asc"
+    ))
+    .fetch_all(db)
+    .await?;
+    let rows: Vec<&PgRow> =
+        project_rows.iter().filter(|row| project_ids.is_empty() || row.try_get::<String, _>("id").is_ok_and(|id| project_ids.contains(&id))).collect();
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let scope: Option<&[String]> = (!project_ids.is_empty()).then_some(project_ids);
+    let repo_rows = sqlx::query(&format!(
+        "select r.id, r.project_id, r.name, r.remote_url, r.provider, r.default_branch, r.sort_order::float8 as sort_order,
+                (select count(*)::int from workstreams w where w.repo_id = r.id and w.archived = false) as workstream_count,
+                (select count(*)::int from workstreams w
+                  where w.repo_id = r.id and w.archived = false and w.status in ({active})) as repo_active_workstreams
+           from repos r
+          where $1::text[] is null or r.project_id = any($1)
+          order by r.project_id asc, r.sort_order asc, r.created_at asc"
+    ))
+    .bind(scope)
+    .fetch_all(db)
+    .await?;
+    let task_counts: HashMap<String, i64> =
+        sqlx::query_as::<_, (String, i32)>("select project_id, count(*)::int from project_tasks group by project_id")
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .map(|(project, count)| (project, i64::from(count)))
+            .collect();
+    let repo_ids = repo_rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<Vec<String>>>()?;
+    let mut local_sources = project_vault::local_sources_by_repo(db, &repo_ids).await?;
+    let in_effect = crate::plugins::plugins_in_effect(db).await?;
+    let forges = &in_effect.forges;
+
+    let mut repositories_by_project: HashMap<String, Vec<ProjectRepositoryView>> = HashMap::new();
+    for repo in &repo_rows {
+        let id: String = repo.try_get("id")?;
+        let remote_url: Option<String> = repo.try_get("remote_url")?;
+        let explicit: Option<String> = repo.try_get("provider")?;
+        let view = ProjectRepositoryView {
+            name: repo.try_get("name")?,
+            has_remote: remote_url.as_deref().is_some_and(|url| !url.is_empty()),
+            provider: provider_for_remote(forges, remote_url.as_deref(), explicit.as_deref()),
+            organization: organization_from_remote(remote_url.as_deref()),
+            default_branch: repo.try_get::<Option<String>, _>("default_branch")?.unwrap_or_else(|| "main".to_string()),
+            sort_order: repo.try_get::<Option<f64>, _>("sort_order")?.unwrap_or(0.0),
+            workstream_count: i64::from(repo.try_get::<Option<i32>, _>("workstream_count")?.unwrap_or(0)),
+            active_workstreams: i64::from(repo.try_get::<Option<i32>, _>("repo_active_workstreams")?.unwrap_or(0)),
+            local_sources: local_sources.remove(&id).unwrap_or_default(),
+            remote_url,
+            id,
+        };
+        repositories_by_project.entry(repo.try_get("project_id")?).or_default().push(view);
+    }
+
+    let mut views = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: String = row.try_get("id")?;
+        let repositories = repositories_by_project.remove(&id).unwrap_or_default();
+        let primary = repositories.first();
+        let primary_provider = match primary {
+            Some(repo) => repo.provider.clone(),
+            None => {
+                let remote_url: Option<String> = row.try_get("remote_url")?;
+                let explicit: Option<String> = row.try_get("provider")?;
+                provider_for_remote(forges, remote_url.as_deref(), explicit.as_deref())
+            }
+        };
+        let configuration = stored_object(row.try_get("configuration")?);
+        let stored = Value::Object(configuration.clone());
+        let effective = effective_project_configuration(harness_defaults.as_ref(), &stored);
+        let routing = jev_routing::project_routing_view(db, &id, &Value::Object(effective.configuration.clone())).await;
+        let integrations = project_integrations::list_project_integration_views(db, &id, &in_effect.trackers).await?;
+        let open_workspaces = i64::from(row.try_get::<Option<i32>, _>("open_workspace_count")?.unwrap_or(0));
+        let active_workstreams = i64::from(row.try_get::<Option<i32>, _>("active_workstreams")?.unwrap_or(0));
+        let stage: Option<String> = row.try_get("stage")?;
+        views.push(ProjectView {
+            name: row.try_get("name")?,
+            slug: row.try_get("slug")?,
+            stage: stage.and_then(|stage| serde_json::from_value(Value::String(stage)).ok()).unwrap_or(ProjectStage::Active),
+            description: Some(row.try_get::<Option<String>, _>("description")?.unwrap_or_default()),
+            repository_count: Some(repositories.len() as i64),
+            repo_name: primary.map(|repo| repo.name.clone()),
+            has_remote: repositories.iter().any(|repo| repo.has_remote),
+            provider: Some(primary_provider),
+            organization: row.try_get::<Option<String>, _>("organization")?.or_else(|| primary.and_then(|repo| repo.organization.clone())),
+            sort_order: row.try_get::<Option<f64>, _>("sort_order")?.unwrap_or(0.0),
+            source: (row.try_get::<Option<String>, _>("external_source")?.as_deref() == Some("conductor")).then_some(ImportSource::Conductor),
+            active: open_workspaces > 0 || active_workstreams > 0,
+            active_workstreams,
+            task_count: Some(task_counts.get(&id).copied().unwrap_or(0)),
+            applications: Some(project_applications(&stored)),
+            configuration: Some(configuration),
+            effective_configuration: Some(effective.configuration),
+            configuration_sources: Some(effective.sources),
+            routing: Some(routing),
+            integrations: Some(integrations),
+            open_workspaces,
+            total_workspaces: i64::from(row.try_get::<Option<i32>, _>("workspace_count")?.unwrap_or(0)),
+            last_active_at: iso_opt(row.try_get("last_active_at")?),
+            created_at: iso_opt(row.try_get("created_at")?),
+            updated_at: iso_opt(row.try_get("updated_at")?),
+            repositories: Some(repositories),
+            id,
+        });
+    }
+    Ok(views)
+}
+
+/// One project with its repository collection.
+pub async fn load_project_view(db: &PgPool, id: &str) -> anyhow::Result<Option<ProjectView>> {
+    Ok(list_project_views(db, &[id.to_string()]).await?.into_iter().next())
 }

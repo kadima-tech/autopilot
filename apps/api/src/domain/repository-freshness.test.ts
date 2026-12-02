@@ -37,7 +37,7 @@ function fakeForge(initial: ChangeRequestStatus) {
     provider: {
       id: "fake",
       label: "Fake",
-      matchesRemote: (host: string) => host === "fake.test",
+      remoteHostsContaining: ["fake.test"],
       async detect() {
         return { id: "fake", label: "Fake", available: true, account: "octo", host: "fake.test", detail: "", capabilities: { push: true, changeRequests: true } };
       },

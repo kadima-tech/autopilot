@@ -99,7 +99,7 @@ function fakeForge() {
     id: "fake-forge",
     label: "Fake forge",
     repositories,
-    matchesRemote: (host: string) => host === "forge.example",
+    remoteHostsContaining: ["forge.example"],
     gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123" }),
     detect: async () => ({
       id: "fake-forge",

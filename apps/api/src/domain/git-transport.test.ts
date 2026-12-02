@@ -241,7 +241,7 @@ test("a shared checkout gets the forge credential for the run's own fetch", asyn
     {
       id: "fake-forge",
       label: "Fake forge",
-      matchesRemote: (host: string) => host === "forge.example",
+      remoteHostsContaining: ["forge.example"],
       gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123" }),
     } as unknown as RepoProvider,
   ]);
@@ -284,7 +284,7 @@ test("a git lease names the forge and seals its credential to that runtime alone
     {
       id: "fake-forge",
       label: "Fake forge",
-      matchesRemote: (host: string) => host === "forge.example",
+      remoteHostsContaining: ["forge.example"],
       gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123", GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "credential.helper", GIT_CONFIG_VALUE_2: "store" }),
     } as unknown as RepoProvider,
   ]);
@@ -308,7 +308,7 @@ test("only a runtime that advertises forge workspaces is leased a branch that li
     {
       id: "fake-forge",
       label: "Fake forge",
-      matchesRemote: (host: string) => host === "forge.example",
+      remoteHostsContaining: ["forge.example"],
       gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123" }),
     } as unknown as RepoProvider,
   ]);

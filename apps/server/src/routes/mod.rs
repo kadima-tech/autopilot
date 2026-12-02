@@ -2,9 +2,11 @@
 //! the TypeScript API (see `proxy`).
 
 mod access_grants;
+mod attachments;
 mod broker;
 mod client_devices;
 mod commands;
+mod debug;
 mod design;
 mod harnesses;
 mod health;
@@ -15,6 +17,7 @@ mod note_captures;
 mod project_mcps;
 mod project_notes;
 mod project_workflow;
+mod projects;
 mod references;
 mod routing;
 mod runtimes;
@@ -32,9 +35,11 @@ use crate::state::AppState;
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(access_grants::routes())
+        .merge(attachments::routes())
         .merge(broker::routes())
         .merge(client_devices::routes())
         .merge(commands::routes())
+        .merge(debug::routes())
         .merge(design::routes())
         .merge(harnesses::routes())
         .merge(health::routes())
@@ -45,6 +50,7 @@ pub fn router() -> Router<AppState> {
         .merge(project_mcps::routes())
         .merge(project_notes::routes())
         .merge(project_workflow::routes())
+        .merge(projects::routes())
         .merge(references::routes())
         .merge(routing::routes())
         .merge(runtimes::routes())

@@ -4,13 +4,11 @@ import { workstreamDesktop, type DesktopHub, type ViewerRequest } from "./domain
 import { changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
-import { toIso } from "./db";
 import { countActiveRuns, type AppUpdater } from "./domain/app-update";
 import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
-import { readAttachment } from "./domain/attachments";
 import { loadConductorImportStatus } from "./domain/conductor";
 import {
   listDesignReviewSummaries,
@@ -19,11 +17,8 @@ import {
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { WorkerHub } from "./domain/worker-hub";
-import { completeSetupStep, storeAccessCredential } from "./domain/access-grants";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { mintBrokerToken } from "./domain/credential-broker";
-import { trackerDriver } from "./domain/trackers";
-import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -32,11 +27,7 @@ import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import {
-  listProjectViews,
-  listWorkstreamViews,
-  loadProjectView,
   loadSnapshot,
-  loadWorkstreamView,
   parseStoredChange,
 } from "./domain/views";
 
@@ -115,19 +106,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     };
   });
 
-  // Images are referenced by id from the event log, so the timeline can render
-  // them without holding a browser-side object URL that dies on reload.
-  app.get("/api/attachments/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    // Bytes live on disk; the database only knows where.
-    const stored = await readAttachment(db, req.params.id);
-    if (!stored) return reply.code(404).send({ error: "not found" });
-    return reply
-      .header("cache-control", "private, max-age=31536000, immutable")
-      .header("x-content-type-options", "nosniff")
-      .type(stored.mimeType || "application/octet-stream")
-      .send(stored.bytes);
-  });
-
   app.get("/api/snapshot", async () => loadSnapshot(db));
 
   /** Reviews attached to a project, a design ticket or the feature it serves. */
@@ -172,20 +150,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
-
-  /**
-   * One project with its repositories.
-   *
-   * The collection is part of the project aggregate, so a client can inspect
-   * the whole combination without a second round trip per repository.
-   */
-  app.get("/api/projects/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const project = await loadProjectView(db, req.params.id);
-    if (!project) return reply.code(404).send({ error: "not found" });
-    return { project };
-  });
-
   /**
    * Where the browser returns after signing in to an OAuth MCP server
    * (`project.mcp.oauth.start`). Public: the single-use `state` it carries is
@@ -210,24 +174,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/forges/repository-owners", async () => repositoryOwners());
-
-  /**
-   * Tracker connections for one project.
-   *
-   * The same collection is embedded in `GET /api/projects/:id`; this endpoint
-   * exists so an integration panel can refresh without re-reading every
-   * project or workstream.
-   */
-  app.get(
-    "/api/projects/:id/integrations",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.id]);
-      if (!project) return reply.code(404).send({ error: "not found" });
-      return {
-        integrations: await listProjectIntegrationViews(db, req.params.id, trackerDriver),
-      };
-    },
-  );
 
   app.post(
     "/api/projects/:id/integrations/:integrationId/sync",
@@ -280,31 +226,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   /**
-   * Environment access grants: storing an issued credential (ciphertext only)
-   * and marking a setup step the user performed. Reading and revoking grants
-   * are the Rust server's. Identity and write decisions are approvals, decided
-   * where every approval is; they are not routes.
-   */
-  app.post(
-    "/api/access-grants/:id/credential",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const result = await storeAccessCredential({ db, store }, req.params.id, body.ciphertext);
-      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      return { ok: true, grant: result.grant };
-    },
-  );
-
-  app.post(
-    "/api/access-grants/:id/steps/:stepId/complete",
-    async (req: FastifyRequest<{ Params: { id: string; stepId: string } }>, reply) => {
-      const result = await completeSetupStep({ db, store }, req.params.id, req.params.stepId);
-      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      return { ok: true, grant: result.grant };
-    },
-  );
-
-  /**
    * The mint endpoint workers call. It is public at the auth layer because the
    * bearer capability minted for one lease is the authority, not the operator
    * session: a Grok helper runs as a child of the harness and has no session.
@@ -345,20 +266,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       providers: await detectProviders(req.query.refresh === "1"),
     }),
   );
-
-  app.get(
-    "/api/workstreams",
-    async (req: FastifyRequest<{ Querystring: { archived?: string } }>) => {
-      const archived = req.query.archived === "1" || req.query.archived === "true";
-      return { workstreams: await listWorkstreamViews(db, archived) };
-    },
-  );
-
-  app.get("/api/workstreams/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const view = await loadWorkstreamView(db, req.params.id);
-    if (!view) return reply.code(404).send({ error: "not found" });
-    return view;
-  });
 
   /**
    * The ticket and starting context of the workstream's latest run,
@@ -557,14 +464,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  const setArchived = async (id: string, archived: boolean, reply: FastifyReply) => {
-    const result = await commands.execute(
-      { type: archived ? "workstream.archive" : "workstream.unarchive", payload: { workstreamId: id } },
-      "local-user",
-    );
-    if (!result.ok) return reply.code(400).send(result);
-    return result;
-  };
 
   /**
    * Live CI for the repository a workstream works in, read through whichever
@@ -605,12 +504,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       .catch((err) => ciError(err, reply)),
   );
 
-  app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
-    setArchived(req.params.id, true, reply),
-  );
-  app.post("/api/workstreams/:id/unarchive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
-    setArchived(req.params.id, false, reply),
-  );
+  /** Restoring one (`/unarchive`) is the Rust server's. */
+  app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const result = await commands.execute({ type: "workstream.archive", payload: { workstreamId: req.params.id } }, "local-user");
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
+  });
 
   /** A diff answer with no changes, and why that is known. */
   const emptyDiff = (note: string, base?: string, head?: string) => ({
@@ -1456,62 +1355,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return result;
   });
 
-  app.get("/api/debug/leases", async () => {
-    const rows = await db.rows<Row>(`select * from leases order by created_at desc limit 50`);
-    return rows.map((r) => ({ ...r, expires_at: toIso(r.expires_at), created_at: toIso(r.created_at) }));
-  });
-
-  /**
-   * One run with its recovery checkpoint and event log. This is the evidence a
-   * restart or a lost lease left behind: the interruption and the resume are
-   * rows on the same run, in order, each with its own timestamp.
-   */
-  app.get("/api/debug/runs/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const run = await db.one<Row>(`select * from runs where id = $1`, [req.params.id]);
-    if (!run) return reply.code(404).send({ ok: false, error: "Unknown run" });
-    const checkpoint = await db.one<Row>(`select * from run_checkpoints where run_id = $1`, [req.params.id]);
-    const events = await db.rows<Row>(
-      `select seq, type, payload, actor_id as "actorId", created_at as "createdAt"
-         from events where run_id = $1 order by seq asc`,
-      [req.params.id],
-    );
-    const worktrees = await db.rows<Row>(
-      `select id, path, branch, base_ref, status, created_at as "createdAt" from worktrees where run_id = $1 order by created_at asc`,
-      [req.params.id],
-    );
-    const workstream = await db.one<Row>(
-      `select w.id, w.pr_url, w.pr_number, w.pr_provider,
-              (select count(*)::int from runs x where x.workstream_id = w.id) as run_count,
-              (select count(*)::int from runs x where x.task_id = $2) as task_run_count
-         from workstreams w where w.id = $1`,
-      [run.workstream_id, run.task_id],
-    );
-    return {
-      run: { ...run, started_at: toIso(run.started_at), finished_at: toIso(run.finished_at), created_at: toIso(run.created_at) },
-      worktrees: worktrees.map((row) => ({ ...row, createdAt: toIso(row.createdAt) })),
-      workstream: workstream
-        ? {
-            ...workstream,
-            pr_url: workstream.pr_url ?? null,
-          }
-        : null,
-      checkpoint: checkpoint
-        ? {
-            ...checkpoint,
-            last_interrupted_at: toIso(checkpoint.last_interrupted_at),
-            last_resumed_at: toIso(checkpoint.last_resumed_at),
-            updated_at: toIso(checkpoint.updated_at),
-          }
-        : null,
-      events: events.map((event) => ({ ...event, seq: Number(event.seq), createdAt: toIso(event.createdAt) })),
-    };
-  });
-
   /**
    * The control plane's own memory, for answering "why is Autopilot using so
    * much?" with a number instead of a guess. `busListeners` catches a leaked
    * SSE connection: every open event stream owns one listener, so a count that
-   * keeps climbing while no tab is open is the signal.
+   * keeps climbing while no tab is open is the signal. The other debug reads
+   * are the Rust server's (apps/server/src/routes/debug.rs).
    */
   app.get("/api/debug/memory", async () => {
     const usage = process.memoryUsage();
@@ -1520,10 +1369,5 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       uptimeSeconds: Math.round(process.uptime()),
       busListeners: store.bus.listenerCount("message"),
     };
-  });
-
-  app.get("/api/debug/projection/:id", async (req: FastifyRequest<{ Params: { id: string } }>) => {
-    const events = await store.forWorkstream(req.params.id, 0);
-    return { workstream: await loadWorkstreamView(db, req.params.id), eventCount: events.length };
   });
 }

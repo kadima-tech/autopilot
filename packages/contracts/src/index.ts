@@ -3269,6 +3269,33 @@ export interface ProjectIntegrationView {
 }
 
 /**
+ * What the tracker in effect computes for one connection, from its config,
+ * credentials and last status. The plugin runtime stores it on the row
+ * (`project_integrations.published`) whenever one of those changes, so the
+ * Rust server can serve the view without running the plugin. Never a secret.
+ */
+export interface PublishedIntegration {
+  config: Record<string, unknown>;
+  configured: boolean;
+  auth: ProjectIntegrationAuth;
+  /** What `auth` becomes at `at` without any write (an OAuth token expiring). */
+  authFrom: { at: string; auth: ProjectIntegrationAuth } | null;
+}
+
+/**
+ * What the plugins in effect provide, written to `plugin_runtime` after
+ * every reload for the Rust server, which runs no plugins.
+ */
+export interface PluginsInEffect {
+  /** The keys of the plugin tools in effect. */
+  tools: string[];
+  /** The trackers in effect, in registry order. */
+  trackers: { provider: string; label: string }[];
+  /** The forges in effect, in registration order; the local fallback is implied. */
+  forges: { id: string; label: string; remoteHostsContaining: string[] }[];
+}
+
+/**
  * A project's harness assignment, stored in `project.configuration`.
  *
  * `allowedHarnesses` is nullable on purpose: absent means the project has not
@@ -4796,6 +4823,7 @@ export * from "./memory";
 export * from "./memory-content";
 export * from "./note-text";
 export * from "./stream";
+export * from "./workstream-attention";
 
 export * from "./design-review";
 

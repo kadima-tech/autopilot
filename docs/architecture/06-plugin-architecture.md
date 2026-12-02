@@ -242,8 +242,9 @@ has its routes.
     it. Such a tracker imports only: it does not claim tickets or push board
     changes back.
 - **Forges** (built-in plugins only, because a forge pushes with local git).
-  `host.forges.register(provider)`, with `matchesRemote` deciding which
-  remotes are its own. The platform's `local` forge is the fallback when no
+  `host.forges.register(provider)`, with `remoteHostsContaining` (host
+  substrings, data so the Rust server resolves remotes the same way)
+  deciding which remotes are its own. The platform's `local` forge is the fallback when no
   forge claims a remote.
 - **Harnesses.** See the next section.
 - **Agents.** `host.agents.extend({ role, instructions })` adds to what an

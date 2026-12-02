@@ -233,10 +233,88 @@ pub fn stored_object(value: Option<serde_json::Value>) -> serde_json::Map<String
     }
 }
 
+/// Postgres' text form of a binary `numeric`, which is what node-postgres returns.
+fn numeric_text(bytes: &[u8]) -> Option<String> {
+    let word = |at: usize| bytes.get(at..at + 2).map(|pair| i16::from_be_bytes([pair[0], pair[1]]));
+    let (count, weight, sign, scale) = (word(0)? as usize, word(2)? as i64, word(4)? as u16, word(6)? as usize);
+    match sign {
+        0xC000 => return Some("NaN".into()),
+        0xD000 => return Some("Infinity".into()),
+        0xF000 => return Some("-Infinity".into()),
+        _ => {}
+    }
+    let digits = (0..count).map(|index| word(8 + index * 2)).collect::<Option<Vec<i16>>>()?;
+    let digit = |index: i64| if index < 0 { 0 } else { digits.get(index as usize).copied().unwrap_or(0) };
+    let mut text = String::new();
+    if sign == 0x4000 {
+        text.push('-');
+    }
+    if weight < 0 {
+        text.push('0');
+    } else {
+        text.push_str(&digit(0).to_string());
+        (1..=weight).for_each(|index| text.push_str(&format!("{:04}", digit(index))));
+    }
+    if scale > 0 {
+        let fraction: String = (1..=scale.div_ceil(4) as i64).map(|place| format!("{:04}", digit(weight + place))).collect();
+        text.push('.');
+        text.push_str(&fraction[..scale]);
+    }
+    Some(text)
+}
+
+/// A row as node-postgres returns it to `select *`: `bigint` and `numeric`
+/// as strings, `json` parsed, timestamps as `Date` (serialised ISO).
+pub fn node_row(row: &sqlx::postgres::PgRow) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::{json, Value};
+    use sqlx::{Column, Row, TypeInfo, ValueRef};
+    row.columns()
+        .iter()
+        .map(|column| {
+            let index = column.ordinal();
+            let null = row.try_get_raw(index).map_or(true, |raw| raw.is_null());
+            let value = if null {
+                Value::Null
+            } else {
+                match column.type_info().name() {
+                    "BOOL" => json!(row.try_get::<bool, _>(index).ok()),
+                    "INT2" => json!(row.try_get::<i16, _>(index).ok()),
+                    "INT4" => json!(row.try_get::<i32, _>(index).ok()),
+                    "INT8" => json!(row.try_get::<i64, _>(index).ok().map(|n| n.to_string())),
+                    "FLOAT4" => json!(row.try_get::<f32, _>(index).ok()),
+                    "FLOAT8" => json!(row.try_get::<f64, _>(index).ok()),
+                    "NUMERIC" => json!(row.try_get_raw(index).ok().and_then(|raw| raw.as_bytes().ok().and_then(numeric_text))),
+                    "JSON" | "JSONB" => row.try_get::<Value, _>(index).unwrap_or(Value::Null),
+                    "TIMESTAMPTZ" => json!(row.try_get::<chrono::DateTime<chrono::Utc>, _>(index).ok().map(iso)),
+                    "TEXT[]" | "VARCHAR[]" => json!(row.try_get::<Vec<String>, _>(index).ok()),
+                    _ => json!(row.try_get::<String, _>(index).ok()),
+                }
+            };
+            (column.name().to_string(), value)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn numeric_reads_as_postgres_writes_it() {
+        let numeric = |weight: i16, sign: u16, scale: u16, digits: &[i16]| {
+            let mut bytes = Vec::new();
+            for word in [digits.len() as i16, weight, sign as i16, scale as i16].into_iter().chain(digits.iter().copied()) {
+                bytes.extend_from_slice(&word.to_be_bytes());
+            }
+            numeric_text(&bytes).unwrap()
+        };
+        assert_eq!(numeric(0, 0, 6, &[1, 5000]), "1.500000");
+        assert_eq!(numeric(1, 0x4000, 2, &[12, 3456, 7800]), "-123456.78");
+        assert_eq!(numeric(-2, 0, 6, &[1200]), "0.000012");
+        assert_eq!(numeric(0, 0, 0, &[]), "0");
+        assert_eq!(numeric(0, 0xC000, 0, &[]), "NaN");
+    }
 
     #[test]
     fn timestamps_match_to_iso_string() {

@@ -292,7 +292,7 @@ async function bugFixture(t: { after(fn: () => Promise<void>): void }) {
   const forge = {
     id: "testforge",
     label: "Test forge",
-    matchesRemote: (host: string) => host === "forge.test",
+    remoteHostsContaining: ["forge.test"],
     detect: async () => ({
       id: "testforge",
       label: "Test forge",

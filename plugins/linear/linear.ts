@@ -10,6 +10,7 @@ import {
 } from "../../apps/api/src/domain/ticket-images";
 import {
   parseJson,
+  publishIntegrationViews,
   type ProjectIntegrationDriver,
 } from "../../apps/api/src/domain/project-integrations";
 
@@ -1016,6 +1017,7 @@ export async function syncLinearIntegration(
       }),
     ],
   );
+  await publishIntegrationViews(db, { id: integrationId });
   options.notify?.();
   return summary;
 }
@@ -1085,6 +1087,7 @@ export async function syncLinearProject(
           where id = $1`,
         [String(row.id), JSON.stringify({ state: "error", message })],
       );
+      await publishIntegrationViews(db, { id: String(row.id) });
     }
   }
   options.notify?.();
@@ -1123,6 +1126,7 @@ export async function syncAllLinearIntegrations(
           where id = $1`,
         [String(row.id), JSON.stringify({ state: "error", message })],
       );
+      await publishIntegrationViews(db, { id: String(row.id) });
     }
   }
   if (integrations > 0) options.notify?.();

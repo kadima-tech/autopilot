@@ -1,0 +1,244 @@
+[
+  {
+    "step": "POST /api/workstreams/ws_unarchive/archive",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": true,
+        "branch": "restore-me",
+        "workstreamId": "ws_unarchive"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_unarchive/unarchive",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": false,
+        "branch": "restore-me",
+        "workstreamId": "ws_unarchive"
+      }
+    }
+  },
+  {
+    "step": "after the route",
+    "request": null,
+    "status": 200,
+    "response": {
+      "attention": [],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "restored by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.unarchived"
+        }
+      ],
+      "workstream": [
+        {
+          "archived": false,
+          "folded": true,
+          "pr_number": null,
+          "pr_url": null,
+          "repo_ready": true,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_unarchive/unarchive",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": false,
+        "branch": "restore-me",
+        "workstreamId": "ws_unarchive"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_missing/unarchive",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_unarchive/archive",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": true,
+        "branch": "restore-me",
+        "workstreamId": "ws_unarchive"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unarchive"
+      },
+      "type": "workstream.unarchive"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": false,
+        "branch": "restore-me",
+        "workstreamId": "ws_unarchive"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_missing"
+      },
+      "type": "workstream.unarchive"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "workstream.unarchive"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "after the command",
+    "request": null,
+    "status": 200,
+    "response": {
+      "attention": [],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "restored by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.unarchived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "restored by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.unarchived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.archived"
+        },
+        {
+          "actor_id": "local-user",
+          "chat_id": "ws_unarchive",
+          "chat_surface": "workstream",
+          "payload": {
+            "reason": "restored by user"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "workstream.unarchived"
+        }
+      ],
+      "workstream": [
+        {
+          "archived": false,
+          "folded": true,
+          "pr_number": null,
+          "pr_url": null,
+          "repo_ready": true,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "queued"
+        }
+      ]
+    }
+  }
+]

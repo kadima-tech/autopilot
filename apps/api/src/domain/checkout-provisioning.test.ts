@@ -30,7 +30,7 @@ function fakeForge(t: { after(fn: () => unknown): void }) {
     {
       id: "fake-forge",
       label: "Fake forge",
-      matchesRemote: (host: string) => host === "forge.example",
+      remoteHostsContaining: ["forge.example"],
       gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123" }),
     } as unknown as RepoProvider,
   ]);
