@@ -259,7 +259,7 @@ pub async fn rotation(db: &PgPool) -> anyhow::Result<VaultRotationView> {
 }
 
 /// The Settings screen: credentials, devices and computers, the vault and its ledger.
-pub async fn settings(db: &PgPool) -> sqlx::Result<VaultSettingsView> {
+pub async fn settings(db: &PgPool) -> anyhow::Result<VaultSettingsView> {
     let vault = vault(db).await?;
     let credentials = credentials(db).await?;
     let runtimes = runtimes::list(db).await?;

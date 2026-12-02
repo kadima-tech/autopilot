@@ -291,8 +291,8 @@ With `rust`, the hub is split by what each side can do faithfully today:
 - **Restarts.** Until the link is open the server holds a worker's `hello`
   (up to 30 s, then closes with 1013 so the worker reconnects). When the
   link drops (the TypeScript API restarted and forgot its leases) the server
-  closes every worker socket with 1012, as a restart of the TypeScript hub
-  always did, and the workers reconnect and re-adopt their runs.
+  closes every worker socket with 1012 (with the TypeScript hub the socket
+  just drops), and the workers reconnect and re-adopt their runs.
 
 `tests/parity_runs.rs` drives one scripted worker through both values against
 fresh databases (enrolment, approval, a leased run with its heartbeat, events
@@ -343,7 +343,7 @@ same frames and the same stored rows.
 | Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Installing, enabling and running plugins | The GitHub, GitLab and Linear plugins move with the rest |
-| Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust` (the default), TypeScript with `typescript`; `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
+| Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust`, TypeScript with `typescript` (the default); `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
 | Runs: leases, the fence, expiry, adoption, the rebuild at boot, dispatch, the turn sources, requests that wait for a worker's answer; `run.cancel`, `run.message`, `workstream.archive`, `approval.resolve`, the agent tool routes, `…/verify-status`, `GET /api/step-runs/:id`, watches | Still TypeScript, behind the link. The lease is built from forge plugin code and ends in `CommandService.completeRun`, and its in-memory table is shared by claiming, completing, the git endpoint and cancelling (the steering stop also reads `interrupted`, in memory); the commands and tool routes act through it. Verify status, step runs and watches are state of the TypeScript process (child processes, in-memory activity) |
 | Event store reads and rebuilds, `/api/stream`, the remaining commands, chat, planning, design | Last: everything else depends on them |
 
