@@ -14,27 +14,16 @@ use autopilot_contracts::investigate::{
 };
 use autopilot_contracts::js;
 use autopilot_contracts::schema::js_to_number;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
-use crate::db::iso_opt;
+use crate::db::{iso_opt, stored_object as object};
 use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput};
 
 /// A refusal is answered with its message; success with the JSON to send.
 pub type Outcome = Result<Value, String>;
-
-fn object(value: Option<Value>) -> Map<String, Value> {
-    match value {
-        Some(Value::Object(map)) => map,
-        Some(Value::String(text)) => match serde_json::from_str(&text) {
-            Ok(Value::Object(map)) => map,
-            _ => Map::new(),
-        },
-        _ => Map::new(),
-    }
-}
 
 /// A trimmed string field cut to `max` UTF-16 units; anything else is empty.
 fn text(value: Option<&Value>, max: usize) -> String {

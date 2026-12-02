@@ -1,0 +1,625 @@
+[
+  {
+    "step": "GET /api/access-grants",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/access-grants?projectId=%20%20",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "projectId is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/access-grants?projectId=proj_notes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grants": [
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "createdAt": "<generated>",
+          "environment": "Acme / Production",
+          "id": "gnt_ready",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "lastUsedAt": "<generated>",
+          "projectId": "proj_notes",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": true,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the PR"
+            },
+            {
+              "done": false,
+              "id": "step_2",
+              "kind": "manual",
+              "owner": "You",
+              "text": "No owner"
+            },
+            {
+              "done": true,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store it"
+            }
+          ],
+          "setupMode": "both",
+          "state": "ready",
+          "stateLabel": "Read access retained"
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Staging",
+          "id": "gnt_await",
+          "identity": "autopilot-staging",
+          "kind": "cluster",
+          "lastUsedAt": null,
+          "projectId": "proj_notes",
+          "revokedAt": null,
+          "setup": [],
+          "setupMode": "pull_request",
+          "state": "awaiting_identity",
+          "stateLabel": "Awaiting identity approval"
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Odd",
+          "id": "gnt_odd",
+          "identity": "odd-bot",
+          "kind": "thing",
+          "lastUsedAt": null,
+          "projectId": "proj_notes",
+          "revokedAt": null,
+          "setup": [],
+          "setupMode": "sideways",
+          "state": "mystery",
+          "stateLabel": "mystery"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/access-grants?projectId=%20proj_other%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grants": [
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "someone",
+          "createdAt": "<generated>",
+          "environment": "Database",
+          "id": "gnt_pending",
+          "identity": "reader",
+          "kind": "postgres",
+          "lastUsedAt": null,
+          "projectId": "proj_other",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Admin",
+              "text": "Store it"
+            }
+          ],
+          "setupMode": "manual",
+          "state": "setup_pending",
+          "stateLabel": "Identity approved · Setup pending"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/access-grants?projectId=proj_orphan",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grants": [
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Old",
+          "id": "gnt_gone",
+          "identity": "old-bot",
+          "kind": "api",
+          "lastUsedAt": null,
+          "projectId": "proj_orphan",
+          "revokedAt": "<generated>",
+          "setup": [],
+          "setupMode": "manual",
+          "state": "revoked",
+          "stateLabel": "Revoked"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/access-grants?projectId=nope",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grants": []
+    }
+  },
+  {
+    "step": "GET /api/access-inventory",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grants": [
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Old",
+          "id": "gnt_gone",
+          "identity": "old-bot",
+          "kind": "api",
+          "lastUsedAt": null,
+          "pendingApprovalId": null,
+          "projectId": "proj_orphan",
+          "projectName": "proj_orphan",
+          "readScope": "api",
+          "revokedAt": "<generated>",
+          "setup": [],
+          "setupMode": "manual",
+          "source": null,
+          "state": "revoked",
+          "stateLabel": "Revoked",
+          "writes": []
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Odd",
+          "id": "gnt_odd",
+          "identity": "odd-bot",
+          "kind": "thing",
+          "lastUsedAt": null,
+          "pendingApprovalId": null,
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "readScope": "thing",
+          "revokedAt": null,
+          "setup": [],
+          "setupMode": "sideways",
+          "source": null,
+          "state": "mystery",
+          "stateLabel": "mystery",
+          "writes": []
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Staging",
+          "id": "gnt_await",
+          "identity": "autopilot-staging",
+          "kind": "cluster",
+          "lastUsedAt": null,
+          "pendingApprovalId": "apv_id_await",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "readScope": "cluster",
+          "revokedAt": null,
+          "setup": [],
+          "setupMode": "pull_request",
+          "source": "Read the production logs",
+          "state": "awaiting_identity",
+          "stateLabel": "Awaiting identity approval",
+          "writes": []
+        },
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "someone",
+          "createdAt": "<generated>",
+          "environment": "Database",
+          "id": "gnt_pending",
+          "identity": "reader",
+          "kind": "postgres",
+          "lastUsedAt": null,
+          "pendingApprovalId": null,
+          "projectId": "proj_other",
+          "projectName": "Other",
+          "readScope": "Scope stored as text",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Admin",
+              "text": "Store it"
+            }
+          ],
+          "setupMode": "manual",
+          "source": "Check the database",
+          "state": "setup_pending",
+          "stateLabel": "Identity approved · Setup pending",
+          "writes": []
+        },
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "createdAt": "<generated>",
+          "environment": "Acme / Production",
+          "id": "gnt_ready",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "lastUsedAt": "<generated>",
+          "pendingApprovalId": null,
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "readScope": "Read the request logs",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": true,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the PR"
+            },
+            {
+              "done": false,
+              "id": "step_2",
+              "kind": "manual",
+              "owner": "You",
+              "text": "No owner"
+            },
+            {
+              "done": true,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store it"
+            }
+          ],
+          "setupMode": "both",
+          "source": "Read the production logs",
+          "state": "ready",
+          "stateLabel": "Read access retained",
+          "writes": [
+            {
+              "approvedAt": "<generated>",
+              "approvedBy": "local-user",
+              "operation": "restart api",
+              "target": "api-1"
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "operation": "",
+              "target": "3"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_ready/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": "<generated>",
+        "approvedBy": "local-user",
+        "createdAt": "<generated>",
+        "environment": "Acme / Production",
+        "id": "gnt_ready",
+        "identity": "autopilot-reader",
+        "kind": "cloud project",
+        "lastUsedAt": "<generated>",
+        "projectId": "proj_notes",
+        "revokedAt": "<generated>",
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Repository maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": false,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": true,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "setupMode": "both",
+        "state": "revoked",
+        "stateLabel": "Revoked"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_ready/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": "<generated>",
+        "approvedBy": "local-user",
+        "createdAt": "<generated>",
+        "environment": "Acme / Production",
+        "id": "gnt_ready",
+        "identity": "autopilot-reader",
+        "kind": "cloud project",
+        "lastUsedAt": "<generated>",
+        "projectId": "proj_notes",
+        "revokedAt": "<generated>",
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Repository maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": false,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": true,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "setupMode": "both",
+        "state": "revoked",
+        "stateLabel": "Revoked"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_gone/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": null,
+        "approvedBy": null,
+        "createdAt": "<generated>",
+        "environment": "Old",
+        "id": "gnt_gone",
+        "identity": "old-bot",
+        "kind": "api",
+        "lastUsedAt": null,
+        "projectId": "proj_orphan",
+        "revokedAt": "<generated>",
+        "setup": [],
+        "setupMode": "manual",
+        "state": "revoked",
+        "stateLabel": "Revoked"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_missing/revoke",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown access grant",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/access-inventory",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grants": [
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Old",
+          "id": "gnt_gone",
+          "identity": "old-bot",
+          "kind": "api",
+          "lastUsedAt": null,
+          "pendingApprovalId": null,
+          "projectId": "proj_orphan",
+          "projectName": "proj_orphan",
+          "readScope": "api",
+          "revokedAt": "<generated>",
+          "setup": [],
+          "setupMode": "manual",
+          "source": null,
+          "state": "revoked",
+          "stateLabel": "Revoked",
+          "writes": []
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Odd",
+          "id": "gnt_odd",
+          "identity": "odd-bot",
+          "kind": "thing",
+          "lastUsedAt": null,
+          "pendingApprovalId": null,
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "readScope": "thing",
+          "revokedAt": null,
+          "setup": [],
+          "setupMode": "sideways",
+          "source": null,
+          "state": "mystery",
+          "stateLabel": "mystery",
+          "writes": []
+        },
+        {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Staging",
+          "id": "gnt_await",
+          "identity": "autopilot-staging",
+          "kind": "cluster",
+          "lastUsedAt": null,
+          "pendingApprovalId": "apv_id_await",
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "readScope": "cluster",
+          "revokedAt": null,
+          "setup": [],
+          "setupMode": "pull_request",
+          "source": "Read the production logs",
+          "state": "awaiting_identity",
+          "stateLabel": "Awaiting identity approval",
+          "writes": []
+        },
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "someone",
+          "createdAt": "<generated>",
+          "environment": "Database",
+          "id": "gnt_pending",
+          "identity": "reader",
+          "kind": "postgres",
+          "lastUsedAt": null,
+          "pendingApprovalId": null,
+          "projectId": "proj_other",
+          "projectName": "Other",
+          "readScope": "Scope stored as text",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Admin",
+              "text": "Store it"
+            }
+          ],
+          "setupMode": "manual",
+          "source": "Check the database",
+          "state": "setup_pending",
+          "stateLabel": "Identity approved · Setup pending",
+          "writes": []
+        },
+        {
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "createdAt": "<generated>",
+          "environment": "Acme / Production",
+          "id": "gnt_ready",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "lastUsedAt": "<generated>",
+          "pendingApprovalId": null,
+          "projectId": "proj_notes",
+          "projectName": "Notes API",
+          "readScope": "Read the request logs",
+          "revokedAt": "<generated>",
+          "setup": [
+            {
+              "done": true,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the PR"
+            },
+            {
+              "done": false,
+              "id": "step_2",
+              "kind": "manual",
+              "owner": "You",
+              "text": "No owner"
+            },
+            {
+              "done": true,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store it"
+            }
+          ],
+          "setupMode": "both",
+          "source": "Read the production logs",
+          "state": "revoked",
+          "stateLabel": "Revoked",
+          "writes": [
+            {
+              "approvedAt": "<generated>",
+              "approvedBy": "local-user",
+              "operation": "restart api",
+              "target": "api-1"
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "operation": "",
+              "target": "3"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "step": "revoked ciphertext",
+    "request": null,
+    "status": 200,
+    "response": null
+  },
+  {
+    "step": "access audit entries",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "access.revoke",
+        "credential",
+        "gnt_ready",
+        "autopilot-reader · Acme / Production",
+        "local-user",
+        {}
+      ]
+    ]
+  }
+]

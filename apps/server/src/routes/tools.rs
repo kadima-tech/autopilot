@@ -14,15 +14,10 @@ use serde_json::{json, Value};
 use autopilot_contracts::tools::{ToolDefinitionInput, ToolDefinitionUpdate, ToolGrantInput, TOOL_ROLES};
 
 use crate::domain::tools;
-use crate::http::{ok, refused, ApiError, ApiResult, JsonBody};
+use crate::http::{ok, query_project_id, refused, ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
 
 type Params = HashMap<String, String>;
-
-/// `?projectId=`, trimmed; absent or blank is no project.
-fn project_id_from(query: &Params) -> Option<String> {
-    query.get("projectId").map(|value| autopilot_contracts::js::trim(value).to_string()).filter(|value| !value.is_empty())
-}
 
 /// The body as the contract reads it (`req.body ?? {}`), or the first issue as a 400.
 fn parse<T: autopilot_contracts::Contract>(body: &Value) -> Result<T, ApiError> {
@@ -30,7 +25,7 @@ fn parse<T: autopilot_contracts::Contract>(body: &Value) -> Result<T, ApiError> 
 }
 
 async fn list(State(state): State<AppState>, Query(query): Query<Params>) -> ApiResult {
-    Ok(ok(&json!({ "tools": tools::list_tool_definitions(&state.db, project_id_from(&query)).await? })))
+    Ok(ok(&json!({ "tools": tools::list_tool_definitions(&state.db, query_project_id(&query)).await? })))
 }
 
 async fn roles() -> axum::response::Response {
@@ -38,12 +33,12 @@ async fn roles() -> axum::response::Response {
 }
 
 async fn secrets(State(state): State<AppState>, Query(query): Query<Params>) -> ApiResult {
-    let refs = tools::tool_secret_refs(&state.db, project_id_from(&query).as_deref()).await?;
+    let refs = tools::tool_secret_refs(&state.db, query_project_id(&query).as_deref()).await?;
     Ok(ok(&json!({ "refs": refs })))
 }
 
 async fn effective(State(state): State<AppState>, Query(query): Query<Params>) -> ApiResult {
-    let Some(project_id) = project_id_from(&query) else { return Err(ApiError::bad_request("projectId is required")) };
+    let Some(project_id) = query_project_id(&query) else { return Err(ApiError::bad_request("projectId is required")) };
     let role = query.get("role").cloned().unwrap_or_default();
     if !TOOL_ROLES.contains(&role.as_str()) {
         return Err(ApiError::bad_request(format!("Unknown agent role \"{role}\"")));

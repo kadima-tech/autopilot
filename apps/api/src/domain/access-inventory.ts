@@ -1,8 +1,8 @@
 /*
- * The install-wide read of environment access grants: every grant across
- * projects with the request waiting on the user and the writes approved
- * through it. Presentation only; approve and revoke call the existing
- * approval and revoke operations.
+ * One project's environment access grants with the request waiting on the
+ * user and the writes approved through it, for the run context snapshot.
+ * The install-wide inventory (`GET /api/access-inventory`) is the Rust
+ * server's (`apps/server/src/domain/access_inventory.rs`).
  */
 
 import type { AccessInventoryEntry } from "@autopilot/contracts";
@@ -23,20 +23,12 @@ function safeParse(value: string): unknown {
   }
 }
 
-export async function listAccessInventory(db: Db): Promise<AccessInventoryEntry[]> {
-  return inventory(db, null);
-}
-
 /** One project's environment grants as they stand now; the run snapshot filters this once. */
 export async function projectAccessInventory(db: Db, projectId: string): Promise<AccessInventoryEntry[]> {
-  return inventory(db, projectId);
-}
-
-async function inventory(db: Db, projectId: string | null): Promise<AccessInventoryEntry[]> {
   const grants = await db.rows<Row>(
     `select g.*, p.name as project_name from access_grants g
        left join projects p on p.id = g.project_id
-      where $1::text is null or g.project_id = $1
+      where g.project_id = $1
       order by g.created_at desc, g.id asc`,
     [projectId],
   );

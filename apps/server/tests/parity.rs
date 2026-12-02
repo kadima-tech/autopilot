@@ -297,6 +297,7 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(runtimes(&server, &db).await);
     failures.extend(investigations(&server, &db).await);
     failures.extend(vault(&server, &db).await);
+    failures.extend(access_grants(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -1328,5 +1329,67 @@ async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("GET", "/api/vault", None).await;
     check.same("GET", "/api/accounts", None).await;
     check.same("GET", "/api/vault/settings", None).await;
+    check.finish()
+}
+
+/// Environment access grants: a project's grants, the install-wide inventory
+/// with its identity requests and approved writes, and revoking.
+async fn access_grants(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "access-grants");
+    for statement in [
+        r#"insert into workstreams (id, project_id, title, branch) values
+             ('ws_access', 'proj_notes', 'Read the production logs', 'access'),
+             ('ws_access_other', 'proj_other', 'Check the database', 'access-other')"#,
+        r#"insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, setup_mode, setup, ciphertext, approved_by, approved_at, last_used_at, revoked_at, created_at) values
+             ('gnt_ready', 'proj_notes', 'Acme / Production', 'acme-production', 'cloud project', 'autopilot-reader', 'ready', 'both',
+              '[{"id": "step_1", "owner": "Repository maintainer", "text": "Merge the PR", "kind": "manual", "done": true},
+                {"id": "step_2", "text": "No owner", "kind": "odd", "done": "yes"},
+                {"id": 3, "text": "numeric id"}, "not a step", null,
+                {"id": "credential", "owner": "Environment administrator", "text": "Store it", "kind": "credential", "done": true}]'::jsonb,
+              '{}'::jsonb, 'local-user', now() - interval '2 days', now() - interval '1 hour', null, now() - interval '3 days'),
+             ('gnt_pending', 'proj_other', 'Database', 'database', 'postgres', 'reader', 'setup_pending', 'manual',
+              to_jsonb('[{"id": "credential", "owner": "Admin", "text": "Store it", "kind": "credential", "done": false}]'::text),
+              null, 'someone', now() - interval '1 day', null, null, now() - interval '2 days'),
+             ('gnt_await', 'proj_notes', 'Staging', 'staging', 'cluster', 'autopilot-staging', 'awaiting_identity', 'pull_request', '{}'::jsonb,
+              null, null, null, null, null, now() - interval '1 day'),
+             ('gnt_gone', 'proj_orphan', 'Old', 'old', 'api', 'old-bot', 'revoked', 'manual', '[]'::jsonb,
+              null, null, null, null, now() - interval '5 hours', now() - interval '6 hours'),
+             ('gnt_odd', 'proj_notes', 'Odd', 'odd', 'thing', 'odd-bot', 'mystery', 'sideways', '[]'::jsonb,
+              null, null, null, null, null, now() - interval '6 hours')"#,
+        r#"insert into approvals (id, workstream_id, action, scope, status, requested_at, resolved_at, resolved_by) values
+             ('apv_id_ready', 'ws_access', 'access_identity', '{"grantId": "gnt_ready", "explanation": "  Read the request logs  "}', 'approved', now() - interval '3 days', now() - interval '2 days', 'local-user'),
+             ('apv_id_await', 'ws_access', 'access_identity', '{"grantId": "gnt_await", "explanation": "   "}', 'pending', now() - interval '20 hours', null, null),
+             ('apv_id_await_old', 'ws_access', 'access_identity', '{"grantId": "gnt_await", "explanation": "An older review"}', 'denied', now() - interval '10 hours', now() - interval '9 hours', 'local-user'),
+             ('apv_id_pending', 'ws_access_other', 'access_identity', to_jsonb('{"grantId": "gnt_pending", "explanation": "Scope stored as text"}'::text), 'approved', now() - interval '2 days', now() - interval '1 day', 'someone'),
+             ('apv_write_1', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "operation": "restart api", "target": "api-1"}', 'approved', now() - interval '2 hours', now() - interval '1 hour', 'local-user'),
+             ('apv_write_2', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "target": 3}', 'approved', now() - interval '3 hours', null, null),
+             ('apv_write_open', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "operation": "drop table", "target": "db"}', 'pending', now() - interval '30 minutes', null, null),
+             ('apv_write_denied', 'ws_access', 'access_write', '{"grantId": "gnt_ready", "operation": "scale", "target": "api"}', 'denied', now() - interval '40 minutes', now(), 'local-user'),
+             ('apv_followup', 'ws_access', 'access_followup', '{"grantId": "gnt_ready", "next": "verify_setup"}', 'pending', now(), null, null),
+             ('apv_numeric', 'ws_access', 'access_identity', '{"grantId": 42}', 'pending', now(), null, null),
+             ('apv_none', 'ws_access', 'access_write', '[1, 2]', 'approved', now(), now(), 'local-user')"#,
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    for query in ["", "?projectId=%20%20", "?projectId=proj_notes", "?projectId=%20proj_other%20", "?projectId=proj_orphan", "?projectId=nope"] {
+        check.same("GET", &format!("/api/access-grants{query}"), None).await;
+    }
+    check.same("GET", "/api/access-inventory", None).await;
+    check.same("POST", "/api/access-grants/gnt_ready/revoke", None).await;
+    check.same("POST", "/api/access-grants/gnt_ready/revoke", None).await;
+    check.same("POST", "/api/access-grants/gnt_gone/revoke", None).await;
+    check.same("POST", "/api/access-grants/gnt_missing/revoke", None).await;
+    check.same("GET", "/api/access-inventory", None).await;
+    let ciphertext: Option<Value> = sqlx::query_scalar("select ciphertext from access_grants where id = 'gnt_ready'").fetch_one(db).await.unwrap();
+    check.observe("revoked ciphertext", None, (200, json!(ciphertext)));
+    let audit: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "select action, subject_kind, subject_id, subject_label, actor_id, detail from settings_audit
+          where action like 'access.%' order by created_at, id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
+    check.observe("access audit entries", None, (200, audit));
     check.finish()
 }

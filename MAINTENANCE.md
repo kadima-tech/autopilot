@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — Environment access grant reads and revoke moved to the Rust server
+
+- **Moved, recorded from TypeScript (`PARITY_RECORD_GROUPS=access-grants`), then deleted there:** `GET /api/access-grants`, `GET /api/access-inventory` and `POST /api/access-grants/:id/revoke` (with its `access.revoke` audit entry). Rust modules follow the TypeScript names: `access_grant_store`, `access_inventory`, `access_grants`.
+- **Stayed TypeScript:** storing a credential and completing a setup step. Finishing setup closes the run's open "Verify setup" approvals with an `approval.resolved` workstream event, and workstream rows still update TypeScript's projection. The run snapshot's per-project inventory (`projectAccessInventory`) and the agent's access tools stay too.
+- **Shared:** the grant and inventory views were added to `autopilot-contracts`; the "JSON column that may hold JSON text" reader exists once (`db::stored_json`, `db::stored_object`) and `?projectId=` parsing once (`http::query_project_id`).
+- **Shared target caveat:** parallel worktrees building into one `CARGO_TARGET_DIR` overwrite each other's `autopilot-contracts` artifact (cargo hashes workspace path crates relative to the workspace root), so a build can link another branch's contracts. Touch the crate and rebuild when imports added on this branch are reported missing.
+
 ### 2026-12-02 — Settings and access moved to the Rust server
 
 - **PR review fixes:** a real Postgres listener disconnect plus a live WebSocket worker reproduced a lost revocation: removal returned 200 but the socket stayed open. The hub now rereads persisted decisions for each notification and reconciles every live worker after reconnect (retrying failed reads). `tests/runtime_control.rs` exercises the same outage. The existing memory parity recordings also expired with the day: citation dates are now checked against `assessedAt` and masked as generated data on both sides of the comparison, retaining the rest of the citation.

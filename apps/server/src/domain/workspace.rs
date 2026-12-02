@@ -56,10 +56,7 @@ pub async fn load_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
         .bind(LAYOUT_ID)
         .fetch_optional(db)
         .await?;
-    let stored = row.as_ref().and_then(|(layout, _)| layout.as_ref()).map(|layout| match layout {
-        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-        other => other.clone(),
-    });
+    let stored = row.as_ref().and_then(|(layout, _)| layout.as_ref()).map(crate::db::stored_json);
     let layout = stored
         .and_then(|value| autopilot_contracts::parse_opt::<Layout>(&value))
         .map_or_else(|| default_layout().clone(), |saved| with_new_defaults(&saved));
