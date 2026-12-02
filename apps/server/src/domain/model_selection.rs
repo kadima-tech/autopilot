@@ -193,18 +193,7 @@ mod tests {
 
     #[test]
     fn the_healthiest_report_wins_and_legacy_lists_fill_gaps() {
-        autopilot_contracts::harnesses::set_harness_definitions(crate::plugins::harnesses_in_effect(
-            &crate::plugins::builtin_server_plugins()
-                .iter()
-                .map(|plugin| autopilot_contracts::workspace::InstalledPlugin {
-                    manifest: plugin.manifest.clone(),
-                    enabled: true,
-                    builtin: true,
-                    server: None,
-                    provides: None,
-                })
-                .collect::<Vec<_>>(),
-        ));
+        crate::plugins::register_builtin_harnesses();
         let failed = json!({ "harnesses": [{ "id": "claude", "adapter": "claude", "models": { "status": "error", "models": [] } }] });
         let healthy = json!({ "harnesses": [{ "id": "claude", "adapter": "claude", "models": { "status": "ok", "models": ["sonnet"] } }] });
         let legacy = json!({ "adapters": ["codex", "scripted"], "models": ["codex/gpt-5", "codex/default", "claude/x"] });

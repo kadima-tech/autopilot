@@ -2,10 +2,13 @@
 //! TypeScript module and with the same names. Contract types and rules come
 //! from `autopilot-contracts`, never a copy.
 
+pub mod accounts;
 pub mod app_settings;
+pub mod approvals;
 pub mod client_devices;
 pub mod commands;
 pub mod ids;
+pub mod investigations;
 pub mod jev_routing;
 pub mod mcp_access;
 pub mod memory;
@@ -16,9 +19,11 @@ pub mod projects;
 pub mod references;
 pub mod routing;
 pub mod runtime_capabilities;
+pub mod runtimes;
 pub mod settings_audit;
 pub mod stages;
 pub mod store;
 pub mod tools;
 pub mod usage;
+pub mod vault;
 pub mod workspace;

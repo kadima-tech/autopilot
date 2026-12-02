@@ -7814,6 +7814,41 @@
         ],
         "x-generated": "typescript"
       },
+      "EnvironmentDetection": {
+        "type": "object",
+        "properties": {
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "description": "The strongest signal, in words: \"GitHub deployments\", \"Release workflow\"."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every signal that supports the finding, one sentence each."
+          },
+          "detectedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "confidence",
+          "source",
+          "evidence",
+          "detectedAt"
+        ],
+        "description": "What automatic detection found for an environment, and why it believes it.",
+        "x-generated": "typescript"
+      },
       "EnvironmentFlag": {
         "type": "object",
         "properties": {
@@ -7874,6 +7909,52 @@
           "production",
           "candidate",
           "releases"
+        ],
+        "x-generated": "typescript"
+      },
+      "EnvironmentReleaseFlow": {
+        "type": "object",
+        "properties": {
+          "readFrom": {
+            "type": "string",
+            "enum": [
+              "branch",
+              "deployment",
+              "workflow",
+              "tag"
+            ]
+          },
+          "branch": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "tag": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "workflow": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "deployment": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "readFrom",
+          "branch",
+          "tag",
+          "workflow",
+          "deployment"
         ],
         "x-generated": "typescript"
       },
@@ -7997,6 +8078,41 @@
             "type": "boolean",
             "description": "True when the inventory was derived on first read instead of declared."
           },
+          "repositoryId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The application (repository) this environment belongs to, when it has one."
+          },
+          "repositoryName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "releaseFlow": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EnvironmentReleaseFlow"
+              }
+            ],
+            "description": "How its deployed version is read; null while nothing is detected or configured."
+          },
+          "detection": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EnvironmentDetection"
+              }
+            ],
+            "description": "Set when the environment was found automatically rather than declared."
+          },
           "sortOrder": {
             "type": "number"
           },
@@ -8062,6 +8178,10 @@
           "provider",
           "protected",
           "derived",
+          "repositoryId",
+          "repositoryName",
+          "releaseFlow",
+          "detection",
           "sortOrder",
           "requiredChecks",
           "requiredFlags",
@@ -25865,8 +25985,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/vault.rs",
         "security": [
           {
             "operatorToken": []
@@ -32994,8 +33114,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33074,8 +33194,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33194,8 +33314,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33260,8 +33380,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33313,8 +33433,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33379,8 +33499,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -33432,8 +33552,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/investigations.rs",
         "security": [
           {
             "operatorToken": []
@@ -36086,6 +36206,10 @@
                         "provider": "none",
                         "protected": false,
                         "derived": true,
+                        "repositoryId": null,
+                        "repositoryName": null,
+                        "releaseFlow": null,
+                        "detection": null,
                         "sortOrder": 1,
                         "requiredChecks": [],
                         "requiredFlags": [],
@@ -40202,8 +40326,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/runtimes.rs",
         "security": [
           {
             "operatorToken": []
@@ -40238,8 +40362,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/runtimes.rs",
         "security": [
           {
             "operatorToken": []
@@ -40312,8 +40436,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/runtimes.rs",
         "security": [
           {
             "operatorToken": []
@@ -40348,8 +40472,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/runtimes.rs",
         "security": [
           {
             "operatorToken": []
@@ -40384,8 +40508,8 @@
         "tags": [
           "Computers, harnesses and accounts"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/runtimes.rs",
         "security": [
           {
             "operatorToken": []
@@ -42180,8 +42304,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/vault.rs",
         "security": [
           {
             "operatorToken": []
@@ -42309,8 +42433,8 @@
         "tags": [
           "Credentials, access and investigations"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/vault.rs",
         "security": [
           {
             "operatorToken": []

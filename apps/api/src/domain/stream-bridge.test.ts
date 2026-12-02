@@ -44,3 +44,24 @@ test("refresh hints are published as they are, and anything else is ignored", as
   assert.equal(await publishBridged(store, "not json"), false);
   assert.deepEqual(published, [{ kind: "projects" }, { kind: "planning", projectId: "p1", conversationId: "c1" }]);
 });
+
+test("a runtime decision goes to the worker hub, never to clients", async (t) => {
+  const { db, store, published } = await harness();
+  t.after(() => db.close());
+  const handled: unknown[] = [];
+  const hub = (message: unknown) => {
+    handled.push(message);
+  };
+  const disconnect = '{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"runtime rejected"}';
+  assert.equal(await publishBridged(store, disconnect, hub), true);
+  assert.equal(await publishBridged(store, '{"kind":"runtime-control","runtimeId":"rt_1","action":"limit"}', hub), true);
+  // Before the hub exists there is no connection to act on; a malformed one is ignored.
+  assert.equal(await publishBridged(store, disconnect), false);
+  assert.equal(await publishBridged(store, '{"kind":"runtime-control","runtimeId":"rt_1","action":"explode"}', hub), false);
+  assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"approved"}', hub), false);
+  assert.deepEqual(handled, [
+    { kind: "runtime-control", runtimeId: "rt_1", action: "disconnect", code: 4003, reason: "runtime rejected" },
+    { kind: "runtime-control", runtimeId: "rt_1", action: "limit" },
+  ]);
+  assert.deepEqual(published, []);
+});

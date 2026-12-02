@@ -8,12 +8,8 @@
  * runtime row it was about.
  */
 
-import type { VaultAuditEntry } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { toIso } from "../db";
 import { newId } from "./ids";
-
-type Row = Record<string, any>;
 
 export const SETTINGS_ACTOR = "local-user";
 
@@ -44,23 +40,4 @@ export async function recordAudit(db: Db, input: AuditInput): Promise<void> {
       JSON.stringify(input.detail ?? {}),
     ],
   );
-}
-
-/** The newest entries, bounded so the screen never asks for the whole ledger. */
-export async function listAudit(db: Db, limit = 100): Promise<VaultAuditEntry[]> {
-  const bounded = Math.min(200, Math.max(1, Math.trunc(limit)));
-  const rows = await db.rows<Row>(
-    `select * from settings_audit order by created_at desc, id desc limit $1`,
-    [bounded],
-  );
-  return rows.map((row) => ({
-    id: String(row.id),
-    action: String(row.action),
-    subjectKind: row.subject_kind as VaultAuditEntry["subjectKind"],
-    subjectId: String(row.subject_id),
-    subjectLabel: typeof row.subject_label === "string" ? row.subject_label : "",
-    actorId: String(row.actor_id),
-    detail: typeof row.detail === "string" ? JSON.parse(row.detail) : (row.detail ?? {}),
-    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
-  }));
 }

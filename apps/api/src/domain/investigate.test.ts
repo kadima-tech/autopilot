@@ -10,6 +10,7 @@ import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { recordUserMachine, resetUserMachineCache } from "./user-computer";
 import { openMemoryDb } from "../db/testing";
+import { addInvestigationRule, setInvestigationMode, setInvestigationTarget } from "./testing";
 
 const LOG = "~/Library/Logs/MyApp";
 
@@ -113,7 +114,7 @@ test("a target is approved once with a reach, and a later run reads its logs wit
   const elsewhere = await f.commands.investigateTool({ token: "token-2", op: "read", body: { target: "MyApp (dev build)", computer: "MacBook Pro", path: "app.log" } });
   assert.equal(elsewhere.ok, false);
   const target = await f.db.one<any>(`select id from investigation_targets`);
-  assert.deepEqual(await f.commands.investigations.setTargetReach(target.id, "project", "local-user"), { ok: true });
+  await setInvestigationTarget(f.db, target.id, { reach: "project" });
   assert.equal((await later("read", { target: "MyApp (dev build)", computer: "MacBook Pro", path: "app.log" })).decision, "allow");
   const calls = await f.events("tool.call");
   assert.ok(calls.every((event) => (event.payload as any).name === "investigate"));
@@ -150,15 +151,14 @@ test("a deny rule blocks a command a broader allow covers, and a compound asks f
   const f = await fixture(t);
   const tool = await f.startRun();
   await approvedTarget(f, tool);
-  const inv = f.commands.investigations;
-  assert.ok((await inv.addRule({ level: "user", behavior: "allow", pattern: "Run(appctl clear-*)", projectId: "proj_1", runtimeId: "rt_mac" }, "local-user")).ok);
-  assert.ok((await inv.addRule({ level: "project", behavior: "deny", pattern: "Run(appctl clear-data)", projectId: "proj_1", runtimeId: null }, "local-user")).ok);
+  await addInvestigationRule(f.db, { level: "user", behavior: "allow", pattern: "Run(appctl clear-*)", projectId: "proj_1", runtimeId: "rt_mac" });
+  await addInvestigationRule(f.db, { level: "project", behavior: "deny", pattern: "Run(appctl clear-data)", projectId: "proj_1", runtimeId: null });
   const before = f.hub.ran.length;
   const denied = await tool("run", { target: "MyApp (dev build)", command: "appctl clear-data" });
   assert.equal(denied.decision, "deny");
   assert.equal(f.hub.ran.length, before, "nothing ran");
   assert.equal((await tool("run", { target: "MyApp (dev build)", command: "appctl clear-cache" })).decision, "allow");
-  assert.ok((await inv.addRule({ level: "project", behavior: "allow", pattern: "Run(appctl status)", projectId: "proj_1", runtimeId: null }, "local-user")).ok);
+  await addInvestigationRule(f.db, { level: "project", behavior: "allow", pattern: "Run(appctl status)", projectId: "proj_1", runtimeId: null });
   const compound = await tool("run", { target: "MyApp (dev build)", command: "appctl status && appctl restart" });
   assert.equal(compound.decision, "pending");
   assert.deepEqual(compound.parts.map((part: any) => part.decision), ["allow", "ask"]);
@@ -206,28 +206,21 @@ test("a watch streams a log, shows on the workstream and stops on the user's Sto
   assert.equal((await f.commands.investigations.activeWatches("ws_1")).length, 0);
 });
 
-test("Settings › Access lists targets and rules, changes reach and revokes", async (t) => {
+test("a rule narrowed or revoked and a revoked target take effect on the next tool call", async (t) => {
   const f = await fixture(t);
   const tool = await f.startRun();
   const targetId = await approvedTarget(f, tool);
   const asked = await tool("run", { target: "MyApp (dev build)", command: "appctl restart" });
   await f.decide(asked.approvalId, "approved", { remember: true, reach: "project" });
-  const inv = f.commands.investigations;
-  let overview = await inv.overview();
-  assert.equal(overview.targets[0]!.reach, "computer");
-  assert.equal(overview.rules[0]!.runtimeId, null);
-  assert.deepEqual(overview.projects, [{ id: "proj_1", name: "Autopilot", mode: "ask" }]);
-  const ruleId = overview.rules[0]!.id;
-  assert.ok((await inv.setRuleReach(ruleId, "computer", "local-user")).ok);
-  overview = await inv.overview();
-  assert.equal(overview.rules[0]!.runtimeId, "rt_mac");
-  assert.ok((await inv.revokeRule(ruleId, "local-user")).ok);
+  // Remembering an approval wrote a project-wide rule; Settings › Access (the Rust server) narrows and revokes it.
+  const rule = await f.db.one<any>(`select id, runtime_id, origin_runtime_id from investigation_rules`);
+  assert.equal(rule.runtime_id, null);
+  assert.equal(rule.origin_runtime_id, "rt_mac");
+  await f.db.rows(`delete from investigation_rules where id = $1`, [rule.id]);
   assert.equal((await tool("run", { target: "MyApp (dev build)", command: "appctl restart" })).decision, "pending");
-  assert.ok((await inv.revokeTarget(targetId, "local-user")).ok);
+  await setInvestigationTarget(f.db, targetId, "revoked");
   const after = await f.commands.investigateTool({ token: "token-1", op: "read", body: { target: "MyApp (dev build)", path: "app.log" } });
   assert.equal(after.ok, false);
-  assert.ok((await inv.setMode("proj_1", "acceptReads", "local-user")).ok);
-  assert.equal((await inv.overview()).projects[0]!.mode, "acceptReads");
 });
 
 test("paths are quoted for the shell and relative paths resolve in the target", () => {
@@ -334,8 +327,8 @@ test("a write through the grant always asks, whatever the rules or mode, and its
   await readyGrant(f);
   const tool = await f.startRun();
   await tool("request", { kind: "system", name: "Production database", grant: "gnt_db", env: "DATABASE_URL", scope: "Fix a stuck run" });
-  await f.commands.investigations.addRule({ level: "project", behavior: "allow", pattern: "Run", projectId: "proj_1" }, "local-user");
-  await f.commands.investigations.setMode("proj_1", "bypass", "local-user");
+  await addInvestigationRule(f.db, { level: "project", behavior: "allow", pattern: "Run", projectId: "proj_1" });
+  await setInvestigationMode(f.db, "proj_1", "bypass");
   const write = `psql "$DATABASE_URL" -c "update runs set status = 'failed' where id = 'run_9'"`;
   const asked = await tool("run", { target: "Production database", command: write });
   assert.equal(asked.decision, "pending");
@@ -421,12 +414,12 @@ test("the first use of one of the user's logins on a computer asks; reads throug
   assert.equal(ran.decision, "allow");
   const call = (await f.events("tool.call")).at(-1)!.payload as any;
   assert.deepEqual(call.args.logins, ["gcloud"]);
-  const login = (await f.commands.investigations.overview()).targets.find((target) => target.kind === "login")!;
-  assert.equal(login.login, "gcloud");
-  assert.match(login.lastUsedFor ?? "", /gcloud logging read/);
+  const login = await f.db.one<any>(`select id, details, last_used_for from investigation_targets where kind = 'login'`);
+  assert.equal(login.details.login, "gcloud");
+  assert.match(login.last_used_for ?? "", /gcloud logging read/);
 
   // A write through the login asks even with an allow rule, and cannot be remembered.
-  await f.commands.investigations.addRule({ level: "project", behavior: "allow", pattern: "Run(gcloud:*)", projectId: "proj_1" }, "local-user");
+  await addInvestigationRule(f.db, { level: "project", behavior: "allow", pattern: "Run(gcloud:*)", projectId: "proj_1" });
   const write = await later("run", { target: "MyApp (dev build)", command: "gcloud run jobs execute migrate --region europe-west1" });
   assert.equal(write.decision, "pending");
   const writeApproval = await f.db.one<any>(`select action, scope from approvals where id = $1`, [write.approvalId]);
@@ -435,7 +428,7 @@ test("the first use of one of the user's logins on a computer asks; reads throug
   assert.equal((await f.decide(write.approvalId, "approved", { remember: true })).ok, false);
 
   // Revoking the login asks again on the next command.
-  assert.deepEqual(await f.commands.investigations.revokeTarget(login.id, "local-user"), { ok: true });
+  await setInvestigationTarget(f.db, login.id, "revoked");
   assert.equal((await later("run", { target: "MyApp (dev build)", command: read })).decision, "pending");
 });
 

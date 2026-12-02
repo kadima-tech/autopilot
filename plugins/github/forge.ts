@@ -19,6 +19,7 @@ import {
 import type { Db } from "../../apps/api/src/db";
 import { parseJson } from "../../apps/api/src/domain/project-integrations";
 import { githubCi } from "./ci";
+import { githubDeployments } from "./deployments";
 import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
 import { markGithubNeedsReauthorization, redactGithubSecrets } from "./github";
 
@@ -87,6 +88,7 @@ class GitHubProvider implements RepoProvider {
   mergedState = "closed" as const;
   ciLabel = "GitHub Actions";
   ci = githubCi(() => this.token());
+  deployments = githubDeployments(() => this.token());
 
   matchesRemote(host: string): boolean {
     return host === "github.com" || host.endsWith(".github.com") || host.includes("github");

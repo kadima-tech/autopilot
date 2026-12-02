@@ -4,23 +4,26 @@
 mod client_devices;
 mod commands;
 mod health;
+mod investigations;
 mod mcp;
 mod memory;
 mod project_notes;
 mod project_workflow;
 mod references;
 mod routing;
+mod runtimes;
 mod settings;
 mod stages;
 mod tools;
 mod usage;
+mod vault;
 
 use axum::Router;
 
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new().merge(client_devices::routes()).merge(commands::routes()).merge(health::routes()).merge(mcp::routes()).merge(memory::routes())
-        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes())
-        .merge(settings::routes()).merge(stages::routes()).merge(tools::routes()).merge(usage::routes())
+    Router::new().merge(client_devices::routes()).merge(commands::routes()).merge(health::routes()).merge(investigations::routes()).merge(mcp::routes()).merge(memory::routes())
+        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(runtimes::routes())
+        .merge(settings::routes()).merge(stages::routes()).merge(tools::routes()).merge(usage::routes()).merge(vault::routes())
 }

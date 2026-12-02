@@ -1,0 +1,329 @@
+//! Settings › Access: the investigation targets agents asked for, the rules
+//! that decide what they may run or read, and each project's mode. Every
+//! change is audited. The agent's own tool, the approvals and the watches a
+//! run holds open are still the TypeScript API's
+//! (`apps/api/src/domain/investigate.ts`): they run commands on a worker
+//! through its live connection.
+
+use std::collections::HashMap;
+
+use autopilot_contracts::investigate::{
+    investigation_reach, investigation_target_kind, parse_investigation_rule, project_investigation_mode,
+    InvestigationMode, InvestigationRuleLevel, InvestigationRuleView, InvestigationTargetView, INVESTIGATION_BEHAVIORS,
+    INVESTIGATION_MODES, INVESTIGATION_MODE_KEY, INVESTIGATION_REACHES, INVESTIGATION_RULE_LEVELS,
+};
+use autopilot_contracts::js;
+use autopilot_contracts::schema::js_to_number;
+use serde_json::{json, Map, Value};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
+
+use crate::db::iso_opt;
+use crate::domain::ids::new_id;
+use crate::domain::settings_audit::{self, AuditInput};
+
+/// A refusal is answered with its message; success with the JSON to send.
+pub type Outcome = Result<Value, String>;
+
+fn object(value: Option<Value>) -> Map<String, Value> {
+    match value {
+        Some(Value::Object(map)) => map,
+        Some(Value::String(text)) => match serde_json::from_str(&text) {
+            Ok(Value::Object(map)) => map,
+            _ => Map::new(),
+        },
+        _ => Map::new(),
+    }
+}
+
+/// A trimmed string field cut to `max` UTF-16 units; anything else is empty.
+fn text(value: Option<&Value>, max: usize) -> String {
+    value.and_then(Value::as_str).map(|text| js::truncate(js::trim(text), max)).unwrap_or_default()
+}
+
+async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashMap<String, String>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as(&format!("select id, name from {table} where id = any($1)")).bind(&ids).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(id, name)| (id.clone(), name.unwrap_or(id))).collect())
+}
+
+/// Where relative paths resolve: what the agent named, else the first log's folder, else the data folder.
+fn target_cwd(cwd: Option<String>, logs: &[String], data_dir: Option<String>) -> Option<String> {
+    if cwd.is_some() {
+        return cwd;
+    }
+    if let Some(log) = logs.first() {
+        let head = log.find('*').map_or(log.as_str(), |star| &log[..star]);
+        if let Some(cut) = head.rfind('/').filter(|cut| *cut > 0) {
+            return Some(head[..cut].to_string());
+        }
+    }
+    data_dir
+}
+
+fn target(row: &PgRow, projects: &HashMap<String, String>, computers: &HashMap<String, String>) -> sqlx::Result<InvestigationTargetView> {
+    let details = object(row.try_get("details")?);
+    let filled = |key: &str| details.get(key).and_then(Value::as_str).map(js::trim).filter(|text| !text.is_empty()).map(str::to_string);
+    let logs: Vec<String> = details
+        .get("logs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).filter(|item| !js::trim(item).is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    let port = js_to_number(details.get("port"));
+    let data_dir = filled("dataDir");
+    let kind_column: Option<String> = row.try_get("kind")?;
+    let kind = investigation_target_kind(kind_column.as_deref().unwrap_or_default());
+    let project_id: String = row.try_get("project_id")?;
+    let runtime_id: String = row.try_get("runtime_id")?;
+    let reach: Option<String> = row.try_get("reach")?;
+    Ok(InvestigationTargetView {
+        id: row.try_get("id")?,
+        project_name: projects.get(&project_id).cloned().unwrap_or_else(|| project_id.clone()),
+        project_id,
+        name: row.try_get("name")?,
+        kind,
+        computer: if kind == "control_plane" {
+            "Control plane".to_string()
+        } else {
+            computers.get(&runtime_id).cloned().unwrap_or_else(|| runtime_id.clone())
+        },
+        runtime_id,
+        scope: row.try_get::<Option<String>, _>("scope")?.unwrap_or_default(),
+        cwd: target_cwd(filled("cwd"), &logs, data_dir.clone()),
+        logs,
+        data_dir,
+        process: filled("process"),
+        port: (port.fract() == 0.0 && port > 0.0 && port < 65536.0).then_some(port as i64),
+        grant_id: filled("grantId"),
+        environment: filled("environment"),
+        env_var: filled("envVar"),
+        login: filled("login"),
+        reach: investigation_reach(reach.as_deref()),
+        state: row.try_get("state")?,
+        approved_by: row.try_get("approved_by")?,
+        approved_at: iso_opt(row.try_get("approved_at")?),
+        last_used_at: iso_opt(row.try_get("last_used_at")?),
+        last_used_for: row.try_get("last_used_for")?,
+        created_at: iso_opt(row.try_get("created_at")?).unwrap_or_default(),
+    })
+}
+
+async fn targets(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationTargetView>> {
+    let mut runtime_ids: Vec<String> = Vec::new();
+    let mut project_ids: Vec<String> = Vec::new();
+    for row in rows {
+        let runtime: String = row.try_get("runtime_id")?;
+        let project: String = row.try_get("project_id")?;
+        if !runtime_ids.contains(&runtime) {
+            runtime_ids.push(runtime);
+        }
+        if !project_ids.contains(&project) {
+            project_ids.push(project);
+        }
+    }
+    let computers = names(db, "runtimes", runtime_ids).await?;
+    let projects = names(db, "projects", project_ids).await?;
+    rows.iter().map(|row| target(row, &projects, &computers)).collect()
+}
+
+async fn rules(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationRuleView>> {
+    let ids = |column: &str| -> sqlx::Result<Vec<String>> {
+        let mut out: Vec<String> = Vec::new();
+        for row in rows {
+            if let Some(id) = row.try_get::<Option<String>, _>(column)?.filter(|id| !id.is_empty()) {
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        Ok(out)
+    };
+    let computers = names(db, "runtimes", ids("runtime_id")?).await?;
+    let projects = names(db, "projects", ids("project_id")?).await?;
+    rows.iter()
+        .map(|row| {
+            let project_id: Option<String> = row.try_get("project_id")?;
+            let runtime_id: Option<String> = row.try_get("runtime_id")?;
+            Ok(InvestigationRuleView {
+                id: row.try_get("id")?,
+                level: row.try_get("level")?,
+                behavior: row.try_get("behavior")?,
+                pattern: row.try_get("pattern")?,
+                project_name: project_id.as_ref().filter(|id| !id.is_empty()).map(|id| projects.get(id).cloned().unwrap_or_else(|| id.clone())),
+                project_id,
+                computer: runtime_id.as_ref().filter(|id| !id.is_empty()).map(|id| computers.get(id).cloned().unwrap_or_else(|| id.clone())),
+                runtime_id,
+                created_by: row.try_get("created_by")?,
+                created_at: iso_opt(row.try_get("created_at")?).unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Every target and rule, the projects' modes and the computers a rule can name.
+pub async fn overview(db: &PgPool) -> sqlx::Result<Value> {
+    let target_rows = sqlx::query("select * from investigation_targets where state <> 'revoked' order by created_at desc").fetch_all(db).await?;
+    let rule_rows = sqlx::query("select * from investigation_rules order by created_at asc, id asc").fetch_all(db).await?;
+    let projects: Vec<(String, String, Option<Value>)> =
+        sqlx::query_as("select id, name, configuration from projects order by name asc").fetch_all(db).await?;
+    // The worker hub marks a runtime online while its connection is open.
+    let computers: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "select id, name, status from runtimes where approval_state = 'approved' and removed_at is null order by name asc",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(json!({
+        "targets": targets(db, &target_rows).await?,
+        "rules": rules(db, &rule_rows).await?,
+        "projects": projects.into_iter().map(|(id, name, configuration)| {
+            let configuration = Value::Object(object(configuration));
+            json!({ "id": id, "name": name, "mode": project_investigation_mode(&configuration).as_str() })
+        }).collect::<Vec<_>>(),
+        "computers": computers.into_iter().map(|(id, name, status)| {
+            json!({ "runtimeId": id, "name": name.unwrap_or_else(|| id.clone()), "online": status.as_deref() == Some("online") })
+        }).collect::<Vec<_>>(),
+    }))
+}
+
+/// Appended without failing the change it records, as the TypeScript side did.
+async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
+    let _ = settings_audit::record(db, AuditInput { action, subject_kind, subject_id, subject_label: label, actor_id: actor, detail }).await;
+}
+
+fn reach_of(value: Option<&Value>) -> Option<&'static str> {
+    let given = value.and_then(Value::as_str)?;
+    INVESTIGATION_REACHES.iter().map(|reach| reach.as_str()).find(|reach| *reach == given)
+}
+
+fn done() -> Value {
+    json!({ "ok": true })
+}
+
+pub async fn set_target_reach(db: &PgPool, id: &str, reach: Option<&Value>, actor: &str) -> sqlx::Result<Outcome> {
+    let Some(reach) = reach_of(reach) else { return Ok(Err("Reach is computer or project".into())) };
+    let row: Option<(String, String)> = sqlx::query_as("select name, state from investigation_targets where id = $1").bind(id).fetch_optional(db).await?;
+    let Some((name, _)) = row.filter(|(_, state)| state != "revoked") else { return Ok(Err("Unknown target".into())) };
+    sqlx::query("update investigation_targets set reach = $2 where id = $1").bind(id).bind(reach).execute(db).await?;
+    audit(db, "investigation.target.reach", "investigation_target", id, &name, actor, json!({ "reach": reach })).await;
+    Ok(Ok(done()))
+}
+
+/// The next read asks for approval again, including in a running run.
+pub async fn revoke_target(db: &PgPool, id: &str, actor: &str) -> sqlx::Result<Outcome> {
+    let name: Option<String> = sqlx::query_scalar("select name from investigation_targets where id = $1").bind(id).fetch_optional(db).await?;
+    let Some(name) = name else { return Ok(Err("Unknown target".into())) };
+    sqlx::query("update investigation_targets set state = 'revoked', revoked_at = now() where id = $1").bind(id).execute(db).await?;
+    audit(db, "investigation.target.revoke", "investigation_target", id, &name, actor, json!({})).await;
+    Ok(Ok(done()))
+}
+
+pub async fn add_rule(db: &PgPool, body: &Value, actor: &str) -> sqlx::Result<Outcome> {
+    let level = body.get("level").and_then(Value::as_str).and_then(|given| INVESTIGATION_RULE_LEVELS.iter().copied().find(|level| level.as_str() == given));
+    let behavior = body.get("behavior").and_then(Value::as_str).and_then(|given| INVESTIGATION_BEHAVIORS.iter().copied().find(|behavior| behavior.as_str() == given));
+    let pattern = text(body.get("pattern"), 2000);
+    let Some(level) = level else { return Ok(Err("Level is user, project or computer".into())) };
+    let Some(behavior) = behavior else { return Ok(Err("Behavior is allow, ask or deny".into())) };
+    if parse_investigation_rule(&pattern).is_none() {
+        return Ok(Err("A rule is Run(…), Read(…) or Fetch(…), such as Run(git status) or Read(~/Library/Logs/**)".into()));
+    }
+    let project_id = Some(text(body.get("projectId"), 80)).filter(|id| !id.is_empty());
+    let runtime_id = Some(text(body.get("runtimeId"), 80)).filter(|id| !id.is_empty());
+    if level == InvestigationRuleLevel::Project && project_id.is_none() {
+        return Ok(Err("A project rule names its project".into()));
+    }
+    if level == InvestigationRuleLevel::Computer && runtime_id.is_none() {
+        return Ok(Err("A computer rule names its computer".into()));
+    }
+    let id = new_id("irl");
+    sqlx::query(
+        "insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id, source, created_by)
+         values ($1, $2, $3, $4, $5, $6, $6, 'settings', $7)",
+    )
+    .bind(&id)
+    .bind(level.as_str())
+    .bind(behavior.as_str())
+    .bind(&pattern)
+    .bind(&project_id)
+    .bind(&runtime_id)
+    .bind(actor)
+    .execute(db)
+    .await?;
+    let label = format!("{} {pattern}", behavior.as_str());
+    let detail = json!({ "level": level.as_str(), "projectId": project_id, "runtimeId": runtime_id });
+    audit(db, "investigation.rule.add", "investigation_rule", &id, &label, actor, detail).await;
+    Ok(Ok(json!({ "ok": true, "id": id })))
+}
+
+/// Narrow a rule to the computer it was written for, or widen it to every computer of its project.
+pub async fn set_rule_reach(db: &PgPool, id: &str, reach: Option<&Value>, actor: &str) -> sqlx::Result<Outcome> {
+    let Some(reach) = reach_of(reach) else { return Ok(Err("Reach is computer or project".into())) };
+    let Some(row) = sqlx::query("select level, behavior, pattern, runtime_id, origin_runtime_id from investigation_rules where id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?
+    else {
+        return Ok(Err("Unknown rule".into()));
+    };
+    let level: String = row.try_get("level")?;
+    let behavior: String = row.try_get("behavior")?;
+    let pattern: String = row.try_get("pattern")?;
+    let runtime_id: Option<String> = row.try_get("runtime_id")?;
+    let origin: Option<String> = row.try_get("origin_runtime_id")?;
+    let written_for = runtime_id.filter(|id| !id.is_empty()).or(origin.filter(|id| !id.is_empty()));
+    if reach == "computer" && written_for.is_none() {
+        return Ok(Err("This rule was not written for one computer; add a rule for the computer instead".into()));
+    }
+    if reach == "project" && level == "computer" {
+        return Ok(Err("A computer rule stays on its computer".into()));
+    }
+    let next = if reach == "computer" { written_for } else { None };
+    sqlx::query("update investigation_rules set runtime_id = $2 where id = $1").bind(id).bind(next).execute(db).await?;
+    audit(db, "investigation.rule.reach", "investigation_rule", id, &format!("{behavior} {pattern}"), actor, json!({ "reach": reach })).await;
+    Ok(Ok(done()))
+}
+
+pub async fn revoke_rule(db: &PgPool, id: &str, actor: &str) -> sqlx::Result<Outcome> {
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("select level, behavior, pattern from investigation_rules where id = $1").bind(id).fetch_optional(db).await?;
+    let Some((level, behavior, pattern)) = row else { return Ok(Err("Unknown rule".into())) };
+    sqlx::query("delete from investigation_rules where id = $1").bind(id).execute(db).await?;
+    audit(db, "investigation.rule.revoke", "investigation_rule", id, &format!("{behavior} {pattern}"), actor, json!({ "level": level })).await;
+    Ok(Ok(done()))
+}
+
+pub async fn set_mode(db: &PgPool, project_id: &str, mode: Option<&Value>, actor: &str) -> sqlx::Result<Outcome> {
+    let mode: Option<InvestigationMode> =
+        mode.and_then(Value::as_str).and_then(|given| INVESTIGATION_MODES.iter().copied().find(|mode| mode.as_str() == given));
+    let Some(mode) = mode else { return Ok(Err("Mode is ask, acceptReads or bypass".into())) };
+    let row: Option<(String, Option<Value>)> =
+        sqlx::query_as("select name, configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
+    let Some((name, configuration)) = row else { return Ok(Err("Unknown project".into())) };
+    let mut next = object(configuration);
+    next.insert(INVESTIGATION_MODE_KEY.into(), json!(mode.as_str()));
+    sqlx::query("update projects set configuration = $2, updated_at = now() where id = $1").bind(project_id).bind(Value::Object(next)).execute(db).await?;
+    audit(db, "investigation.mode", "project", project_id, &name, actor, json!({ "mode": mode.as_str() })).await;
+    Ok(Ok(done()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_paths_resolve_where_the_target_points() {
+        let logs = vec!["/var/log/app/*.log".to_string()];
+        assert_eq!(target_cwd(Some("/srv".into()), &logs, None), Some("/srv".into()));
+        assert_eq!(target_cwd(None, &logs, Some("/data".into())), Some("/var/log/app".into()));
+        assert_eq!(target_cwd(None, &["app.log".to_string()], Some("/data".into())), Some("/data".into()));
+        assert_eq!(target_cwd(None, &[], None), None);
+    }
+
+    #[test]
+    fn behavior_and_level_names_are_the_stored_ones() {
+        assert_eq!(autopilot_contracts::investigate::InvestigationBehavior::Allow.as_str(), "allow");
+        assert_eq!(InvestigationRuleLevel::Computer.as_str(), "computer");
+    }
+}

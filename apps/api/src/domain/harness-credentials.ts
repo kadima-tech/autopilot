@@ -334,50 +334,6 @@ export async function saveCredential(
   };
 }
 
-/** Every stored credential with the metadata Settings shows. Never ciphertext. */
-export async function listCredentialViews(db: Db): Promise<
-  import("@autopilot/contracts").HarnessCredentialView[]
-> {
-  const rows = await db.rows<Row>(
-    `select hc.id, hc.profile_id, hp.name as profile_name, hc.harness_id, hc.kind,
-            hc.created_at, hc.updated_at, hc.last_used_at
-       from harness_credentials hc
-       join harness_profiles hp on hp.id = hc.profile_id
-      order by hc.harness_id, hc.kind, hp.name`,
-  );
-  const views = new Map<string, import("@autopilot/contracts").HarnessCredentialView>();
-  for (const row of rows) {
-    const spec = credentialSpecForKind(row.kind);
-    if (!spec) continue;
-    const id = String(row.id);
-    const profile = {
-      id: String(row.profile_id),
-      name: typeof row.profile_name === "string" && row.profile_name ? row.profile_name : String(row.profile_id),
-    };
-    // One row per profile+kind today (#250 may add a profile dimension), so a
-    // credential id normally has exactly one profile. Grouping by id keeps the
-    // wire shape correct if a future row is shared.
-    const existing = views.get(id);
-    if (existing) {
-      if (!existing.profiles.some((ref) => ref.id === profile.id)) existing.profiles.push(profile);
-      continue;
-    }
-    views.set(id, {
-      id,
-      kind: spec.kind,
-      envVar: spec.envVar,
-      label: spec.label,
-      harnessId: spec.harnessId,
-      harnessName: harnessName(spec.harnessId),
-      profiles: [profile],
-      createdAt: toIso(row.created_at) ?? new Date().toISOString(),
-      updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
-      lastUsedAt: toIso(row.last_used_at),
-    });
-  }
-  return [...views.values()];
-}
-
 /** Ciphertext only, for the one client action that re-encrypts the vault. */
 export async function listRotationCredentials(db: Db): Promise<VaultRotationCredential[]> {
   const rows = await db.rows<Row>(

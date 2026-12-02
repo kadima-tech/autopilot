@@ -1269,14 +1269,33 @@ export class WorkerHub {
   }
 
   /**
-   * The limit set for a computer changed; apply it to its live connection.
-   * Lowering it stops new work being handed out and leaves what is running.
+   * Recover committed runtime decisions, including notifications missed
+   * while the bridge was disconnected. An old notification is only a hint:
+   * the persisted approval and limit are always authoritative.
    */
-  async runtimeLimitChanged(runtimeId: string): Promise<void> {
-    const entry = this.sockets.get(runtimeId);
-    if (!entry) return;
-    const row = await this.db.one<Row>(`select max_concurrent, capabilities from runtimes where id = $1`, [runtimeId]);
-    entry.max = agentsPerComputer(row?.max_concurrent, row?.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS);
+  async reconcileRuntimes(runtimeId?: string): Promise<void> {
+    const entries = [...this.sockets.values()].filter((entry) => !runtimeId || entry.runtimeId === runtimeId);
+    if (!entries.length) return;
+    const rows = await this.db.rows<Row>(
+      `select id, approval_state, max_concurrent, capabilities from runtimes where id = any($1)`,
+      [entries.map((entry) => entry.runtimeId)],
+    );
+    const stored = new Map(rows.map((row) => [String(row.id), row]));
+    for (const entry of entries) {
+      // A new hello may have replaced this connection during the read.
+      if (this.sockets.get(entry.runtimeId) !== entry) continue;
+      const row = stored.get(entry.runtimeId);
+      entry.max = agentsPerComputer(row?.max_concurrent, row?.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS);
+      if (row?.approval_state === "approved") {
+        if (!entry.approved) this.runtimeApproved(entry.runtimeId);
+      } else if (row?.approval_state === "removed") {
+        this.disconnectRuntime(entry.runtimeId, 4004, "runtime removed");
+      } else if (row?.approval_state === "rejected") {
+        this.disconnectRuntime(entry.runtimeId, 4003, "runtime rejected");
+      } else if (entry.approved || !row) {
+        this.disconnectRuntime(entry.runtimeId, 4003, "runtime not approved");
+      }
+    }
     this.wake();
   }
 

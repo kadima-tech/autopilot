@@ -576,6 +576,10 @@ paths:
                       provider: none
                       protected: false
                       derived: true
+                      repositoryId: null
+                      repositoryName: null
+                      releaseFlow: null
+                      detection: null
                       sortOrder: 1
                       requiredChecks: []
                       requiredFlags: []

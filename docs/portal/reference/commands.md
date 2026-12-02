@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-103 command types, 10 of them served by Rust.
+104 command types, 10 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -27,7 +27,7 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 | [sandbox](#sandbox) | `sandbox.install` |
 | [note](#note) | `note.capture`, `note.capture.resolve`, `note.capture.retry`, `note.capture.ack` |
 | [chat](#chat) | `chat.send`, `chat.stop`, `chat.harness.select`, `chat.pending.update`, `chat.pending.remove`, `chat.pending.deliver`, `chat.decide` |
-| [environment](#environment) | `environment.declare`, `environment.release` |
+| [environment](#environment) | `environment.declare`, `environment.detect`, `environment.release` |
 
 ## task
 
@@ -1460,12 +1460,29 @@ Served by the TypeScript API.
 | `url` | string |  |  | At most 500 characters. |
 | `provider` | string |  | `"none"` | The integration that reports state; `none` means nothing is connected. 1–80 characters. |
 | `protected` | boolean |  |  |  |
+| `repositoryId` | string \| null |  |  | The application (repository) this environment belongs to. |
+| `releaseFlow` | object \| null |  |  | How its deployed version and state are read; null clears it. |
+| `releaseFlow.readFrom` | "deployment" \| "workflow" \| "tag" \| "branch" | yes |  |  |
+| `releaseFlow.branch` | string \| null |  |  |  |
+| `releaseFlow.tag` | string \| null |  |  |  |
+| `releaseFlow.workflow` | string \| null |  |  |  |
+| `releaseFlow.deployment` | string \| null |  |  |  |
 | `requiredChecks` | array of object |  | `[]` | At most 20 items. |
 | `requiredChecks[].key` | string | yes |  | 1–80 characters. |
 | `requiredChecks[].label` | string | yes |  | 1–120 characters. |
 | `requiredFlags` | array of object |  | `[]` | At most 20 items. |
 | `requiredFlags[].key` | string | yes |  | 1–80 characters. |
 | `requiredFlags[].label` | string | yes |  | 1–120 characters. |
+
+### environment.detect
+
+Look at the project's repositories again for production, staging and preview environments and the release flow that deploys them. Manually declared environments are never overwritten.
+
+Served by the TypeScript API.
+
+| Field | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `projectId` | string | yes |  | Not empty. |
 
 ### environment.release
 

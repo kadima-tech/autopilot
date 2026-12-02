@@ -873,6 +873,13 @@ export class CommandService {
           this.boardChanged();
           return { ok: true, result: { environment: result.environment } };
         }
+        case "environment.detect": {
+          if (!this.environments) return { ok: false, error: "Environment inventory is not available." };
+          const found = await this.environments.detectInventory(input.payload.projectId, { force: true });
+          if (found.detected === 0 && found.errors.length > 0) return { ok: false, error: found.errors.join(" ") };
+          const ledger = await this.environments.ledger(input.payload.projectId);
+          return { ok: true, result: { ledger, detected: found.detected, errors: found.errors } };
+        }
         case "environment.release": {
           if (!this.environments) return { ok: false, error: "Environment inventory is not available." };
           const result = await this.environments.release({ ...input.payload, actorId });

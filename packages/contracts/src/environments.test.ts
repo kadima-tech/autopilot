@@ -42,6 +42,10 @@ function environment(overrides: Partial<EnvironmentView> = {}): EnvironmentView 
     provider: "none",
     protected: true,
     derived: true,
+    repositoryId: null,
+    repositoryName: null,
+    releaseFlow: null,
+    detection: null,
     sortOrder: 0,
     requiredChecks: [],
     requiredFlags: [],
@@ -158,5 +162,17 @@ test("releases sort newest first with a stable tie-break", () => {
   assert.deepEqual(
     sortReleases(rows).map((row) => row.id),
     ["rel_c", "rel_a", "rel_b"],
+  );
+});
+
+test("a release flow reads as one line naming its source and branch", async () => {
+  const { releaseFlowLine } = await import("./environments");
+  assert.equal(
+    releaseFlowLine({ readFrom: "tag", tag: "v*", branch: "main", workflow: null, deployment: null }),
+    "Release tag · v* · on main",
+  );
+  assert.equal(
+    releaseFlowLine({ readFrom: "deployment", deployment: "production", branch: null, workflow: null, tag: null }),
+    "Deployment records · production",
   );
 });

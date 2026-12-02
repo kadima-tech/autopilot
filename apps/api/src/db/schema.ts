@@ -580,6 +580,9 @@ create table if not exists project_environments (
   provider        text not null default 'none',
   protected       boolean not null default false,
   derived         boolean not null default false,
+  repository_id   text references repos(id) on delete set null,
+  release_flow    jsonb,
+  detection       jsonb,
   required_checks jsonb not null default '[]'::jsonb,
   required_flags  jsonb not null default '[]'::jsonb,
   sort_order      integer not null default 0,
@@ -1678,6 +1681,12 @@ create index if not exists chat_pending_messages_chat_idx on chat_pending_messag
  * already applied so boot stays replayable.
  */
 export const MIGRATIONS: string[] = [
+  // Which application an environment belongs to, how its deployed version is
+  // read (release flow) and what automatic detection found. Null for an
+  // environment declared before detection existed.
+  `alter table project_environments add column if not exists repository_id text references repos(id) on delete set null`,
+  `alter table project_environments add column if not exists release_flow jsonb`,
+  `alter table project_environments add column if not exists detection jsonb`,
   // The ticket as the run started from it (`RunTaskSnapshot`). Null for a run
   // that predates snapshots or has no linked ticket; never backfilled, since
   // the live ticket is not what that run was given.

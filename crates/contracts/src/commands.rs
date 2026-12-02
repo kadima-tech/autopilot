@@ -11,7 +11,7 @@ use crate::domain::{
     MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE,
 };
 use crate::environments::{
-    EnvironmentKind, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX, ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX,
+    EnvironmentKind, EnvironmentReleaseFlowInput, EnvironmentRequirement, ENVIRONMENT_KEY_MAX, ENVIRONMENT_NAME_MAX, ENVIRONMENT_REQUIREMENTS_MAX, ENVIRONMENT_URL_MAX,
     ENVIRONMENT_VERSION_MAX,
 };
 use crate::events::{ApprovalDecision, DiscoveryDecisionKind};
@@ -1103,10 +1103,21 @@ pub struct EnvironmentDeclare {
     #[contract(trim, min = 1, max = ENVIRONMENT_KEY_MAX, default = "none")]
     pub provider: String,
     pub protected: Option<bool>,
+    #[contract(id, nullish)]
+    pub repository_id: Option<String>,
+    #[contract(nullish)]
+    pub release_flow: Option<EnvironmentReleaseFlowInput>,
     #[contract(max = ENVIRONMENT_REQUIREMENTS_MAX, default)]
     pub required_checks: Vec<EnvironmentRequirement>,
     #[contract(max = ENVIRONMENT_REQUIREMENTS_MAX, default)]
     pub required_flags: Vec<EnvironmentRequirement>,
+}
+
+/// Look again for environments and their release flow; declared ones are kept.
+#[contract]
+pub struct EnvironmentDetect {
+    #[contract(id)]
+    pub project_id: String,
 }
 
 /// Release the reviewed production candidate; the user confirms both names.
@@ -1269,6 +1280,7 @@ payloads! {
         "chat.stop" => ChatStop(ChatStop),
         "chat.harness.select" => ChatHarnessSelect(ChatHarnessSelect),
         "environment.declare" => EnvironmentDeclare(EnvironmentDeclare),
+        "environment.detect" => EnvironmentDetect(EnvironmentDetect),
         "environment.release" => EnvironmentRelease(EnvironmentRelease),
         "chat.pending.update" => ChatPendingUpdate(ChatPendingUpdate),
         "chat.pending.remove" => ChatPendingRemove(ChatPendingRemove),

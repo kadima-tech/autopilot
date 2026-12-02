@@ -28,7 +28,7 @@ import { PROJECT_VAULT_WAIT, WorkstreamTurnSource } from "./chat/sources/workstr
 import type { ClaimOptions } from "./chat/turn-source";
 import { registerRoutes } from "../routes";
 import { registerAuth } from "./auth";
-import { decideClientDevice, storeClientDevice } from "./testing";
+import { decideApproval, storeClientDevice } from "./testing";
 import { CommandService } from "./commands";
 import { rotateVault, saveVault } from "./harness-credentials";
 import { getProjectVault, isLocalPath, listRotationProjectFiles } from "./project-vault";
@@ -497,7 +497,7 @@ test("a private repository is created for a checkout and its push credential is 
   assert.equal(pending.ok, true, pending.error);
   assert.equal(pending.result?.access, null, "a device that is not approved is handed no credential");
 
-  await decideClientDevice(f.db, deviceId, "approved");
+  await decideApproval(f.db, "device", deviceId, "approved");
   const created = await f.run("forge.repository.create", { forge: "fake-forge", owner: "acme", name: "home-network", deviceId });
   assert.equal(created.ok, true, created.error);
   const repository = created.result?.repository as Row;

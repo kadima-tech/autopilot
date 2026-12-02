@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { workstreamDesktop, type DesktopHub, type ViewerRequest } from "./domain/virtual-desktop";
-import { MAX_AGENTS_PER_COMPUTER, changeRequestNumber, parseCommand } from "@autopilot/contracts";
+import { changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
 import { toIso } from "./db";
@@ -21,14 +21,12 @@ import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
-import { approveRuntime, rejectRuntime, removeRuntime, setRuntimeLimit } from "./domain/runtime-identity";
-import { getVault } from "./domain/harness-credentials";
 import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
 import { listProjectMcps } from "./domain/project-mcps";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { listGrants } from "./domain/access-grant-store";
 import { listAccessInventory } from "./domain/access-inventory";
-import { getVaultRotation, getVaultSettings } from "./domain/vault-settings";
+import { getVaultRotation } from "./domain/vault-settings";
 import {
   getBrokerSettings,
   mintBrokerToken,
@@ -50,14 +48,12 @@ import { getProjectVault } from "./domain/project-vault";
 import {
   listHarnessViews,
   listProjectViews,
-  listRuntimeViews,
   listWorkstreamViews,
   loadProjectView,
   loadSnapshot,
   loadWorkstreamView,
   parseStoredChange,
 } from "./domain/views";
-import { listAccounts } from "./domain/accounts";
 
 type Row = Record<string, any>;
 
@@ -352,23 +348,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // the user can keep working in Conductor while Autopilot is open.
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
-  app.get("/api/runtimes", async () => ({ runtimes: await listRuntimeViews(db) }));
-
-  /**
-   * The install's credential vault as ciphertext plus recipient metadata.
-   *
-   * The native app needs the recovery wrap to restore the vault on a fresh
-   * device. The response carries no vault key, no credential value and no
-   * credential ciphertext: writes are the only path that touches a credential.
-   */
-  app.get("/api/vault", async () => ({ vault: await getVault(db) }));
-
-  /**
-   * The Settings screen: credential metadata, devices, the vault and its audit
-   * ledger. No credential value or ciphertext is returned here.
-   */
-  app.get("/api/vault/settings", async () => getVaultSettings(db));
-
   /**
    * Ciphertext for the one client action that rotates the vault key.
    *
@@ -470,9 +449,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return { ok: true, fingerprint: result.fingerprint };
   });
 
-  /** Every account across harnesses (Settings → Accounts). */
-  app.get("/api/accounts", async () => ({ accounts: await listAccounts(db) }));
-
   /** Connect (or reconnect) one subscription account. */
   app.post("/api/broker/accounts", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -538,63 +514,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       const result = await recordBillingEvidence(db, req.params.id);
       if (!result.ok) return reply.code(404).send({ ok: false, error: result.error });
       return { ok: true, account: result.account };
-    },
-  );
-
-  /**
-   * Approve, reject or remove one runtime.
-   *
-   * Approval records the operator and time; rejection and removal disconnect
-   * the live socket so no further lease is handed to that device. The native
-   * app is the only surface for these decisions.
-   */
-  app.post(
-    "/api/runtimes/:id/approve",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await approveRuntime(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
-      }
-      hub.runtimeApproved(req.params.id);
-      return { ok: true, runtimes: await listRuntimeViews(db) };
-    },
-  );
-
-  /** Set how many agents a computer runs at once; `null` follows its worker or the default. */
-  app.post(
-    "/api/runtimes/:id/limit",
-    async (req: FastifyRequest<{ Params: { id: string }; Body: { maxConcurrent?: unknown } }>, reply) => {
-      const given = req.body?.maxConcurrent;
-      const limit = given === null || given === undefined ? null : Number(given);
-      if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= MAX_AGENTS_PER_COMPUTER)) {
-        return reply.code(400).send({ ok: false, error: `Choose a whole number from 1 to ${MAX_AGENTS_PER_COMPUTER}.` });
-      }
-      if (!(await setRuntimeLimit(db, req.params.id, limit))) {
-        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
-      }
-      await hub.runtimeLimitChanged(req.params.id);
-      return { ok: true, runtimes: await listRuntimeViews(db) };
-    },
-  );
-
-  app.post(
-    "/api/runtimes/:id/reject",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await rejectRuntime(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
-      }
-      hub.disconnectRuntime(req.params.id, 4003, "runtime rejected");
-      return { ok: true, runtimes: await listRuntimeViews(db) };
-    },
-  );
-
-  app.post(
-    "/api/runtimes/:id/remove",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      if (!(await removeRuntime(db, req.params.id, "local-user"))) {
-        return reply.code(404).send({ ok: false, error: "Unknown runtime" });
-      }
-      hub.disconnectRuntime(req.params.id, 4004, "runtime removed");
-      return { ok: true, runtimes: await listRuntimeViews(db) };
     },
   );
 
@@ -1656,32 +1575,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/workstreams/:id/desktop/input", viewer("input"));
   app.get("/api/workstreams/:id/desktop/frame", viewer("frame"));
 
-  // Settings › Access: investigation targets and rules, and the run's watching bar.
+  // The run's watching bar: a watch lives in the connection to the worker that
+  // runs it. Settings › Access (targets, rules, modes) is the Rust server's
+  // (apps/server/src/routes/investigations.rs).
   const investigations = commands.investigations;
   const answer = (reply: FastifyReply, result: { ok: boolean; error?: string } & Record<string, unknown>) =>
     result.ok ? reply.send(result) : reply.code(400).send({ error: result.error });
-  // Like every other settings route: the operator of this install.
-  const actor = (_req: FastifyRequest) => "local-user";
-  app.get("/api/investigations", async () => investigations.overview());
-  app.post("/api/investigations/targets/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
-    answer(reply, await investigations.setTargetReach(req.params.id, (req.body as Record<string, unknown> | undefined)?.reach, actor(req))),
-  );
-  app.post("/api/investigations/targets/:id/revoke", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
-    answer(reply, await investigations.revokeTarget(req.params.id, actor(req))),
-  );
-  app.post("/api/investigations/rules", async (req: FastifyRequest, reply: FastifyReply) =>
-    answer(reply, await investigations.addRule((req.body ?? {}) as Record<string, unknown>, actor(req))),
-  );
-  app.post("/api/investigations/rules/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
-    answer(reply, await investigations.setRuleReach(req.params.id, (req.body as Record<string, unknown> | undefined)?.reach, actor(req))),
-  );
-  app.post("/api/investigations/rules/:id/revoke", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
-    answer(reply, await investigations.revokeRule(req.params.id, actor(req))),
-  );
-  app.post("/api/investigations/mode", async (req: FastifyRequest, reply: FastifyReply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    return answer(reply, await investigations.setMode(String(body.projectId ?? ""), body.mode, actor(req)));
-  });
   app.get("/api/workstreams/:id/investigations/watches", async (req: FastifyRequest<{ Params: { id: string } }>) => ({
     watches: await investigations.activeWatches(req.params.id),
   }));

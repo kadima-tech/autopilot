@@ -2,6 +2,17 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — Settings and access moved to the Rust server
+
+- **PR review fixes:** a real Postgres listener disconnect plus a live WebSocket worker reproduced a lost revocation: removal returned 200 but the socket stayed open. The hub now rereads persisted decisions for each notification and reconciles every live worker after reconnect (retrying failed reads). `tests/runtime_control.rs` exercises the same outage. The existing memory parity recordings also expired with the day: citation dates are now checked against `assessedAt` and masked as generated data on both sides of the comparison, retaining the rest of the citation.
+- **Moved, recorded from TypeScript, then deleted there:** the runtimes (list, approve, reject, remove, limit), Settings › Access (investigation targets, rules and modes), and the accounts, vault and vault settings reads.
+- **Reverse bridge:** a runtime decision has to reach the live worker connection, which the TypeScript worker hub holds. The stream bridge gains a `runtime-control` message (`stream.ts`/`stream.rs`, constant `RUNTIME_CONTROL_ACTIONS` in the contracts fixtures). The Rust routes send it in the decision's transaction, and `stream-bridge.ts` hands it to the hub (approve, reread the limit, or disconnect) instead of to clients.
+- **Shared:** runtimes and client devices go through one decision path (`domain/approvals.rs`); `apps/api/src/domain/testing.ts` gains SQL helpers for runtime and device decisions and for investigation rules, targets and modes, which the TypeScript tests of the hub, the vault and the investigation tool use for setup. The harness test setup for Rust unit tests is shared (`plugins::register_builtin_harnesses`), and the harness summary tests moved from TypeScript to `domain/vault.rs`.
+- **Contracts:** the investigation target and rule views and their lenient readers were added to the Rust crate.
+- **Difference, deliberate:** a computer's `online` in the investigation overview read the hub's sockets in TypeScript; Rust reads `runtimes.status`, which the hub sets on connect and clears on close (and at start). The test data marks runtimes offline because no worker connects there.
+- **Main moved underneath:** #797 (project settings as a Planning tab) changed the default layout; main re-recorded `commands` itself (`ec844d80`), which this branch merged.
+- **Verified:** `cargo test -p autopilot-server` (a changed runtime, rule or account message each fails at its step), clippy; `pnpm contracts:test`, `pnpm --filter @autopilot/contracts test`; `pnpm --filter @autopilot/api test` 1149 pass, 1 skipped; `pnpm --filter @autopilot/dev-portal test` 34/34; `pnpm docs:check`; `pnpm typecheck`.
+
 ### 2026-12-01 — The note lifecycle commands moved to the Rust server
 
 - **Moved, then deleted from TypeScript:** `projectNote.create`, `update`, `shape`, `archive`, `restore` and `transfer`, with `apps/api/src/domain/note-transfer.ts`. Recorded from TypeScript (`PARITY_RECORD_GROUPS=note-commands`), matched by Rust on the first run. Each write announces `{ kind: "notes", projectId }` (both projects for a move, plus `note-captures`) in its transaction; the parity test's stream check sees them, and fails when the capture-tray hint is dropped.

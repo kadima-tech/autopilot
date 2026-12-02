@@ -7,7 +7,8 @@ use axum::routing::{get, post};
 use axum::Router;
 use serde_json::json;
 
-use crate::domain::client_devices::{self, Decision};
+use crate::domain::approvals::{self, Decision, Subject};
+use crate::domain::client_devices;
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{ok, ApiError, ApiResult};
 use crate::state::AppState;
@@ -17,7 +18,7 @@ async fn list(State(state): State<AppState>) -> ApiResult {
 }
 
 async fn decide(state: &AppState, id: &str, decision: Decision) -> ApiResult {
-    if !client_devices::decide(&state.db, id, decision, SETTINGS_ACTOR).await? {
+    if !approvals::decide(&state.db, Subject::Device, id, decision, SETTINGS_ACTOR, None).await? {
         return Err(ApiError::not_found("Unknown client device"));
     }
     Ok(ok(&json!({ "ok": true, "devices": client_devices::list(&state.db).await? })))
