@@ -155,9 +155,11 @@ paths:
       description: |
         Whether the control plane requires the operator token (`required`) and
         whether this request's bearer token or session cookie would be
-        accepted (`authenticated`). It needs no credential, so a client calls it
-        first to decide whether to ask for the token. With no operator token
-        configured, every request is authenticated.
+        accepted (`authenticated`), and the profile those credentials act as
+        (`profileId`). It needs no credential, so a client calls it first to
+        decide whether to ask for the token. With no operator token configured,
+        every request is authenticated. The operator token and its session act
+        as the default profile, `profile_default`.
       security: []
       responses:
         "200":
@@ -169,8 +171,11 @@ paths:
                 properties:
                   required: { type: boolean, description: Whether the operator token is required. }
                   authenticated: { type: boolean, description: Whether this request's credentials are accepted. }
-                required: [required, authenticated]
-              example: { required: true, authenticated: false }
+                  profileId:
+                    type: [string, "null"]
+                    description: The profile this request's credentials act as; null when they are not accepted.
+                required: [required, authenticated, profileId]
+              example: { required: true, authenticated: false, profileId: null }
 
   /api/bug-reports:
     post:
@@ -653,6 +658,7 @@ components:
         adapter: { type: string }
         model: { type: [string, "null"] }
         runtime_id: { type: [string, "null"] }
+        owner_profile_id: { type: string, description: "The profile the run belongs to (`profile_default` for the single-user setup); not `profile_id`, which is the harness account it ran with." }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
         created_at: { type: [string, "null"], format: date-time }

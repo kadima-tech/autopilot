@@ -1,4 +1,5 @@
 import { bootDatabase, type Db } from "./index";
+import { DEFAULT_PROFILE_ID } from "@autopilot/contracts";
 
 /**
  * Copy an embedded (PGlite) install into a Postgres database.
@@ -306,7 +307,10 @@ async function fingerprint(db: Db, table: TableInfo, params: unknown[] = [], exp
   return { rows: Number(row?.rows ?? 0), fingerprint: `${row?.a ?? 0}:${row?.b ?? 0}` };
 }
 
-/** Tables on the target that already hold rows. `schema_markers` alone is what booting an empty database writes. */
+/**
+ * Tables on the target that already hold rows. Booting an empty database
+ * writes `schema_markers` and the default profile, so those alone do not count.
+ */
 export async function targetContents(target: Db): Promise<Array<{ table: string; rows: number }>> {
   const tables = await target.rows<{ name: string }>(
     `select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -315,7 +319,8 @@ export async function targetContents(target: Db): Promise<Array<{ table: string;
   const occupied: Array<{ table: string; rows: number }> = [];
   for (const { name } of tables) {
     if (name === "schema_markers") continue;
-    const row = await target.one<{ n: string }>(`select count(*)::text as n from ${quoteIdent(name)}`);
+    const booted = name === "profiles" ? ` where id <> '${DEFAULT_PROFILE_ID}'` : "";
+    const row = await target.one<{ n: string }>(`select count(*)::text as n from ${quoteIdent(name)}${booted}`);
     const rows = Number(row?.n ?? 0);
     if (rows > 0) occupied.push({ table: name, rows });
   }

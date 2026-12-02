@@ -12,6 +12,7 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
 use axum::Router;
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -220,6 +221,24 @@ pub fn authorize(method: &Method, uri: &str, headers: &HeaderMap, config: &AuthC
     AuthDecision::Denied
 }
 
+/// The profile a request acts as (`autopilot_contracts::profiles`). Handlers
+/// behind [`require_operator`] read it as an `Extension<ActingProfile>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActingProfile(pub String);
+
+/// The profile a decision acts as, or `None` when the request is not let
+/// through. The operator token and its session are the default profile's; a
+/// route with its own scoped token acts as the default profile too until its
+/// token names one. Port of `actingProfile` in `domain/auth.ts`.
+pub fn acting_profile(decision: AuthDecision) -> Option<ActingProfile> {
+    match decision {
+        AuthDecision::Denied | AuthDecision::Forbidden => None,
+        AuthDecision::Public | AuthDecision::Bearer | AuthDecision::Session => {
+            Some(ActingProfile(DEFAULT_PROFILE_ID.to_string()))
+        }
+    }
+}
+
 fn is_https(headers: &HeaderMap) -> bool {
     header_str(headers, "x-forwarded-proto")
         .and_then(|value| value.split(',').next())
@@ -254,9 +273,13 @@ fn encode_uri_component(value: &str) -> String {
 }
 
 /// The check every route this server owns runs before its handler.
-pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
+pub async fn require_operator(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
-    match authorize(request.method(), &uri, request.headers(), &state.config.auth) {
+    let decision = authorize(request.method(), &uri, request.headers(), &state.config.auth);
+    if let Some(profile) = acting_profile(decision) {
+        request.extensions_mut().insert(profile);
+    }
+    match decision {
         AuthDecision::Denied => {
             let mut response =
                 json_response(StatusCode::UNAUTHORIZED, &json!({ "ok": false, "error": "authentication required" }));
@@ -274,8 +297,16 @@ pub async fn require_operator(State(state): State<AppState>, request: Request, n
 
 async fn session(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let config = &state.config.auth;
-    let authenticated = authorize(&Method::GET, "/api/snapshot", &headers, config) != AuthDecision::Denied;
-    json_response(StatusCode::OK, &json!({ "required": config.api_token.is_some(), "authenticated": authenticated }))
+    let decision = authorize(&Method::GET, "/api/snapshot", &headers, config);
+    let profile_id = acting_profile(decision).map(|ActingProfile(id)| id);
+    json_response(
+        StatusCode::OK,
+        &json!({
+            "required": config.api_token.is_some(),
+            "authenticated": decision != AuthDecision::Denied,
+            "profileId": profile_id,
+        }),
+    )
 }
 
 async fn login(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
@@ -372,6 +403,16 @@ mod tests {
         assert_eq!(authorize(&post, "/api/hooks/ci", &headers(&[]), &c), AuthDecision::Public);
         assert_eq!(authorize(&get, "/api/hooks/ci", &headers(&[]), &c), AuthDecision::Denied);
         assert_eq!(authorize(&get, "/api/planning/tools", &headers(&[]), &c), AuthDecision::Denied);
+    }
+
+    #[test]
+    fn every_request_let_through_acts_as_the_default_profile() {
+        let default = Some(ActingProfile(DEFAULT_PROFILE_ID.to_string()));
+        for decision in [AuthDecision::Public, AuthDecision::Bearer, AuthDecision::Session] {
+            assert_eq!(acting_profile(decision), default, "{decision:?}");
+        }
+        assert_eq!(acting_profile(AuthDecision::Denied), None);
+        assert_eq!(acting_profile(AuthDecision::Forbidden), None);
     }
 
     #[test]

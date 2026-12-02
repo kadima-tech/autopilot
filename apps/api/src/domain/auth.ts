@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { DEFAULT_PROFILE_ID } from "@autopilot/contracts";
 
 export interface AuthConfig {
   /** Operator token for the workbench, the desktop shell and API clients. Null disables auth. */
@@ -139,6 +140,23 @@ export function authorize(req: RequestLike, config: AuthConfig): AuthDecision {
   return "denied";
 }
 
+/**
+ * The profile a request acts as (`packages/contracts/src/profiles.ts`), or
+ * null when it is not let through. The operator token and its session are the
+ * default profile's; a route with its own scoped token (an agent tool, MCP,
+ * git) acts as the default profile too until its token names one.
+ */
+export function actingProfile(decision: AuthDecision): string | null {
+  return decision === "denied" || decision === "forbidden" ? null : DEFAULT_PROFILE_ID;
+}
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** The profile this request acts as (`actingProfile`), set before any handler runs. */
+    profileId: string | null;
+  }
+}
+
 /** A worker hello is accepted against the enrollment secret when auth is on, the stored runtime token otherwise. */
 export function workerAuthorized(config: AuthConfig, presented: string, storedToken: string | null): boolean {
   if (config.apiToken) return config.workerToken !== null && safeEqual(presented, config.workerToken);
@@ -163,8 +181,10 @@ function sessionCookie(req: FastifyRequest, value: string, maxAge: number): stri
 }
 
 export function registerAuth(app: FastifyInstance, config: AuthConfig): void {
+  app.decorateRequest("profileId", null);
   app.addHook("onRequest", async (req, reply) => {
     const decision = authorize(req, config);
+    req.profileId = actingProfile(decision);
     if (decision === "denied") {
       return reply
         .code(401)
@@ -177,10 +197,10 @@ export function registerAuth(app: FastifyInstance, config: AuthConfig): void {
     }
   });
 
-  app.get("/api/auth/session", async (req) => ({
-    required: config.apiToken !== null,
-    authenticated: authorize({ method: "GET", url: "/api/snapshot", headers: req.headers }, config) !== "denied",
-  }));
+  app.get("/api/auth/session", async (req) => {
+    const decision = authorize({ method: "GET", url: "/api/snapshot", headers: req.headers }, config);
+    return { required: config.apiToken !== null, authenticated: decision !== "denied", profileId: actingProfile(decision) };
+  });
 
   app.post("/api/auth/login", async (req: FastifyRequest<{ Body: unknown }>, reply: FastifyReply) => {
     if (!config.apiToken) return { ok: true, required: false };
