@@ -217,8 +217,8 @@ mod tests {
             "ws://127.0.0.1:3001/api/worker"
         );
         assert_eq!(
-            control_url("http://192.168.2.188:3011/"),
-            "ws://192.168.2.188:3011/api/worker"
+            control_url("http://192.0.2.10:3011/"),
+            "ws://192.0.2.10:3011/api/worker"
         );
         assert_eq!(
             control_url("https://autopilot.example/base"),

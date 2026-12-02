@@ -94,7 +94,7 @@ pub fn link_checkout_payload(project_id: &str, repo_id: &str, path: &str, machin
     })
 }
 
-/// `Checkout on Sjaak's MacBook Pro`, for a repository's row.
+/// `Checkout on Sam's MacBook Pro`, for a repository's row.
 pub fn local_sources_line(sources: &[RepositoryLocalSource]) -> Option<String> {
     let names: Vec<&str> = sources
         .iter()
@@ -115,7 +115,7 @@ pub fn checkout_here<'a>(
         .find(|source| source.repo_id == repo_id && source.machine_id == machine_id)
 }
 
-/// `web · 1.2 KB · from Sjaak's MacBook Pro · updated 2h ago`.
+/// `web · 1.2 KB · from Sam's MacBook Pro · updated 2h ago`.
 pub fn file_line(file: &ProjectVaultFileView, now: i64) -> String {
     format!(
         "{} · {} · from {} · updated {}",
@@ -208,10 +208,10 @@ mod tests {
             computer_name: name.map(str::to_owned),
             path: "/Users/me/app".into(),
         };
-        let sources = [source("mach_1", Some("Sjaak's MacBook Pro")), source("mach_2", None)];
+        let sources = [source("mach_1", Some("Sam's MacBook Pro")), source("mach_2", None)];
         assert_eq!(
             local_sources_line(&sources).as_deref(),
-            Some("Checkout on Sjaak's MacBook Pro, another computer")
+            Some("Checkout on Sam's MacBook Pro, another computer")
         );
         assert_eq!(local_sources_line(&[]), None);
         assert_eq!(checkout_here(&sources, "repo_1", Some("mach_2")).map(|s| s.machine_id.as_str()), Some("mach_2"));
@@ -227,12 +227,12 @@ mod tests {
             sha256: String::new(),
             mode: 0o600,
             source_machine_id: Some("mach_1".into()),
-            source_computer: Some("Sjaak's MacBook Pro".into()),
+            source_computer: Some("Sam's MacBook Pro".into()),
             created_at: "2026-11-18T10:00:00.000Z".into(),
             updated_at: "2026-11-18T10:00:00.000Z".into(),
         };
         let now = crate::present::parse_iso_seconds("2026-11-18T12:00:00.000Z").unwrap();
-        assert_eq!(file_line(&file, now), "web · 1.5 KB · from Sjaak's MacBook Pro · updated 2h ago");
+        assert_eq!(file_line(&file, now), "web · 1.5 KB · from Sam's MacBook Pro · updated 2h ago");
     }
 
     #[test]

@@ -35,8 +35,8 @@ test("the machine id is a hash of the normalised hardware id, shared with the na
 });
 
 test("host names compare without their domain or case", () => {
-  assert.equal(shortHostName("Sjaaks-MacBook-Pro-2.home"), "sjaaks-macbook-pro-2");
-  assert.equal(shortHostName("sjaaks-macbook-pro-2.local"), "sjaaks-macbook-pro-2");
+  assert.equal(shortHostName("Sams-MacBook-Pro-2.home"), "sams-macbook-pro-2");
+  assert.equal(shortHostName("sams-macbook-pro-2.local"), "sams-macbook-pro-2");
   assert.equal(shortHostName("localhost"), null);
   assert.equal(shortHostName(null), null);
 });
@@ -44,8 +44,8 @@ test("host names compare without their domain or case", () => {
 test("the app and the worker on one machine are one computer, named by the person", () => {
   const computers = groupComputers(
     [
-      key({ id: "rt_local", name: "runtime-sjaaks-macbook-pro-2.home", host: "sjaaks-macbook-pro-2.home", machineId: "mach_a", online: true, lastSeen: "2026-11-15T10:00:00.000Z" }),
-      key({ kind: "device", id: "cdev_1", name: "Sjaak's MacBook Pro", host: "Sjaaks-MacBook-Pro-2.local", machineId: "mach_a", approvalState: "pending", lastSeen: "2026-11-15T11:00:00.000Z" }),
+      key({ id: "rt_local", name: "runtime-sams-macbook-pro-2.home", host: "sams-macbook-pro-2.home", machineId: "mach_a", online: true, lastSeen: "2026-11-15T10:00:00.000Z" }),
+      key({ kind: "device", id: "cdev_1", name: "Sam's MacBook Pro", host: "Sams-MacBook-Pro-2.local", machineId: "mach_a", approvalState: "pending", lastSeen: "2026-11-15T11:00:00.000Z" }),
       key({ id: "rt_mac_studio", name: "Mac Studio", host: "macstudistartor.home", machineId: "mach_b", online: true }),
     ],
     {
@@ -57,7 +57,7 @@ test("the app and the worker on one machine are one computer, named by the perso
     computers.map((computer) => [computer.name, computer.roles, computer.keys.length]),
     [
       ["Mac Studio", ["worker"], 1],
-      ["Sjaak's MacBook Pro", ["worker", "app"], 2],
+      ["Sam's MacBook Pro", ["worker", "app"], 2],
     ],
   );
   const macbook = computers[1]!;
@@ -86,12 +86,12 @@ test("a Windows computer names its OS and lists what does not work there, with t
 
 test("a key from an older client without a machine id joins its machine by host name", () => {
   const computers = groupComputers([
-    key({ id: "rt_local", name: "runtime-sjaaks-macbook-pro-2.home", host: "sjaaks-macbook-pro-2.home", machineId: "mach_a" }),
-    key({ kind: "device", id: "cdev_1", name: "This device", host: "Sjaaks-MacBook-Pro-2.local" }),
+    key({ id: "rt_local", name: "runtime-sams-macbook-pro-2.home", host: "sams-macbook-pro-2.home", machineId: "mach_a" }),
+    key({ kind: "device", id: "cdev_1", name: "This device", host: "Sams-MacBook-Pro-2.local" }),
   ]);
   assert.equal(computers.length, 1);
   assert.equal(computers[0]!.id, "machine:mach_a");
-  assert.equal(computers[0]!.name, "sjaaks-macbook-pro-2", "generated names fall back to the host");
+  assert.equal(computers[0]!.name, "sams-macbook-pro-2", "generated names fall back to the host");
 });
 
 test("keys with neither machine id nor host stay separate computers", () => {

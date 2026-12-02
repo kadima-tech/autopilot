@@ -209,11 +209,11 @@ mod tests {
     #[test]
     fn keychain_services_follow_claude_code() {
         assert_eq!(claude_keychain_service(&default_config_dir()), "Claude Code-credentials");
-        // Fixture from Claude Code's own storage: sha256(configDir)[:8].
-        assert_eq!(claude_keychain_service(Path::new("/Users/matthewdnye/.ccs/instances/iveg50")), "Claude Code-credentials-faf0d083");
+        // Claude Code's own naming rule: sha256(configDir)[:8].
+        assert_eq!(claude_keychain_service(Path::new("/Users/me/.ccs/instances/iveg50")), "Claude Code-credentials-12505236");
         assert_eq!(
-            claude_keychain_service(Path::new("/Users/matthewdnye/.ccs/instances/iveg50/")),
-            claude_keychain_service(Path::new("/Users/matthewdnye/.ccs/instances/iveg50"))
+            claude_keychain_service(Path::new("/Users/me/.ccs/instances/iveg50/")),
+            claude_keychain_service(Path::new("/Users/me/.ccs/instances/iveg50"))
         );
     }
 

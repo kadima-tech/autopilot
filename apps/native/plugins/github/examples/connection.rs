@@ -52,7 +52,7 @@ fn project(state: &str) -> Project {
             "config": {
                 "hasToken": true,
                 "tokenSource": "oauth",
-                "oauthLogin": "sjaakiejj",
+                "oauthLogin": "octocat",
                 "oauthScopes": scopes,
                 "oauthMissingScopes": missing,
                 "oauthAvailable": true,

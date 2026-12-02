@@ -73,7 +73,7 @@ export function renderInvestigateVectors(): string {
     "key ghp_0123456789abcdefghijABCDEFGHIJ end",
     "aws AKIAABCDEFGHIJKLMNOP",
     "OPENAI sk-proj-abcdefghijklmnopqrstuvwxyz",
-    "retry account=sjaak@example.com password: hunter22",
+    "retry account=sam@example.com password: hunter22",
     "the vault value s3cr3t-value appears",
     "nothing secret here, just 12 lines",
   ].map((text) => ({ text, known: ["s3cr3t-value"], expected: redactSecrets(text, ["s3cr3t-value"]) }));

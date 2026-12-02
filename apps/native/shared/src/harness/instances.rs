@@ -33,7 +33,7 @@ pub struct HarnessInstanceOption {
 }
 
 impl HarnessInstanceOption {
-    /// `harnessInstanceLabel`: "Claude Code · sjaak@kadima.tech".
+    /// `harnessInstanceLabel`: "Claude Code · sam@example.com".
     pub fn label(&self) -> String {
         format!("{} · {}", self.harness_name, self.account)
     }
@@ -754,7 +754,7 @@ pub(crate) mod tests {
                 harness_id: "claude".into(),
                 runtime_id: Some("rt_1".into()),
                 name: "work".into(),
-                account: Some("sjaak@kadima.tech".into()),
+                account: Some("sam@example.com".into()),
                 config_path: Some("~/.claude-work".into()),
                 profile_id: Some("prof_work".into()),
                 usage: usage(),
@@ -790,7 +790,7 @@ pub(crate) mod tests {
         assert_eq!(
             short_instance_labels(&options),
             [
-                "Claude Code · sjaak@kadima.tech",
+                "Claude Code · sam@example.com",
                 "Claude Code · home",
                 "Codex"
             ]
@@ -817,7 +817,7 @@ pub(crate) mod tests {
         let rows: Vec<(String, String)> =
             options.iter().map(|o| (o.key.clone(), o.label())).collect();
         let expected = [
-            ("claude:prof_work", "Claude Code · sjaak@kadima.tech"),
+            ("claude:prof_work", "Claude Code · sam@example.com"),
             ("claude:prof_home", "Claude Code · home"),
         ];
         assert_eq!(
@@ -830,7 +830,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             options[0].label_with_usage(),
-            "Claude Code · sjaak@kadima.tech — Claude Max"
+            "Claude Code · sam@example.com — Claude Max"
         );
         assert_eq!(options[0].identity(), "~/.claude-work");
         assert_eq!(options[1].identity(), "Credential stored with the account");
@@ -942,7 +942,7 @@ pub(crate) mod tests {
         let list = [claude()];
         assert_eq!(
             run_label(&list, "claude", Some("prof_work")),
-            "Claude Code · sjaak@kadima.tech"
+            "Claude Code · sam@example.com"
         );
         // A run from before accounts were required names only its harness.
         assert_eq!(run_label(&list, "claude", None), "Claude Code");
@@ -1123,7 +1123,7 @@ pub(crate) mod tests {
         harness.instances.push(HarnessInstance {
             id: "i2".into(),
             name: "home".into(),
-            account: Some("home@kadima.tech".into()),
+            account: Some("home@example.com".into()),
             profile_id: Some("prof_home".into()),
             usage_key: Some("credential:prof_home".into()),
             usage: HarnessUsage {
@@ -1133,13 +1133,13 @@ pub(crate) mod tests {
             ..harness.instances[0].clone()
         });
         let work = active_usage_group(&harness, Some("prof_work")).unwrap();
-        assert_eq!(work.account, "sjaak@kadima.tech");
+        assert_eq!(work.account, "sam@example.com");
         let home = active_usage_group(&harness, Some("prof_home")).unwrap();
-        assert_eq!(home.account, "home@kadima.tech");
+        assert_eq!(home.account, "home@example.com");
         // An unknown profile falls back to a reported account rather than
         // hiding the compact summary.
         let fallback = active_usage_group(&harness, Some("gone")).unwrap();
-        assert_eq!(fallback.account, "home@kadima.tech");
+        assert_eq!(fallback.account, "home@example.com");
         assert!(active_usage_group(&Harness::default(), None).is_none());
     }
 

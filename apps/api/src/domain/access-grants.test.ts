@@ -14,8 +14,8 @@ import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
 
-const PROD = "Kadima Tech / canvas-ai / Production";
-const STAGING = "Kadima Tech / canvas-ai / Staging";
+const PROD = "Acme / storefront / Production";
+const STAGING = "Acme / storefront / Staging";
 
 const RECOVERY = {
   v: 1,
@@ -76,7 +76,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { a
   const projection = async () => project(await store.forWorkstream("ws_1"));
   const pendingApprovals = async (action: string) =>
     db.rows<{ id: string; scope: any }>(`select id, scope from approvals where action = $1 and status = 'pending'`, [action]);
-  const propose = (tool: (op: string, body?: Record<string, unknown>) => ReturnType<CommandService["accessTool"]>, environment = PROD, identity = "autopilot-canvas-ai-production-readiness") =>
+  const propose = (tool: (op: string, body?: Record<string, unknown>) => ReturnType<CommandService["accessTool"]>, environment = PROD, identity = "autopilot-storefront-production-readiness") =>
     tool("propose", {
       environment,
       kind: "cloud project",
@@ -125,7 +125,7 @@ test("a proposal names the environment and identity, and waits for the user even
   const { grant, approvalId } = proposed.result as any;
   assert.equal(grant.state, "awaiting_identity");
   assert.equal(grant.environment, PROD);
-  assert.equal(grant.identity, "autopilot-canvas-ai-production-readiness");
+  assert.equal(grant.identity, "autopilot-storefront-production-readiness");
   assert.equal(grant.setupMode, "both");
   assert.ok(grant.setup.some((s: any) => s.kind === "credential"));
 
@@ -155,7 +155,7 @@ test("approving the identity records who approved it and leaves the exact remain
   assert.equal(audit.length, 1);
   const detail = typeof audit[0].detail === "string" ? JSON.parse(audit[0].detail) : audit[0].detail;
   assert.equal(detail.environment, PROD);
-  assert.equal(detail.identity, "autopilot-canvas-ai-production-readiness");
+  assert.equal(detail.identity, "autopilot-storefront-production-readiness");
 
   // Not done yet: the run is blocked on a needs-you card naming the exact step.
   const read = await run.tool("read", { environment: PROD });
@@ -307,9 +307,9 @@ test("a write needs a ready grant", async (t) => {
 
 test("two environments of one kind are separate identities and grants", async (t) => {
   const f = await fixture(t);
-  const prod = await readyGrant(f, PROD, "autopilot-canvas-ai-production-readiness");
+  const prod = await readyGrant(f, PROD, "autopilot-storefront-production-readiness");
   const run = await f.startRun();
-  const staging = (await f.propose(run.tool, STAGING, "autopilot-canvas-ai-staging-readiness")).result as any;
+  const staging = (await f.propose(run.tool, STAGING, "autopilot-storefront-staging-readiness")).result as any;
   assert.notEqual(staging.grant.id, prod);
   assert.equal(staging.grant.state, "awaiting_identity");
   assert.notEqual(staging.approvalId, null);

@@ -278,7 +278,7 @@ test("a receipt failure after enqueue returns an uncertain delivery response, no
 
 test("the overview tracks each project's open initiatives one level up: outcome and status, not items", async t => {
   const f = await fixture(t);
-  const user = { kind: "user" as const, id: null, name: "Sjaak" };
+  const user = { kind: "user" as const, id: null, name: "Alex" };
   await applyInitiativeOperation(f.db, "one", InitiativeOperationSchema.parse({
     operation: "create", title: "Self-serve checkout", summary: "x".repeat(300),
     items: [{ kind: "check", title: "Run the staging payment flow" }],

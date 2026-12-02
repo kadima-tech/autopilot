@@ -96,8 +96,7 @@ a container runtime (Docker 28+ or Podman 5+), and a working gateway. See the
 [OpenShell support matrix](https://docs.nvidia.com/openshell/latest/about/support-matrix).
 
 The removed workbench could install it from the harness panel; the native app
-does not expose that action yet (see
-[`docs/workbench-removal-parity.md`](workbench-removal-parity.md)). Until it
+does not expose that action yet. Until it
 does, run NVIDIA's installer on the runtime host. The runtime that reported the
 harness downloads the installer, runs it on that machine, and reports the
 result. Autopilot filters the

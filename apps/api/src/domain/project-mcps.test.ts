@@ -316,7 +316,7 @@ test("a redirect is one providers accept: https, or http on localhost", () => {
   for (const ok of ["https://autopilot.example.com/api/mcp-oauth/callback", "http://localhost:47311/cb", "http://app.localhost/cb", "http://127.0.0.1:3001/cb", "http://[::1]:3001/cb"]) {
     assert.equal(acceptedRedirect(ok), true, ok);
   }
-  for (const bad of ["http://studio.local:3001/cb", "http://192.168.1.20:3001/cb", "http://autopilot.example.com/cb", "https://u:p@x.example/cb", "https://x.example/cb#f", "ftp://x"]) {
+  for (const bad of ["http://studio.local:3001/cb", "http://192.0.2.10:3001/cb", "http://autopilot.example.com/cb", "https://u:p@x.example/cb", "https://x.example/cb#f", "ftp://x"]) {
     assert.equal(acceptedRedirect(bad), false, bad);
   }
   // The three ways Autopilot is reached, without the app's listener.

@@ -38,7 +38,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feat
   const store = new EventStore(db);
   const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-discovery")), {} as AppUpdater);
   const record = (input: Record<string, unknown>) => commands.recordDiscoveryTool({ token: "run-token", input });
-  const decide = (payload: Record<string, unknown>, actor = "Sjaak Meulen") =>
+  const decide = (payload: Record<string, unknown>, actor = "Sam Rivera") =>
     commands.execute(parseCommand({ type: "projectTask.decideDiscovery", payload: { taskId: "ptask_1", ...payload } } as any), actor);
   const stored = async () => discoveryFromRow((await db.one<Row>(`select * from project_tasks where id = 'ptask_1'`))!);
   const projection = async () => project(await store.forWorkstream("ws_1"));
@@ -55,7 +55,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feat
     if (decline && approvalId) {
       const declined = await commands.execute(
         parseCommand({ type: "approval.resolve", payload: { approvalId, decision: "denied" } } as any),
-        "Sjaak Meulen",
+        "Sam Rivera",
       );
       assert.equal(declined.ok, true, declined.error);
     }
@@ -246,7 +246,7 @@ test("the user splits as adjusted: ordinary unstarted tickets, a recorded decisi
   assert.equal(discovery?.status, "split_recorded");
   assert.equal(discovery?.open, false);
   assert.equal(discovery?.decision?.kind, "split");
-  assert.equal(discovery?.decision?.decidedBy, "Sjaak Meulen");
+  assert.equal(discovery?.decision?.decidedBy, "Sam Rivera");
   assert.ok(discovery?.decision?.decidedAt);
   assert.deepEqual(discovery?.decision?.packages, adjusted);
   const created = await f.db.rows<Row>(
@@ -369,7 +369,7 @@ test("an agent that asks for access holds the run until the user answers, then c
       type: "approval.resolve",
       payload: { approvalId: result.approvalId, decision: "approved", note: "The MacBook is online again; target MyApp is approved." },
     } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(answered.ok, true, answered.error);
   const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
@@ -393,7 +393,7 @@ test("an access request declined by the user stops the run, and one answered aft
   const first = (await f.record(blocked)).result as Record<string, any>;
   await f.commands.execute(
     parseCommand({ type: "approval.resolve", payload: { approvalId: first.approvalId, decision: "denied", note: "Not this week" } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   const declined = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: first.approvalId });
   assert.equal((declined.result as any).decision, "deny");
@@ -411,7 +411,7 @@ test("an access request declined by the user stops the run, and one answered aft
   assert.equal((await f.projection()).attentions.some((item) => item.approvalId === second.approvalId), true, "still answerable");
   const late = await f.commands.execute(
     parseCommand({ type: "approval.resolve", payload: { approvalId: second.approvalId, decision: "approved", note: "Access granted" } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(late.ok, true, late.error);
   const message = (await f.store.forWorkstream("ws_1")).filter((event) => event.type === "user.message").at(-1);
@@ -426,7 +426,7 @@ test("an agent that never asked for access cannot record a block, and is told ho
   const block = {
     recommendation: "blocked",
     inspected: ["Canvas instructions"],
-    couldNotInspect: ["The affected session's harness trace on Sjaak's MacBook Pro"],
+    couldNotInspect: ["The affected session's harness trace on Sam's MacBook Pro"],
     missingAccess: "Approved investigation access to the canvas conversation; the runtime rt_local is offline and no target is approved",
   };
 
@@ -469,8 +469,8 @@ test("a bug that cannot be reproduced becomes a needs-you item asking for the ac
   const blocked = await f.record({
     recommendation: "blocked",
     inspected: ["Capture code path"],
-    couldNotInspect: ["MyApp's log on Sjaak's MacBook Pro"],
-    missingAccess: "An approved investigation target for MyApp on Sjaak's MacBook Pro",
+    couldNotInspect: ["MyApp's log on Sam's MacBook Pro"],
+    missingAccess: "An approved investigation target for MyApp on Sam's MacBook Pro",
   });
 
   assert.equal(blocked.ok, true, blocked.error);
@@ -675,7 +675,7 @@ test("materially different approaches are recorded as options, and the run waits
   // The user chooses option 2 on the card; the run is open, so the choice goes to the agent.
   const chose = await f.commands.execute(
     parseCommand({ type: "approval.resolve", payload: { approvalId: result.approvalId, decision: "approved", option: 2 } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(chose.ok, true, chose.error);
   const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
@@ -687,7 +687,7 @@ test("materially different approaches are recorded as options, and the run waits
   assert.equal(chosen?.status, "option_chosen");
   assert.equal(chosen?.open, false);
   assert.equal(chosen?.choice?.option, 2);
-  assert.equal(chosen?.choice?.decidedBy, "Sjaak Meulen");
+  assert.equal(chosen?.choice?.decidedBy, "Sam Rivera");
   assert.equal((await f.projection()).attentions.length, 0);
   // Discovery is settled: the agent does not record it again.
   assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, false);
@@ -736,7 +736,7 @@ test("the user writes their own approach; a choice made after the run ended cont
   for (const payload of [{ option: 3 }, {}]) {
     const refused = await f.commands.execute(
       parseCommand({ type: "approval.resolve", payload: { approvalId: result.approvalId, decision: "approved", ...payload } } as any),
-      "Sjaak Meulen",
+      "Sam Rivera",
     );
     assert.equal(refused.ok, false, JSON.stringify(payload));
   }
@@ -745,7 +745,7 @@ test("the user writes their own approach; a choice made after the run ended cont
       type: "approval.resolve",
       payload: { approvalId: result.approvalId, decision: "approved", note: "Add the resolve step to the deploy job only, behind a flag." },
     } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(own.ok, true, own.error);
   const chosen = await f.stored();
@@ -778,7 +778,7 @@ test("choosing on the ticket page reaches the run waiting on the choice, as the 
 
   const chose = await f.commands.execute(
     parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 2 } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(chose.ok, true, chose.error);
   // The waiting run hears it through its own approval, as from the workstream.
@@ -793,7 +793,7 @@ test("choosing on the ticket page reaches the run waiting on the choice, as the 
   // A choice is made once.
   const again = await f.commands.execute(
     parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 1 } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(again.ok, false);
 });
@@ -812,12 +812,12 @@ test("options from the separate Discovery step wait on the ticket, and the choic
 
   const refused = await f.commands.execute(
     parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1" } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(refused.ok, false, "nothing chosen is refused");
   const chose = await f.commands.execute(
     parseCommand({ type: "projectTask.chooseDiscoveryOption", payload: { taskId: "ptask_1", option: 1, text: "Only on staging first." } } as any),
-    "Sjaak Meulen",
+    "Sam Rivera",
   );
   assert.equal(chose.ok, true, chose.error);
   const chosen = await f.stored();

@@ -1,6 +1,7 @@
-# Autopilot control plane + one runtime worker for Docker Swarm (via Portainer).
+# Autopilot control plane + one runtime worker for Docker Swarm (deployable as a
+# Portainer stack or with `docker stack deploy`).
 #
-# Variables are documented in autopilot.env.example; real values live only in Portainer.
+# Variables are documented in autopilot.env.example; keep real values out of git.
 # Deployment steps, Postgres setup and harness logins: docs/deployment.md.
 #
 # Placement: both services MUST run on the same node. Worktrees live in the
@@ -16,11 +17,12 @@
 
 services:
   autopilot-api:
-    image: ${AUTOPILOT_API_IMAGE:-europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps/autopilot-api:latest}
+    image: ${AUTOPILOT_API_IMAGE:?Set AUTOPILOT_API_IMAGE}
     environment:
       # Below the container memory limit, so Node collects garbage instead of being OOM-killed.
       NODE_OPTIONS: ${AUTOPILOT_API_NODE_OPTIONS:---max-old-space-size=384}
-      DATABASE_URL: postgres://autopilot:${AUTOPILOT_DB_PASSWORD:?Set AUTOPILOT_DB_PASSWORD}@db:5432/autopilot
+      # A Postgres service named `db` on the external `shared` network; see docs/deployment.md.
+      DATABASE_URL: postgres://autopilot:${AUTOPILOT_DB_PASSWORD:?Set AUTOPILOT_DB_PASSWORD}@${AUTOPILOT_DB_HOST:-db}:5432/autopilot
       DATA_DIR: /data
       AUTOPILOT_HOST: 0.0.0.0
       PORT: "3001"
@@ -36,7 +38,7 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
       LINEAR_API_KEY: ${LINEAR_API_KEY:-}
-      TZ: ${TZ:-Europe/Amsterdam}
+      TZ: ${TZ:-UTC}
     ports:
       - target: 3001
         published: ${AUTOPILOT_PORT:-3001}
@@ -49,9 +51,6 @@ services:
     stop_grace_period: 30s
     deploy:
       replicas: 1
-      # Picked up by the home-network `autodeploy` stack: each pass redeploys this whole stack with "re-pull image".
-      labels:
-        - autodeploy=true
       resources:
         limits:
           memory: ${AUTOPILOT_API_MEMORY:-512M}
@@ -70,11 +69,11 @@ services:
         order: stop-first
 
   autopilot-worker:
-    image: ${AUTOPILOT_WORKER_IMAGE:-europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps/autopilot-worker:latest}
+    image: ${AUTOPILOT_WORKER_IMAGE:?Set AUTOPILOT_WORKER_IMAGE}
     environment:
       CONTROL_URL: ws://autopilot-api:3001/api/worker
-      RUNTIME_ID: ${AUTOPILOT_RUNTIME_ID:-rt_pi}
-      RUNTIME_NAME: ${AUTOPILOT_RUNTIME_NAME:-pi-worker}
+      RUNTIME_ID: ${AUTOPILOT_RUNTIME_ID:-rt_swarm}
+      RUNTIME_NAME: ${AUTOPILOT_RUNTIME_NAME:-swarm-worker}
       RUNTIME_TOKEN: ${AUTOPILOT_WORKER_TOKEN:?Set AUTOPILOT_WORKER_TOKEN}
       DATA_DIR: /data
       AUTOPILOT_MAX_CONCURRENT_RUNS: ${AUTOPILOT_MAX_CONCURRENT_RUNS:-1}
@@ -85,7 +84,7 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      TZ: ${TZ:-Europe/Amsterdam}
+      TZ: ${TZ:-UTC}
     volumes:
       - autopilot_data:/data
       - autopilot_claude:/home/node/.claude
@@ -96,7 +95,7 @@ services:
       - shared
     stop_grace_period: 60s
     deploy:
-      # 0 when the Macs (or other machines) are the workers; they enroll over git.
+      # 0 when other machines are the workers; they enroll over git.
       replicas: ${AUTOPILOT_WORKER_REPLICAS:-1}
       resources:
         limits:
