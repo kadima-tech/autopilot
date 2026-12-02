@@ -370,7 +370,9 @@ export class WorkerHub {
           this.link?.config({ workspaceProbe: this.workspaceProbe?.path ?? null, heartbeatMs: HEARTBEAT_MS });
           this.link?.plugins(this.workerPlugins());
         },
-        connected: (socket, approved, hello) => void this.onLinkedHello(socket, approved, hello),
+        connected: (socket, approved, hello) => {
+          socket.registered = this.onLinkedHello(socket, approved, hello);
+        },
         message: (socket, text) => {
           if (socket.runtimeId) void this.onWorkerFrame(socket, socket.runtimeId, text);
         },
@@ -918,6 +920,7 @@ export class WorkerHub {
     } catch {
       return;
     }
+    await socket.registered;
     try {
       await this.onWorkerMessage(socket, runtimeId, msg);
     } catch (err) {

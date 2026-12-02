@@ -23,6 +23,8 @@ export interface WorkerSocket {
 export class LinkSocket implements WorkerSocket {
   readyState: number = WebSocket.OPEN;
   runtimeId: string | null = null;
+  /** Settles once the hub holds this connection; its later frames wait for it. */
+  registered: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly link: HubLink,
