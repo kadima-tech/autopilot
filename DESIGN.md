@@ -207,7 +207,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
 
 ## Native surfaces
 
-Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `theme.tokens.css`. The native app is its own macOS app (Dock icon with the attention count as its badge; Autopilot, File (Capture a Note… ⌘⇧M, Import Projects… ⌘I), View and Window menus; a menu-bar item with the template icon, the count beside it, and a menu of what needs attention, urgent rows marked ●, then Capture a Note…, Show Autopilot and Quit) with a transparent titlebar (traffic lights inset 14px) and does not animate yet. When a native screen lacks an interaction, the gap is recorded in `docs/workbench-removal-parity.md`.
+Native (GPUI) screens mirror these tokens through `apps/native/shared/src/theme.rs`; a test fails if they drift from `theme.tokens.css`. The native app is its own macOS app (Dock icon with the attention count as its badge; Autopilot, File (Capture a Note… ⌘⇧M, Import Projects… ⌘I), View and Window menus; a menu-bar item with the template icon, the count beside it, and a menu of what needs attention, urgent rows marked ●, then Capture a Note…, Show Autopilot and Quit) with a transparent titlebar (traffic lights inset 14px) and does not animate yet.
 
 The native engineering window has the web workbench's shell (`apps/native/engineering/src/shell`):
 

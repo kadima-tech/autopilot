@@ -70,7 +70,7 @@ export interface AccessSetupStep {
 export interface AccessGrantView {
   id: string;
   projectId: string;
-  /** Human environment name, e.g. "Kadima Tech / canvas-ai / Production". */
+  /** Human environment name, e.g. "Acme / storefront / Production". */
   environment: string;
   /** What the environment is, in the agent's words ("cloud project"). Two environments of one kind are separate grants. */
   kind: string;

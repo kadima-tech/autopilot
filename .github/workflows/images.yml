@@ -195,7 +195,8 @@ jobs:
       - run: deploy/docker/smoke-test.sh autopilot-api:smoke autopilot-worker:smoke
 
   publish:
-    if: github.event_name != 'pull_request'
+    # Forks without the registry variables build and test but publish nothing.
+    if: github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != ''
     needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, api-tests, smoke]
     runs-on: ubuntu-latest
     permissions:

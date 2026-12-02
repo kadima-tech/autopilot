@@ -1157,10 +1157,10 @@ app's own folder.
 
 ## Packaging and updates
 
-Every main commit is built on the Mac Studio runner and published as a
+Every main commit is built on a GitHub-hosted macOS runner and published as a
 `dev-<build>` prerelease. The app checks for newer builds, installs them and
-relaunches ("Check for Updates…" in the Autopilot menu). How it works, the
-first-launch step and the runner setup are in
+relaunches ("Check for Updates…" in the Autopilot menu). How it works and the
+first-launch step are in
 [`docs/native-dev-builds.md`](../native-dev-builds.md). `scripts/native-bundle.mjs`
 builds the bundle (Info.plist with version, build number and commit, icon,
 ad-hoc signature) for both `pnpm native` and `scripts/native-release.mjs`.

@@ -332,7 +332,7 @@ fn write_approval() -> ChatEntry {
                 "approvalId": "apv_write",
                 "action": "access_write",
                 "title": "Approve one write",
-                "detail": "Environment: Kadima Tech / canvas-ai / Production\nAgent identity: autopilot-canvas-ai-production-readiness\nGrant: gnt_042 · Read access retained\n\nTarget: readiness/access-proof\nOperation: Set the proof marker to verified once.",
+                "detail": "Environment: Acme / storefront / Production\nAgent identity: autopilot-storefront-production-readiness\nGrant: gnt_042 · Read access retained\n\nTarget: readiness/access-proof\nOperation: Set the proof marker to verified once.",
                 "scope": {
                     "approveLabel": "Approve one write",
                     "declineLabel": "Decline write",
