@@ -236,7 +236,7 @@ async function main() {
   registerAuth(app, auth);
   const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
   const ciWatch = new CiWatch(db, repositoryCi);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, noteCaptures, hub, environments, repositoryCi });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);

@@ -281,6 +281,8 @@ async fn owned_routes_answer_as_recorded() {
     failures.extend(runtimes(&server, &db).await);
     failures.extend(investigations(&server, &db).await);
     failures.extend(vault(&server, &db).await);
+    failures.extend(note_captures(&server, &db).await);
+    failures.extend(project_task_commands(&server, &db).await);
     forwarded_commands(&server).await;
     idempotency_across_languages(&server, &db).await;
     stream(&server, &db).await;
@@ -806,6 +808,19 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     wait_for("the source project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_notes" })).await;
     wait_for("the target project's notes hint", &|message| message == &json!({ "kind": "notes", "projectId": "proj_other" })).await;
     wait_for("the capture tray hint", &|message| message == &json!({ "kind": "note-captures" })).await;
+
+    for statement in [
+        "insert into project_tasks (id, project_id, title) values ('ptask_stream', 'proj_notes', 'Stream feature')",
+        "insert into project_tasks (id, project_id, title, kind, design_for_task_id) values ('ptask_stream_d', 'proj_notes', 'Design: stream', 'design', 'ptask_stream')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let skipped = server
+        .call(Side::Rust, "POST", "/api/commands", Some(&command("projectTask.skipDesign", json!({ "taskId": "ptask_stream", "reason": "Stream check" }))))
+        .await;
+    assert_eq!(skipped.0, 200, "{}", skipped.1);
+    wait_for("the board hint", &|message| message == &json!({ "kind": "board" })).await;
+    wait_for("the projects hint after a skip", &|message| message == &json!({ "kind": "projects" })).await;
     reader.abort();
 }
 
@@ -1314,5 +1329,98 @@ async fn vault(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     check.same("GET", "/api/vault", None).await;
     check.same("GET", "/api/accounts", None).await;
     check.same("GET", "/api/vault/settings", None).await;
+    check.finish()
+}
+
+/// The capture tray: the recent captures (bounded, newest first, with the
+/// stored routing and candidates read leniently), one capture, and
+/// acknowledging one.
+async fn note_captures(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "note-captures");
+    for statement in [
+        "insert into note_captures (id, title, body, status, created_at, updated_at)
+           select 'ncap_old' || n, '', 'Old capture ' || n, 'pending', now() - make_interval(days => n), now() - make_interval(days => n)
+             from generate_series(1, 30) as n",
+        "insert into note_captures (id, title, body, status, project_id, project_note_id, route_basis, route_confidence, route_shorthand,
+                                    reason, candidates, filed_at, created_at, updated_at) values
+           ('ncap_filed', 'Search', '# Search\nFind notes **by title**.', 'filed', 'proj_notes', 'pnote_search', 'shorthand', 1, '#notes',
+            'Matched #notes.', '[]'::jsonb, now() - interval '1 minute', now() - interval '2 minutes', now() - interval '1 minute')",
+        "insert into note_captures (id, title, body, status, route_basis, route_confidence, reason, candidates, created_at, updated_at) values
+           ('ncap_unsure', '', 'Could be either project.', 'needs_project', 'content', 0.450, 'The note could point to more than one project.',
+            '[{\"projectId\": \"proj_notes\", \"projectName\": \"Notes\", \"score\": 4, \"reason\": \"name\"},
+              {\"project_id\": \"proj_other\", \"project_name\": \"Other\", \"score\": \"2.5\"},
+              {\"projectName\": \"No id\"}, \"not an object\", null, {\"projectId\": 7, \"score\": \"many\"}]'::jsonb,
+            now() - interval '3 minutes', now() - interval '3 minutes')",
+        "insert into note_captures (id, title, body, status, route_basis, error, candidates, created_at, updated_at) values
+           ('ncap_failed', 'Broken', 'Routing failed.', 'failed', 'guess', 'The router crashed.', '{\"not\": \"a list\"}'::jsonb,
+            now() - interval '4 minutes', now() - interval '4 minutes')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    check.same("GET", "/api/note-captures", None).await;
+    for id in ["ncap_filed", "ncap_unsure", "ncap_failed", "ncap_old30", "ncap_missing"] {
+        check.same("GET", &format!("/api/note-captures/{id}"), None).await;
+    }
+    for payload in [json!({ "captureId": "ncap_unsure" }), json!({ "captureId": "ncap_missing" }), json!({ "captureId": "" }), json!({})] {
+        check.same("POST", "/api/commands", Some(command("note.capture.ack", payload))).await;
+    }
+    check.same("GET", "/api/note-captures/ncap_unsure", None).await;
+    check.finish()
+}
+
+/// Skipping a ticket's design gate: only a feature its design still blocks
+/// can be skipped, once, with a reason.
+async fn project_task_commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "project-task-commands");
+    for statement in [
+        "insert into project_tasks (id, project_id, title, kind) values
+           ('ptask_blocked', 'proj_notes', 'Blocked feature', 'feature'),
+           ('ptask_free', 'proj_notes', 'No design', 'feature'),
+           ('ptask_cancelled', 'proj_notes', 'Design cancelled', 'feature'),
+           ('ptask_approved', 'proj_notes', 'Design approved', 'feature'),
+           ('ptask_pinned', 'proj_notes', 'Spec pinned on the review', 'feature'),
+           ('ptask_specced', 'proj_notes', 'Spec attached', 'feature'),
+           ('ptask_reviewing', 'proj_notes', 'Design in review', 'feature')",
+        "update project_tasks set design_spec_version_id = 'dver_1' where id = 'ptask_specced'",
+        "insert into project_tasks (id, project_id, title, kind, status, design_for_task_id) values
+           ('ptask_d_blocked', 'proj_notes', 'Design: blocked', 'design', 'planned', 'ptask_blocked'),
+           ('ptask_d_cancelled', 'proj_notes', 'Design: cancelled', 'design', 'cancelled', 'ptask_cancelled'),
+           ('ptask_d_approved', 'proj_notes', 'Design: approved', 'design', 'planned', 'ptask_approved'),
+           ('ptask_d_pinned', 'proj_notes', 'Design: pinned', 'design', 'planned', 'ptask_pinned'),
+           ('ptask_d_specced', 'proj_notes', 'Design: specced', 'design', 'planned', 'ptask_specced'),
+           ('ptask_d_reviewing', 'proj_notes', 'Design: reviewing', 'design', 'planned', 'ptask_reviewing')",
+        "insert into design_reviews (id, project_id, project_task_id, design_for_task_id, title, brief, mode, status, pinned_spec_version_id) values
+           ('drev_approved', 'proj_notes', 'ptask_d_approved', 'ptask_approved', 'x', 'x', 'ui', 'approved', null),
+           ('drev_pinned', 'proj_notes', 'ptask_d_pinned', null, 'x', 'x', 'ui', 'in_progress', 'dver_2'),
+           ('drev_reviewing', 'proj_notes', null, 'ptask_reviewing', 'x', 'x', 'ui', 'in_progress', null)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let skip = |task: &str, reason: &str| command("projectTask.skipDesign", json!({ "taskId": task, "reason": reason }));
+    for payload in [
+        skip("ptask_blocked", "  Shipping the copy change first  "),
+        skip("ptask_blocked", "again"),
+        skip("ptask_free", "x"),
+        skip("ptask_cancelled", "x"),
+        skip("ptask_approved", "x"),
+        skip("ptask_pinned", "x"),
+        skip("ptask_specced", "x"),
+        skip("ptask_d_blocked", "x"),
+        skip("ptask_reviewing", "Reviewed on paper"),
+        skip("ptask_missing", "x"),
+        skip("ptask_free", "   "),
+        command("projectTask.skipDesign", json!({ "taskId": "ptask_free" })),
+    ] {
+        check.same("POST", "/api/commands", Some(payload)).await;
+    }
+    let skipped: Vec<(String, Option<String>, Option<String>, bool)> = sqlx::query_as(
+        "select id, design_skipped_by, design_skip_reason, design_skipped_at is not null from project_tasks
+          where id in ('ptask_blocked', 'ptask_free', 'ptask_cancelled', 'ptask_approved', 'ptask_pinned', 'ptask_specced', 'ptask_reviewing', 'ptask_d_blocked')
+          order by id",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    check.observe("the skips stored", None, (200, json!(skipped)));
     check.finish()
 }

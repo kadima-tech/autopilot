@@ -7,6 +7,7 @@ mod health;
 mod investigations;
 mod mcp;
 mod memory;
+mod note_captures;
 mod project_notes;
 mod project_workflow;
 mod references;
@@ -24,6 +25,6 @@ use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new().merge(client_devices::routes()).merge(commands::routes()).merge(health::routes()).merge(investigations::routes()).merge(mcp::routes()).merge(memory::routes())
-        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(runtimes::routes())
+        .merge(note_captures::routes())        .merge(project_notes::routes()).merge(project_workflow::routes()).merge(references::routes()).merge(routing::routes()).merge(runtimes::routes())
         .merge(settings::routes()).merge(stages::routes()).merge(tools::routes()).merge(usage::routes()).merge(vault::routes())
 }

@@ -2,6 +2,14 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — The capture tray and the design-gate skip moved to the Rust server
+
+- **Moved, recorded from TypeScript, then deleted there:** `GET /api/note-captures` and `…/:id` (with `NoteCaptureService.list` and `MAX_NOTE_CAPTURES`, which only that route used, and the routes' `noteCaptures` dependency). `note.capture.ack` and `projectTask.skipDesign` run in Rust; their TypeScript cases stay for in-process callers. Groups `note-captures` and `project-task-commands`; the stream check sees the skip's `board` and `projects` hints.
+- **Shared:** a capture and a note read their routing columns through one `note_capture::routing_info`.
+- **Not moved:** the board read model (`GET /api/project-tasks`, `…/:id`) needs the tracker registry (each ticket's `delivery` reads the integrations through the Linear/GitHub/GitLab drivers), the harness resolver (each ticket's `worker`) and runs the legacy design-review migration on read. Other ticket commands start runs, dispatch workflow events, or answer with that read model; `initiative.edit` brings the whole initiative module and moves best with its read route.
+- **Found, not fixed here:** the `memory` and `memory-writes` parity groups fail on main: the fixtures hold `<date>` in citations, while the live answer masks the `citation` key to `<generated>`.
+- **Verified:** `cargo test -p autopilot-server` (only the memory groups above fail; a changed capture or skip message fails at its step), clippy; `tsc -p apps/api`; the API's node tests for note capture, design tickets and the suites that build the routes (83 pass).
+
 ### 2026-12-02 — Settings and access moved to the Rust server
 
 - **PR review fixes:** a real Postgres listener disconnect plus a live WebSocket worker reproduced a lost revocation: removal returned 200 but the socket stayed open. The hub now rereads persisted decisions for each notification and reconciles every live worker after reconnect (retrying failed reads). `tests/runtime_control.rs` exercises the same outage. The existing memory parity recordings also expired with the day: citation dates are now checked against `assessedAt` and masked as generated data on both sides of the comparison, retaining the rest of the citation.
