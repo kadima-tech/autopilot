@@ -370,7 +370,7 @@ fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
 }
 
 /// `parseStoredChange`: the cached provider reading, with `draft` defaulted.
-fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
+pub fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
     let mut record = stored_record(value)?;
     let well_formed = record.get("provider").is_some_and(Value::is_string)
         && record.get("number").is_some_and(Value::is_number)

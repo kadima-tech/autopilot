@@ -19,3 +19,12 @@ pub struct AppState {
     /// Holds the workers' sockets with `AUTOPILOT_WORKER_HUB=rust`; `None` forwards them to the TypeScript hub.
     pub hub: Option<Arc<WorkerHub>>,
 }
+
+impl AppState {
+    /// Send connected workers a fresh vault after a vault or account write committed.
+    pub async fn push_vault(&self) {
+        if let Some(hub) = &self.hub {
+            hub.push_vault().await;
+        }
+    }
+}

@@ -37,12 +37,17 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
             return Ok(ok(&stored));
         }
     }
+    // Some payload schemas (a credential's kind) are read from the harnesses in effect.
+    crate::plugins::refresh_harness_registry(&state.db).await?;
     let command = match parse_command(kind, payload) {
         Ok(command) => command,
         Err(err) => return Ok(json_response(StatusCode::BAD_REQUEST, &commands::refused(err.message()))),
     };
     let result = commands::execute(&state.db, &command).await?;
     let succeeded = result["ok"] == Value::Bool(true);
+    if succeeded && commands::pushes_vault(kind) {
+        state.push_vault().await;
+    }
     if let (Some(key), true) = (&key, succeeded) {
         sqlx::query(
             "insert into command_log (idempotency_key, command, response) values ($1,$2,$3::jsonb)

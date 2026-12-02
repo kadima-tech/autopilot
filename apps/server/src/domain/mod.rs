@@ -22,6 +22,7 @@ pub mod harness_instances;
 pub mod harness_profiles;
 pub mod harness_resolver;
 pub mod ids;
+pub mod initiatives;
 pub mod investigations;
 pub mod jev_routing;
 pub mod mcp_access;

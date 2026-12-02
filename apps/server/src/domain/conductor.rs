@@ -1,5 +1,5 @@
-//! Port of `organizationFromRemote` from `apps/api/src/domain/conductor.ts`,
-//! for the project views. Importing Conductor workspaces is still the
+//! Port of `organizationFromRemote` and `normalizeRemoteUrl` from `apps/api/src/domain/conductor.ts`,
+//! for the project views and moving repositories. Importing Conductor workspaces is still the
 //! TypeScript API's.
 
 use std::sync::LazyLock;
@@ -49,6 +49,12 @@ fn decode_uri_component(text: &str) -> String {
 pub fn organization_from_remote(remote_url: Option<&str>) -> Option<String> {
     let (_, path) = remote_parts(remote_url)?;
     path.split('/').find(|segment| !segment.is_empty()).map(decode_uri_component)
+}
+
+/// The form two remotes are compared in, across https, ssh and scp spellings.
+pub fn normalize_remote_url(remote_url: Option<&str>) -> Option<String> {
+    let (host, path) = remote_parts(remote_url)?;
+    Some(format!("{}/{}", host.to_lowercase(), path.to_lowercase()))
 }
 
 #[cfg(test)]

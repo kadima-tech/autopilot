@@ -28,16 +28,9 @@ async fn vault_key(State(state): State<AppState>, JsonBody(body): JsonBody) -> A
     Ok(ok(&json!({ "ok": true, "fingerprint": fingerprint })))
 }
 
-/// Connected workers get the vault again after a connect, reconnect or revoke.
-async fn push_vault(state: &AppState) {
-    if let Some(hub) = &state.hub {
-        hub.push_vault().await;
-    }
-}
-
 async fn saved(state: &AppState, input: &SaveAccountInput) -> ApiResult {
     let account = credential_broker::save_account(&state.db, input).await?.map_err(ApiError::bad_request)?;
-    push_vault(state).await;
+    state.push_vault().await;
     Ok(ok(&json!({ "ok": true, "account": account })))
 }
 
@@ -70,7 +63,7 @@ fn changed(account: Option<BrokerAccountView>) -> ApiResult {
 async fn revoke(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let account = credential_broker::revoke_account(&state.db, &id).await?;
     if account.is_some() {
-        push_vault(&state).await;
+        state.push_vault().await;
     }
     changed(account)
 }
