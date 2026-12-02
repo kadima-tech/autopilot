@@ -47,10 +47,40 @@ fn normalize(value: &Value, mask: bool) -> Value {
         Value::Object(map) => {
             let mut sorted: Vec<_> = map.iter().collect();
             sorted.sort_by(|a, b| a.0.cmp(b.0));
-            Value::Object(sorted.into_iter().map(|(k, v)| (k.clone(), normalize(v, mask))).collect())
+            Value::Object(sorted.into_iter().map(|(k, v)| {
+                let normalized = if mask && k == "citation" {
+                    v.as_str().and_then(|citation| {
+                        let mut parts: Vec<_> = citation.split(" · ").collect();
+                        let date = *parts.get(3)?;
+                        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+                        // Keep checking the date's relationship to the row;
+                        // only its generated value varies between runs.
+                        if let Some(assessed) = map.get("assessedAt").and_then(Value::as_str).filter(|at| is_generated(at)) {
+                            assert_eq!(date, &assessed[..10], "a memory citation must use its assessment date");
+                        }
+                        parts[3] = "<generated>";
+                        Some(json!(parts.join(" · ")))
+                    }).unwrap_or_else(|| normalize(v, mask))
+                } else {
+                    normalize(v, mask)
+                };
+                (k.clone(), normalized)
+            }).collect())
         }
         other => other.clone(),
     }
+}
+
+#[test]
+fn citation_dates_follow_the_row_without_expiring_the_recording() {
+    let citation = |date: &str| json!({
+        "citation": format!("mem_test · v2 · pm · {date} · shared from proj_other"),
+        "assessedAt": format!("{date}T12:00:00.000Z"),
+    });
+    assert_eq!(normalize(&citation("2026-12-01"), true), normalize(&citation("2026-12-02"), true));
+    let mut wrong = citation("2026-12-02");
+    wrong["assessedAt"] = json!("2026-12-03T12:00:00.000Z");
+    assert!(std::panic::catch_unwind(|| normalize(&wrong, true)).is_err());
 }
 
 /// Which side a run answers from, and whether it writes the recordings.
@@ -110,7 +140,14 @@ impl<'a> Check<'a> {
                 let path = fixture(group);
                 let text = std::fs::read_to_string(&path)
                     .unwrap_or_else(|err| panic!("{}: {err}; record it with PARITY_RECORD=rust", path.display()));
-                serde_json::from_str(&text).unwrap()
+                // Generated dates also appear inside memory citations. Apply
+                // the same masking to old recordings and today's answers.
+                let mut entries: Vec<Value> = serde_json::from_str(&text).unwrap();
+                for entry in &mut entries {
+                    entry["request"] = normalize(&entry["request"], true);
+                    entry["response"] = normalize(&entry["response"], true);
+                }
+                entries
             }
         };
         Check { server, group, mode, steps: Vec::new(), recorded, failures: Vec::new() }

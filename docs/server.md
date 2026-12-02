@@ -179,6 +179,10 @@ the runtimes' live connections in the TypeScript API, acts on it: it trusts
 an approved connection, rereads a limit, or closes a rejected or removed
 runtime's socket. The runtime routes send it in the decision's transaction,
 so a rolled-back decision never disconnects anyone.
+The hub reads the committed approval and limit rather than trusting an old
+notification. After every bridge reconnect it reconciles all live workers,
+so decisions missed during a connection gap still take effect. A failed
+reconciliation reconnects and retries.
 
 When the stream itself moves to Rust, the TypeScript publishers switch to
 `NOTIFY` too and this server listens instead; the publishing side stays.

@@ -940,7 +940,7 @@ test("an unknown runtime with only the shared worker token stays connected but p
   assert.equal(await runStatus(f.db, "run_pending"), "queued");
 
   await decideApproval(f.db, "runtime", "rt_pending", "approved");
-  f.hub.runtimeApproved("rt_pending");
+  await f.hub.reconcileRuntimes("rt_pending");
   f.hub.wake();
   const lease = await worker.next(isLease);
   assert.equal(lease.runId, "run_pending");
@@ -1022,7 +1022,7 @@ test("removing an approved runtime disconnects it and it returns pending until a
   const worker = await f.connect("rt_remove");
   assert.ok(worker.identity);
   await decideApproval(f.db, "runtime", "rt_remove", "removed");
-  f.hub.disconnectRuntime("rt_remove", 4004, "runtime removed");
+  await f.hub.reconcileRuntimes("rt_remove");
   await until(async () => (await runtimeRow(f.db, "rt_remove"))?.approval_state === "removed");
 
   const { ws } = await f.open();
@@ -1039,7 +1039,7 @@ test("removing an approved runtime disconnects it and it returns pending until a
   assert.equal(reconnected.leases().length, 0);
 
   await decideApproval(f.db, "runtime", "rt_remove", "approved");
-  f.hub.runtimeApproved("rt_remove");
+  await f.hub.reconcileRuntimes("rt_remove");
   f.hub.wake();
   const lease = await reconnected.next(isLease);
   assert.equal(lease.runId, "run_removed");
