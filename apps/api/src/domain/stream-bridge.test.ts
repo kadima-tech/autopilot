@@ -36,6 +36,24 @@ test("a workstream row is not published by its seq, and a missing row publishes 
   assert.equal(published.length, 0);
 });
 
+test("a workstream row and its refreshed projection are published as the store's own append publishes them", async (t) => {
+  const { db, store, published } = await harness();
+  t.after(() => db.close());
+  await db.rows(`insert into projects (id, name, slug) values ('p_bridge', 'Bridge', 'bridge')`);
+  await db.rows(`insert into workstreams (id, project_id, title, branch) values ('ws_bridge', 'p_bridge', 'Bridge', 'bridge')`);
+  const [stored] = await store.appendRaw("ws_bridge", [{ type: "workstream.archived", payload: { reason: "elsewhere" } }]);
+  assert.equal(published.length, 0);
+
+  assert.equal(await publishBridged(store, JSON.stringify({ kind: "event", seq: stored!.seq })), true);
+  assert.equal(await publishBridged(store, JSON.stringify({ kind: "workstream", workstreamId: "ws_bridge" })), true);
+  assert.deepEqual(published[0], { kind: "event", seq: stored!.seq, event: stored });
+  assert.equal(published[1]!.kind === "workstream" && published[1]!.workstream.id, "ws_bridge");
+
+  assert.equal(await publishBridged(store, JSON.stringify({ kind: "workstream", workstreamId: "ws_missing" })), false);
+  assert.equal(await publishBridged(store, JSON.stringify({ kind: "event", seq: 999_999 })), false);
+  assert.equal(published.length, 2);
+});
+
 test("refresh hints are published as they are, and anything else is ignored", async (t) => {
   const { db, store, published } = await harness();
   t.after(() => db.close());

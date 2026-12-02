@@ -17,7 +17,6 @@ import {
 import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
 import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { WorkerHub } from "./domain/worker-hub";
-import { completeSetupStep, storeAccessCredential } from "./domain/access-grants";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { mintBrokerToken } from "./domain/credential-broker";
 import { trackerDriver } from "./domain/trackers";
@@ -263,31 +262,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
   /**
-   * Environment access grants: storing an issued credential (ciphertext only)
-   * and marking a setup step the user performed. Reading and revoking grants
-   * are the Rust server's. Identity and write decisions are approvals, decided
-   * where every approval is; they are not routes.
-   */
-  app.post(
-    "/api/access-grants/:id/credential",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const result = await storeAccessCredential({ db, store }, req.params.id, body.ciphertext);
-      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      return { ok: true, grant: result.grant };
-    },
-  );
-
-  app.post(
-    "/api/access-grants/:id/steps/:stepId/complete",
-    async (req: FastifyRequest<{ Params: { id: string; stepId: string } }>, reply) => {
-      const result = await completeSetupStep({ db, store }, req.params.id, req.params.stepId);
-      if (!result.ok) return reply.code(400).send({ ok: false, error: result.error });
-      return { ok: true, grant: result.grant };
-    },
-  );
-
-  /**
    * The mint endpoint workers call. It is public at the auth layer because the
    * bearer capability minted for one lease is the authority, not the operator
    * session: a Grok helper runs as a child of the harness and has no session.
@@ -526,14 +500,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  const setArchived = async (id: string, archived: boolean, reply: FastifyReply) => {
-    const result = await commands.execute(
-      { type: archived ? "workstream.archive" : "workstream.unarchive", payload: { workstreamId: id } },
-      "local-user",
-    );
-    if (!result.ok) return reply.code(400).send(result);
-    return result;
-  };
 
   /**
    * Live CI for the repository a workstream works in, read through whichever
@@ -574,12 +540,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       .catch((err) => ciError(err, reply)),
   );
 
-  app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
-    setArchived(req.params.id, true, reply),
-  );
-  app.post("/api/workstreams/:id/unarchive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) =>
-    setArchived(req.params.id, false, reply),
-  );
+  /** Restoring one (`/unarchive`) is the Rust server's. */
+  app.post("/api/workstreams/:id/archive", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const result = await commands.execute({ type: "workstream.archive", payload: { workstreamId: req.params.id } }, "local-user");
+    if (!result.ok) return reply.code(400).send(result);
+    return result;
+  });
 
   /** A diff answer with no changes, and why that is known. */
   const emptyDiff = (note: string, base?: string, head?: string) => ({

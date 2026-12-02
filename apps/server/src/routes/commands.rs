@@ -7,7 +7,7 @@
 //! byte for byte, and it handles that request's idempotency key itself.
 
 use axum::body::{to_bytes, Body};
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::post;
@@ -17,6 +17,7 @@ use serde_json::Value;
 use autopilot_contracts::commands::parse_command;
 
 use crate::domain::commands;
+use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{json_response, ok, ApiResult, BODY_LIMIT};
 use crate::proxy;
 use crate::state::AppState;
@@ -86,6 +87,12 @@ pub async fn save_settings(state: &AppState, body: &Value) -> ApiResult {
     run(state, None, "app.settings.update", payload).await
 }
 
+/// `POST /api/workstreams/:id/unarchive`: the `workstream.unarchive` command, without idempotency.
+async fn unarchive(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let result = commands::unarchive_workstream(&state.db, &id, SETTINGS_ACTOR).await?;
+    Ok(if result["ok"] == Value::Bool(true) { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
+}
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/commands", post(command))
+    Router::new().route("/api/commands", post(command)).route("/api/workstreams/{id}/unarchive", post(unarchive))
 }

@@ -4,7 +4,7 @@
 //! whitespace and parse integers with `parseInt`. Ports call these instead of
 //! Rust's own (different) definitions, so a limit or a cut lands in the same place.
 
-pub use crate::schema::{js_is_whitespace as is_whitespace, js_length as length, js_number as number, js_trim as trim};
+pub use crate::schema::{js_is_whitespace as is_whitespace, js_length as length, js_number as number, js_trim as trim, json_number as number_value};
 
 /// `Number.parseInt(text, 10)`: leading whitespace, an optional sign, then the
 /// longest run of digits; NaN when there are none.

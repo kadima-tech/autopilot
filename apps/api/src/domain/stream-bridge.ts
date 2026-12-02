@@ -26,6 +26,8 @@ export async function publishBridged(store: EventStore, payload: string, runtime
     return true;
   }
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
+  if (message.kind === "event-row") return store.publishStoredEvent(message.seq);
+  if (message.kind === "workstream-view") return store.publishStoredWorkstream(message.workstreamId);
   store.bus.emit("message", message as StreamMessage);
   return true;
 }

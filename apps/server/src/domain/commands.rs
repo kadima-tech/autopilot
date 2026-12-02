@@ -16,7 +16,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
-use crate::domain::store::append_chat;
+use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::{app_settings, client_devices, configuration, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
 use crate::stream;
 
@@ -45,6 +45,7 @@ pub const PORTED: &[&str] = &[
     "project.mcp.oauth.disconnect",
     "config.value.save",
     "config.value.revoke",
+    "workstream.unarchive",
 ];
 
 pub fn is_ported(kind: &str) -> bool {
@@ -87,6 +88,17 @@ async fn publish_configuration_update(tx: &mut PgConnection, request: &Configura
     }))?;
     append_chat(tx, ChatSurface::Planning, &request.conversation_id, None, "config.updated", &payload, SETTINGS_ACTOR).await?;
     Ok(())
+}
+
+/// `setArchived(id, false)`: show an archived workstream in the normal lists again.
+/// Archiving stays TypeScript: it cancels runs, releases checkouts and closes the change on the forge.
+pub async fn unarchive_workstream(db: &PgPool, workstream_id: &str, actor_id: &str) -> anyhow::Result<Value> {
+    let mut tx = db.begin().await?;
+    let branch: Option<String> = sqlx::query_scalar("select branch from workstreams where id = $1").bind(workstream_id).fetch_optional(&mut *tx).await?;
+    let Some(branch) = branch else { return Ok(refused("Unknown workstream")) };
+    append_workstream(&mut tx, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await?;
+    tx.commit().await?;
+    Ok(done(json!({ "workstreamId": workstream_id, "archived": false, "branch": branch })))
 }
 
 /// Run one ported command. A type that is not ported is a programming error:
@@ -185,6 +197,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             tx.commit().await?;
             answer(revoked.map(|request| json!({ "request": request })))
         }
+        CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }

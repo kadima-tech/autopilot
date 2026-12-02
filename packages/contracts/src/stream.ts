@@ -4,9 +4,10 @@
  *
  * A writer sends `NOTIFY` on `STREAM_NOTIFY_CHANNEL` inside the transaction
  * that made the change, so a rolled-back write is never announced. Payloads
- * stay small (Postgres caps them at 8000 bytes): a stored chat row travels as
- * a pointer to its `seq`, which the listener reads back and publishes in full;
- * a refresh hint travels as it is. The Rust server writes these
+ * stay small (Postgres caps them at 8000 bytes): a stored chat or workstream
+ * row travels as a pointer to its `seq`, and a refreshed workstream
+ * projection as its id; the listener reads them back and publishes them in
+ * full. A refresh hint travels as it is. The Rust server writes these
  * (`crates/contracts/src/stream.rs`); the TypeScript API, which still serves
  * the stream, reads them.
  *
@@ -59,9 +60,15 @@ export type BridgedStreamMessage =
   | TicketAccessMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
+  /** A stored workstream row: read it back by `seq` and publish it as `kind: "event"`. */
+  | { kind: "event-row"; seq: number }
+  /** A workstream's projection changed: read its view and publish it as `kind: "workstream"`. */
+  | { kind: "workstream-view"; workstreamId: string }
   /** A chat's turn or cards changed without a stored row; clients refetch its view. */
   | { kind: "chat"; surface: string; id: string }
   | ({ kind: StreamHintKind } & Record<string, unknown>);
+
+const isSeq = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 /** A notification's payload as a message to publish, or null for anything else. */
 export function readBridgedMessage(payload: string): BridgedStreamMessage | null {
@@ -88,10 +95,14 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   if (message.kind === "ticket-access") {
     return typeof message.projectId === "string" && message.projectId ? { kind: "ticket-access", projectId: message.projectId } : null;
   }
+  if (message.kind === "event") return isSeq(message.seq) ? { kind: "event-row", seq: message.seq } : null;
+  if (message.kind === "workstream") {
+    return typeof message.workstreamId === "string" && message.workstreamId
+      ? { kind: "workstream-view", workstreamId: message.workstreamId }
+      : null;
+  }
   if (message.kind === "chat") {
-    if (typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0) {
-      return { kind: "chat-row", seq: message.seq };
-    }
+    if (isSeq(message.seq)) return { kind: "chat-row", seq: message.seq };
     if (typeof message.surface === "string" && typeof message.id === "string") {
       return { kind: "chat", surface: message.surface, id: message.id };
     }

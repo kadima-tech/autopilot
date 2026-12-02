@@ -66,7 +66,7 @@ pub fn resolve_settings(harness_id: &str, input: Option<&Map<String, Value>>) ->
                 if number.is_nan() {
                     return Err(format!("{} must be a number", field.label));
                 }
-                settings.insert(field.key.clone(), autopilot_contracts::schema::json_number(number));
+                settings.insert(field.key.clone(), js::number_value(number));
             }
             _ => {
                 let text = js::to_string(Some(raw)).unwrap_or_default();

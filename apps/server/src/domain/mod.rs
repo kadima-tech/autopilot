@@ -31,6 +31,7 @@ pub mod project_notes;
 pub mod project_task_start;
 pub mod project_vault;
 pub mod project_workflow;
+pub mod projector;
 pub mod projects;
 pub mod references;
 pub mod routing;

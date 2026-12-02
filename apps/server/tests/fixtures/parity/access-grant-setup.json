@@ -1,0 +1,492 @@
+[
+  {
+    "step": "POST /api/access-grants/gnt_missing/steps/step_1/complete",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown access grant",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_waiting/steps/step_1/complete",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This grant is not waiting for setup",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/steps/nope/complete",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown setup step",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/steps/credential/complete",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Store the credential in the vault to finish this step",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/steps/step_1/complete",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": null,
+        "approvedBy": null,
+        "createdAt": "<generated>",
+        "environment": "Acme / Production",
+        "id": "gnt_setup",
+        "identity": "autopilot-reader",
+        "kind": "cloud project",
+        "lastUsedAt": null,
+        "projectId": "proj_events",
+        "revokedAt": null,
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": false,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": false,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "setupMode": "both",
+        "state": "setup_pending",
+        "stateLabel": "Identity approved · Setup pending"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/steps/step_2/complete",
+    "request": null,
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": null,
+        "approvedBy": null,
+        "createdAt": "<generated>",
+        "environment": "Acme / Production",
+        "id": "gnt_setup",
+        "identity": "autopilot-reader",
+        "kind": "cloud project",
+        "lastUsedAt": null,
+        "projectId": "proj_events",
+        "revokedAt": null,
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": true,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": false,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "setupMode": "both",
+        "state": "setup_pending",
+        "stateLabel": "Identity approved · Setup pending"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_missing/credential",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown access grant",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_waiting/credential",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Approve the agent identity before storing its credential",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/credential",
+    "request": {
+      "ciphertext": "plaintext-secret"
+    },
+    "status": 400,
+    "response": {
+      "error": "The credential must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/credential",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "The credential must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/credential",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Create the vault in the native app before storing a credential",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/credential",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": null,
+        "approvedBy": null,
+        "createdAt": "<generated>",
+        "environment": "Acme / Production",
+        "id": "gnt_setup",
+        "identity": "autopilot-reader",
+        "kind": "cloud project",
+        "lastUsedAt": null,
+        "projectId": "proj_events",
+        "revokedAt": null,
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": true,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": true,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "setupMode": "both",
+        "state": "ready",
+        "stateLabel": "Read access retained"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/credential",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "cm90YXRlZA",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 200,
+    "response": {
+      "grant": {
+        "approvedAt": null,
+        "approvedBy": null,
+        "createdAt": "<generated>",
+        "environment": "Acme / Production",
+        "id": "gnt_setup",
+        "identity": "autopilot-reader",
+        "kind": "cloud project",
+        "lastUsedAt": null,
+        "projectId": "proj_events",
+        "revokedAt": null,
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": true,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": true,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "setupMode": "both",
+        "state": "ready",
+        "stateLabel": "Read access retained"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/access-grants/gnt_setup/steps/step_1/complete",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This grant is not waiting for setup",
+      "ok": false
+    }
+  },
+  {
+    "step": "grant",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "cm90YXRlZA",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "setup": [
+          {
+            "done": true,
+            "id": "step_1",
+            "kind": "manual",
+            "owner": "Maintainer",
+            "text": "Merge the PR"
+          },
+          {
+            "done": true,
+            "id": "step_2",
+            "kind": "manual",
+            "owner": "You",
+            "text": "No owner"
+          },
+          {
+            "done": true,
+            "id": "credential",
+            "kind": "credential",
+            "owner": "Environment administrator",
+            "text": "Store it"
+          }
+        ],
+        "state": "ready",
+        "vault_id": "vault_install"
+      }
+    ]
+  },
+  {
+    "step": "approvals",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "apv_other",
+        "note": null,
+        "resolved": false,
+        "resolved_by": null,
+        "status": "pending"
+      },
+      {
+        "id": "apv_reconsider",
+        "note": null,
+        "resolved": false,
+        "resolved_by": null,
+        "status": "pending"
+      },
+      {
+        "id": "apv_verify",
+        "note": "Setup verified",
+        "resolved": true,
+        "resolved_by": "system",
+        "status": "approved"
+      },
+      {
+        "id": "apv_verify_text",
+        "note": "Setup verified",
+        "resolved": true,
+        "resolved_by": "system",
+        "status": "approved"
+      }
+    ]
+  },
+  {
+    "step": "workstream",
+    "request": null,
+    "status": 200,
+    "response": {
+      "attention": [],
+      "events": [
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_setup",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "access_followup",
+            "approvalId": "apv_verify",
+            "detail": "",
+            "runId": "run_setup",
+            "scope": {},
+            "severity": "normal",
+            "title": "Verify setup"
+          },
+          "run_id": "run_setup",
+          "turn_id": "run_setup",
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "chat_id": "ws_setup",
+          "chat_surface": "workstream",
+          "payload": {
+            "approvalId": "apv_verify",
+            "decision": "approved",
+            "note": "Setup verified"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "approval.resolved"
+        },
+        {
+          "actor_id": "system",
+          "chat_id": "ws_setup",
+          "chat_surface": "workstream",
+          "payload": {
+            "approvalId": "apv_verify_text",
+            "decision": "approved",
+            "note": "Setup verified"
+          },
+          "run_id": null,
+          "turn_id": null,
+          "type": "approval.resolved"
+        }
+      ],
+      "workstream": [
+        {
+          "archived": false,
+          "folded": true,
+          "pr_number": null,
+          "pr_url": null,
+          "repo_ready": true,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "stepsDone": 0.0,
+            "stepsTotal": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "audit",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": "access.credential.store",
+        "actor_id": "local-user",
+        "detail": {},
+        "subject_id": "gnt_setup",
+        "subject_kind": "credential",
+        "subject_label": "autopilot-reader · Acme / Production"
+      },
+      {
+        "action": "access.ready",
+        "actor_id": "local-user",
+        "detail": {},
+        "subject_id": "gnt_setup",
+        "subject_kind": "credential",
+        "subject_label": "autopilot-reader · Acme / Production"
+      },
+      {
+        "action": "access.credential.rotate",
+        "actor_id": "local-user",
+        "detail": {},
+        "subject_id": "gnt_setup",
+        "subject_kind": "credential",
+        "subject_label": "autopilot-reader · Acme / Production"
+      }
+    ]
+  }
+]

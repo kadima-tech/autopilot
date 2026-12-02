@@ -32,6 +32,11 @@ pub struct AccessSetupStep {
     pub done: bool,
 }
 
+/// The steps not done yet (`remainingSetupSteps`).
+pub fn remaining_setup_steps(steps: &[AccessSetupStep]) -> Vec<&AccessSetupStep> {
+    steps.iter().filter(|step| !step.done).collect()
+}
+
 /// One grant as the app reads it, never its ciphertext (`AccessGrantView`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
