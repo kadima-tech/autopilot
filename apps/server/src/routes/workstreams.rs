@@ -1,16 +1,31 @@
-//! `GET /api/workstreams/:id/events`: a workstream's events, newest page
-//! first, paging back with `before` (a seq) and `limit` (1–2000, default 500).
+//! Workstream reads: the list (`?archived=1` reads the archive), one
+//! workstream, and its events, newest page first, paging back with `before`
+//! (a seq) and `limit` (1–2000, default 500).
 
 use std::collections::HashMap;
 
 use autopilot_contracts::schema::js_string_to_number;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::Router;
+use serde_json::json;
 
-use crate::domain::store;
-use crate::http::{ok, ApiResult};
+use crate::domain::{store, views};
+use crate::http::{json_response, ok, ApiResult};
 use crate::state::AppState;
+
+async fn list(State(state): State<AppState>, Query(params): Query<HashMap<String, String>>) -> ApiResult {
+    let archived = matches!(params.get("archived").map(String::as_str), Some("1" | "true"));
+    Ok(ok(&json!({ "workstreams": views::list_workstream_views(&state.db, archived).await? })))
+}
+
+async fn one(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    Ok(match views::load_workstream_view(&state.db, &id).await? {
+        Some(view) => ok(&view),
+        None => json_response(StatusCode::NOT_FOUND, &json!({ "error": "not found" })),
+    })
+}
 
 /// `Number(text)`, kept only when finite and truncated, as the TypeScript route read it.
 fn finite(text: &str) -> Option<f64> {
@@ -30,7 +45,10 @@ async fn events(State(state): State<AppState>, Path(id): Path<String>, Query(par
 }
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/workstreams/{id}/events", get(events))
+    Router::new()
+        .route("/api/workstreams", get(list))
+        .route("/api/workstreams/{id}", get(one))
+        .route("/api/workstreams/{id}/events", get(events))
 }
 
 #[cfg(test)]

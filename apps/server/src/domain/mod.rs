@@ -8,6 +8,7 @@ pub mod access_inventory;
 pub mod accounts;
 pub mod app_settings;
 pub mod approvals;
+pub mod attachments;
 pub mod client_devices;
 pub mod commands;
 pub mod configuration;

@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — Workstream reads, attachments and the debug reads moved to the Rust server
+
+- **Moved, recorded from TypeScript (`PARITY_RECORD_GROUPS=workstream-views,attachments,debug-reads`), then deleted there:** `GET /api/workstreams`, `…/:id`, `GET /api/attachments/:id`, `GET /api/debug/leases`, `…/runs/:id`, `…/projection/:id`. Groups live in `tests/parity_workstreams.rs`. The views are in `domain/views.rs`, attachments in `domain/attachments.rs`.
+- **Shared:** `db::node_row` reads a `select *` row as node-postgres returned it (`bigint`/`numeric` as text, timestamps ISO); `schema::json_number` in the contracts replaces the server's private copy in `harness_profiles`.
+- **Stayed TypeScript:** task snapshot (board read model plus the design-review migration), verify steps/status, step runs, investigation watches, debug memory, updates, the Conductor import, design reviews. See the Status table in `docs/server.md`.
+- **Sandbox note:** the parity tests need the TypeScript child to reach the embedded database's unix socket; in a sandboxed agent shell that connect fails with `ENOENT`, so run them unsandboxed.
+
 ### 2026-12-02 — The capture tray and the design-gate skip moved to the Rust server
 
 - **Moved, recorded from TypeScript, then deleted there:** `GET /api/note-captures` and `…/:id` (with `NoteCaptureService.list` and `MAX_NOTE_CAPTURES`, which only that route used, and the routes' `noteCaptures` dependency). `note.capture.ack` and `projectTask.skipDesign` run in Rust; their TypeScript cases stay for in-process callers. Groups `note-captures` and `project-task-commands`; the stream check sees the skip's `board` and `projects` hints.

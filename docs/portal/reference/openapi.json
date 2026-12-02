@@ -28844,8 +28844,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/attachments.rs",
         "security": [
           {
             "operatorToken": []
@@ -31819,8 +31819,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/debug.rs",
         "security": [
           {
             "operatorToken": []
@@ -31968,8 +31968,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/debug.rs",
         "security": [
           {
             "operatorToken": []
@@ -32218,8 +32218,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/debug.rs",
         "security": [
           {
             "operatorToken": []
@@ -43006,8 +43006,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workstreams.rs",
         "security": [
           {
             "operatorToken": []
@@ -43059,8 +43059,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workstreams.rs",
         "security": [
           {
             "operatorToken": []

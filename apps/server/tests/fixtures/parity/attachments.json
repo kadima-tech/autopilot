@@ -1,0 +1,93 @@
+[
+  {
+    "step": "GET /api/attachments/att_file",
+    "request": "att_file",
+    "status": 200,
+    "response": {
+      "body": "PNG bytes",
+      "headers": {
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-type": "image/png",
+        "x-content-type-options": "nosniff"
+      }
+    }
+  },
+  {
+    "step": "GET /api/attachments/att_legacy",
+    "request": "att_legacy",
+    "status": 200,
+    "response": {
+      "body": "hello",
+      "headers": {
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-type": "image/gif",
+        "x-content-type-options": "nosniff"
+      }
+    }
+  },
+  {
+    "step": "GET /api/attachments/att_text",
+    "request": "att_text",
+    "status": 200,
+    "response": {
+      "body": "PNG bytes",
+      "headers": {
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-type": "text/plain",
+        "x-content-type-options": "nosniff"
+      }
+    }
+  },
+  {
+    "step": "GET /api/attachments/att_untyped",
+    "request": "att_untyped",
+    "status": 200,
+    "response": {
+      "body": "PNG bytes",
+      "headers": {
+        "cache-control": "private, max-age=31536000, immutable",
+        "content-type": "application/octet-stream",
+        "x-content-type-options": "nosniff"
+      }
+    }
+  },
+  {
+    "step": "GET /api/attachments/att_gone",
+    "request": "att_gone",
+    "status": 404,
+    "response": {
+      "body": "{\"error\":\"not found\"}",
+      "headers": {
+        "cache-control": null,
+        "content-type": "application/json; charset=utf-8",
+        "x-content-type-options": null
+      }
+    }
+  },
+  {
+    "step": "GET /api/attachments/att_empty",
+    "request": "att_empty",
+    "status": 404,
+    "response": {
+      "body": "{\"error\":\"not found\"}",
+      "headers": {
+        "cache-control": null,
+        "content-type": "application/json; charset=utf-8",
+        "x-content-type-options": null
+      }
+    }
+  },
+  {
+    "step": "GET /api/attachments/att_missing",
+    "request": "att_missing",
+    "status": 404,
+    "response": {
+      "body": "{\"error\":\"not found\"}",
+      "headers": {
+        "cache-control": null,
+        "content-type": "application/json; charset=utf-8",
+        "x-content-type-options": null
+      }
+    }
+  }
+]

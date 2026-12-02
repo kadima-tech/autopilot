@@ -1,0 +1,364 @@
+[
+  {
+    "step": "GET /api/debug/leases",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "broker_account_id": null,
+        "broker_generation": null,
+        "broker_token": null,
+        "created_at": "<generated>",
+        "epoch": 3.0,
+        "expires_at": "<generated>",
+        "git": null,
+        "id": "lease_1",
+        "run_id": "run_new",
+        "runtime_id": "rt_x",
+        "runtime_incarnation": null,
+        "status": "released",
+        "tool_token": null
+      },
+      {
+        "broker_account_id": null,
+        "broker_generation": null,
+        "broker_token": null,
+        "created_at": "<generated>",
+        "epoch": 1.0,
+        "expires_at": "<generated>",
+        "git": null,
+        "id": "lease_2",
+        "run_id": "run_old",
+        "runtime_id": "rt_x",
+        "runtime_incarnation": null,
+        "status": "expired",
+        "tool_token": null
+      }
+    ]
+  },
+  {
+    "step": "GET /api/debug/runs/run_new",
+    "request": null,
+    "status": 200,
+    "response": {
+      "checkpoint": {
+        "base_sha": null,
+        "branch": "fix/bug",
+        "head_sha": null,
+        "interruptions": 1.0,
+        "last_interrupted_at": "<generated>",
+        "last_resumed_at": null,
+        "local_head_sha": null,
+        "parked_reason": null,
+        "recoveries": 0.0,
+        "resume_session_id": null,
+        "run_id": "run_new",
+        "safe_event_seq": "900002",
+        "safe_point": "after tests",
+        "steps_done": 2.0,
+        "steps_total": 5.0,
+        "updated_at": "<generated>",
+        "workstream_id": "ws_review",
+        "worktree_path": null
+      },
+      "events": [
+        {
+          "actorId": "rt_x",
+          "createdAt": "<generated>",
+          "payload": {
+            "attempt": 2.0
+          },
+          "seq": 900001.0,
+          "type": "run.started"
+        },
+        {
+          "actorId": "rt_x",
+          "createdAt": "<generated>",
+          "payload": {
+            "summary": "done"
+          },
+          "seq": 900002.0,
+          "type": "run.completed"
+        }
+      ],
+      "run": {
+        "adapter": "claude",
+        "attempt": 2.0,
+        "base_sha": null,
+        "billing_label": "",
+        "billing_mode": "subscription",
+        "billing_source": "other",
+        "branch": "fix/bug",
+        "broker_account_id": null,
+        "context_snapshot": null,
+        "continues": 0.0,
+        "cost_usd": "0.500000",
+        "created_at": "<generated>",
+        "duration_ms": "240000",
+        "error": null,
+        "error_code": null,
+        "finished_at": "<generated>",
+        "id": "run_new",
+        "input_tokens": "1200",
+        "mode": "work",
+        "model": "sonnet",
+        "output_tokens": "300",
+        "paused_until": null,
+        "profile_id": null,
+        "repo_switch": null,
+        "runtime_id": "rt_x",
+        "started_at": "<generated>",
+        "status": "completed",
+        "summary": "done",
+        "task_id": "task_ws",
+        "task_snapshot": {
+          "taskId": "t"
+        },
+        "usage_detail": "reported",
+        "usage_recorded_at": "<generated>",
+        "usage_source": "harness",
+        "waiting": null,
+        "workstream_id": "ws_review",
+        "worktree_path": null
+      },
+      "workstream": {
+        "id": "ws_review",
+        "pr_number": 7.0,
+        "pr_provider": "github",
+        "pr_url": "https://github.com/o/ws-repo/pull/7",
+        "run_count": 2.0,
+        "task_run_count": 2.0
+      },
+      "worktrees": [
+        {
+          "base_ref": "main",
+          "branch": "fix/bug",
+          "createdAt": "<generated>",
+          "id": "wt_1",
+          "path": "/tmp/wt",
+          "status": "active"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/debug/runs/run_odd",
+    "request": null,
+    "status": 200,
+    "response": {
+      "checkpoint": null,
+      "events": [],
+      "run": {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "base_sha": null,
+        "billing_label": null,
+        "billing_mode": null,
+        "billing_source": null,
+        "branch": null,
+        "broker_account_id": null,
+        "context_snapshot": null,
+        "continues": 0.0,
+        "cost_usd": null,
+        "created_at": "<generated>",
+        "duration_ms": null,
+        "error": null,
+        "error_code": null,
+        "finished_at": null,
+        "id": "run_odd",
+        "input_tokens": null,
+        "mode": "work",
+        "model": null,
+        "output_tokens": null,
+        "paused_until": null,
+        "profile_id": null,
+        "repo_switch": null,
+        "runtime_id": null,
+        "started_at": null,
+        "status": "stalled",
+        "summary": null,
+        "task_id": "task_odd",
+        "task_snapshot": null,
+        "usage_detail": null,
+        "usage_recorded_at": null,
+        "usage_source": null,
+        "waiting": null,
+        "workstream_id": "ws_odd",
+        "worktree_path": null
+      },
+      "workstream": {
+        "id": "ws_odd",
+        "pr_number": null,
+        "pr_provider": null,
+        "pr_url": null,
+        "run_count": 1.0,
+        "task_run_count": 1.0
+      },
+      "worktrees": []
+    }
+  },
+  {
+    "step": "GET /api/debug/runs/run_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown run",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/debug/projection/ws_review",
+    "request": null,
+    "status": 200,
+    "response": {
+      "eventCount": 3.0,
+      "workstream": {
+        "archived": false,
+        "attentions": [
+          {
+            "action": "approve",
+            "approvalAction": "bash",
+            "approvalId": "appr_ws",
+            "approvalRule": "bash:npm test",
+            "createdAt": "<generated>",
+            "dedupeKey": "k2",
+            "detail": "npm test",
+            "id": "att_urgent",
+            "kind": "approval",
+            "severity": "urgent",
+            "title": "Approve",
+            "workstreamId": "ws_review"
+          },
+          {
+            "action": "reply",
+            "approvalId": "appr_missing",
+            "createdAt": "<generated>",
+            "dedupeKey": "k3",
+            "detail": "why",
+            "id": "att_normal",
+            "kind": "question",
+            "severity": "normal",
+            "title": "Answer",
+            "workstreamId": "ws_review"
+          },
+          {
+            "action": "open",
+            "createdAt": "<generated>",
+            "dedupeKey": "k1",
+            "detail": "",
+            "id": "att_low",
+            "kind": "info",
+            "severity": "low",
+            "title": "FYI",
+            "workstreamId": "ws_review"
+          }
+        ],
+        "baseBranch": "main",
+        "branch": "fix/bug",
+        "changeRequest": {
+          "draft": false,
+          "extra": "kept",
+          "mergeable": true,
+          "mergeableState": "clean",
+          "merged": false,
+          "number": 7.0,
+          "provider": "github",
+          "state": "open",
+          "url": "https://github.com/o/ws-repo/pull/7"
+        },
+        "ci": {
+          "conclusion": null,
+          "state": "ok",
+          "status": "running",
+          "verifiedAt": "<generated>"
+        },
+        "createdAt": "<generated>",
+        "id": "ws_review",
+        "importedSession": {
+          "adapter": "claude",
+          "harness": "claude",
+          "id": "cs_1",
+          "model": null,
+          "sessionId": null
+        },
+        "latestRun": {
+          "adapter": "claude",
+          "attempt": 2.0,
+          "baseSha": null,
+          "billing": {
+            "label": "Subscription usage",
+            "mode": "subscription",
+            "source": "default"
+          },
+          "branch": "fix/bug",
+          "createdAt": "<generated>",
+          "error": null,
+          "finishedAt": "<generated>",
+          "id": "run_new",
+          "model": "sonnet",
+          "profileId": null,
+          "runtimeId": "rt_x",
+          "startedAt": "<generated>",
+          "status": "completed",
+          "summary": "done",
+          "taskId": "task_ws",
+          "usage": {
+            "costUsd": 0.5,
+            "detail": "reported",
+            "durationMs": 240000.0,
+            "inputTokens": 1200.0,
+            "outputTokens": 300.0,
+            "recordedAt": "<generated>",
+            "source": "harness"
+          },
+          "workstreamId": "ws_review",
+          "worktreePath": null
+        },
+        "objective": "Fix the bug",
+        "prNumber": 7.0,
+        "prProvider": "github",
+        "prUrl": "https://github.com/o/ws-repo/pull/7",
+        "presentation": {
+          "active": true,
+          "group": "ready",
+          "label": "CI running",
+          "needsAction": true,
+          "state": "ci_running",
+          "stopped": false,
+          "tone": "amber"
+        },
+        "projectId": "proj_notes",
+        "projectTaskId": null,
+        "repoId": "repo_ws",
+        "repoName": "ws-repo",
+        "repoProvider": "github",
+        "repoUrl": "https://github.com/o/ws-repo.git",
+        "runCount": 2.0,
+        "source": "conductor",
+        "stats": {
+          "additions": 12.0,
+          "commits": 0.0,
+          "deletions": null,
+          "filesChanged": 3.0,
+          "stepsDone": 0.0,
+          "stepsTotal": 1.0,
+          "testsFailed": 0.0,
+          "testsPassed": 0.0
+        },
+        "status": "ready_for_review",
+        "title": "Review me",
+        "updatedAt": "<generated>",
+        "version": 42.0
+      }
+    }
+  },
+  {
+    "step": "GET /api/debug/projection/ws_missing",
+    "request": null,
+    "status": 200,
+    "response": {
+      "eventCount": 0.0,
+      "workstream": null
+    }
+  }
+]
