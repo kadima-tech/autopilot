@@ -18,7 +18,7 @@ use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
-use crate::domain::{app_settings, client_devices, configuration, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
+use crate::domain::{app_settings, client_devices, configuration, design_review, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
 use crate::stream;
 
 /// The command types this server runs.
@@ -52,6 +52,8 @@ pub const PORTED: &[&str] = &[
     "config.value.save",
     "config.value.revoke",
     "workstream.unarchive",
+    "design.count.set",
+    "design.direction.decide",
 ];
 
 pub fn is_ported(kind: &str) -> bool {
@@ -209,6 +211,8 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             answer(revoked.map(|request| json!({ "request": request })))
         }
         CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
+        CommandInput::DesignCountSet(input) => answer(design_review::set_design_count(db, input).await?),
+        CommandInput::DesignDirectionDecide(input) => answer(design_review::decide_design_direction(db, input, SETTINGS_ACTOR).await?),
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }

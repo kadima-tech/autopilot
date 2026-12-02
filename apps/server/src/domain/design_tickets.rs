@@ -199,3 +199,4 @@ pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor:
     tx.commit().await?;
     Ok(Ok(json!({ "taskId": input.task_id })))
 }
+
