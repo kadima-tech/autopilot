@@ -16,6 +16,7 @@ mod memory;
 mod note_captures;
 mod project_mcps;
 mod project_notes;
+mod project_tasks;
 mod project_workflow;
 mod projects;
 mod references;
@@ -26,6 +27,7 @@ mod stages;
 mod tools;
 mod usage;
 mod vault;
+mod worker;
 mod workstreams;
 
 use axum::Router;
@@ -49,6 +51,7 @@ pub fn router() -> Router<AppState> {
         .merge(note_captures::routes())
         .merge(project_mcps::routes())
         .merge(project_notes::routes())
+        .merge(project_tasks::routes())
         .merge(project_workflow::routes())
         .merge(projects::routes())
         .merge(references::routes())
@@ -60,4 +63,10 @@ pub fn router() -> Router<AppState> {
         .merge(usage::routes())
         .merge(vault::routes())
         .merge(workstreams::routes())
+        .merge(worker::link_routes())
+}
+
+/// The workers' socket, outside operator auth: a worker proves itself in its `hello`.
+pub fn workers() -> Router<AppState> {
+    worker::routes()
 }

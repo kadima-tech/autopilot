@@ -93,6 +93,15 @@ pub fn safe_equal(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Whether a worker's hello token is accepted: the shared enrollment secret
+/// when auth is on, otherwise the runtime row's own token.
+pub fn worker_authorized(config: &AuthConfig, presented: &str, stored_token: Option<&str>) -> bool {
+    if config.api_token.is_some() {
+        return config.worker_token.as_deref().is_some_and(|token| safe_equal(presented, token));
+    }
+    stored_token.is_some_and(|token| safe_equal(presented, token))
+}
+
 /// Rotating the API token invalidates every session derived from it.
 pub fn session_value(api_token: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(api_token.as_bytes()).expect("HMAC takes any key length");

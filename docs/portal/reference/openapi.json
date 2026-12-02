@@ -32372,8 +32372,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
@@ -32440,8 +32440,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/design.rs",
         "security": [
           {
             "operatorToken": []
@@ -33030,6 +33030,59 @@
             "operatorSession": []
           }
         ]
+      }
+    },
+    "/api/internal/worker-hub": {
+      "get": {
+        "summary": "Link the worker hub (internal)",
+        "description": "Not served on the public port. With `AUTOPILOT_WORKER_HUB=rust` the\nRust server holds the workers' sockets and opens this WebSocket to\nthe TypeScript API it started, on that API's private loopback port,\nauthenticated by a secret only the two processes know\n(`x-autopilot-hub-link`). The TypeScript hub keeps the runs and\nreaches each worker over it. See \"The worker hub\" in\n`docs/server.md`.\n\nThe public port answers it as a route that does not exist, after the\noperator token check.\n",
+        "security": [],
+        "responses": {
+          "401": {
+            "description": "The operator token is required (`AUTOPILOT_API_TOKEN` is set) and the request carried neither it nor a session cookie.",
+            "headers": {
+              "x-autopilot-auth": {
+                "description": "Always `required`.",
+                "schema": {
+                  "type": "string",
+                  "const": "required"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "authentication required"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Always, on the public port.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastifyError"
+                },
+                "example": {
+                  "message": "Route GET:/api/internal/worker-hub not found",
+                  "error": "Not Found",
+                  "statusCode": 404
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/domain/worker-hub-link.ts",
+        "x-websocket": true
       }
     },
     "/api/investigations": {
@@ -35780,8 +35833,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_tasks.rs",
         "security": [
           {
             "operatorToken": []
@@ -35920,8 +35973,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/project_tasks.rs",
         "security": [
           {
             "operatorToken": []
@@ -42918,8 +42971,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/domain/worker-hub.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/worker.rs",
         "x-websocket": true
       }
     },
@@ -44440,8 +44493,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workstreams.rs",
         "security": [
           {
             "operatorToken": []

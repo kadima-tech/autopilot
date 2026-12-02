@@ -1,0 +1,618 @@
+//! The worker hub's connection half (`AUTOPILOT_WORKER_HUB=rust`): it holds
+//! every worker's socket, admits a `hello` (token, device key, approval, a
+//! second process under one runtime id), keeps the `runtimes` row online,
+//! sends `hello.ok` with the vault copy, acts on the operator's decisions and
+//! pushes the vault. The runs (leases, dispatch, the turn sources and the
+//! requests that wait for an answer) are still the TypeScript `WorkerHub`'s,
+//! which it reaches over the link; see "The worker hub" in `docs/server.md`.
+//! With `AUTOPILOT_WORKER_HUB=typescript` none of this runs and
+//! `apps/api/src/domain/worker-hub.ts` answers hellos itself.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use autopilot_contracts::js;
+use autopilot_contracts::worker_protocol::WORKER_PROTOCOL_VERSION;
+use futures_util::{SinkExt, StreamExt};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::auth::{worker_authorized, AuthConfig};
+use crate::domain::credential_broker::broker_usage_profiles;
+use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
+use crate::domain::model_selection::merge_model_catalog_with_last_known;
+use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
+use crate::ws::{self, Message, Socket};
+
+/// Where the TypeScript API accepts the link, and the header carrying its secret.
+pub const LINK_PATH: &str = "/api/internal/worker-hub";
+pub const LINK_HEADER: &str = "x-autopilot-hub-link";
+/// The variable that hands the secret to the TypeScript API this server starts.
+pub const LINK_TOKEN_ENV: &str = "AUTOPILOT_WORKER_HUB_LINK_TOKEN";
+
+/// How long a connected worker has to answer a ping before a newcomer under its runtime id may replace it.
+const DUPLICATE_PING: Duration = Duration::from_secs(3);
+/// A second worker process under a connected runtime id; the worker backs off on it.
+const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
+/// How long a hello waits for the TypeScript API to link before the worker is told to retry.
+const LINK_WAIT: Duration = Duration::from_secs(30);
+/// How long a closed socket waits for the worker's close reply, as the `ws` package did.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
+
+enum Out {
+    Text(String),
+    Close(u16, String),
+    Ping,
+}
+
+struct Conn {
+    out: mpsc::UnboundedSender<Out>,
+    pongs: Arc<Mutex<Vec<oneshot::Sender<()>>>>,
+    runtime_id: Option<String>,
+    /// The TypeScript hub was told about it, so it hears when it closes.
+    linked: bool,
+    closing: bool,
+}
+
+/// The connection that holds a runtime id.
+struct Live {
+    conn: u64,
+    approved: bool,
+    incarnation: Option<String>,
+}
+
+struct LinkConfig {
+    workspace_probe: Option<String>,
+    heartbeat_ms: Value,
+}
+
+#[derive(Default)]
+struct State {
+    conns: HashMap<u64, Conn>,
+    live: HashMap<String, Live>,
+    link: Option<mpsc::UnboundedSender<String>>,
+    /// Sent by the TypeScript API when the link opens; hellos wait for it.
+    config: Option<LinkConfig>,
+    /// The worker halves of the installed plugins, as the TypeScript API last sent them.
+    plugins: Value,
+}
+
+pub struct WorkerHub {
+    db: PgPool,
+    auth: AuthConfig,
+    state: Mutex<State>,
+    next_conn: AtomicU64,
+    ready: watch::Sender<bool>,
+}
+
+/// `preserveLastKnownCatalogs`: the incoming capabilities are authoritative,
+/// except that a harness whose model list failed keeps its last usable list,
+/// and account usage (sent on its own message) survives a re-register.
+pub fn preserve_last_known_catalogs(previous: &Value, next: &Value) -> Value {
+    let object_of = |value: &Value| -> Map<String, Value> {
+        let parsed = match value {
+            Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+            other => other.clone(),
+        };
+        match parsed {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        }
+    };
+    let mut incoming = object_of(next);
+    let before = object_of(previous);
+    let mut previous_harnesses: HashMap<String, &Map<String, Value>> = HashMap::new();
+    for raw in before.get("harnesses").and_then(Value::as_array).into_iter().flatten() {
+        let Some(harness) = raw.as_object() else { continue };
+        if let Some(id) = harness.get("id") {
+            previous_harnesses.insert(js::to_string(Some(id)).unwrap_or_else(|| "null".into()), harness);
+        }
+    }
+    let harnesses: Vec<Value> = incoming
+        .get("harnesses")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|raw| {
+            let Some(harness) = raw.as_object() else { return raw.clone() };
+            let id = js::to_string(harness.get("id")).unwrap_or_default();
+            let Some(prior) = previous_harnesses.get(&id).and_then(|prior| prior.get("models")).filter(|models| js::truthy(Some(models))) else {
+                return raw.clone();
+            };
+            let mut harness = harness.clone();
+            let models = if js::truthy(harness.get("models")) {
+                merge_model_catalog_with_last_known(prior, &harness["models"])
+            } else {
+                let mut stale = prior.as_object().cloned().unwrap_or_default();
+                stale.insert("stale".into(), Value::Bool(true));
+                Value::Object(stale)
+            };
+            harness.insert("models".into(), models);
+            Value::Object(harness)
+        })
+        .collect();
+    let profile_usage = incoming.get("profileUsage").filter(|usage| !usage.is_null()).or(before.get("profileUsage")).cloned();
+    if let Some(usage) = profile_usage {
+        incoming.insert("profileUsage".into(), usage);
+    }
+    incoming.insert("harnesses".into(), Value::Array(harnesses));
+    Value::Object(incoming)
+}
+
+/// `String(value ?? fallback)`.
+fn text_or(value: Option<&Value>, fallback: &str) -> String {
+    js::to_string(value).unwrap_or_else(|| fallback.to_string())
+}
+
+impl WorkerHub {
+    pub fn new(db: PgPool, auth: AuthConfig) -> Arc<WorkerHub> {
+        Arc::new(WorkerHub {
+            db,
+            auth,
+            state: Mutex::new(State { plugins: json!([]), ..State::default() }),
+            next_conn: AtomicU64::new(1),
+            ready: watch::channel(false).0,
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn send(&self, conn: u64, message: &Value) {
+        if let Some(entry) = self.state().conns.get(&conn).filter(|entry| !entry.closing) {
+            let _ = entry.out.send(Out::Text(message.to_string()));
+        }
+    }
+
+    fn close(&self, conn: u64, code: u16, reason: &str) {
+        if let Some(entry) = self.state().conns.get_mut(&conn).filter(|entry| !entry.closing) {
+            entry.closing = true;
+            let _ = entry.out.send(Out::Close(code, reason.to_string()));
+        }
+    }
+
+    fn to_link(&self, frame: Value) {
+        if let Some(link) = &self.state().link {
+            let _ = link.send(frame.to_string());
+        }
+    }
+
+    fn error(&self, conn: u64, message: &str) {
+        self.send(conn, &json!({ "type": "error", "message": message }));
+    }
+
+    /// Whether the socket answers a ping in time.
+    async fn answers(&self, conn: u64) -> bool {
+        let (done, answered) = oneshot::channel();
+        {
+            let state = self.state();
+            let Some(entry) = state.conns.get(&conn).filter(|entry| !entry.closing) else { return false };
+            entry.pongs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(done);
+            if entry.out.send(Out::Ping).is_err() {
+                return false;
+            }
+        }
+        matches!(tokio::time::timeout(DUPLICATE_PING, answered).await, Ok(Ok(())))
+    }
+
+    /// Hold one worker's socket until it closes.
+    pub async fn serve_worker(self: Arc<Self>, socket: Socket) {
+        let conn = self.next_conn.fetch_add(1, Ordering::SeqCst);
+        let (out, mut outgoing) = mpsc::unbounded_channel();
+        let pongs: Arc<Mutex<Vec<oneshot::Sender<()>>>> = Arc::default();
+        self.state().conns.insert(conn, Conn { out, pongs: pongs.clone(), runtime_id: None, linked: false, closing: false });
+        let (mut sink, mut stream) = socket.split();
+        let (closed_tx, mut give_up) = oneshot::channel::<()>();
+        let writer = tokio::spawn(async move {
+            while let Some(out) = outgoing.recv().await {
+                let closing = matches!(out, Out::Close(..));
+                let message = match out {
+                    Out::Text(text) => Message::text(text),
+                    Out::Close(code, reason) => ws::close(code, &reason),
+                    Out::Ping => Message::Ping(Default::default()),
+                };
+                if sink.send(message).await.is_err() {
+                    break;
+                }
+                if closing {
+                    tokio::time::sleep(CLOSE_TIMEOUT).await;
+                    break;
+                }
+            }
+            let _ = closed_tx.send(());
+        });
+        loop {
+            let next = tokio::select! {
+                next = stream.next() => next,
+                _ = &mut give_up => None,
+            };
+            let Some(Ok(message)) = next else { break };
+            match message {
+                Message::Text(text) => self.on_frame(conn, text.as_str()).await,
+                Message::Binary(bytes) => {
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        self.on_frame(conn, text).await;
+                    }
+                }
+                Message::Pong(_) => {
+                    for waiter in pongs.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..) {
+                        let _ = waiter.send(());
+                    }
+                }
+                _ => {}
+            }
+        }
+        writer.abort();
+        self.on_closed(conn).await;
+    }
+
+    async fn on_frame(&self, conn: u64, text: &str) {
+        let Ok(message) = serde_json::from_str::<Value>(text) else { return };
+        if message.get("type").and_then(Value::as_str) == Some("hello") {
+            if let Err(err) = self.hello(conn, &message, text).await {
+                eprintln!("[server] worker hello failed: {err:#}");
+                self.error(conn, &format!("{err:#}"));
+            }
+            return;
+        }
+        if self.state().conns.get(&conn).is_some_and(|entry| entry.runtime_id.is_some()) {
+            self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
+        }
+    }
+
+    async fn wait_for_link(&self) -> bool {
+        let mut ready = self.ready.subscribe();
+        let waited = tokio::time::timeout(LINK_WAIT, ready.wait_for(|ready| *ready)).await;
+        matches!(waited, Ok(Ok(_)))
+    }
+
+    async fn hello(&self, conn: u64, message: &Value, text: &str) -> anyhow::Result<()> {
+        if !self.wait_for_link().await {
+            self.close(conn, 1013, "control plane starting");
+            return Ok(());
+        }
+        let runtime_id = message.get("runtimeId").and_then(Value::as_str);
+        let runtime: Option<PgRow> = match runtime_id {
+            Some(id) => sqlx::query("select * from runtimes where id = $1").bind(id).fetch_optional(&self.db).await?,
+            None => None,
+        };
+        let stored_token = runtime.as_ref().map(|row| row.try_get::<Option<String>, _>("token")).transpose()?.map(Option::unwrap_or_default);
+        let presented = text_or(message.get("token"), "");
+        let Some(id) = runtime_id.filter(|id| RUNTIME_ID.is_match(id) && worker_authorized(&self.auth, &presented, stored_token.as_deref())) else {
+            self.error(conn, "invalid runtime credentials");
+            self.close(conn, 4001, "unauthorized");
+            return Ok(());
+        };
+        let (name, host, os, arch) = (
+            text_or(message.get("name"), id),
+            text_or(message.get("host"), ""),
+            text_or(message.get("os"), ""),
+            text_or(message.get("arch"), ""),
+        );
+        let details = HelloDetails {
+            runtime_id: id,
+            name: &name,
+            host: &host,
+            os: &os,
+            arch: &arch,
+            public_key: message.get("publicKey"),
+            fingerprint: message.get("fingerprint"),
+        };
+        let identity = match claim_runtime_identity(&self.db, runtime.as_ref(), &details).await? {
+            Ok(identity) => identity,
+            Err(reason) => {
+                eprintln!("[server] refused runtime {id}: {reason}");
+                self.error(conn, &reason);
+                self.close(conn, 4003, "runtime not approved");
+                return Ok(());
+            }
+        };
+        if let Some(log) = &identity.log {
+            println!("[server] {log}");
+        }
+
+        let incoming = message
+            .get("incarnation")
+            .and_then(Value::as_str)
+            .map(|value| js::truncate(js::trim(value), 64))
+            .filter(|value| !value.is_empty());
+        let rival = self.state().live.get(id).map(|live| (live.conn, live.incarnation.clone()));
+        if let (Some((rival_conn, Some(rival_incarnation))), Some(incoming)) = (&rival, &incoming) {
+            if *rival_conn != conn && rival_incarnation != incoming && self.answers(*rival_conn).await {
+                eprintln!("[server] refused a second worker process for runtime {id}; another process holds it");
+                self.error(conn, &format!("runtime {id} is already connected from another worker process; give this one its own RUNTIME_ID"));
+                self.close(conn, DUPLICATE_RUNTIME_CLOSE, "runtime already connected");
+                return Ok(());
+            }
+        }
+        if let Some(entry) = self.state().conns.get_mut(&conn) {
+            entry.runtime_id = Some(id.to_string());
+        }
+
+        let reported: Value = runtime.as_ref().map(|row| row.try_get("capabilities")).transpose()?.unwrap_or(Value::Null);
+        let capabilities = preserve_last_known_catalogs(&reported, message.get("capabilities").unwrap_or(&Value::Null));
+        let machine_id = message.get("machineId").and_then(Value::as_str).map(js::trim).filter(|value| !value.is_empty()).map(|value| js::truncate(value, 80));
+        let raw = |key: &str| js::to_string(message.get(key));
+        sqlx::query(
+            "update runtimes set status='online', last_seen=now(), host=$2, os=$3, arch=$4, capabilities=$5::jsonb, name=$6,
+               machine_id=coalesce($7, machine_id) where id=$1",
+        )
+        .bind(id)
+        .bind(raw("host"))
+        .bind(raw("os"))
+        .bind(raw("arch"))
+        .bind(&capabilities)
+        .bind(raw("name"))
+        .bind(machine_id)
+        .execute(&self.db)
+        .await?;
+
+        let (heartbeat_ms, workspace_probe) = {
+            let mut state = self.state();
+            let kept = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
+            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept) });
+            let config = state.config.as_ref();
+            (config.map_or(Value::Null, |config| config.heartbeat_ms.clone()), config.and_then(|config| config.workspace_probe.clone()))
+        };
+        let mut ok = json!({ "type": "hello.ok", "runtimeId": id, "heartbeatMs": heartbeat_ms, "protocol": WORKER_PROTOCOL_VERSION });
+        if let Some(probe) = workspace_probe {
+            ok["workspaceProbe"] = Value::String(probe);
+        }
+        ok["approval"] = json!({ "state": identity.state.as_str(), "fingerprint": identity.fingerprint, "keyChanged": identity.key_changed });
+        if identity.approved {
+            let delivery = self.vault_delivery(id, identity.fingerprint.as_deref()).await?;
+            ok.as_object_mut().expect("an object").extend(delivery);
+        }
+        self.send(conn, &ok);
+        if identity.approved {
+            self.send_plugins(conn);
+        }
+        if let Some(entry) = self.state().conns.get_mut(&conn) {
+            entry.linked = true;
+        }
+        self.to_link(json!({ "type": "connected", "conn": conn, "runtimeId": id, "approved": identity.approved, "text": text }));
+        Ok(())
+    }
+
+    fn send_plugins(&self, conn: u64) {
+        let plugins = self.state().plugins.clone();
+        self.send(conn, &json!({ "type": "plugins.update", "plugins": plugins }));
+    }
+
+    async fn on_closed(&self, conn: u64) {
+        let (runtime_id, linked, current) = {
+            let mut state = self.state();
+            let Some(entry) = state.conns.remove(&conn) else { return };
+            let current = entry.runtime_id.as_ref().is_some_and(|id| state.live.get(id).is_some_and(|live| live.conn == conn));
+            if current {
+                state.live.remove(entry.runtime_id.as_deref().unwrap_or_default());
+            }
+            (entry.runtime_id, entry.linked, current)
+        };
+        if let (Some(id), true) = (&runtime_id, current) {
+            if let Err(err) = sqlx::query("update runtimes set status='offline' where id = $1").bind(id).execute(&self.db).await {
+                eprintln!("[server] could not mark runtime {id} offline: {err}");
+            }
+        }
+        if linked {
+            self.to_link(json!({ "type": "closed", "conn": conn }));
+        }
+    }
+
+    /// The sealed vault key, credential ciphertexts and broker-held accounts for one approved runtime.
+    async fn vault_delivery(&self, runtime_id: &str, fingerprint: Option<&str>) -> anyhow::Result<Map<String, Value>> {
+        let mut delivery = Map::new();
+        delivery.insert("vaultKey".into(), vault_envelope_for_runtime(&self.db, runtime_id, fingerprint).await?);
+        delivery.insert("credentials".into(), Value::Array(credential_probes_for_runtime(&self.db, runtime_id, fingerprint).await?));
+        delivery.insert("brokerProfiles".into(), Value::Array(broker_usage_profiles(&self.db).await?));
+        Ok(delivery)
+    }
+
+    /// Send every approved connection a fresh vault copy; a runtime whose wrap
+    /// is missing gets an explicit null, so a stale key cannot outlive its approval.
+    pub async fn push_vault(&self) {
+        let approved: Vec<(String, u64)> = {
+            let state = self.state();
+            state
+                .live
+                .iter()
+                .filter(|(_, live)| live.approved && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|(id, live)| (id.clone(), live.conn))
+                .collect()
+        };
+        for (id, conn) in approved {
+            let delivered = async {
+                let fingerprint: Option<String> =
+                    sqlx::query_scalar("select fingerprint from runtimes where id = $1").bind(&id).fetch_optional(&self.db).await?.flatten();
+                self.vault_delivery(&id, fingerprint.as_deref()).await
+            };
+            match delivered.await {
+                Ok(delivery) => {
+                    let mut update = Map::new();
+                    update.insert("type".into(), "vault.update".into());
+                    update.extend(delivery);
+                    self.send(conn, &Value::Object(update));
+                }
+                Err(err) => eprintln!("[server] could not push the vault to runtime {id}: {err:#}"),
+            }
+        }
+    }
+
+    /// Act on the committed approval of the live connections (all, or one
+    /// runtime's): trust an approved one, close a rejected, removed or
+    /// unapproved one.
+    pub async fn reconcile(&self, runtime_id: Option<&str>) {
+        let entries: Vec<(String, u64, bool)> = self
+            .state()
+            .live
+            .iter()
+            .filter(|(id, _)| runtime_id.is_none_or(|wanted| wanted == id.as_str()))
+            .map(|(id, live)| (id.clone(), live.conn, live.approved))
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        let ids: Vec<&str> = entries.iter().map(|(id, ..)| id.as_str()).collect();
+        let rows: Vec<(String, String)> =
+            match sqlx::query_as("select id, approval_state from runtimes where id = any($1)").bind(&ids).fetch_all(&self.db).await {
+                Ok(rows) => rows,
+                Err(err) => {
+                    eprintln!("[server] could not read runtime approvals: {err}");
+                    return;
+                }
+            };
+        let stored: HashMap<String, String> = rows.into_iter().collect();
+        for (id, conn, approved) in entries {
+            if self.state().live.get(&id).is_none_or(|live| live.conn != conn) {
+                continue;
+            }
+            match stored.get(&id).map(String::as_str) {
+                Some("approved") => {
+                    if !approved {
+                        if let Some(live) = self.state().live.get_mut(&id) {
+                            live.approved = true;
+                        }
+                        self.send_plugins(conn);
+                        self.to_link(json!({ "type": "approval", "conn": conn, "approved": true }));
+                    }
+                }
+                Some("removed") => self.disconnect(&id, conn, 4004, "runtime removed"),
+                Some("rejected") => self.disconnect(&id, conn, 4003, "runtime rejected"),
+                state if approved || state.is_none() => self.disconnect(&id, conn, 4003, "runtime not approved"),
+                _ => {}
+            }
+        }
+    }
+
+    fn disconnect(&self, runtime_id: &str, conn: u64, code: u16, reason: &str) {
+        if let Some(live) = self.state().live.get_mut(runtime_id) {
+            live.approved = false;
+        }
+        self.to_link(json!({ "type": "approval", "conn": conn, "approved": false }));
+        self.close(conn, code, reason);
+    }
+
+    /// Keep the link to the TypeScript API open, reconnecting whenever it drops.
+    pub async fn run_link(self: Arc<Self>, authority: String, token: String) {
+        let mut warned = false;
+        loop {
+            match ws::connect(&authority, LINK_PATH, &[(LINK_HEADER, &token)]).await {
+                Ok(socket) => {
+                    warned = false;
+                    self.serve_link(socket).await;
+                    eprintln!("[server] worker hub: the link to the TypeScript API closed; closing worker connections");
+                    self.drop_link();
+                }
+                Err(err) => {
+                    if !warned {
+                        eprintln!("[server] worker hub: cannot link to the TypeScript API yet ({err:#}); retrying");
+                        warned = true;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn serve_link(&self, socket: Socket) {
+        let (link, mut outgoing) = mpsc::unbounded_channel::<String>();
+        let (mut sink, mut stream) = socket.split();
+        self.state().link = Some(link);
+        let writer = tokio::spawn(async move {
+            while let Some(text) = outgoing.recv().await {
+                if sink.send(Message::text(text)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        while let Some(Ok(message)) = stream.next().await {
+            if let Message::Text(text) = message {
+                self.on_link_frame(text.as_str()).await;
+            }
+        }
+        writer.abort();
+    }
+
+    fn drop_link(&self) {
+        self.ready.send_replace(false);
+        let conns: Vec<u64> = {
+            let mut state = self.state();
+            state.link = None;
+            state.config = None;
+            state.conns.keys().copied().collect()
+        };
+        for conn in conns {
+            self.close(conn, 1012, "control plane restarting");
+        }
+    }
+
+    async fn on_link_frame(&self, text: &str) {
+        let Ok(frame) = serde_json::from_str::<Value>(text) else { return };
+        let conn = frame.get("conn").and_then(Value::as_u64).unwrap_or(0);
+        match frame.get("type").and_then(Value::as_str) {
+            Some("config") => {
+                self.state().config = Some(LinkConfig {
+                    workspace_probe: frame.get("workspaceProbe").and_then(Value::as_str).map(str::to_string),
+                    heartbeat_ms: frame.get("heartbeatMs").cloned().unwrap_or(Value::Null),
+                });
+                self.ready.send_replace(true);
+            }
+            Some("plugins") => {
+                let approved: Vec<u64> = {
+                    let mut state = self.state();
+                    state.plugins = frame.get("plugins").cloned().unwrap_or_else(|| json!([]));
+                    state.live.values().filter(|live| live.approved).map(|live| live.conn).collect()
+                };
+                for conn in approved {
+                    self.send_plugins(conn);
+                }
+            }
+            Some("send") => {
+                if let Some(entry) = self.state().conns.get(&conn).filter(|entry| !entry.closing) {
+                    let _ = entry.out.send(Out::Text(text_or(frame.get("text"), "")));
+                }
+            }
+            Some("close") => {
+                let code = frame.get("code").and_then(Value::as_u64).and_then(|code| u16::try_from(code).ok()).unwrap_or(1000);
+                self.close(conn, code, frame.get("reason").and_then(Value::as_str).unwrap_or(""));
+            }
+            Some("push-vault") => self.push_vault().await,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_re_register_keeps_the_last_model_list_and_the_account_usage() {
+        let previous = json!({
+            "profileUsage": { "p": 1 },
+            "harnesses": [{ "id": "codex", "models": { "status": "ok", "models": [{ "id": "a" }] } }, { "id": "claude", "models": { "status": "ok", "models": [{ "id": "b" }] } }],
+        });
+        let next = json!({ "adapters": ["codex"], "harnesses": [{ "id": "codex" }, { "id": "claude", "models": { "status": "error", "models": [] } }, "odd"] });
+        assert_eq!(
+            preserve_last_known_catalogs(&previous, &next),
+            json!({
+                "adapters": ["codex"],
+                "harnesses": [
+                    { "id": "codex", "models": { "status": "ok", "models": [{ "id": "a" }], "stale": true } },
+                    { "id": "claude", "models": { "status": "error", "models": [{ "id": "b" }], "stale": true, "detail": "The model list could not be refreshed. Showing the last known list, which may be stale." } },
+                    "odd",
+                ],
+                "profileUsage": { "p": 1 },
+            })
+        );
+        assert_eq!(preserve_last_known_catalogs(&Value::Null, &Value::Null), json!({ "harnesses": [] }));
+    }
+}

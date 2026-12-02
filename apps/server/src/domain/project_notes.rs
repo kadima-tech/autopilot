@@ -13,7 +13,7 @@ use autopilot_contracts::note_text::{project_note_excerpt, project_note_title};
 use autopilot_contracts::stream::{hint, StreamHintKind};
 use autopilot_contracts::parse_opt;
 use autopilot_contracts::views::{
-    NoteRestoreState, ProjectNoteCapturedVia, ProjectNoteSummary, ProjectNoteTicketLink, ProjectNoteView,
+    NoteRestoreState, ProjectNoteCapturedVia, ProjectNoteSummary, ProjectNoteTicketLink, ProjectNoteView, ProjectTaskOriginNote,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -109,6 +109,38 @@ fn note_status(value: &str) -> ProjectNoteStatus {
 
 fn restore_state(value: Option<&str>) -> Option<NoteRestoreState> {
     known(value)
+}
+
+/// The note a ticket was promoted from: its link, else the legacy pointer on the note.
+pub async fn project_task_origin_note(db: &PgPool, task_id: &str, project_id: &str) -> sqlx::Result<Option<ProjectTaskOriginNote>> {
+    let linked = sqlx::query(
+        "select n.id, n.title, n.status
+           from project_note_tickets l
+           join project_notes n on n.id = l.note_id and n.project_id = l.project_id
+          where l.task_id = $1 and l.project_id = $2",
+    )
+    .bind(task_id)
+    .bind(project_id)
+    .fetch_optional(db)
+    .await?;
+    let row = match linked {
+        Some(row) => Some(row),
+        None => {
+            sqlx::query("select id, title, status from project_notes where promoted_task_id = $1 and project_id = $2")
+                .bind(task_id)
+                .bind(project_id)
+                .fetch_optional(db)
+                .await?
+        }
+    };
+    row.map(|row| {
+        Ok(ProjectTaskOriginNote {
+            id: row.try_get("id")?,
+            title: row.try_get::<Option<String>, _>("title")?.unwrap_or_default(),
+            status: note_status(&row.try_get::<String, _>("status")?),
+        })
+    })
+    .transpose()
 }
 
 /// Tickets produced by these notes, grouped by note, in the order produced.
@@ -300,7 +332,8 @@ fn too_long(title: &str, body: &str) -> Option<String> {
     None
 }
 
-async fn announce(tx: &mut sqlx::PgConnection, project_id: &str) -> sqlx::Result<()> {
+/// Tell open clients a project's notes changed (the `notes` hint).
+pub async fn announce(tx: &mut sqlx::PgConnection, project_id: &str) -> sqlx::Result<()> {
     let mut fields = serde_json::Map::new();
     fields.insert("projectId".into(), json!(project_id));
     stream::publish(tx, &hint(StreamHintKind::Notes, fields)).await

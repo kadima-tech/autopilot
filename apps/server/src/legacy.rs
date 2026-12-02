@@ -19,6 +19,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 
 use crate::config::{Config, LegacyConfig};
+use crate::domain::worker_hub::LINK_TOKEN_ENV;
 
 /// The schema boot of a large install can take a while; a stuck one should still fail.
 const START_TIMEOUT: Duration = Duration::from_secs(180);
@@ -83,7 +84,9 @@ impl Legacy {
     }
 
     /// Start (or attach to) the TypeScript API and wait until it answers.
-    pub async fn start(config: &Config, database_url: &str) -> Result<Arc<Legacy>> {
+    /// `hub_link` is the secret its worker hub accepts this server's link with
+    /// (`AUTOPILOT_WORKER_HUB=rust`); without one it serves `/api/worker` itself.
+    pub async fn start(config: &Config, database_url: &str, hub_link: Option<&str>) -> Result<Arc<Legacy>> {
         let port = match &config.legacy {
             LegacyConfig::External { url } => {
                 let authority = url.trim_start_matches("http://").to_string();
@@ -107,6 +110,10 @@ impl Legacy {
                 // It stops itself when this server is gone, even after a SIGKILL.
                 ("AUTOPILOT_SUPERVISOR_PID".to_string(), std::process::id().to_string()),
             ]);
+        match hub_link {
+            Some(token) => command.env(LINK_TOKEN_ENV, token),
+            None => command.env_remove(LINK_TOKEN_ENV),
+        };
         let launch = Launch { command: std::sync::Mutex::new(command), port };
         let legacy = Arc::new(Legacy::new(launch.port));
         let child = launch.spawn()?;

@@ -39,7 +39,6 @@ import {
   type DesignQuestion,
   type DesignPrototypeState,
   type DesignPrototypeView,
-  type DesignReviewSummary,
   type DesignReviewView,
   type DesignSessionStage,
   type DesignSessionView,
@@ -863,31 +862,6 @@ function buildView(
   };
 }
 
-function summaryOf(view: DesignReviewView): DesignReviewSummary {
-  return {
-    id: view.id,
-    projectId: view.projectId,
-    projectTaskId: view.projectTaskId,
-    projectTaskTitle: view.projectTaskTitle,
-    designForTaskId: view.designForTaskId,
-    designForTaskTitle: view.designForTaskTitle,
-    intent: view.intent,
-    title: view.title,
-    mode: view.mode,
-    modeLabel: view.modeLabel,
-    packId: view.packId,
-    packName: view.packName,
-    status: view.status,
-    stage: view.stage,
-    designCount: view.designCount,
-    session: view.session,
-    awaitingGate: view.awaitingGate,
-    pinnedSpecVersionId: view.pinnedSpecVersionId,
-    handoffProjectTaskId: view.handoffProjectTaskId,
-    updatedAt: view.updatedAt,
-  };
-}
-
 async function loadVersionRows(db: Db, reviewIds: string[]): Promise<Row[]> {
   if (reviewIds.length === 0) return [];
   const placeholders = reviewIds.map((_, index) => `$${index + 1}`).join(", ");
@@ -950,76 +924,6 @@ export async function loadDesignReviewView(db: Db, reviewId: string): Promise<De
   }));
   view.conversation = buildConversation(row, view.versions, view.gates, view.executions);
   return view;
-}
-
-export async function listDesignReviewSummaries(
-  db: Db,
-  filter: { projectId?: string; projectTaskId?: string; designForTaskId?: string } = {},
-): Promise<DesignReviewSummary[]> {
-  await ensureLegacyDesignReviewsMigrated(db);
-  const where: string[] = [];
-  const params: unknown[] = [];
-  if (filter.projectId) {
-    params.push(filter.projectId);
-    where.push(`r.project_id = $${params.length}`);
-  }
-  // `projectTaskId` is accepted as the feature ticket for compatibility with
-  // the v1 ticket entry: the review is linked by design_for_task_id now.
-  if (filter.projectTaskId) {
-    params.push(filter.projectTaskId);
-    where.push(`(r.project_task_id = $${params.length} or r.design_for_task_id = $${params.length})`);
-  }
-  if (filter.designForTaskId) {
-    params.push(filter.designForTaskId);
-    where.push(`r.design_for_task_id = $${params.length}`);
-  }
-  const rows = await db.rows<Row>(
-    `select r.*, t.title as project_task_title, f.title as design_for_task_title
-       from design_reviews r
-       left join project_tasks t on t.id = r.project_task_id
-       left join project_tasks f on f.id = r.design_for_task_id
-      ${where.length ? `where ${where.join(" and ")}` : ""}
-      order by r.updated_at desc`,
-    params,
-  );
-  if (rows.length === 0) return [];
-  const ids = rows.map((row) => String(row.id));
-  const [versionRows, gateRows, selectionRows] = await Promise.all([
-    loadVersionRows(db, ids),
-    loadGateRows(db, ids),
-    loadSelectionRows(db, ids),
-  ]);
-  const versionsByReview = new Map<string, DesignVersionView[]>();
-  for (const version of versionRows.map(mapVersion)) {
-    const list = versionsByReview.get(version.reviewId) ?? [];
-    list.push(version);
-    versionsByReview.set(version.reviewId, list);
-  }
-  const gatesByReview = new Map<string, DesignGateDecisionView[]>();
-  for (const gate of gateRows.map(mapGate)) {
-    const list = gatesByReview.get(gate.reviewId) ?? [];
-    list.push(gate);
-    gatesByReview.set(gate.reviewId, list);
-  }
-  const selectionsByReview = new Map<string, Row[]>();
-  for (const selection of selectionRows) {
-    const list = selectionsByReview.get(String(selection.review_id)) ?? [];
-    list.push(selection);
-    selectionsByReview.set(String(selection.review_id), list);
-  }
-  return rows.map((row) => {
-    const id = String(row.id);
-    return summaryOf(
-      buildView(
-        row,
-        versionsByReview.get(id) ?? [],
-        gatesByReview.get(id) ?? [],
-        selectionsByReview.get(id) ?? [],
-        row.project_task_title == null ? null : String(row.project_task_title),
-        row.design_for_task_title == null ? null : String(row.design_for_task_title),
-      ),
-    );
-  });
 }
 
 /* ------------------------------------------------------------------ */

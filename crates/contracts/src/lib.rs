@@ -63,6 +63,7 @@ pub mod node_turns;
 pub mod node_harness;
 pub mod workflow_events;
 pub mod prompt_parts;
+pub mod repeat_report;
 pub mod routing;
 pub mod runtime_identity;
 pub mod stages;

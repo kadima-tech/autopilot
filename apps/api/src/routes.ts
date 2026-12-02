@@ -10,12 +10,6 @@ import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
 import { loadConductorImportStatus } from "./domain/conductor";
-import {
-  listDesignReviewSummaries,
-  loadDesignReviewView,
-} from "./domain/design-review";
-import { getProjectTaskView, listProjectTaskViews } from "./domain/project-tasks";
-import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { WorkerHub } from "./domain/worker-hub";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { mintBrokerToken } from "./domain/credential-broker";
@@ -108,31 +102,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/snapshot", async () => loadSnapshot(db));
 
-  /** Reviews attached to a project, a design ticket or the feature it serves. */
-  app.get(
-    "/api/design/reviews",
-    async (
-      req: FastifyRequest<{
-        Querystring: { projectId?: string; projectTaskId?: string; designForTaskId?: string };
-      }>,
-    ) => {
-      return {
-        reviews: await listDesignReviewSummaries(db, {
-          projectId: req.query.projectId?.trim() || undefined,
-          projectTaskId: req.query.projectTaskId?.trim() || undefined,
-          designForTaskId: req.query.designForTaskId?.trim() || undefined,
-        }),
-      };
-    },
-  );
-
-  /** One review with every version, gate decision and pinned spec id. */
-  app.get("/api/design/reviews/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const review = await loadDesignReviewView(db, req.params.id);
-    if (!review) return reply.code(404).send({ error: "unknown design review" });
-    return { review };
-  });
-
   /**
    * A project's environment inventory, current state and production candidate.
    *
@@ -190,37 +159,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  /**
-   * The project-management read model.
-   *
-   * Filters are optional and server-side so a board scoped to several projects
-   * does not have to download the whole board. The web client still filters
-   * instantly while dragging; this is for correctness, not just performance.
-   */
-  app.get(
-    "/api/project-tasks",
-    async (req: FastifyRequest<{ Querystring: { projectId?: string; projectIds?: string } }>) => {
-      const ids = new Set<string>();
-      if (req.query.projectId) ids.add(req.query.projectId);
-      for (const id of (req.query.projectIds ?? "").split(",")) {
-        const trimmed = id.trim();
-        if (trimmed) ids.add(trimmed);
-      }
-      return { tasks: await listProjectTaskViews(db, [...ids]) };
-    },
-  );
-
-  /**
-   * One task with everything the detail view needs. The list endpoint omits the
-   * objective, so opening a task reads it here instead of shipping every
-   * objective with the board.
-   */
-  app.get("/api/project-tasks/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const task = await getProjectTaskView(db, req.params.id);
-    if (!task) return reply.code(404).send({ ok: false, error: "Unknown task" });
-    return { task };
-  });
-
   // Conductor's catalog is read on demand, never cached across process starts:
   // the user can keep working in Conductor while Autopilot is open.
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
@@ -266,18 +204,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       providers: await detectProviders(req.query.refresh === "1"),
     }),
   );
-
-  /**
-   * The ticket and starting context of the workstream's latest run,
-   * read-only, with whether the live ticket has changed since. A run that
-   * predates capture reports a missing context instead of live settings.
-   */
-  app.get("/api/workstreams/:id/task-snapshot", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!(await db.one(`select 1 from workstreams where id = $1`, [req.params.id]))) {
-      return reply.code(404).send({ error: "not found" });
-    }
-    return { ok: true, ...(await workstreamTaskSnapshot(db, req.params.id)) };
-  });
 
   /**
    * Live change-request state. Mergeability is provider state, not event state,

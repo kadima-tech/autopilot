@@ -3,7 +3,15 @@
 //! which stays there too: the board's start path still calls it.
 
 use autopilot_contracts::js;
+use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, Row};
+
+/// A recorded design skip on a ticket row (`designSkipFromRow`), or null.
+pub fn design_skip_from_row(row: &Map<String, Value>) -> Value {
+    let Some(at) = row.get("design_skipped_at").filter(|at| !at.is_null()) else { return Value::Null };
+    let text = |key: &str| js::to_string(row.get(key)).unwrap_or_default();
+    json!({ "reason": text("design_skip_reason"), "skippedBy": text("design_skipped_by"), "skippedAt": at })
+}
 
 /// Only an existing, non-cancelled design ticket blocks, until its review is
 /// approved, handed off or pins a spec, or the feature carries the spec or a skip.

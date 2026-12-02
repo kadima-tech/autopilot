@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CREDENTIAL_AEAD_ALGORITHM } from "@autopilot/contracts";
+import { CREDENTIAL_AEAD_ALGORITHM, type RunContextSnapshot } from "@autopilot/contracts";
+import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { captureRunContextSnapshot, type CaptureRunContextInput } from "./run-context-snapshot";
-import { workstreamTaskSnapshot } from "./run-task-snapshot";
+
+/** The context stored on the run, as the server's `task-snapshot` route reads it. */
+async function storedContext(db: Db): Promise<RunContextSnapshot | null> {
+  const row = await db.one<{ context_snapshot: RunContextSnapshot | null }>(`select context_snapshot from runs where id = 'run_1'`);
+  return row?.context_snapshot ?? null;
+}
 
 const credential = {
   profileId: "prof_1",
@@ -133,9 +139,7 @@ test("the snapshot records the prompt, instructions, design, tools, credentials 
   await db.rows(`insert into tool_approval_rules (project_id, rule) values ('p1', 'bash:docker compose')`);
   await captureRunContextSnapshot(db, input());
 
-  const read = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(read.contextState, "captured");
-  const context = read.context!;
+  const context = (await storedContext(db))!;
   assert.equal(context.prompt.title, "Fix checkout");
   assert.match(context.prompt.objective, /pnpm dev/);
   assert.deepEqual(context.prompt.parts, ["rules.worktree", "design.handoff", "tool.pr", "tool.image", "tool.memory"]);
@@ -189,28 +193,8 @@ test("a re-lease keeps the first context, and later project settings do not rewr
   await db.rows(`update tool_grants set revoked_at = now() where id = 'tg_pr'`);
   await captureRunContextSnapshot(db, input({ task: { ...input().task, objective: "rewritten" } }));
 
-  const context = (await workstreamTaskSnapshot(db, "ws_1")).context!;
+  const context = (await storedContext(db))!;
   assert.match(context.prompt.objective, /pnpm dev/);
   assert.equal(context.projectInstructions.entries.find((entry) => entry.key === "run")?.value, "pnpm dev");
   assert.ok(context.tools.granted.some((tool) => tool.id === "pr.open"));
-});
-
-test("a run without capture is missing, a queued run is pending, and no run is none", async (t) => {
-  const db = await fixture(t);
-  const queued = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(queued.contextState, "pending");
-  assert.equal(queued.context, null);
-
-  await db.rows(`update runs set status = 'completed', finished_at = now() where id = 'run_1'`);
-  const old = await workstreamTaskSnapshot(db, "ws_1");
-  assert.equal(old.contextState, "missing");
-  assert.equal(old.context, null);
-
-  await db.exec(`
-    insert into workstreams (id, project_id, title, objective, status, branch, base_branch)
-      values ('ws_none','p1','No run','No run','queued','agent/none','main');
-  `);
-  const none = await workstreamTaskSnapshot(db, "ws_none");
-  assert.equal(none.contextState, "none");
-  assert.equal(none.runId, null);
 });

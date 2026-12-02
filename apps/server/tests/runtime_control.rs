@@ -1,6 +1,8 @@
-//! What the Rust server decides reaches the worker connections the
-//! TypeScript hub holds: a revocation even if its notification was sent
-//! while the bridge was reconnecting, and a vault push after a broker write.
+//! What the Rust server decides reaches the worker connections: through the
+//! stream bridge to the TypeScript hub (`AUTOPILOT_WORKER_HUB=typescript`), a
+//! revocation even if its notification was sent while the bridge was
+//! reconnecting; and a vault push after a broker write, whichever hub holds
+//! the connection.
 
 mod support;
 
@@ -10,7 +12,7 @@ use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdout};
 
 use serde_json::json;
-use support::{repo_root, start, Database, Server, Side, TOKEN};
+use support::{repo_root, start_with, Database, Server, Side, TOKEN};
 
 /// An approved worker connected to `server`, waiting for what `expect` names.
 async fn approved_worker(server: &Server, expect: &str) -> (Child, Lines<BufReader<ChildStdout>>) {
@@ -32,7 +34,7 @@ async fn approved_worker(server: &Server, expect: &str) -> (Child, Lines<BufRead
 async fn a_revocation_missed_during_reconnect_still_disconnects_the_worker() {
     let Some(database) = Database::open().await else { return };
     let db = database.pool().await;
-    let server = start(&database.data_dir(), &database.url).await;
+    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
     let (mut worker, _output) = approved_worker(&server, "revocation").await;
 
     // Drop the actual LISTEN connection, then commit the operator's decision
@@ -56,9 +58,15 @@ async fn a_revocation_missed_during_reconnect_still_disconnects_the_worker() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn connecting_a_subscription_account_pushes_the_vault_to_connected_workers() {
+    for hub in ["typescript", "rust"] {
+        vault_push(hub).await;
+    }
+}
+
+async fn vault_push(hub: &str) {
     let Some(database) = Database::open().await else { return };
     let db = database.pool().await;
-    let server = start(&database.data_dir(), &database.url).await;
+    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
     let wrap = json!({ "v": 1, "alg": "hkdf-sha256+xchacha20poly1305-ietf", "salt": "c2FsdA", "nonce": "bm9uY2U", "ciphertext": "Y2lwaGVy" });
     sqlx::query("insert into credential_vaults (id, recovery_wrap) values ('vault_install', $1)").bind(&wrap).execute(&db).await.unwrap();
     let (mut worker, mut output) = approved_worker(&server, "vault").await;

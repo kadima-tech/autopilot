@@ -64,6 +64,9 @@ test("core routes answer as documented", async (t) => {
   // The worker's socket: a plain GET is not served, and without the token it is refused first.
   assert.equal((await call("get", "/api/worker")).status, 404);
   assert.equal((await api.call("get", "/api/worker")).status, 401);
+  // The worker hub's link is never reachable on the public port.
+  assert.equal((await call("get", "/api/internal/worker-hub")).status, 404);
+  assert.equal((await api.call("get", "/api/internal/worker-hub")).status, 401);
 
   api.done();
 });

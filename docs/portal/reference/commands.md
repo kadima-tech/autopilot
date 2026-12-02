@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-104 command types, 25 of them served by Rust.
+104 command types, 31 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -757,7 +757,7 @@ Set or clear the worker harness/account/model this ticket starts on.
 
 This records a choice; it never starts, approves, retries or merges work. A null adapter returns the ticket to the project worker default.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -772,7 +772,7 @@ Assign or unassign a planning task.
 
 The assignee is provider-neutral in the contract. For a Linear-backed task the id is the Linear user id, so a local assignment can be pushed back to the ticket without a display-name lookup.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -787,7 +787,7 @@ Hide an imported ticket from the board's default view.
 
 This is display state, never a workflow state: it does not change status, cancel or delete the ticket, or touch the external issue. Local tickets have no external origin to ignore, so the server rejects them.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -811,7 +811,7 @@ Served by the TypeScript API.
 
 ### projectTask.delete
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1075,7 +1075,7 @@ Change how many directions the next directions iteration should produce.
 
 This edits only unstarted work: it never rewrites an earlier set, and it refuses while a stage is running or after the review is handed off.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1088,7 +1088,7 @@ Keep or discard one direction in the latest directions iteration.
 
 This is a carry-forward decision, not a gate. It is refused once G2 has chosen a direction so reviewed sessions cannot be rewritten.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

@@ -1,0 +1,141 @@
+[
+  {
+    "step": "GET /api/workstreams/ws_b1/task-snapshot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "changed": false,
+      "context": {
+        "design": null
+      },
+      "contextState": "captured",
+      "current": {
+        "id": "ptask_feat",
+        "projectId": "proj_notes",
+        "title": "Pin notes"
+      },
+      "designMissing": null,
+      "ok": true,
+      "runId": "run_b1",
+      "runStatus": "completed",
+      "snapshot": {
+        "fingerprint": "8f4ad516121f875ebce9d574bb784d106c9b3afcb518f79d006380e7e25a5fce",
+        "taskId": "ptask_feat"
+      },
+      "taskId": "ptask_feat"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_b2/task-snapshot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "changed": false,
+      "context": null,
+      "contextState": "pending",
+      "current": {
+        "id": "ptask_feat",
+        "projectId": "proj_notes",
+        "title": "Pin notes"
+      },
+      "designMissing": null,
+      "ok": true,
+      "runId": "run_b2b",
+      "runStatus": "queued",
+      "snapshot": null,
+      "taskId": "ptask_feat"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_b3/task-snapshot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "changed": false,
+      "context": {
+        "design": 1.0
+      },
+      "contextState": "captured",
+      "current": {
+        "id": "ptask_lin",
+        "projectId": "proj_notes",
+        "title": "From Linear"
+      },
+      "designMissing": null,
+      "ok": true,
+      "runId": "run_b3",
+      "runStatus": "completed",
+      "snapshot": null,
+      "taskId": "ptask_lin"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_b4/task-snapshot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "changed": true,
+      "context": null,
+      "contextState": "missing",
+      "current": {
+        "id": "ptask_spec",
+        "projectId": "proj_notes",
+        "title": "Spec attached"
+      },
+      "designMissing": "",
+      "ok": true,
+      "runId": "run_b4",
+      "runStatus": "failed",
+      "snapshot": {
+        "fingerprint": "stale",
+        "taskId": "ptask_spec"
+      },
+      "taskId": "ptask_spec"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_none/task-snapshot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "changed": false,
+      "context": null,
+      "contextState": "none",
+      "current": null,
+      "designMissing": null,
+      "ok": true,
+      "runId": null,
+      "runStatus": null,
+      "snapshot": null,
+      "taskId": null
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_lost/task-snapshot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "changed": true,
+      "context": null,
+      "contextState": "missing",
+      "current": null,
+      "designMissing": null,
+      "ok": true,
+      "runId": "run_lost",
+      "runStatus": "completed",
+      "snapshot": {
+        "fingerprint": "x",
+        "taskId": "ptask_deleted"
+      },
+      "taskId": "ptask_deleted"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_missing/task-snapshot",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  }
+]

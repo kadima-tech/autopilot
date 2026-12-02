@@ -17,7 +17,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
-use crate::domain::{app_settings, client_devices, configuration, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
+use crate::domain::project_tasks::{self, TicketWrite};
+use crate::domain::{app_settings, client_devices, configuration, design_review, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
 use crate::stream;
 
 /// The command types this server runs.
@@ -33,6 +34,10 @@ pub const PORTED: &[&str] = &[
     "projectNote.restore",
     "projectNote.transfer",
     "projectTask.skipDesign",
+    "projectTask.ignore",
+    "projectTask.worker",
+    "projectTask.assign",
+    "projectTask.delete",
     "note.capture.ack",
     "harness.profile.create",
     "harness.profile.update",
@@ -47,6 +52,8 @@ pub const PORTED: &[&str] = &[
     "config.value.save",
     "config.value.revoke",
     "workstream.unarchive",
+    "design.count.set",
+    "design.direction.decide",
 ];
 
 pub fn is_ported(kind: &str) -> bool {
@@ -136,6 +143,10 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Err(error) => refused(error),
         },
         CommandInput::ProjectTaskSkipDesign(input) => answer(design_tickets::skip_design_gate(db, input, SETTINGS_ACTOR).await?),
+        CommandInput::ProjectTaskIgnore(input) => answer(project_tasks::write_ticket(db, TicketWrite::Ignore(input)).await?),
+        CommandInput::ProjectTaskWorker(input) => answer(project_tasks::write_ticket(db, TicketWrite::Worker(input)).await?),
+        CommandInput::ProjectTaskAssign(input) => answer(project_tasks::write_ticket(db, TicketWrite::Assign(input)).await?),
+        CommandInput::ProjectTaskDelete(input) => answer(project_tasks::delete_ticket(db, &input.task_id).await?),
         CommandInput::NoteCaptureAck(input) => match note_capture::acknowledge(db, &input.capture_id).await? {
             Some(capture) => done(json!({ "capture": capture })),
             None => refused("Unknown note capture"),
@@ -200,6 +211,8 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             answer(revoked.map(|request| json!({ "request": request })))
         }
         CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
+        CommandInput::DesignCountSet(input) => answer(design_review::set_design_count(db, input).await?),
+        CommandInput::DesignDirectionDecide(input) => answer(design_review::decide_design_direction(db, input, SETTINGS_ACTOR).await?),
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }

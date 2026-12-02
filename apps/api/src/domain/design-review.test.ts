@@ -10,7 +10,7 @@ import type { Db } from "../db";
 import { CommandService } from "./commands";
 import { DesignChatHandler } from "./chat/handlers/design";
 import { DesignAgentService } from "./design-agent";
-import { loadDesignReviewView, listDesignReviewSummaries, runDesignStage } from "./design-review";
+import { loadDesignReviewView, runDesignStage } from "./design-review";
 import { EventStore } from "./store";
 import { configureAccount, openMemoryDb, seedAccounts } from "../db/testing";
 import { fakeRepos } from "./testing";
@@ -380,12 +380,11 @@ test("reviews are attached to a project and ticket without creating a board colu
 
   const started = await start(commands, { projectTaskId: "ptask_source" });
   const review = reviewOf(started);
-  const summaries = await listDesignReviewSummaries(db, { projectTaskId: "ptask_source" });
-  assert.equal(summaries.length, 1);
-  assert.equal(summaries[0]?.designForTaskId, "ptask_source");
-  assert.notEqual(summaries[0]?.projectTaskId, "ptask_source", "the summary is owned by the design ticket");
-  assert.equal(summaries[0]?.status, "in_progress");
-  assert.equal(summaries[0]?.packName, null);
+  const view = await loadDesignReviewView(db, review.id);
+  assert.equal(view?.designForTaskId, "ptask_source");
+  assert.notEqual(view?.projectTaskId, "ptask_source", "the review is owned by the design ticket");
+  assert.equal(view?.status, "in_progress");
+  assert.equal(view?.packName, null);
 
   const source = await db.one<any>(`select status from project_tasks where id = 'ptask_source'`);
   assert.equal(source?.status, "backlog");
