@@ -3,20 +3,17 @@ import type { Db } from "../db";
 import type { CommandService } from "../domain/commands";
 import type { PlanningService } from "../domain/planning";
 import { PLUGIN_TOOL_PATH, checkToolAccess, pluginTool } from "../domain/tools";
-import { loadWorkspace } from "../domain/workspace";
 import type { PluginRuntime } from "./runtime";
 
 /**
- * The plugin-facing routes: the workspace configuration with each plugin's
- * server status, and the one endpoint every plugin tool is called through.
+ * The one endpoint every plugin tool is called through. The workspace
+ * configuration (`GET /api/workspace`) is the Rust server's.
  */
 export function registerPluginRoutes(
   app: FastifyInstance,
   deps: { db: Db; runtime: PluginRuntime; commands: CommandService; planning: PlanningService },
 ): void {
   const { db, runtime, commands, planning } = deps;
-
-  app.get("/api/workspace", async () => ({ ...(await loadWorkspace(db)), plugins: await runtime.plugins() }));
 
   /*
    * A plugin tool call from a run. The route is public like the other agent

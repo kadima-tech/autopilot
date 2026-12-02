@@ -127,7 +127,6 @@ export class PluginRuntime {
   private tools = new Map<string, LiveTool>();
   private status = new Map<string, PluginServerStatus>();
   private packages: WorkerPluginPackage[] = [];
-  private provides = new Map<string, PluginProvides>();
   private reloading: Promise<void> = Promise.resolve();
   /** The built-in plugins whose routes are registered; routes cannot be removed, so each registers once. */
   private routed = new Set<string>();
@@ -152,15 +151,6 @@ export class PluginRuntime {
 
   private log(pluginId: string, message: string): void {
     (this.options.log ?? console.log)(`[plugin ${pluginId}] ${message}`);
-  }
-
-  /** The installed plugins with how each one's server half is doing. */
-  async plugins(): Promise<InstalledPlugin[]> {
-    return (await listPlugins(this.db)).map((plugin) => {
-      const server = this.status.get(plugin.manifest.id);
-      const provides = this.provides.get(plugin.manifest.id);
-      return { ...plugin, ...(server ? { server } : {}), ...(provides ? { provides } : {}) };
-    });
   }
 
   serverStatus(pluginId: string): PluginServerStatus | null {
@@ -269,6 +259,13 @@ export class PluginRuntime {
       tools: entries.map((entry) => entry.key),
       trackers: trackersInEffect().map((driver) => ({ provider: driver.provider, label: driver.label })),
       forges: forgesInEffect().map((forge) => ({ id: forge.id, label: forge.label, remoteHostsContaining: [...(forge.remoteHostsContaining ?? [])] })),
+      plugins: Object.fromEntries(
+        installed.map(({ manifest: { id } }) => {
+          const server = status.get(id);
+          const provided = provides.get(id);
+          return [id, { ...(server ? { server } : {}), ...(provided ? { provides: provided } : {}) }];
+        }),
+      ),
     });
     await publishIntegrationViews(this.db);
     setHarnessDefinitions(harnesses);
@@ -279,7 +276,6 @@ export class PluginRuntime {
     this.tools = tools;
     this.status = status;
     this.packages = packages;
-    this.provides = provides;
     this.options.onReload?.();
   }
 

@@ -100,8 +100,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     };
   });
 
-  app.get("/api/snapshot", async () => loadSnapshot(db));
-
   /**
    * A project's environment inventory, current state and production candidate.
    *

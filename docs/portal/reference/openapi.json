@@ -40710,8 +40710,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workspace.rs",
         "security": [
           {
             "operatorToken": []
@@ -42999,8 +42999,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/plugins/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/workspace.rs",
         "security": [
           {
             "operatorToken": []

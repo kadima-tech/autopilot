@@ -36,7 +36,7 @@ import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, 
 export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import type { VirtualDesktopKind, VirtualDesktopOp, VirtualDesktopViewerOp } from "./virtual-desktop";
-import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
+import { Layout, PluginManifest, PluginSource, type PluginProvides, type PluginServerStatus, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
 export * from "./attachments";
@@ -3293,6 +3293,8 @@ export interface PluginsInEffect {
   trackers: { provider: string; label: string }[];
   /** The forges in effect, in registration order; the local fallback is implied. */
   forges: { id: string; label: string; remoteHostsContaining: string[] }[];
+  /** Each installed plugin's server status after the last reload and what it registered, by plugin id. */
+  plugins: Record<string, { server?: PluginServerStatus; provides?: PluginProvides }>;
 }
 
 /**
