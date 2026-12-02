@@ -9,7 +9,8 @@
 //!
 //! A `runtime-control` message is not for clients: it tells the worker hub,
 //! which holds the runtimes' live connections in the TypeScript API, about a
-//! decision this server made about one of them.
+//! decision this server made about one of them. A `ticket-access` message
+//! tells its planning service that a project was granted a value.
 
 use serde_json::{json, Map, Value};
 
@@ -69,6 +70,12 @@ pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Op
     message
 }
 
+/// A value was granted to this project: the planning service, still in the
+/// TypeScript API, starts the tickets it unblocked (`ticketAccessChanged`).
+pub fn ticket_access(project_id: &str) -> Value {
+    json!({ "kind": "ticket-access", "projectId": project_id })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +95,6 @@ mod tests {
             json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "disconnect", "code": 4003, "reason": "runtime rejected" })
         );
         assert_eq!(runtime_control("rt_1", RuntimeControlAction::Approved, None), json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "approved" }));
+        assert_eq!(ticket_access("p1"), json!({ "kind": "ticket-access", "projectId": "p1" }));
     }
 }

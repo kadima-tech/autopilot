@@ -12,7 +12,8 @@
  *
  * A `runtime-control` message is not for clients: it tells the worker hub,
  * which holds the runtimes' live connections in the TypeScript API, about a
- * decision the Rust server made about one of them.
+ * decision the Rust server made about one of them. A `ticket-access` message
+ * tells its planning service that a project was granted a value.
  */
 
 export const STREAM_NOTIFY_CHANNEL = "autopilot_stream";
@@ -44,8 +45,15 @@ export interface RuntimeControlMessage {
   reason?: string;
 }
 
+/** A project was granted a value: start the tickets it unblocked (`ticketAccessChanged`). */
+export interface TicketAccessMessage {
+  kind: "ticket-access";
+  projectId: string;
+}
+
 export type BridgedStreamMessage =
   | RuntimeControlMessage
+  | TicketAccessMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
   /** A chat's turn or cards changed without a stored row; clients refetch its view. */
@@ -72,6 +80,9 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
       ...(typeof message.code === "number" ? { code: message.code } : {}),
       ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
     };
+  }
+  if (message.kind === "ticket-access") {
+    return typeof message.projectId === "string" && message.projectId ? { kind: "ticket-access", projectId: message.projectId } : null;
   }
   if (message.kind === "chat") {
     if (typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0) {

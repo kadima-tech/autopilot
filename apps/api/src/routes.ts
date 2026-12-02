@@ -22,7 +22,6 @@ import { workstreamTaskSnapshot } from "./domain/run-task-snapshot";
 import type { NoteCaptureService } from "./domain/note-capture";
 import type { WorkerHub } from "./domain/worker-hub";
 import { completeSetupStep, revokeAccess, storeAccessCredential } from "./domain/access-grants";
-import { listProjectMcps } from "./domain/project-mcps";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { listGrants } from "./domain/access-grant-store";
 import { listAccessInventory } from "./domain/access-inventory";
@@ -224,17 +223,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const project = await db.one(`select id from projects where id = $1`, [req.params.id]);
     if (!project) return reply.code(404).send({ error: "not found" });
     return { vault: await getProjectVault(db, req.params.id) };
-  });
-
-  /**
-   * The project's MCP servers for its MCPs tab: each one's state, which of its
-   * credentials are stored (never a value) and the agents granted it, plus the
-   * agents the project can grant. Writes are the `project.mcp.*` commands.
-   */
-  app.get("/api/projects/:id/mcps", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const view = await listProjectMcps(db, req.params.id);
-    if (!view) return reply.code(404).send({ ok: false, error: "Unknown project" });
-    return view;
   });
 
   /**

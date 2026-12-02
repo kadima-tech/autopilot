@@ -46,7 +46,9 @@ fn free_port() -> u16 {
 
 pub async fn start(data_dir: &Path, database_url: &str) -> Server {
     let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_autopilot-server"))
+    // A target directory shared by several checkouts can hold another checkout's build here.
+    let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
+    let child = Command::new(binary)
         .current_dir(repo_root())
         .env("DATA_DIR", data_dir)
         .env("PORT", port.to_string())
