@@ -2850,7 +2850,8 @@
     "approved",
     "limit",
     "disconnect",
-    "push-vault"
+    "push-vault",
+    "cancel-run"
   ],
   "RUNTIME_FINGERPRINT_BYTES": 10,
   "RUNTIME_FINGERPRINT_DOMAIN": "autopilot.runtime-key.v1",

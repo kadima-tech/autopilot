@@ -10,11 +10,12 @@
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::CommandInput;
 use autopilot_contracts::configuration::ConfigurationRequestView;
-use autopilot_contracts::stream::{ticket_access, StreamHintKind};
+use autopilot_contracts::stream::{cancel_run, ticket_access, StreamHintKind};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::domain::project_notes::{self, Step};
+use crate::domain::projector::lock_workstream;
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
@@ -52,6 +53,8 @@ pub const PORTED: &[&str] = &[
     "config.value.save",
     "config.value.revoke",
     "workstream.unarchive",
+    "run.cancel",
+    "run.message",
     "design.count.set",
     "design.direction.decide",
 ];
@@ -107,6 +110,40 @@ pub async fn unarchive_workstream(db: &PgPool, workstream_id: &str, actor_id: &s
     append_workstream(&mut tx, workstream_id, &[("workstream.unarchived", json!({ "reason": "restored by user" }))], actor_id).await?;
     tx.commit().await?;
     Ok(done(json!({ "workstreamId": workstream_id, "archived": false, "branch": branch })))
+}
+
+async fn run_workstream(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("select workstream_id from runs where id = $1").bind(run_id).fetch_optional(tx).await
+}
+
+/// `cancelRun`: record the cancellation and have the worker holding the
+/// run's lease told to stop. The TypeScript hub sends that, on the stream
+/// bridge's `cancel-run`, whichever side holds the socket: it alone knows
+/// whether a steering stop asked the worker to keep its work.
+pub async fn cancel_run_command(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Value> {
+    let mut tx = db.begin().await?;
+    let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(refused("Unknown run")) };
+    lock_workstream(&mut tx, &workstream_id).await?;
+    let cancelling: Option<String> =
+        sqlx::query_scalar("update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id")
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if cancelling.is_some() {
+        append_workstream(&mut tx, &workstream_id, &[("run.cancelled", json!({ "runId": run_id, "reason": "cancelled by user" }))], actor_id).await?;
+    }
+    stream::publish(&mut tx, &cancel_run(run_id)).await?;
+    tx.commit().await?;
+    Ok(json!({ "ok": true }))
+}
+
+/// `messageRun`: a message for a run, recorded on its workstream.
+pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) -> anyhow::Result<Value> {
+    let mut tx = db.begin().await?;
+    let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(refused("Unknown run")) };
+    append_workstream(&mut tx, &workstream_id, &[("user.message", json!({ "runId": run_id, "text": text, "attachments": [] }))], actor_id).await?;
+    tx.commit().await?;
+    Ok(json!({ "ok": true }))
 }
 
 /// Run one ported command. A type that is not ported is a programming error:
@@ -211,6 +248,8 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             answer(revoked.map(|request| json!({ "request": request })))
         }
         CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
+        CommandInput::RunCancel(input) => cancel_run_command(db, &input.run_id, SETTINGS_ACTOR).await?,
+        CommandInput::RunMessage(input) => message_run(db, &input.run_id, &input.text, SETTINGS_ACTOR).await?,
         CommandInput::DesignCountSet(input) => answer(design_review::set_design_count(db, input).await?),
         CommandInput::DesignDirectionDecide(input) => answer(design_review::decide_design_direction(db, input, SETTINGS_ACTOR).await?),
         other => anyhow::bail!("{} is not run by this server", other.kind()),

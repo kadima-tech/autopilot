@@ -2682,6 +2682,8 @@ export const MIGRATIONS: string[] = [
  error text,
  primary key (workstream_id, kind)
 );`,
+  // Both processes read and expire the active leases every second (lease-fence.ts).
+  `create index if not exists leases_active_idx on leases (expires_at) where status = 'active'`,
 ];
 
 /**

@@ -48,6 +48,8 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
+  /** The server expired a workstream lease this runtime held. */
+  released(runtimeId: string, workstreamId: string): void;
 }
 
 /** Accepts the Rust server's link on the API's own port and turns its frames into worker events. */
@@ -92,13 +94,17 @@ export class HubLink {
     this.dropSockets();
     this.ws = ws;
     ws.on("message", (raw: Buffer) => {
-      let frame: { type?: string; conn?: number; approved?: boolean; text?: string };
+      let frame: { type?: string; conn?: number; approved?: boolean; text?: string; runtimeId?: string; workstreamId?: string };
       try {
         frame = JSON.parse(String(raw));
       } catch {
         return;
       }
       const conn = Number(frame.conn);
+      if (frame.type === "released") {
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        return;
+      }
       if (frame.type === "connected") {
         let socket = this.sockets.get(conn);
         if (!socket) {

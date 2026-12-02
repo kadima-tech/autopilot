@@ -1,10 +1,12 @@
-//! The worker hub's connection half (`AUTOPILOT_WORKER_HUB=rust`): it holds
-//! every worker's socket, admits a `hello` (token, device key, approval, a
-//! second process under one runtime id), keeps the `runtimes` row online,
-//! sends `hello.ok` with the vault copy, acts on the operator's decisions and
-//! pushes the vault. The runs (leases, dispatch, the turn sources and the
-//! requests that wait for an answer) are still the TypeScript `WorkerHub`'s,
-//! which it reaches over the link; see "The worker hub" in `docs/server.md`.
+//! The worker hub with `AUTOPILOT_WORKER_HUB=rust`: it holds every worker's
+//! socket, admits a `hello` (token, device key, approval, a second process
+//! under one runtime id), keeps the `runtimes` row online, sends `hello.ok`
+//! with the vault copy, acts on the operator's decisions and pushes the
+//! vault. It owns the workstream leases' fence, renewal, heartbeats, expiry,
+//! adoption and rebuild at boot (`domain/lease_fence.rs`). Granting a lease,
+//! dispatch, the turn sources, a run's events and completion and the requests
+//! that wait for an answer are still the TypeScript `WorkerHub`'s, which it
+//! reaches over the link; see "The worker hub" in `docs/server.md`.
 //! With `AUTOPILOT_WORKER_HUB=typescript` none of this runs and
 //! `apps/api/src/domain/worker-hub.ts` answers hellos itself.
 
@@ -14,7 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use autopilot_contracts::js;
-use autopilot_contracts::worker_protocol::WORKER_PROTOCOL_VERSION;
+use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -25,6 +27,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::broker_usage_profiles;
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
+use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::ws::{self, Message, Socket};
@@ -43,6 +46,9 @@ const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
 const LINK_WAIT: Duration = Duration::from_secs(30);
 /// How long a closed socket waits for the worker's close reply, as the `ws` package did.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often expiry looks again while a lease is held, and while none is.
+const EXPIRY_TICK: Duration = Duration::from_secs(1);
+const EXPIRY_IDLE: Duration = Duration::from_secs(5);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -263,8 +269,67 @@ impl WorkerHub {
             }
             return;
         }
-        if self.state().conns.get(&conn).is_some_and(|entry| entry.runtime_id.is_some()) {
-            self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
+        let Some(runtime_id) = self.state().conns.get(&conn).and_then(|entry| entry.runtime_id.clone()) else { return };
+        let lease = read_lease_message(message.get("type"), message.get("surface")).filter(|lease| lease.agent.as_deref() == Some("workstream"));
+        if let Some(lease) = lease {
+            if !self.fenced(conn, &runtime_id, lease.kind, &message).await {
+                return;
+            }
+        }
+        self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
+    }
+
+    /// Fence and renew a workstream lease message. A stale one writes
+    /// nothing and gets the error that makes the worker abandon the run; a
+    /// heartbeat is answered here. True when the TypeScript hub should see it.
+    async fn fenced(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) -> bool {
+        let outcome = async {
+            let Some(lease) = lease_fence::fence_lease(&self.db, runtime_id, &Fence::of(message)).await? else { return Ok(None) };
+            if kind == LeaseMessageKind::Heartbeat {
+                lease_fence::heartbeat(&self.db, runtime_id, &lease).await?;
+            }
+            anyhow::Ok(Some(lease))
+        };
+        match outcome.await {
+            Ok(None) => {
+                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                self.error(conn, &format!("stale lease epoch for run {run}"));
+                false
+            }
+            Ok(Some(_)) => kind != LeaseMessageKind::Heartbeat,
+            Err(err) => {
+                self.error(conn, &format!("{err:#}"));
+                false
+            }
+        }
+    }
+
+    /// Rebuild the workstream leases after a restart; before any worker is admitted.
+    pub async fn recover_leases(&self) {
+        match lease_fence::recover(&self.db, "the platform restarted while this run was in flight").await {
+            Ok(0) => {}
+            Ok(marked) => println!("[server] marked {marked} in-flight run(s) for recovery after a restart"),
+            Err(err) => eprintln!("[server] could not rebuild the workstream leases: {err:#}"),
+        }
+    }
+
+    /// End leases whose time ran out, for as long as the server runs, and
+    /// tell the TypeScript hub which slots they freed.
+    pub async fn run_expiry(self: Arc<Self>) {
+        loop {
+            match lease_fence::expire(&self.db).await {
+                Ok(ended) => {
+                    for turn in ended {
+                        self.to_link(json!({ "type": "released", "runtimeId": turn.runtime_id, "workstreamId": turn.workstream_id }));
+                    }
+                }
+                Err(err) => eprintln!("[server] expiring workstream leases failed: {err:#}"),
+            }
+            let wait = match lease_fence::next_expiry(&self.db).await {
+                Ok(Some(seconds)) => Duration::from_secs_f64(seconds.clamp(0.05, EXPIRY_TICK.as_secs_f64())),
+                _ => EXPIRY_IDLE,
+            };
+            tokio::time::sleep(wait).await;
         }
     }
 
@@ -374,6 +439,15 @@ impl WorkerHub {
         self.send(conn, &ok);
         if identity.approved {
             self.send_plugins(conn);
+            let incarnation = self.state().live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
+            let active_runs: Option<Vec<String>> = message
+                .get("activeRuns")
+                .and_then(Value::as_array)
+                .map(|runs| runs.iter().filter_map(Value::as_str).map(str::to_string).collect());
+            let adopted = lease_fence::adopt(&self.db, id, incarnation.as_deref(), active_runs.as_deref()).await?;
+            if adopted > 0 {
+                eprintln!("[server] worker {id} re-adopted {adopted} in-flight run(s)");
+            }
         }
         if let Some(entry) = self.state().conns.get_mut(&conn) {
             entry.linked = true;

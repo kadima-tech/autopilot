@@ -262,9 +262,9 @@ async function eventTypes(db: Db, runId: string): Promise<string[]> {
   return rows.map((row) => row.type);
 }
 
-/** Leases live in the hub's memory; this ages one past its TTL without waiting a minute. */
-function expireInMemory(hub: WorkerHub, runId: string) {
-  hub.expireLeaseNow(runId);
+/** Ages one lease past its TTL without waiting a minute. */
+function expireLease(hub: WorkerHub, runId: string): Promise<void> {
+  return hub.expireLeaseNow(runId);
 }
 
 test("a write carrying a stale lease epoch is rejected and not recorded", async (t) => {
@@ -322,7 +322,7 @@ test("a re-leased run fences out the worker holding the previous epoch", async (
   const zombie = await f.connect("rt_a");
   const first = await zombie.next(isLease);
 
-  expireInMemory(f.hub, "run_1");
+  await expireLease(f.hub, "run_1");
   f.hub.wake();
   const second = await zombie.next(isLease);
   await until(async () => (await eventTypes(f.db, "run_1")).includes("run.interrupted"));
@@ -351,7 +351,7 @@ test("an expired lease is recorded, reclaimed by the same run, and resumed", asy
   const worker = await f.connect("rt_a");
   const lease = await worker.next(isLease);
 
-  expireInMemory(f.hub, "run_1");
+  await expireLease(f.hub, "run_1");
   f.hub.wake();
   const resumed = await worker.next(isLease);
   await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
@@ -591,7 +591,7 @@ test("recovery is bounded and parks the run with one explicit resume action", as
   const lease = await worker.next(isLease);
   await f.db.rows(`update run_checkpoints set recoveries = 3 where run_id = 'run_1'`);
 
-  expireInMemory(f.hub, "run_1");
+  await expireLease(f.hub, "run_1");
   f.hub.wake();
   await until(async () => (await runStatus(f.db, "run_1")) === "stalled");
 
@@ -635,7 +635,7 @@ async function queueTurn(f: Fixture, surface: Surface): Promise<Turn> {
     const runId = `run_mixed_${turnCount}`;
     await queueRun(f.db, runId);
     f.hub.wake();
-    return { runId, status: () => runStatus(f.db, runId), expire: async () => expireInMemory(f.hub, runId), expired: "stalled" };
+    return { runId, status: () => runStatus(f.db, runId), expire: () => expireLease(f.hub, runId), expired: "stalled" };
   }
   if (surface === "planning") {
     const conversation = await f.planning.create("proj_1");
