@@ -41,6 +41,13 @@ delete the layer subclass. Re-check the pinned macOS helper crates (`objc`,
 - **Prevent:** stop the API with SIGTERM and let it close the database. Never run `AUTOPILOT_DB_RECOVERY=1` against the live database, because its settings persist in `postgresql.conf`.
 - **Variant, a slow open rather than an abort:** after an unclean stop, `open database` can outlast the launcher's 45 s health wait, and every retry is killed before recovery finishes. Open it once with no time limit (`openDb()` in a script, `AUTOPILOT_DB_LOG=1`), then start normally. Seen 2026-11-15.
 
+### The deployed API keeps disappearing (restart loop on the swarm)
+
+- **Trigger:** the native app and workers lose the control plane every few minutes. Seen 2026-12-02 on the home swarm: from outside, `/api/health` slowed to 1–3 s and then refused connections for 40–50 s about every 2.5 minutes, and in between `/api/updates` answered 502 "the control plane is starting or restarting" while health stayed 200 (the TypeScript child restarting under autopilot-server). No new image was deployed in that window, so it was not autodeploy.
+- **Diagnose:** `docker service ps autopilot_autopilot-api --no-trunc` (exit codes, "OOMKilled", task churn), `docker service logs --since 1h autopilot_autopilot-api | grep -E '\[server\]|fatal|heap|exited'`, and `docker stats` on the labelled node. From any machine, poll `/api/health` (Rust) and `/api/updates` (TypeScript, 401 when up) to tell a container restart (both fail) from a child restart (502 only).
+- **Fix, when the logs show OOM kills or a heap limit:** give the API container room. Since autopilot-server joined the image (#736) the container holds Rust, the TypeScript API (heap capped by `NODE_OPTIONS` at 384 MB) and git; idle on an empty database that was about 375 MB with tsx's CLI and 210 MB with its loader. Set `AUTOPILOT_API_MEMORY` to 1G (the stack's default now) and redeploy.
+- **Prevent:** when the container gains a process or the heap cap rises, raise the memory limit with it. Measure the process tree's RSS locally (`ps -axo pid,ppid,rss,command`) before and after.
+
 ### Moving an API route to Rust
 
 - **Trigger:** porting a route group from `apps/api` to `apps/server`, until the TypeScript API is gone (first done for routing on 2026-11-19).
