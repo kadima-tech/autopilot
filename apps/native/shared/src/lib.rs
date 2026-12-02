@@ -79,6 +79,7 @@ pub mod frame_meter;
 pub mod harness;
 pub mod harness_credentials;
 pub mod images;
+pub mod kept_desktop;
 pub mod initiatives;
 pub mod jev_key;
 pub mod layout;

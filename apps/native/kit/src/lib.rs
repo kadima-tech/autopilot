@@ -8,6 +8,7 @@ pub mod cards;
 pub mod ci_panel;
 pub mod graph_paint;
 pub mod harness_editor;
+pub mod kept_desktop_panel;
 pub mod jev_key;
 pub mod marks;
 pub mod nav;

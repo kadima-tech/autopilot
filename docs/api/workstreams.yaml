@@ -863,6 +863,178 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: not found }
 
+  /api/workstreams/{id}/desktop:
+    get:
+      summary: Get the workstream's kept virtual desktop
+      description: |
+        Where the workstream's kept virtual desktop stands: `none` (nothing is
+        kept), `suspended` (kept and ready to open), `starting`, `running`, or
+        `unavailable` (the computer that ran the work is offline or too old).
+        When a run in a project with a Linux virtual desktop ends, its desktop
+        is suspended and kept here instead of deleted, so the user can try what
+        the run built. It is deleted when the workstream is merged, archived or
+        discarded. The desktop's screen address and password stay on the
+        computer; the client only reaches it through this authenticated API.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeptDesktopView" }
+              example: { state: suspended, detail: "The desktop is suspended; open it to try the work." }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown workstream }
+
+  /api/workstreams/{id}/desktop/resume:
+    post:
+      summary: Open the kept virtual desktop
+      description: |
+        Resume the suspended desktop on the computer that kept it. The request
+        returns once the screen is up (a micro virtual machine takes several
+        seconds; the client shows that it is starting meanwhile). An opened
+        desktop suspends itself again when nobody has looked at it for two minutes.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The desktop is open.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeptDesktopView" }
+              example: { state: running, detail: The desktop is open. }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown workstream }
+        "409":
+          description: Nothing is kept, or the computer cannot open it; the error says why.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: No desktop is kept for this workstream. }
+
+  /api/workstreams/{id}/desktop/suspend:
+    post:
+      summary: Suspend the kept virtual desktop
+      description: Suspend an open desktop again, keeping it ready. Suspending one that is already suspended or not kept succeeds.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The desktop is suspended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeptDesktopView" }
+              example: { state: suspended, detail: Suspended the desktop. }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown workstream }
+        "409":
+          description: The computer that kept it cannot be reached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: No computer is connected to the control plane. }
+
+  /api/workstreams/{id}/desktop/frame:
+    get:
+      summary: Get the kept desktop's screen
+      description: |
+        The open desktop's screen right now, as a PNG. The client polls it to
+        show the desktop live. It is relayed through the computer's worker, so
+        the screen's address and password are never sent to the client.
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      responses:
+        "200":
+          description: The screen.
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown workstream }
+        "409":
+          description: The desktop is suspended, not kept, or its computer cannot be reached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: the desktop is suspended; open it first }
+
+  /api/workstreams/{id}/desktop/input:
+    post:
+      summary: Send input to the kept desktop
+      description: |
+        Mouse and keyboard input for the open desktop, in the desktop's own
+        pixels: `pointer` (position and the buttons held: 1 left, 2 middle,
+        4 right), `scroll` (position and wheel `lines`, negative up), `key` (a
+        key or chord such as `return` or `ctrl+a`) and `text` (characters to type).
+      parameters:
+        - $ref: "#/components/parameters/WorkstreamsId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    properties:
+                      type: { type: string, enum: [pointer, scroll, key, text] }
+                      x: { type: number }
+                      y: { type: number }
+                      buttons: { type: integer }
+                      lines: { type: integer }
+                      key: { type: string }
+                      text: { type: string }
+                    required: [type]
+              required: [events]
+            example: { events: [{ type: pointer, x: 120, y: 80, buttons: 1 }, { type: key, key: return }] }
+      responses:
+        "200":
+          description: The input was sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeptDesktopView" }
+              example: { state: running, detail: Sent 2 input events. }
+        "400":
+          description: No events, too many, or one of an unknown type.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Send `events`: 1 to 200 pointer, scroll, key or text events." }
+        "404":
+          description: No workstream has that id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: Unknown workstream }
+        "409":
+          description: The desktop is suspended, not kept, or its computer cannot be reached.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: the desktop is suspended; open it first }
+
   /api/workstreams/{id}/verify-status:
     get:
       summary: Get what Verify is doing
@@ -1068,6 +1240,12 @@ components:
       schema: { type: string }
       example: step_3a73efc28ebb4402
   schemas:
+    KeptDesktopView:
+      type: object
+      properties:
+        state: { type: string, enum: [none, suspended, starting, running, unavailable], description: "Where the kept virtual desktop stands. `unavailable`: its computer is offline or too old." }
+        detail: { type: string, description: What the state means, in words. }
+      required: [state, detail]
     WorkStages:
       type: object
       properties:

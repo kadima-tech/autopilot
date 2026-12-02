@@ -21,7 +21,7 @@ import {
   type WorkspaceCheckout,
   type WorkspaceTransport,
 } from "@autopilot/contracts";
-import { WORKER_PROTOCOL_VERSION, agentsPerComputer, isVirtualDesktopKind, readLeaseMessage, type VirtualDesktopKind, type VirtualDesktopOp, type WorkerPluginPackage } from "@autopilot/contracts";
+import { WORKER_PROTOCOL_VERSION, agentsPerComputer, isVirtualDesktopKind, isViewerOp, readLeaseMessage, type VirtualDesktopKind, type VirtualDesktopOp, type VirtualDesktopViewerOp, type WorkerPluginPackage } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { type AuthConfig, workerAuthorized } from "./auth";
 import { claimRuntimeIdentity } from "./runtime-identity";
@@ -621,8 +621,11 @@ export class WorkerHub {
    */
   desktopExec(input: {
     runtimeId: string;
+    /** The run whose desktop it is; empty for a viewer operation. */
     runId: string;
-    op: VirtualDesktopOp;
+    /** The workstream whose kept desktop a viewer operation is about. */
+    workstreamId?: string;
+    op: VirtualDesktopOp | VirtualDesktopViewerOp;
     kind: VirtualDesktopKind;
     image: string;
     args: Record<string, unknown>;
@@ -632,7 +635,9 @@ export class WorkerHub {
     if (!entry || entry.ws.readyState !== WebSocket.OPEN) {
       return Promise.resolve({ ok: false, detail: `The computer ${input.runtimeId} this run is on is not connected, so no virtual desktop can start.` });
     }
-    if (!entry.desktopKinds.includes(input.kind)) {
+    // A kept desktop is opened on the computer it was kept on, whatever kind the project asks for now.
+    const missing = isViewerOp(input.op) ? entry.desktopKinds.length === 0 : !entry.desktopKinds.includes(input.kind);
+    if (missing) {
       const what = entry.desktopKinds.length ? `a ${input.kind} virtual desktop` : "a virtual desktop";
       return Promise.resolve({
         ok: false,
@@ -651,6 +656,7 @@ export class WorkerHub {
         type: "desktop.exec",
         requestId,
         runId: input.runId,
+        workstreamId: input.workstreamId ?? "",
         op: input.op,
         kind: input.kind,
         image: input.image,
@@ -1190,6 +1196,10 @@ export class WorkerHub {
    */
   releaseWorkspaces(workstreamIds: string[]): void {
     if (workstreamIds.length === 0) return;
+    // A merged, archived or discarded workstream's kept virtual desktop goes with it, on whichever computer kept it.
+    for (const entry of this.sockets.values()) {
+      if (entry.approved && entry.desktopKinds.length > 0) this.send(entry.ws, { type: "desktops.release", workstreamIds });
+    }
     for (const entry of this.sockets.values()) {
       if (entry.approved && entry.mode === "git") this.send(entry.ws, { type: "workspaces.release", workstreamIds });
     }
@@ -1208,7 +1218,10 @@ export class WorkerHub {
           order by updated_at desc limit ${FINISHED_RELEASE_LIMIT}`,
       )
       .catch(() => [] as Row[]);
-    if (rows.length > 0) this.send(entry.ws, { type: "workspaces.release", workstreamIds: rows.map((row) => String(row.id)) });
+    if (rows.length === 0) return;
+    const workstreamIds = rows.map((row) => String(row.id));
+    if (entry.desktopKinds.length > 0) this.send(entry.ws, { type: "desktops.release", workstreamIds });
+    if (entry.mode === "git") this.send(entry.ws, { type: "workspaces.release", workstreamIds });
   }
 
   /** An operator approved this runtime; let its live socket take leases. */

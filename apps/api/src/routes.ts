@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { workstreamDesktop, type DesktopHub, type ViewerRequest } from "./domain/virtual-desktop";
 import { MAX_AGENTS_PER_COMPUTER, changeRequestNumber, parseCommand } from "@autopilot/contracts";
 import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
@@ -1632,6 +1633,20 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     const result = await commands.desktopTool({ token: runToken(req.headers as Record<string, unknown>, body), op: req.params.op, body });
     return reply.code(toolResultStatus(result)).send(result);
   });
+
+  // The user's viewer of a workstream's kept virtual desktop: state, open (resume), screen, input, suspend.
+  const desktopHub = hub as unknown as DesktopHub;
+  const viewer = (op: ViewerRequest) => async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+    const result = await workstreamDesktop(db, desktopHub, req.params.id, op, (req.body ?? {}) as Record<string, unknown>);
+    if (!result.ok) return reply.code(result.status).send({ error: result.error });
+    if ("frame" in result) return reply.header("cache-control", "no-store").type("image/png").send(result.frame);
+    return { state: result.state, detail: result.detail };
+  };
+  app.get("/api/workstreams/:id/desktop", viewer("state"));
+  app.post("/api/workstreams/:id/desktop/resume", viewer("resume"));
+  app.post("/api/workstreams/:id/desktop/suspend", viewer("suspend"));
+  app.post("/api/workstreams/:id/desktop/input", viewer("input"));
+  app.get("/api/workstreams/:id/desktop/frame", viewer("frame"));
 
   // Settings › Access: investigation targets and rules, and the run's watching bar.
   const investigations = commands.investigations;

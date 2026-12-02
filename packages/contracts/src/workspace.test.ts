@@ -231,7 +231,7 @@ const tab = (id: string) => `autopilot.engineering/${id}`;
 test("a layout saved before a tab existed gains it after its predecessor, once", () => {
   const saved = Layout.parse({ ...DEFAULT_LAYOUT, slots: { ...DEFAULT_LAYOUT.slots, [DETAIL]: ["activity", "task", "changes", "memory", "ci"].map(tab) } });
   const upgraded = withNewDefaults(saved);
-  assert.deepEqual(upgraded.slots[DETAIL], ["activity", "task", "stages", "changes", "memory", "ci", "terminal"].map(tab));
+  assert.deepEqual(upgraded.slots[DETAIL], ["activity", "task", "stages", "changes", "memory", "ci", "terminal", "desktop"].map(tab));
   assert.ok(((upgraded as Record<string, unknown>)[OFFERED_DEFAULTS_KEY] as string[]).includes(tab("stages")));
 
   // The user then removes it and saves: it stays removed.

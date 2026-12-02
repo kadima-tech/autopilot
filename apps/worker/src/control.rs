@@ -395,6 +395,16 @@ fn handle_message(shared: &Arc<Shared>, session: &Arc<Session>, raw: &str) {
                 });
             }
         }
+        "desktops.release" => {
+            if let Some(request) = parse::<autopilot_contracts::worker::DesktopsRelease>(shared, &kind, message) {
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    for name in crate::desktop::release_workstreams(&request.workstream_ids).await {
+                        shared.log(&format!("deleted the kept virtual desktop {name} of a finished workstream"));
+                    }
+                });
+            }
+        }
         "investigate.stop" => {
             if let Some(request) = parse::<autopilot_contracts::worker::InvestigateStop>(shared, &kind, message) {
                 crate::investigate::stop(&request.request_id);

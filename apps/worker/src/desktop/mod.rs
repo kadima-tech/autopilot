@@ -13,14 +13,16 @@
 //! worker reaches ([`rfb`]); none opens a window or sends input on the host.
 //! The worker owns every desktop. One run has at most one; the run's checkout
 //! is shared into it read-only. When the lease ends, however it ends,
-//! [`release_run`] deletes it, and a worker that starts deletes any left by
-//! one that crashed ([`sweep`]).
+//! [`release_run`] suspends a Linux desktop and keeps it for the workstream so
+//! the user can try the work in it ([`kept`]), and deletes any other. A worker
+//! that starts deletes any left by one that crashed ([`sweep`]).
 //!
 //! When a desktop cannot start (its runtime missing or stopped, the image
 //! still being prepared, or the Mac already running its two macOS guests)
 //! the call fails and says why. Nothing ever falls back to the user's screen.
 
 mod guest;
+mod kept;
 mod linux;
 mod prepare;
 mod rfb;
@@ -32,7 +34,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
-use autopilot_contracts::virtual_desktop::{is_virtual_desktop_op, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_LINUX_IMAGE, VIRTUAL_DESKTOP_MACOS_IMAGE};
+use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_LINUX_IMAGE, VIRTUAL_DESKTOP_MACOS_IMAGE};
 use autopilot_contracts::worker::{DesktopExec, ExecScreenshot, WorkspaceExecResult};
 use autopilot_worker_kit::command::CommandOutput;
 use base64::Engine;
@@ -123,6 +125,8 @@ impl Desktop {
 struct RunEntry {
     /// The run's checkout, shared into the desktop read-only.
     worktree: Option<PathBuf>,
+    /// The workstream the run works in; its desktop is kept for it when the run ends.
+    workstream: Option<String>,
     desktop: Option<Desktop>,
 }
 
@@ -138,17 +142,27 @@ fn entry(run_id: &str) -> Entry {
 }
 
 /// Remember the run's checkout, so a desktop it starts can see it.
-pub async fn register_run(run_id: &str, worktree: &Path) {
-    entry(run_id).lock().await.worktree = Some(worktree.to_path_buf());
+pub async fn register_run(run_id: &str, workstream_id: &str, worktree: &Path) {
+    let entry = entry(run_id);
+    let mut run = entry.lock().await;
+    run.worktree = Some(worktree.to_path_buf());
+    run.workstream = Some(workstream_id.to_owned()).filter(|id| !id.is_empty());
+    kept::reopen(workstream_id);
 }
 
-/// The run ended: stop and delete its desktop. Returns what was removed, for the run's log.
+/// The run ended. A Linux desktop is suspended and kept for the user to try
+/// the work in ([`kept`]); any other is stopped and deleted. Returns what
+/// happened, for the run's log.
 pub async fn release_run(run_id: &str) -> Option<String> {
     let entry = runs().lock().unwrap_or_else(|p| p.into_inner()).remove(run_id)?;
-    let desktop = entry.lock().await.desktop.take()?;
-    let name = desktop.name.clone();
-    destroy(desktop).await;
-    Some(name)
+    let mut run = entry.lock().await;
+    let desktop = run.desktop.take()?;
+    Some(kept::keep(run.workstream.as_deref(), desktop).await)
+}
+
+/// Delete the kept desktops of workstreams that were merged, archived or discarded.
+pub async fn release_workstreams(workstream_ids: &[String]) -> Vec<String> {
+    kept::release(workstream_ids).await
 }
 
 async fn destroy(desktop: Desktop) {
@@ -167,7 +181,7 @@ async fn destroy(desktop: Desktop) {
 pub async fn sweep() -> Vec<String> {
     let owned: Vec<String> = {
         let runs = runs().lock().unwrap_or_else(|p| p.into_inner());
-        runs.keys().map(|run| desktop_name(run)).collect()
+        runs.keys().map(|run| desktop_name(run)).chain(kept::names()).collect()
     };
     let mut removed = Vec::new();
     if let Ok(tart) = Tart::find() {
@@ -244,6 +258,9 @@ fn not_started(reason: &str) -> anyhow::Error {
 }
 
 async fn run_op(request: &DesktopExec) -> Result<Done> {
+    if is_viewer_op(&request.op) {
+        return kept::handle(request).await;
+    }
     if !is_virtual_desktop_op(&request.op) {
         bail!("unknown desktop operation {:?}", request.op);
     }
@@ -341,6 +358,10 @@ async fn run_op(request: &DesktopExec) -> Result<Done> {
 }
 
 async fn start(run: &mut RunEntry, run_id: &str, kind: DesktopKind, image: &str) -> Result<Done> {
+    // A fresh desktop replaces what an earlier run of the workstream left kept.
+    if let Some(workstream) = run.workstream.clone() {
+        kept::delete(&[workstream]).await;
+    }
     if let Some(mut desktop) = run.desktop.take() {
         if desktop.gone().await.is_none() {
             let message = if desktop.kind == kind {
@@ -659,6 +680,7 @@ mod tests {
         let request = DesktopExec {
             request_id: "q".into(),
             run_id: "run_test_none".into(),
+            workstream_id: String::new(),
             op: "screenshot".into(),
             kind: "container".into(),
             image: "img".into(),
@@ -679,6 +701,7 @@ mod tests {
         let request = |kind: &str| DesktopExec {
             request_id: "q".into(),
             run_id: "r".into(),
+            workstream_id: String::new(),
             op: "start".into(),
             kind: kind.into(),
             image: "img".into(),
@@ -719,10 +742,11 @@ mod tests {
         let image = std::env::var("AUTOPILOT_DESKTOP_IMAGE").unwrap_or_else(|_| kind.default_image().into());
         let out_dir = std::env::var("AUTOPILOT_DESKTOP_SHOTS").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let run = "run_live_test";
-        register_run(run, &checkout).await;
+        register_run(run, "ws_live", &checkout).await;
         let call = |op: &str, args: Value, timeout_ms: i64| DesktopExec {
             request_id: format!("q-{op}"),
             run_id: run.into(),
+            workstream_id: String::new(),
             op: op.into(),
             kind: kind.as_str().into(),
             image: image.clone(),
@@ -815,6 +839,7 @@ mod tests {
         let refused = handle(&DesktopExec {
             request_id: "q".into(),
             run_id: "run_live_limit".into(),
+            workstream_id: String::new(),
             op: "start".into(),
             kind: "macos".into(),
             image,
@@ -834,7 +859,7 @@ mod tests {
 
     #[tokio::test]
     async fn releasing_a_run_without_a_desktop_is_quiet() {
-        register_run("run_test_release", Path::new("/tmp")).await;
+        register_run("run_test_release", "ws_test", Path::new("/tmp")).await;
         assert_eq!(release_run("run_test_release").await, None);
         assert_eq!(release_run("run_never_seen").await, None);
     }

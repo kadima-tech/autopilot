@@ -76,6 +76,12 @@
           "slot": "autopilot.engineering/detail"
         },
         {
+          "id": "desktop",
+          "kind": "tab",
+          "title": "Try it",
+          "slot": "autopilot.engineering/detail"
+        },
+        {
           "id": "all-work",
           "kind": "command",
           "title": "All Work",
@@ -473,7 +479,8 @@
         "autopilot.engineering/changes",
         "autopilot.engineering/memory",
         "autopilot.engineering/ci",
-        "autopilot.engineering/terminal"
+        "autopilot.engineering/terminal",
+        "autopilot.engineering/desktop"
       ],
       "autopilot.design/tabs": [
         "autopilot.design/conversation",
