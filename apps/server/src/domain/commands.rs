@@ -18,7 +18,10 @@ use crate::domain::project_notes::{self, Step};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
-use crate::domain::{app_settings, client_devices, configuration, design_review, design_tickets, harness_profiles, jev_routing, note_capture, project_mcps, projects, workspace};
+use crate::domain::{
+    app_settings, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, note_capture, project_mcps,
+    project_vault, projects, workspace,
+};
 use crate::stream;
 
 /// The command types this server runs.
@@ -54,10 +57,25 @@ pub const PORTED: &[&str] = &[
     "workstream.unarchive",
     "design.count.set",
     "design.direction.decide",
+    "harness.vault.save",
+    "harness.vault.rewrap",
+    "harness.credential.save",
+    "harness.vault.rotate",
+    "project.vault.file.save",
+    "project.vault.file.remove",
+    "initiative.edit",
+    "projectNote.promote",
 ];
+
+/// The writes after which connected workers need a fresh vault copy.
+const PUSHES_VAULT: &[&str] = &["harness.vault.save", "harness.vault.rewrap", "harness.credential.save", "harness.vault.rotate"];
 
 pub fn is_ported(kind: &str) -> bool {
     PORTED.contains(&kind)
+}
+
+pub fn pushes_vault(kind: &str) -> bool {
+    PUSHES_VAULT.contains(&kind)
 }
 
 /// `{ ok: true, result }` or `{ ok: false, error }`, as `CommandResult`.
@@ -213,6 +231,24 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
         CommandInput::DesignCountSet(input) => answer(design_review::set_design_count(db, input).await?),
         CommandInput::DesignDirectionDecide(input) => answer(design_review::decide_design_direction(db, input, SETTINGS_ACTOR).await?),
+        CommandInput::HarnessVaultSave(input) => answer(harness_credentials::save_vault(db, input).await?.map(|vault| json!({ "vault": vault }))),
+        CommandInput::HarnessVaultRewrap(input) => {
+            answer(harness_credentials::rewrap_vault(db, &input.recipients).await?.map(|vault| json!({ "vault": vault })))
+        }
+        CommandInput::HarnessCredentialSave(input) => {
+            answer(harness_credentials::save_credential(db, input).await?.map(|credential| json!({ "credential": credential })))
+        }
+        CommandInput::HarnessVaultRotate(input) => answer(harness_credentials::rotate_vault(db, input).await?.map(|vault| json!({ "vault": vault }))),
+        CommandInput::ProjectVaultFileSave(input) => answer(project_vault::save_vault_file(db, input).await?.map(|file| json!({ "file": file }))),
+        CommandInput::ProjectNotePromote(input) => answer(project_notes::promote(db, input).await?),
+        CommandInput::InitiativeEdit(input) => {
+            let actor = initiatives::InitiativeActor::user(SETTINGS_ACTOR);
+            let applied = initiatives::apply_initiative_operation(db, &input.project_id, &input.change, &actor).await?;
+            answer(applied.map(|(message, initiative)| json!({ "message": message, "initiative": initiative })))
+        }
+        CommandInput::ProjectVaultFileRemove(input) => {
+            answer(project_vault::remove_vault_file(db, input).await?.map(|()| json!({ "fileId": input.file_id })))
+        }
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }

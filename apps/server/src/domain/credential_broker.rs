@@ -1,7 +1,8 @@
 //! The credential broker as Settings drives it: the read (accounts, each
 //! subscription harness's readiness and the broker's public key), connecting,
 //! reconnecting and revoking an account, recording live billing evidence, and
-//! sealing the vault key to the broker. Never a token or ciphertext in an
+//! sealing the vault key to the broker, and swapping its tokens in a vault
+//! rotation. Never a token or ciphertext in an
 //! answer. Minting, refreshing and billing resolution are still the
 //! TypeScript API's (`apps/api/src/domain/credential-broker.ts`): they spend
 //! the vendor refresh token over the network.
@@ -10,9 +11,10 @@ use autopilot_contracts::credential_broker::{
     broker_provider_defaults, is_subscription_harness, reconnect_instruction, reconnect_reason_label, subscription_harness_name,
     subscription_harnesses, BillingEvidence, BillingMode, BrokerAccountStatus, BrokerAccountView, BrokerHarnessView, BrokerSettingsView,
 };
-use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, sealed_box_public_key_for};
+use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, sealed_box_public_key_for, CredentialCiphertext};
 use autopilot_contracts::js;
 use autopilot_contracts::stream::push_vault;
+use indexmap::IndexMap;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -399,4 +401,23 @@ pub async fn save_vault_key(db: &PgPool, envelope: &Value, fingerprint: &Value) 
     .await?;
     tx.commit().await?;
     Ok(Ok(fingerprint))
+}
+
+/// `applyBrokerRotation`: swap the re-encrypted refresh tokens in the vault
+/// rotation's transaction. The sealed vault key is dropped with the old key,
+/// so a forgotten re-seal fails closed instead of minting with a stale key.
+pub async fn apply_rotation(tx: &mut PgConnection, replacements: &IndexMap<String, CredentialCiphertext>) -> anyhow::Result<()> {
+    for (id, ciphertext) in replacements {
+        sqlx::query(
+            "update broker_accounts set ciphertext = $2, access_ciphertext = null,
+                    access_expires_at = null, generation = generation + 1, updated_at = now()
+              where id = $1 and status <> 'revoked'",
+        )
+        .bind(id)
+        .bind(serde_json::to_value(ciphertext)?)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("delete from broker_vault_keys where id = $1").bind(BROKER_VAULT_ROW).execute(&mut *tx).await?;
+    Ok(())
 }

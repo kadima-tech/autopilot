@@ -1,8 +1,8 @@
 //! Settings reads: the accounts across harnesses, the vault, the vault
 //! settings screen, a project's vault and what rotating the vault key
 //! re-encrypts. Only the rotation read returns ciphertext, which the native
-//! app opens locally. Every vault and account write except the broker's is
-//! still the TypeScript API's.
+//! app opens locally. The vault writes are commands (`domain::commands`);
+//! the account commands are still the TypeScript API's.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

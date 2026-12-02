@@ -20,3 +20,11 @@ pub async fn publish(tx: &mut PgConnection, message: &Value) -> sqlx::Result<()>
 pub async fn publish_hint(tx: &mut PgConnection, kind: StreamHintKind) -> sqlx::Result<()> {
     publish(tx, &hint(kind, Map::new())).await
 }
+
+/// `{ kind: "planning", projectId, conversationId }`: a project's planning view changed.
+pub async fn publish_planning(tx: &mut PgConnection, project_id: &str, conversation_id: &str) -> sqlx::Result<()> {
+    let mut fields = Map::new();
+    fields.insert("projectId".into(), Value::String(project_id.to_string()));
+    fields.insert("conversationId".into(), Value::String(conversation_id.to_string()));
+    publish(tx, &hint(StreamHintKind::Planning, fields)).await
+}

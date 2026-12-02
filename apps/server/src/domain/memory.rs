@@ -24,12 +24,11 @@ use std::sync::{Arc, Mutex};
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::memory::MemoryCorrection;
 use autopilot_contracts::memory_content::{sanitize_memory_statement, MEMORY_SEARCH_VECTOR_SQL};
-use autopilot_contracts::stream::{hint, StreamHintKind};
 
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
 use crate::domain::store::append_chat;
-use crate::stream::publish;
+use crate::stream;
 
 const VISIBILITY: &str = "(m.project_id = $1 or exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
@@ -486,8 +485,7 @@ async fn append_memory_event(db: &PgPool, memory: &MemoryDetail, kind: &str, ext
     let mut tx = db.begin().await?;
     let surface = planning_surface(conversation_kind.as_deref());
     append_chat(&mut tx, surface, &conversation_id, Some(&session_id), kind, &payload, "local-user").await?;
-    let fields = json!({ "projectId": memory.item.owner_project_id, "conversationId": conversation_id });
-    publish(&mut tx, &hint(StreamHintKind::Planning, fields.as_object().cloned().unwrap_or_default())).await?;
+    stream::publish_planning(&mut tx, &memory.item.owner_project_id, &conversation_id).await?;
     tx.commit().await?;
     Ok(())
 }

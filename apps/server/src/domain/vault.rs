@@ -2,9 +2,8 @@
 //! holds a wrapped copy of its key), the stored credentials, the devices and
 //! computers that may hold it, and the audit ledger. No credential value or
 //! ciphertext is returned, except by the rotation read, which hands the
-//! native app every envelope it must re-encrypt. Writes, including the
-//! rotation itself, are the TypeScript API's
-//! (`apps/api/src/domain/harness-credentials.ts`).
+//! native app every envelope it must re-encrypt. The writes, including the
+//! rotation itself, are in `harness_credentials`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

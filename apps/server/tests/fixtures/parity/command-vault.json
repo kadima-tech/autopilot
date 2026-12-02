@@ -1,0 +1,2021 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "prof_vclaude"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Create the vault in the native app before attaching a credential",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": []
+      },
+      "type": "harness.vault.rewrap"
+    },
+    "status": 400,
+    "response": {
+      "error": "No vault exists yet; enter the recovery key first",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:short",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "a wrapped vault key is malformed",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          },
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "duplicate wrapped copy for runtime:rt_vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "x",
+            "id": "rt_ghost",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "unknown runtime rt_ghost",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-wait",
+            "id": "rt_waiting",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "runtime rt_waiting is not an approved runtime with a key",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "x",
+            "id": "rt_legacy",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "runtime rt_legacy is not an approved runtime with a key",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": null,
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "the wrapped copy for runtime rt_vault must name its fingerprint",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-other",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "the wrapped copy for runtime rt_vault does not match its approved fingerprint",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "x",
+            "id": "cdev_ghost",
+            "kind": "device"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "unknown client device cdev_ghost",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "",
+            "id": "cdev_vault",
+            "kind": "device"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "x",
+            "id": "   ",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "a wrapped vault key is malformed",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "c2FsdA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "the recovery wrap must be the app's vault-key ciphertext",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "vault": {
+          "createdAt": "<generated>",
+          "id": "vault_install",
+          "recipients": [
+            {
+              "fingerprint": "rtfp-vault",
+              "id": "rt_vault",
+              "kind": "runtime"
+            }
+          ],
+          "recoveryWrap": {
+            "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "prof_vclaude"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "The vault key is not wrapped for approved device cdev_vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          },
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "dfp-vault",
+            "id": "  cdev_vault  ",
+            "kind": "device"
+          }
+        ]
+      },
+      "type": "harness.vault.rewrap"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "vault": {
+          "createdAt": "<generated>",
+          "id": "vault_install",
+          "recipients": [
+            {
+              "fingerprint": "dfp-vault",
+              "id": "cdev_vault",
+              "kind": "device"
+            },
+            {
+              "fingerprint": "rtfp-vault",
+              "id": "rt_vault",
+              "kind": "runtime"
+            }
+          ],
+          "recoveryWrap": {
+            "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "salt": "AAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "  "
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "A harness profile is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "not_a_kind",
+        "profileId": "prof_vclaude"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "No harness in effect stores a credential of this kind",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "eA",
+          "nonce": "AAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "prof_vclaude"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "The credential must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "prof_ghost"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown harness profile",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "prof_vcodex"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Claude Code OAuth token belongs to claude, not codex",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "dG9rZW4",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": "prof_vclaude"
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "credential": {
+          "createdAt": "<generated>",
+          "envVar": "CLAUDE_CODE_OAUTH_TOKEN",
+          "kind": "claude_code_oauth_token"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "bmV3",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "kind": "claude_code_oauth_token",
+        "profileId": " prof_vclaude "
+      },
+      "type": "harness.credential.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "credential": {
+          "createdAt": "<generated>",
+          "envVar": "CLAUDE_CODE_OAUTH_TOKEN",
+          "kind": "claude_code_oauth_token"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "ZmlsZQ",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "mode": 384.0,
+        "path": "../escape",
+        "projectId": "proj_notes",
+        "repoId": "repo_vault",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 12.0
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "A vault path cannot contain empty, `.` or `..` segments",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "eA",
+          "nonce": "AA",
+          "v": 1.0
+        },
+        "mode": 384.0,
+        "path": ".env",
+        "projectId": "proj_notes",
+        "repoId": "repo_vault",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 12.0
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "A vault file must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "ZmlsZQ",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "mode": 384.0,
+        "path": ".env",
+        "projectId": "proj_notes",
+        "repoId": "repo_vault",
+        "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "size": 12.0
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "A vault file needs the SHA-256 of its contents as 64 lowercase hex digits",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "ZmlsZQ",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "mode": 384.0,
+        "path": ".env",
+        "projectId": "proj_notes",
+        "repoId": "repo_far",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 12.0
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository does not belong to this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "ZmlsZQ",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "mode": 384.0,
+        "path": ".env",
+        "projectId": "proj_notes",
+        "repoId": "repo_vault",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 12.0
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "file": {
+          "createdAt": "<generated>",
+          "id": "<generated>",
+          "mode": 384.0,
+          "path": ".env",
+          "repoId": "repo_vault",
+          "repoName": "vaulted",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 12.0,
+          "sourceComputer": null,
+          "sourceMachineId": null,
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "bmV3ZmlsZQ",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "mode": 420.0,
+        "path": ".env",
+        "projectId": "proj_notes",
+        "repoId": "repo_vault",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "size": 12.0,
+        "sourceMachineId": "  mach_v  "
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "file": {
+          "createdAt": "<generated>",
+          "id": "<generated>",
+          "mode": 420.0,
+          "path": ".env",
+          "repoId": "repo_vault",
+          "repoName": "vaulted",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "size": 12.0,
+          "sourceComputer": null,
+          "sourceMachineId": "mach_v",
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "YXBw",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "mode": 384.0,
+        "path": "config/app.json",
+        "projectId": "proj_notes",
+        "repoId": "repo_vault",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 12.0
+      },
+      "type": "project.vault.file.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "file": {
+          "createdAt": "<generated>",
+          "id": "<generated>",
+          "mode": 384.0,
+          "path": "config/app.json",
+          "repoId": "repo_vault",
+          "repoName": "vaulted",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 12.0,
+          "sourceComputer": null,
+          "sourceMachineId": null,
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "fileId": "<generated>",
+        "projectId": "proj_vault_other"
+      },
+      "type": "project.vault.file.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "That vault file does not belong to this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "fileId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "project.vault.file.remove"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "fileId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "fileId": "<generated>",
+        "projectId": "proj_notes"
+      },
+      "type": "project.vault.file.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "That vault file does not belong to this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "accessGrants": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Z3JhbnQ",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "agr_vault"
+          }
+        ],
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "YnJr",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_vault"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "projectFiles": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Zmls",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "pvf_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "c2FsdA",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the recovery wrap must be the app's new vault-key ciphertext",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "credentials": [],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault rotation is missing credential hcred_vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_ghost"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "unknown credential hcred_ghost",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          },
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": " hcred_vault "
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "duplicate rotated credential hcred_vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "rotated credential hcred_vault is not a valid ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "  "
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "a rotated credential has no id",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault rotation is missing the subscription account credentials",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "brokerAccounts": [],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault rotation is missing subscription account brk_vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_revoked"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "unknown subscription account brk_revoked",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "YnJr",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_vault"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault rotation is missing the project vault files",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "YnJr",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_vault"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "projectFiles": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Zmls",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "pvf_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault rotation is missing the environment access credentials",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "accessGrants": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "eA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "agr_broken"
+          }
+        ],
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "YnJr",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_vault"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "projectFiles": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Zmls",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "pvf_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "unknown environment access credential agr_broken",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "accessGrants": [],
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "YnJr",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_vault"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "projectFiles": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Zmls",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "pvf_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault rotation is missing environment access credential agr_vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "accessGrants": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Z3JhbnQ",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "agr_vault"
+          }
+        ],
+        "brokerAccounts": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "YnJr",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "brk_vault"
+          }
+        ],
+        "credentials": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Y3JlZA",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "hcred_vault"
+          }
+        ],
+        "projectFiles": [
+          {
+            "ciphertext": {
+              "alg": "xchacha20poly1305-ietf",
+              "ciphertext": "Zmls",
+              "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "v": 1.0
+            },
+            "id": "pvf_vault"
+          }
+        ],
+        "recipients": [
+          {
+            "envelope": {
+              "alg": "x25519-xsalsa20-poly1305-sealedbox",
+              "ciphertext": "c2VhbGVk",
+              "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+              "v": 1.0
+            },
+            "fingerprint": "rtfp-vault",
+            "id": "rt_vault",
+            "kind": "runtime"
+          }
+        ],
+        "recoveryWrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      },
+      "type": "harness.vault.rotate"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "vault": {
+          "createdAt": "<generated>",
+          "id": "vault_install",
+          "recipients": [
+            {
+              "fingerprint": "rtfp-vault",
+              "id": "rt_vault",
+              "kind": "runtime"
+            }
+          ],
+          "recoveryWrap": {
+            "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "v": 1.0
+          },
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "the wrapped copies",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "envelope": {
+          "alg": "x25519-xsalsa20-poly1305-sealedbox",
+          "ciphertext": "c2VhbGVk",
+          "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "v": 1.0
+        },
+        "recipient_fingerprint": "rtfp-vault",
+        "recipient_id": "rt_vault",
+        "recipient_kind": "runtime"
+      }
+    ]
+  },
+  {
+    "step": "the vault",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "vault_install",
+        "recovery_wrap": {
+          "alg": "hkdf-sha256+xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "salt": "AQEBAQEBAQEBAQEBAQEBAQ",
+          "v": 1.0
+        }
+      }
+    ]
+  },
+  {
+    "step": "the credentials",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "Y3JlZA",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "harness_id": "claude",
+        "id": "hcred_vault",
+        "kind": "claude_code_oauth_token",
+        "profile_id": "prof_vclaude",
+        "vault_id": "vault_install"
+      }
+    ]
+  },
+  {
+    "step": "the profiles' rejections",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "cleared": true,
+        "id": "prof_vclaude"
+      },
+      {
+        "cleared": true,
+        "id": "prof_vcodex"
+      }
+    ]
+  },
+  {
+    "step": "the project files",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "Zmls",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "id": "pvf_vault",
+        "mode": 420.0,
+        "project_id": "proj_notes",
+        "rel_path": ".env",
+        "repo_id": "repo_vault",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "size": 12.0,
+        "source_machine": "mach_v",
+        "vault_id": "vault_install"
+      }
+    ]
+  },
+  {
+    "step": "the subscription accounts",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "access_ciphertext": null,
+        "access_expires_at": null,
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "generation": 1.0,
+        "id": "brk_revoked"
+      },
+      {
+        "access_ciphertext": null,
+        "access_expires_at": null,
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "YnJr",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "generation": 4.0,
+        "id": "brk_vault"
+      }
+    ]
+  },
+  {
+    "step": "the sealed broker key",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "kept": 0.0
+      }
+    ]
+  },
+  {
+    "step": "the access grants",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ciphertext": {
+          "v": 2.0
+        },
+        "id": "agr_broken"
+      },
+      {
+        "ciphertext": {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "Z3JhbnQ",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "id": "agr_vault"
+      }
+    ]
+  },
+  {
+    "step": "the ledger",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": "credential.create",
+        "actor_id": "local-user",
+        "detail": {
+          "harnessId": "claude",
+          "kind": "claude_code_oauth_token",
+          "profileId": "prof_vclaude"
+        },
+        "subject_id": "<generated>",
+        "subject_kind": "credential",
+        "subject_label": "Claude Code OAuth token · Work vault"
+      },
+      {
+        "action": "credential.rotate",
+        "actor_id": "local-user",
+        "detail": {
+          "harnessId": "claude",
+          "kind": "claude_code_oauth_token",
+          "profileId": "prof_vclaude"
+        },
+        "subject_id": "<generated>",
+        "subject_kind": "credential",
+        "subject_label": "Claude Code OAuth token · Work vault"
+      },
+      {
+        "action": "project_vault.create",
+        "actor_id": "local-user",
+        "detail": {
+          "projectId": "proj_notes"
+        },
+        "subject_id": "proj_notes",
+        "subject_kind": "vault",
+        "subject_label": "Project vault"
+      },
+      {
+        "action": "project_vault.file.save",
+        "actor_id": "local-user",
+        "detail": {
+          "path": ".env",
+          "projectId": "proj_notes",
+          "repoId": "repo_vault"
+        },
+        "subject_id": "<generated>",
+        "subject_kind": "vault",
+        "subject_label": "vaulted · .env"
+      },
+      {
+        "action": "project_vault.file.replace",
+        "actor_id": "local-user",
+        "detail": {
+          "path": ".env",
+          "projectId": "proj_notes",
+          "repoId": "repo_vault"
+        },
+        "subject_id": "<generated>",
+        "subject_kind": "vault",
+        "subject_label": "vaulted · .env"
+      },
+      {
+        "action": "project_vault.file.save",
+        "actor_id": "local-user",
+        "detail": {
+          "path": "config/app.json",
+          "projectId": "proj_notes",
+          "repoId": "repo_vault"
+        },
+        "subject_id": "<generated>",
+        "subject_kind": "vault",
+        "subject_label": "vaulted · config/app.json"
+      },
+      {
+        "action": "project_vault.file.remove",
+        "actor_id": "local-user",
+        "detail": {
+          "path": "config/app.json",
+          "projectId": "proj_notes",
+          "repoId": "repo_vault"
+        },
+        "subject_id": "<generated>",
+        "subject_kind": "vault",
+        "subject_label": "vaulted · config/app.json"
+      },
+      {
+        "action": "vault.rotate",
+        "actor_id": "local-user",
+        "detail": {
+          "accessGrants": 1.0,
+          "brokerAccounts": 1.0,
+          "credentials": 1.0,
+          "projectFiles": 1.0,
+          "recipients": 1.0
+        },
+        "subject_id": "vault_install",
+        "subject_kind": "vault",
+        "subject_label": "Credential vault"
+      }
+    ]
+  }
+]

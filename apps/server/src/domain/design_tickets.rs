@@ -72,7 +72,7 @@ pub fn ticket_kind(row: &Map<String, Value>) -> String {
     js::to_string(row.get("kind")).unwrap_or_else(|| "feature".to_string())
 }
 
-async fn next_order(db: &PgPool, status: &str) -> sqlx::Result<i32> {
+pub async fn next_order(db: impl sqlx::PgExecutor<'_>, status: &str) -> sqlx::Result<i32> {
     sqlx::query_scalar("select coalesce(max(sort_order), -1) + 1 from project_tasks where status = $1").bind(status).fetch_one(db).await
 }
 
