@@ -24,6 +24,9 @@ import {
   emptyHarnessModelCatalog,
   githubApprovalReach,
   githubPlatformMessage,
+  githubRepositoryWrites,
+  githubUnlinkedRepositoryMessage,
+  unlinkedGithubRepository,
   projectHarnessAccount,
   projectAutoApprovesTools,
   projectHarnessPolicy,
@@ -1362,7 +1365,10 @@ export class CommandService {
    * An intercepted GitHub operation (`GITHUB_INTERCEPTS`) is decided before
    * any of that: a platform-tracked one is refused with the platform's way to
    * do it, and an approval-gated one always asks, whatever auto-approve and
-   * the project's rules say.
+   * the project's rules say. Before even that, a command that would change a
+   * GitHub repository outside the project (`githubRepositoryWrites`) is
+   * refused: a run reads any repository its sign-in reaches but works only in
+   * the project's own.
    */
   async requestToolApproval(input: {
     token?: string;
@@ -1382,6 +1388,14 @@ export class CommandService {
     const subject = toolApprovalSubject(tool, toolInput);
     const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
 
+    const writes = githubRepositoryWrites(subject.segments, typeof toolInput.command === "string" ? toolInput.command : "", subject.unsafe);
+    if (writes.length > 0) {
+      const repos = await this.db.rows<Row>(`select remote_url from repos where project_id = $1`, [requester.projectId]);
+      const unlinked = unlinkedGithubRepository(writes, repos.map((repo) => (typeof repo.remote_url === "string" ? repo.remote_url : null)));
+      if (unlinked) {
+        return { ok: true, result: { decision: "deny" satisfies ToolApprovalDecision, message: githubUnlinkedRepositoryMessage(unlinked) } };
+      }
+    }
     if (subject.intercept?.handling === "platform") {
       return {
         ok: true,

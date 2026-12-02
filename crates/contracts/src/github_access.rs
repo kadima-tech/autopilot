@@ -90,8 +90,14 @@ fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+/// One command as the table reads it, and the repository `gh`'s `--repo` named (`ReadCommand`).
+struct ReadCommand {
+    words: Vec<String>,
+    repo: Option<String>,
+}
+
 /// The commands a segment runs, as the table reads them (`commandsOf`).
-fn commands_of(words: &[String], depth: usize) -> Vec<Vec<String>> {
+fn commands_of(words: &[String], depth: usize) -> Vec<ReadCommand> {
     let p = patterns();
     let mut rest = words;
     while rest.first().is_some_and(|word| WRAPPERS.contains(&basename(word))) {
@@ -117,25 +123,40 @@ fn commands_of(words: &[String], depth: usize) -> Vec<Vec<String>> {
         }
         let mut out = vec!["git".to_string()];
         out.extend(args.iter().skip(i).cloned());
-        return vec![out];
+        return vec![ReadCommand { words: out, repo: None }];
     }
     if program == "gh" {
         let mut kept = vec!["gh".to_string()];
+        let mut repo = None;
         let mut i = 0;
         while i < args.len() {
             let word = &args[i];
             if word == "-R" || word == "--repo" {
+                repo = args.get(i + 1).cloned();
                 i += 1;
-            } else if !word.starts_with("--repo=") && !(word.starts_with("-R") && word.chars().count() > 2) {
+            } else if let Some(value) = word.strip_prefix("--repo=") {
+                repo = Some(value.to_string());
+            } else if word.starts_with("-R") && word.chars().count() > 2 {
+                repo = Some(word[2..].to_string());
+            } else {
                 kept.push(word.clone());
             }
             i += 1;
         }
-        return vec![kept];
+        return vec![ReadCommand { words: kept, repo }];
     }
     let mut out = vec![program.to_string()];
     out.extend(args.iter().cloned());
-    vec![out]
+    vec![ReadCommand { words: out, repo: None }]
+}
+
+/// Every command a shell command runs; with a substitution, also each `gh`/`git` run of words in it (`commandsIn`).
+fn commands_in(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Vec<ReadCommand> {
+    let mut commands: Vec<ReadCommand> = segments.iter().flat_map(|segment| commands_of(segment, 0)).collect();
+    if unsafe_ {
+        commands.extend(substituted_commands(command).iter().flat_map(|words| commands_of(words, 0)));
+    }
+    commands
 }
 
 fn argument_matches(pattern: &str, word: &str) -> bool {
@@ -237,13 +258,117 @@ fn substituted_commands(command: &str) -> Vec<Vec<String>> {
 
 /// Whether a shell command is an intercepted GitHub operation; `platform` wins over `approval`.
 pub fn github_intercept(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Option<GithubInterceptMatch> {
-    let mut commands: Vec<Vec<String>> = segments.iter().flat_map(|segment| commands_of(segment, 0)).collect();
-    if unsafe_ {
-        commands.extend(substituted_commands(command).iter().flat_map(|words| commands_of(words, 0)));
-    }
-    let found: Vec<GithubInterceptMatch> = commands.iter().filter_map(|words| intercept_of(words)).collect();
+    let found: Vec<GithubInterceptMatch> = commands_in(segments, command, unsafe_).iter().filter_map(|command| intercept_of(&command.words)).collect();
     let platform = found.iter().position(|found| found.handling == GithubInterceptHandling::Platform);
     platform.or(if found.is_empty() { None } else { Some(0) }).map(|index| found[index].clone())
+}
+
+// Repositories outside the project: see the matching section of `github-access.ts`.
+
+const OWNER_NAME: &str = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?";
+/// `gh` groups and verbs that only read.
+const GH_READS: &[&str] = &["view", "list", "diff", "checks", "status", "clone", "download", "watch", "browse", "get", "check", "verify", "search"];
+/// `gh` groups whose writes are not work in the repository: an issue and its comments.
+const GH_NOT_REPOSITORY_WORK: &[&str] = &["issue"];
+/// `gh repo` verbs that change the repository they are given as an argument.
+const GH_REPO_VERBS_WITH_ARGUMENT: &[&str] = &["edit", "archive", "unarchive", "delete", "sync"];
+const API_WRITE_METHODS: &[&str] = &["POST", "PUT", "PATCH", "DELETE"];
+
+struct RepositoryPatterns {
+    github_url: Regex,
+    gh_repo_option: Regex,
+    api_repository: Regex,
+    api_issue: Regex,
+    graphql_repository: Regex,
+}
+
+fn repository_patterns() -> &'static RepositoryPatterns {
+    static PATTERNS: OnceLock<RepositoryPatterns> = OnceLock::new();
+    PATTERNS.get_or_init(|| RepositoryPatterns {
+        github_url: Regex::new(&format!(r"(?i)^(?:(?:https?|git|ssh)://(?:[^@/]+@)?github\.com(?::\d+)?/|git@github\.com:){OWNER_NAME}$")).unwrap(),
+        gh_repo_option: Regex::new(&format!(r"(?i)^(?:github\.com/)?{OWNER_NAME}$")).unwrap(),
+        api_repository: Regex::new(r"^repos/([^/]+)/([^/]+)(?:/(.*))?$").unwrap(),
+        api_issue: Regex::new(r"^issues(/|$)").unwrap(),
+        graphql_repository: Regex::new(r#"repositoryNameWithOwner\s*:\s*\\?"([^"\\\s]+)\\?""#).unwrap(),
+    })
+}
+
+fn owner_name(pattern: &Regex, value: &str) -> Option<String> {
+    pattern.captures(value.trim()).map(|found| format!("{}/{}", &found[1], &found[2]).to_lowercase())
+}
+
+/// `owner/name` (lower case) of the github.com repository a clone URL points at.
+pub fn github_repository_of_remote(remote_url: Option<&str>) -> Option<String> {
+    owner_name(&repository_patterns().github_url, remote_url.unwrap_or_default())
+}
+
+fn github_repository_of_option(value: &str) -> Option<String> {
+    owner_name(&repository_patterns().gh_repo_option, value).or_else(|| github_repository_of_remote(Some(value)))
+}
+
+/// The repositories one command changes, as far as it names them (`repositoryWritesOf`).
+fn repository_writes_of(command: &ReadCommand) -> Vec<String> {
+    let words = &command.words;
+    let program = words.first().map(String::as_str);
+    let group = words.get(1).map(String::as_str);
+    let verb = words.get(2).map(String::as_str);
+    if program == Some("git") {
+        if group != Some("push") {
+            return Vec::new();
+        }
+        return words[2..].iter().filter_map(|word| github_repository_of_remote(Some(word.strip_prefix("--repo=").unwrap_or(word)))).collect();
+    }
+    let Some(group) = group.filter(|_| program == Some("gh")) else { return Vec::new() };
+    if group == "api" {
+        let rest = &words[2..];
+        let (method, path) = gh_api_request(rest);
+        let patterns = repository_patterns();
+        if method == "MUTATION" {
+            let query = rest.join(" ");
+            return patterns.graphql_repository.captures_iter(&query).filter_map(|found| github_repository_of_option(&found[1])).collect();
+        }
+        let Some(target) = patterns.api_repository.captures(&path) else { return Vec::new() };
+        if !API_WRITE_METHODS.contains(&method.as_str()) || patterns.api_issue.is_match(target.get(3).map_or("", |rest| rest.as_str())) {
+            return Vec::new();
+        }
+        return github_repository_of_option(&format!("{}/{}", &target[1], &target[2])).into_iter().collect();
+    }
+    if GH_READS.contains(&group) || GH_NOT_REPOSITORY_WORK.contains(&group) || verb.is_some_and(|verb| GH_READS.contains(&verb)) {
+        return Vec::new();
+    }
+    let mut named: Vec<String> = command.repo.as_deref().and_then(github_repository_of_option).into_iter().collect();
+    if group == "repo" && verb.is_some_and(|verb| GH_REPO_VERBS_WITH_ARGUMENT.contains(&verb)) {
+        named.extend(words[3..].iter().filter(|word| !word.starts_with('-')).filter_map(|word| github_repository_of_option(word)));
+    }
+    named
+}
+
+/// The GitHub repositories (`owner/name`, lower case) a shell command would change (`githubRepositoryWrites`).
+pub fn github_repository_writes(segments: &[Vec<String>], command: &str, unsafe_: bool) -> Vec<String> {
+    let mut writes: Vec<String> = Vec::new();
+    for repository in commands_in(segments, command, unsafe_).iter().flat_map(repository_writes_of) {
+        if !writes.contains(&repository) {
+            writes.push(repository);
+        }
+    }
+    writes
+}
+
+/// The first repository in `writes` that is none of the project's (`linked_remotes`, its repositories' remote URLs).
+pub fn unlinked_github_repository(writes: &[String], linked_remotes: &[Option<&str>]) -> Option<String> {
+    let linked: Vec<String> = linked_remotes.iter().filter_map(|remote| github_repository_of_remote(*remote)).collect();
+    writes.iter().find(|repository| !linked.contains(repository)).cloned()
+}
+
+/// What the run is told when it would change a repository outside the project.
+pub fn github_unlinked_repository_message(repository: &str) -> String {
+    [
+        format!("Autopilot does not let a run change `{repository}`: it is not one of this project's repositories."),
+        "A run may read any repository its GitHub sign-in reaches (clone it, `gh api` reads, `gh … view`),".to_string(),
+        "but it creates branches, commits, pushes, tags, releases and pull requests only in the project's own repositories.".to_string(),
+        "Do not retry it another way; if the work belongs in that repository, say so in your summary so the user can link it to the project.".to_string(),
+    ]
+    .join(" ")
 }
 
 #[cfg(test)]
@@ -312,5 +437,81 @@ mod tests {
         assert_eq!(gh_api_request(&words(&["-XPATCH", "repos/a/b"])), ("PATCH".into(), "repos/a/b".into()));
         assert_eq!(gh_api_request(&words(&["--method=delete", "repos/a/b"])), ("DELETE".into(), "repos/a/b".into()));
         assert_eq!(gh_api_request(&words(&["graphql", "-f", "query=mutation { x }"])), ("MUTATION".into(), "graphql".into()));
+    }
+
+    fn writes(command: &str) -> Vec<String> {
+        let parsed = parse_shell(command);
+        github_repository_writes(&parsed.segments, command, parsed.unsafe_)
+    }
+
+    #[test]
+    fn a_command_that_changes_a_named_repository_names_it() {
+        let sibling = vec!["acme/sibling".to_string()];
+        for command in [
+            "gh api -X PUT repos/Acme/Sibling/contents/a.md -f message=x -f content=eA==",
+            "gh api repos/acme/sibling/git/commits -f message=x -f tree=abc",
+            "gh api -X PATCH repos/acme/sibling/git/refs/heads/main -f sha=abc",
+            "gh api repos/acme/sibling/pulls -f title=x -f head=a -f base=main",
+            "gh api -X DELETE repos/acme/sibling",
+            r#"gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {repositoryNameWithOwner: \"acme/sibling\", branchName: \"x\"}}) { commit { oid } } }'"#,
+            "gh pr create -R acme/sibling --fill",
+            "gh pr merge 3 --repo=github.com/acme/sibling --squash",
+            "gh release create v9 -Racme/sibling",
+            "gh -R https://github.com/acme/sibling.git pr comment 3 -b hi",
+            "gh repo edit acme/sibling --visibility public",
+            "gh repo sync acme/sibling --force",
+            "git push https://github.com/acme/sibling.git HEAD:main",
+            "git -C /tmp/sibling push --force git@github.com:acme/sibling.git main",
+            "git push --repo=https://x-access-token:t@github.com/acme/sibling main",
+            "bash -c 'gh pr create -R acme/sibling --fill'",
+            "echo $(gh api -X PUT repos/acme/sibling/contents/a -f content=x)",
+        ] {
+            assert_eq!(writes(command), sibling, "{command}");
+        }
+        assert_eq!(writes("gh api repos/acme/one/git/blobs -f content=x && gh pr create -R acme/two"), vec!["acme/one".to_string(), "acme/two".to_string()]);
+    }
+
+    #[test]
+    fn reads_issues_and_commands_that_name_no_repository_change_nothing_named() {
+        for command in [
+            "gh repo clone acme/sibling /tmp/sibling",
+            "git clone https://github.com/acme/sibling /tmp/sibling",
+            "gh api repos/acme/sibling/contents/README.md",
+            "gh api repos/acme/sibling/git/trees/main?recursive=1",
+            r#"gh api graphql -f query='query { repository(owner: \"acme\", name: \"sibling\") { name } }'"#,
+            "gh pr view 3 -R acme/sibling",
+            "gh pr list --repo acme/sibling",
+            "gh pr diff 3 -R acme/sibling",
+            "gh release download v1 -R acme/sibling",
+            "gh run view 9 -R acme/sibling --log",
+            "gh repo view acme/sibling",
+            "gh issue create -R acme/sibling --title x --body y",
+            "gh api repos/acme/sibling/issues/4/comments -f body=thanks",
+            "gh repo create acme/new --private",
+            "gh repo fork acme/sibling",
+            "git push origin feature/sibling",
+            "git push",
+            "gh pr create --fill",
+            "gh api -X PUT repos/{owner}/{repo}/contents/a -f content=x",
+            "git ls-remote https://github.com/acme/sibling",
+        ] {
+            assert_eq!(writes(command), Vec::<String>::new(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_write_is_refused_only_for_a_repository_outside_the_project() {
+        let linked = [Some("https://github.com/Acme/App.git"), Some("git@github.com:acme/web.git"), None, Some("/Users/me/local-only")];
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(unlinked_github_repository(&names(&["acme/app", "acme/web"]), &linked), None);
+        assert_eq!(unlinked_github_repository(&names(&["acme/app", "acme/sibling"]), &linked).as_deref(), Some("acme/sibling"));
+        assert_eq!(unlinked_github_repository(&[], &[]), None);
+        assert_eq!(unlinked_github_repository(&names(&["acme/app"]), &[]).as_deref(), Some("acme/app"));
+        assert_eq!(github_repository_of_remote(Some("ssh://git@github.com/acme/app.git")).as_deref(), Some("acme/app"));
+        assert_eq!(github_repository_of_remote(Some("https://gitlab.com/acme/app.git")), None);
+        assert_eq!(github_repository_of_remote(Some("https://github.com/acme/app/pulls")), None);
+        let message = github_unlinked_repository_message("acme/sibling");
+        assert!(message.contains("`acme/sibling`: it is not one of this project's repositories"));
+        assert!(message.contains("Do not retry"));
     }
 }
