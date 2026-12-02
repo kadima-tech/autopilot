@@ -1857,6 +1857,16 @@ async fn broker(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
     .unwrap();
     let audit = Value::Array(audit.into_iter().map(|row| json!([row.0, row.1, row.2, row.3, row.4, row.5])).collect());
     check.observe("broker audit entries", None, (200, audit));
+    // Later groups were recorded without the rows this one adds.
+    for statement in [
+        "delete from broker_refresh_attempts where account_id in (select id from broker_accounts where profile_id = 'prof_grok')",
+        "delete from broker_refresh_leases where account_id in (select id from broker_accounts where profile_id = 'prof_grok')",
+        "delete from broker_accounts where profile_id = 'prof_grok'",
+        "delete from harness_profiles where id = 'prof_grok'",
+        "delete from access_grants where id in ('agr_ok', 'agr_bad')",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
     check.finish()
 }
 
