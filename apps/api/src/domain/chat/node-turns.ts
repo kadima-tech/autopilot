@@ -114,7 +114,7 @@ export class NodeTurnSource implements TurnSource {
     this.dataDir = path.resolve(dataDir);
   }
 
-  get activeCount() {
+  activeTotal() {
     return this.active.size;
   }
 

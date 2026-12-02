@@ -30,7 +30,7 @@ export function sameToken(left: string, right: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-export type GitAuthorizer = (token: string, repoId: string) => GitGrant | null;
+export type GitAuthorizer = (token: string, repoId: string) => GitGrant | null | Promise<GitGrant | null>;
 
 export type GitService = "git-upload-pack" | "git-receive-pack";
 
@@ -123,7 +123,7 @@ export class GitHttpBackend {
     if (!repoId || repoId.startsWith(".") || !service) return false;
 
     const token = presentedToken(req);
-    const grant = token ? this.authorize(token, repoId) : null;
+    const grant = token ? await this.authorize(token, repoId) : null;
     if (!grant) {
       res.writeHead(401, { "WWW-Authenticate": 'Basic realm="autopilot"', "Content-Type": "text/plain" });
       res.end("A current lease token for this repository is required.\n");

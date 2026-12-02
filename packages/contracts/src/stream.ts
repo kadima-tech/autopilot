@@ -11,9 +11,9 @@
  * (`crates/contracts/src/stream.rs`); the TypeScript API, which still serves
  * the stream, reads them.
  *
- * A `runtime-control` message is not for clients: it tells the worker hub,
- * which holds the runtimes' live connections in the TypeScript API, about a
- * decision the Rust server made about one of them. A `ticket-access` message
+ * A `runtime-control` message is not for clients: it tells the TypeScript
+ * worker hub about a decision the Rust server made about one runtime, or
+ * that a run was cancelled and the worker holding its lease must stop. A `ticket-access` message
  * tells its planning service that a project was granted a value.
  */
 
@@ -34,7 +34,7 @@ export const STREAM_HINT_KINDS = [
 export type StreamHintKind = (typeof STREAM_HINT_KINDS)[number];
 
 /** What the worker hub does about one runtime after another process decided about it. */
-export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect", "push-vault"] as const;
+export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect", "push-vault", "cancel-run"] as const;
 export type RuntimeControlAction = (typeof RUNTIME_CONTROL_ACTIONS)[number];
 
 export type RuntimeControlMessage =
@@ -42,12 +42,14 @@ export type RuntimeControlMessage =
       kind: "runtime-control";
       runtimeId: string;
       /** `approved`: trust the open connection; `limit`: reread its agent limit; `disconnect`: close it with `code` and `reason`. */
-      action: Exclude<RuntimeControlAction, "push-vault">;
+      action: Exclude<RuntimeControlAction, "push-vault" | "cancel-run">;
       code?: number;
       reason?: string;
     }
   /** The vault or a subscription account changed: send every approved connection a fresh vault copy. */
-  | { kind: "runtime-control"; action: "push-vault" };
+  | { kind: "runtime-control"; action: "push-vault" }
+  /** A run was cancelled: tell the worker holding its lease to stop. */
+  | { kind: "runtime-control"; action: "cancel-run"; runId: string };
 
 /** A project was granted a value: start the tickets it unblocked (`ticketAccessChanged`). */
 export interface TicketAccessMessage {
@@ -82,12 +84,15 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   const message = value as Record<string, unknown>;
   if (message.kind === "runtime-control") {
     if (message.action === "push-vault") return { kind: "runtime-control", action: "push-vault" };
+    if (message.action === "cancel-run") {
+      return typeof message.runId === "string" && message.runId ? { kind: "runtime-control", action: "cancel-run", runId: message.runId } : null;
+    }
     if (typeof message.runtimeId !== "string" || !message.runtimeId) return null;
     if (!(RUNTIME_CONTROL_ACTIONS as readonly unknown[]).includes(message.action)) return null;
     return {
       kind: "runtime-control",
       runtimeId: message.runtimeId,
-      action: message.action as Exclude<RuntimeControlAction, "push-vault">,
+      action: message.action as Exclude<RuntimeControlAction, "push-vault" | "cancel-run">,
       ...(typeof message.code === "number" ? { code: message.code } : {}),
       ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
     };

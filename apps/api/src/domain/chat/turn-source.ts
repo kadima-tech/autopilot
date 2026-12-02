@@ -87,8 +87,9 @@ export interface TurnSource {
    * now; otherwise it frees when the worker reports completion.
    */
   cancel(turnId: string): Promise<{ runtimeId: string | null; released: boolean } | null>;
-  readonly activeCount: number;
-  activeForRuntime(runtimeId: string): number;
+  /** Turns leased now, on every runtime; a workstream source reads the lease table. */
+  activeTotal(): number | Promise<number>;
+  activeForRuntime(runtimeId: string): number | Promise<number>;
   /** Take back turns a reconnecting worker process is still running. */
   adopt?(runtimeId: string, incarnation?: string | null, activeRuns?: string[] | null): Promise<number>;
 }

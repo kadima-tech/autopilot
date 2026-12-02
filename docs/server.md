@@ -257,18 +257,27 @@ With `rust`, the hub is split by what each side can do faithfully today:
   4004; `push-vault` sends every approved socket a fresh `vault.update`).
   The `runtime-control` notification is still sent, for the `typescript`
   hub and for the limit, which the TypeScript side rereads.
-- **The TypeScript API keeps the runs.** Leases, the fence, expiry, adoption
-  after a reconnect, the rebuild at boot (`recover`), dispatch, the turn
-  sources (workstream runs, plugin nodes, planning, design, supervisor), the
-  requests that wait for an answer (`workspace.exec`, `investigate.exec`,
-  `desktop.exec`, installs, model refreshes), subscription tokens
-  (`broker.token`), credential reports and the workspace probe all stay in
-  the `WorkerHub` class unchanged. A lease is built from some thirty
-  TypeScript modules, including forge plugin code (`sealedForgeAccess`), and
-  ends in `CommandService.completeRun` and the repository manager's
-  fast-forward; the in-memory lease table is shared by claiming, completing,
-  the git endpoint's token check and cancelling. It moves when those do,
-  not before: one table in two processes would race.
+- **This server owns the workstream leases' lifetime** (`domain/lease_fence.rs`,
+  over the lease table below): it fences and renews every workstream lease
+  message before the TypeScript hub sees it (a stale one gets `stale lease
+  epoch for run …` here and goes no further), answers heartbeats itself
+  (renewal, the resume of an interrupted run, `last_seen`), expires leases
+  whose time ran out (the run is interrupted, then requeued or parked; the
+  link's `released` frame frees the slot in the TypeScript hub), adopts a
+  reconnecting worker's leases before the TypeScript hub hears of the
+  connection, and rebuilds them at boot (`recover`, before any worker is
+  admitted). The TypeScript hub skips all of these for workstream runs
+  (`useServerLeases`).
+- **The TypeScript API keeps the rest of the runs.** Granting a lease and
+  dispatch, the turn sources (workstream runs, plugin nodes, planning,
+  design, supervisor), a run's events and completion, the requests that wait
+  for an answer (`workspace.exec`, `investigate.exec`, `desktop.exec`,
+  installs, model refreshes), subscription tokens (`broker.token`),
+  credential reports and the workspace probe stay in the `WorkerHub` class.
+  A grant is built from some thirty TypeScript modules, including forge
+  plugin code (`sealedForgeAccess`), and a completion ends in
+  `CommandService.completeRun` and the repository manager's fast-forward;
+  both read and write the same lease rows this server does.
 - **The link.** The server connects to the TypeScript API's loopback port,
   `GET /api/internal/worker-hub` upgraded to a WebSocket and authenticated
   by `x-autopilot-hub-link`, a secret the server gives its child in
@@ -278,7 +287,9 @@ With `rust`, the hub is split by what each side can do faithfully today:
   key is approved, after `hello.ok` was sent), each later worker frame
   (`message`, its text unchanged), `approved` and `closed`; the TypeScript
   hub keeps a mirror entry per connection whose socket sends `send` and
-  `close` frames back. It also sends `config` (the workspace probe path
+  `close` frames back. The server also sends `released` (a runtime id and a
+  workstream) when it expired a lease, so the hub frees that slot and
+  dispatches again. It also sends `config` (the workspace probe path
   `hello.ok` carries) and `plugins` (the worker halves of the installed
   plugins, resent on every reload) when the link opens, and `push-vault` for
   the TypeScript vault and account commands. The TypeScript callers that run
@@ -290,14 +301,52 @@ With `rust`, the hub is split by what each side can do faithfully today:
   append them.
 - **Restarts.** Until the link is open the server holds a worker's `hello`
   (up to 30 s, then closes with 1013 so the worker reconnects). When the
-  link drops (the TypeScript API restarted and forgot its leases) the server
-  closes every worker socket with 1012 (with the TypeScript hub the socket
-  just drops), and the workers reconnect and re-adopt their runs.
+  link drops (the TypeScript API restarted and forgot its connections and
+  the requests waiting on them) the server closes every worker socket with
+  1012 (with the TypeScript hub the socket just drops), and the workers
+  reconnect and re-adopt their runs. The leases themselves are rows, so they
+  survive it.
+
+### The lease table
+
+A workstream run's lease is its `leases` row and nothing else; neither
+process keeps a copy in memory. Each step is one statement, so the row lock
+decides every race between the two processes:
+
+| Step | Statement | Who, with `rust` |
+|---|---|---|
+| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s) | TypeScript (`grant`) |
+| Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | This server, then TypeScript again for events and completions |
+| Complete | the same fence, also setting `completed`, before the pushed ref is read | TypeScript |
+| Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | This server |
+| Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it | This server |
+| Holder, slots, git token | read `active` rows | TypeScript |
+
+A completion and an expiry cannot both win: the fence wants an unexpired
+active row, the expiry an expired one. The TypeScript half is
+`apps/api/src/domain/lease-fence.ts`, used by `WorkstreamTurnSource` in both
+modes; with `typescript` it does every step itself, as the in-memory table
+did. The differences from that table: a granted row expires 60 s out, not
+30 s (the in-memory copy already allowed 60 s, and every fenced message now
+renews the row); a lapsed lease whose run had already finished is marked
+`expired` instead of being left `active`; and a lease survives a restart of
+the TypeScript API, though with `rust` the link still drops and the workers
+reconnect and re-adopt, as before.
+
+`run.cancel` and `run.message` are this server's commands. A cancellation
+sends `{ kind: "runtime-control", action: "cancel-run", runId }` on the
+stream bridge in its transaction, and the TypeScript hub tells the worker
+holding the lease to stop, whichever side holds the socket: it alone knows
+whether a steering stop asked the worker to keep its work (`interrupted`,
+in the `CommandService`'s memory).
 
 `tests/parity_runs.rs` drives one scripted worker through both values against
 fresh databases (enrolment, approval, a leased run with its heartbeat, events
-and completion, a cancelled run, a vault push and removal) and requires the
-same frames and the same stored rows.
+and completion, renewal, a forged and a stale fence, an expired lease and its
+re-grant, a cancelled run, a vault push, a restart that rebuilds the lease
+and the same worker adopting it, and removal) and requires the same frames
+and the same stored rows. It also races a completion against an expiry with
+`rust` and requires exactly one of them to win.
 
 ## Status
 
@@ -313,7 +362,7 @@ same frames and the same stored rows.
 | Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone (`AUTOPILOT_API=typescript`) answers 404 and the Stages tab says so |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held to recorded answers |
 | `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held to recorded answers |
-| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `ignore`, `worker`, `assign`, `delete`, `note.capture.ack`, harness profiles (`harness.profile.create`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) configuration values (`config.value.save`, `revoke`), `workstream.unarchive`, `design.count.set`, `design.direction.decide`, the vault writes (`harness.vault.save`, `rewrap`, `rotate`, `harness.credential.save`, `project.vault.file.save`, `remove`), `initiative.edit`, `projectNote.promote`, `project.assignRepository`, `removeRepository` and `repository.linkCheckout`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
+| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `ignore`, `worker`, `assign`, `delete`, `note.capture.ack`, harness profiles (`harness.profile.create`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) configuration values (`config.value.save`, `revoke`), `workstream.unarchive`, `design.count.set`, `design.direction.decide`, the vault writes (`harness.vault.save`, `rewrap`, `rotate`, `harness.credential.save`, `project.vault.file.save`, `remove`), `initiative.edit`, `projectNote.promote`, `project.assignRepository`, `removeRepository`, `repository.linkCheckout`, `run.cancel` and `run.message`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
 | Memory corrections and index rebuilds | Rust, held to recorded answers, including the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
 | Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`, `promote`) | Rust, held to recorded answers (promotion in `tests/parity_commands.rs`); the `notes`, `note-captures` and `board` hints reach open clients through the stream bridge. Still TypeScript: refinement (`projectNote.refineCreate`, `refineUpdate`: a design-required proposal asks the project's workflow for its design ticket, `design.requested`, which plugin nodes handle in process) and capture, and the read model those and the MCP endpoint use |
 | Capture tray (`GET /api/note-captures`, `…/:id`; `note.capture.ack`) | Rust, held to recorded answers. Still TypeScript: capturing, routing, resolving and retrying a capture (they route in the background and broadcast each capture) |
@@ -344,7 +393,9 @@ same frames and the same stored rows.
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
 | Installing, enabling and running plugins | The GitHub, GitLab and Linear plugins move with the rest |
 | Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust`, TypeScript with `typescript` (the default); `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
-| Runs: leases, the fence, expiry, adoption, the rebuild at boot, dispatch, the turn sources, requests that wait for a worker's answer; `run.cancel`, `run.message`, `workstream.archive`, `approval.resolve`, the agent tool routes, `…/verify-status`, `GET /api/step-runs/:id`, watches | Still TypeScript, behind the link. The lease is built from forge plugin code and ends in `CommandService.completeRun`, and its in-memory table is shared by claiming, completing, the git endpoint and cancelling (the steering stop also reads `interrupted`, in memory); the commands and tool routes act through it. Verify status, step runs and watches are state of the TypeScript process (child processes, in-memory activity) |
+| The workstream lease table | In Postgres for both processes (`leases`; "The lease table", above). With `rust` this server fences and renews lease messages, answers heartbeats, expires, adopts and rebuilds at boot (`domain/lease_fence.rs`, `domain/run_checkpoint.rs`); `tests/parity_runs.rs` holds both hubs to the same frames and rows through renewal, a forged and a stale fence, expiry and re-grant, and a restart, and races a completion against an expiry |
+| `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run` and the TypeScript hub (steering's `keepWork` is its in-memory state). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
+| Runs: granting a lease, dispatch, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, the agent tool routes, `…/verify-status`, `GET /api/step-runs/:id`, watches | Still TypeScript, behind the link. A grant is built from forge plugin code and a completion ends in `CommandService.completeRun` and the repository manager's fast-forward, so a grant is still requested of the TypeScript hub, which also keeps dispatch (its slot counts include the planning, design, node and supervisor turns it holds in memory). Archiving releases checkouts on disk and closes the change request through the forge plugin. `approval.resolve` and the agent tool routes check the lease in SQL already (`activeRunForToken`), but their bodies (discovery, access grants, investigations, the desktop, change requests, approvals' write decisions) are TypeScript modules of their own; they move with those. Verify status, step runs and watches are state of the TypeScript process (child processes, in-memory activity) |
 | Event store reads and rebuilds, `/api/stream`, the remaining commands, chat, planning, design | Last: everything else depends on them |
 
 Known gaps:

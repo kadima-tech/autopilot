@@ -332,7 +332,7 @@ test("only a runtime that advertises forge workspaces is leased a branch that li
   assert.equal(lease.workspace.transport, "git");
   assert.equal(lease.git?.mode, "forge");
   assert.deepEqual(Object.keys(lease.git!).sort(), ["baseBranch", "branch", "expectedHead", "forge", "mode", "repoId"]);
-  assert.equal(f.hub.authorizeGit("anything", "repo_1"), null, "a forge lease holds no token for the git endpoint");
+  assert.equal(await f.hub.authorizeGit("anything", "repo_1"), null, "a forge lease holds no token for the git endpoint");
   complete(capable, lease, { headSha: "f".repeat(40), diffStat: { files: 1, additions: 2, deletions: 0 }, changedPaths: ["a.txt"] });
   await until(() => f.completed.length === 2);
   assert.deepEqual(f.reports.get("run_new"), {
@@ -481,7 +481,7 @@ test("an expired lease can no longer push or complete", async (t) => {
   await git(clone, "add", "x.txt");
   await git(clone, "commit", "-q", "-m", "late");
 
-  f.hub.expireLeaseNow("run_x");
+  await f.hub.expireLeaseNow("run_x");
   // The same run is reclaimed on a new epoch; the old push token stops working.
   await until(async () =>
     (await f.db.rows(`select 1 from events where run_id = 'run_x' and type = 'run.resumed'`)).length > 0,
@@ -518,7 +518,7 @@ test("a reclaimed run keeps the work it left in the shared worktree", async (t) 
 
   // The platform loses the worker mid-turn; the same run is reclaimed and its
   // uncommitted work is committed onto the branch before the reset.
-  f.hub.expireLeaseNow(first.runId);
+  await f.hub.expireLeaseNow(first.runId);
   const retry = await worker.nextLease();
   assert.equal(retry.runId, first.runId, "the same run is resumed, not a second attempt");
   assert.equal(retry.epoch, first.epoch + 1);
@@ -558,7 +558,7 @@ test("a reclaimed git lease tells the worker to keep its leftovers", async (t) =
   const first = await worker.nextLease();
   assert.equal(mirrorGit(first).keep, undefined);
 
-  f.hub.expireLeaseNow(first.runId);
+  await f.hub.expireLeaseNow(first.runId);
   const retry = await worker.nextLease();
   assert.equal(retry.runId, first.runId);
   assert.equal(mirrorGit(retry).keep, "Interrupted: Task");

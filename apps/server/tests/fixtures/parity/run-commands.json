@@ -1,0 +1,395 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_queued",
+        "text": "Also update the docs"
+      },
+      "type": "run.message"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "run.message leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": false,
+          "id": "run_queued",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_missing",
+        "text": "hello"
+      },
+      "type": "run.message"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown run",
+      "ok": false
+    }
+  },
+  {
+    "step": "run.message leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": false,
+          "id": "run_queued",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_queued",
+        "text": ""
+      },
+      "type": "run.message"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "run.message leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": false,
+          "id": "run_queued",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_missing"
+      },
+      "type": "run.cancel"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown run",
+      "ok": false
+    }
+  },
+  {
+    "step": "run.cancel leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": false,
+          "id": "run_queued",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_queued"
+      },
+      "type": "run.cancel"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "run.cancel leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_queued"
+          },
+          "run_id": "run_queued",
+          "type": "run.cancelled"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": true,
+          "id": "run_queued",
+          "status": "cancelled"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_queued"
+      },
+      "type": "run.cancel"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "run.cancel leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_queued"
+          },
+          "run_id": "run_queued",
+          "type": "run.cancelled"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": true,
+          "id": "run_queued",
+          "status": "cancelled"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "runId": "run_finished"
+      },
+      "type": "run.cancel"
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "run.cancel leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_queued"
+          },
+          "run_id": "run_queued",
+          "type": "run.cancelled"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": true,
+          "id": "run_queued",
+          "status": "cancelled"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "run.cancel"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "run.cancel leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "runId": "run_queued",
+            "text": "Also update the docs"
+          },
+          "run_id": "run_queued",
+          "type": "user.message"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "cancelled by user",
+            "runId": "run_queued"
+          },
+          "run_id": "run_queued",
+          "type": "run.cancelled"
+        }
+      ],
+      "runs": [
+        {
+          "finished": false,
+          "id": "run_finished",
+          "status": "completed"
+        },
+        {
+          "finished": true,
+          "id": "run_queued",
+          "status": "cancelled"
+        }
+      ]
+    }
+  }
+]

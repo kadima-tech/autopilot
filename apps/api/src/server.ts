@@ -143,6 +143,8 @@ async function main() {
   // process can adopt its runs, and record the interruption on each run before
   // anything reads the snapshot.
   stage("reconcile in-flight runs");
+  const hubLinkToken = process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined;
+  if (hubLinkToken) hub.useServerLeases();
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
@@ -258,7 +260,7 @@ async function main() {
   await plugins.reload();
   await app.listen({ port: PORT, host: HOST });
   // Set by autopilot-server with AUTOPILOT_WORKER_HUB=rust: it holds the workers' sockets and links to this hub.
-  hub.attach(app.server, process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined);
+  hub.attach(app.server, hubLinkToken);
 
   // Move any attachments still stored as base64 out of the database. Batched and
   // idempotent, so a restart resumes it; startup never waits on it.

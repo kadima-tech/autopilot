@@ -69,6 +69,8 @@ pub enum RuntimeControlAction {
     Disconnect,
     /// Send every approved connection a fresh copy of the vault (install-wide, no runtime).
     PushVault,
+    /// Tell the worker holding a cancelled run's lease to stop (names a run, no runtime).
+    CancelRun,
 }
 
 pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
@@ -81,6 +83,11 @@ pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Op
         message["reason"] = json!(reason);
     }
     message
+}
+
+/// A run was cancelled: the worker holding its lease is told to stop.
+pub fn cancel_run(run_id: &str) -> Value {
+    json!({ "kind": "runtime-control", "action": RuntimeControlAction::CancelRun.as_str(), "runId": run_id })
 }
 
 /// The vault or a subscription account changed: every approved runtime gets a fresh vault copy.
@@ -116,6 +123,7 @@ mod tests {
         );
         assert_eq!(runtime_control("rt_1", RuntimeControlAction::Approved, None), json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "approved" }));
         assert_eq!(push_vault(), json!({ "kind": "runtime-control", "action": "push-vault" }));
+        assert_eq!(cancel_run("run_1"), json!({ "kind": "runtime-control", "action": "cancel-run", "runId": "run_1" }));
         assert_eq!(ticket_access("p1"), json!({ "kind": "ticket-access", "projectId": "p1" }));
     }
 }

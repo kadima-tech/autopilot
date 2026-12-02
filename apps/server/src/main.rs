@@ -44,11 +44,16 @@ async fn run() -> Result<()> {
         }
     };
 
-    let hub = hub_link.map(|token| {
-        let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
-        tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
-        hub
-    });
+    let hub = match hub_link {
+        Some(token) => {
+            let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
+            hub.recover_leases().await;
+            tokio::spawn(hub.clone().run_expiry());
+            tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
+            Some(hub)
+        }
+        None => None,
+    };
     let state = AppState {
         config: config.clone(),
         db: database.pool.clone(),
