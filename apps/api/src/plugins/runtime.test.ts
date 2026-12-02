@@ -8,12 +8,13 @@ import { CommandService } from "../domain/commands";
 import type { RepoManager } from "../domain/repo-manager";
 import { offeredCapabilities } from "../domain/runtime-capabilities";
 import { EventStore } from "../domain/store";
+import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { syncProjectIntegrations } from "../domain/integration-sync";
 import { saveProjectIntegration } from "../domain/project-integrations";
 import { pluginTool, resolveLeaseToolGrants } from "../domain/tools";
 import { trackerDriver } from "../domain/trackers";
-import { installPlugin, setPluginEnabled, uninstallPlugin } from "../domain/workspace";
+import { installPlugin, listPlugins, setPluginEnabled, uninstallPlugin } from "../domain/workspace";
 import { permissionFlag } from "./isolated";
 import { PluginRuntime } from "./runtime";
 
@@ -22,6 +23,12 @@ const HELLO = fileURLToPath(new URL("../../../../examples/plugins/hello", import
 const ECHO = fileURLToPath(new URL("../../../../examples/plugins/echo-harness", import.meta.url));
 const OUTSIDE = fileURLToPath(new URL("../../package.json", import.meta.url));
 const caller = { projectId: "proj_1", role: "engineering", workstreamId: "ws_1" };
+
+/** What the last reload published for one plugin, as the Rust server serves it on `GET /api/workspace`. */
+async function published(db: Db, pluginId: string) {
+  const row = await db.one<{ provides: PluginsInEffect }>(`select provides from plugin_runtime where id = 'current'`);
+  return row?.provides.plugins[pluginId];
+}
 
 async function runtimeWith(dir: string) {
   const db = await openMemoryDb();
@@ -39,7 +46,7 @@ const isolates = permissionFlag() !== null;
 
 test("an installed plugin's tools join the library, are granted to their roles and run", { skip: !isolates }, async () => {
   const { db, runtime } = await runtimeWith(HELLO);
-  assert.deepEqual((await runtime.plugins()).find((p) => p.manifest.id === "example.hello")?.server, { state: "running" });
+  assert.deepEqual((await published(db, "example.hello"))?.server, { state: "running" });
 
   const resolved = await resolveLeaseToolGrants(db, {
     projectId: "proj_1",
@@ -181,7 +188,7 @@ test("an installed plugin's tracker imports and refreshes cards; the plugin only
   const { db, runtime } = await runtimeWith(PROBE);
   const provider = "test.probe.tickets";
   assert.equal(trackerDriver(provider)?.label, "Probe tickets");
-  assert.deepEqual((await runtime.plugins()).find((plugin) => plugin.manifest.id === "test.probe")?.provides, {
+  assert.deepEqual((await published(db, "test.probe"))?.provides, {
     trackers: [{ id: provider, label: "Probe tickets" }],
   });
   await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
@@ -269,7 +276,7 @@ test("an installed plugin's harness needs its worker code approved, then joins t
   const refused = await install();
   assert.equal(refused.ok, false);
   assert.match(String((refused as { error?: string }).error), /runs its own programs on your worker computers/);
-  assert.equal((await runtime.plugins()).some((plugin) => plugin.manifest.id === "example.echo-harness"), false);
+  assert.equal((await listPlugins(db)).some((plugin) => plugin.manifest.id === "example.echo-harness"), false);
 
   assert.ok((await install(["worker:execute"])).ok);
   assert.ok(reloads > 0);

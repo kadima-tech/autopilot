@@ -56,7 +56,7 @@ async function controlPlane() {
     await app.close();
     await db.close();
   };
-  return { db, call, close, app };
+  return { db, call, close };
 }
 
 async function revoke(db: Db, key: string) {
@@ -85,15 +85,6 @@ test("a run calls a plugin's tool with its own token, and only while it holds th
   const revoked = await call("example.hello.recall", "run-token", {});
   assert.equal(revoked.statusCode, 403);
   assert.match(revoked.json().error, /revoked/);
-  await close();
-});
-
-test("the served configuration says how each plugin's server half is doing", { skip: !isolates }, async () => {
-  const { app, close } = await controlPlane();
-  const workspace = (await app.inject({ method: "GET", url: "/api/workspace" })).json();
-  const hello = workspace.plugins.find((plugin: { manifest: { id: string } }) => plugin.manifest.id === "example.hello");
-  assert.deepEqual(hello.server, { state: "running" });
-  assert.equal(hello.manifest.source.path, HELLO, "the stored source is where the code was read from");
   await close();
 });
 
