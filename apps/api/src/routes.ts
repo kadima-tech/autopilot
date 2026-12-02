@@ -42,7 +42,7 @@ import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
-import { comparisonDiff, FORGE_ACCESS_PATH, forgeTerminalMessage } from "./domain/forge-workspace";
+import { comparisonDiff, FORGE_ACCESS_PATH } from "./domain/forge-workspace";
 import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
@@ -692,21 +692,29 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       reply,
     ) => {
       const ws = await db.one<Row>(
-        `select w.workspace_mode,
-                (select rt.name from runs r join runtimes rt on rt.id = r.runtime_id
-                  where r.workstream_id = w.id order by r.created_at desc limit 1) as runtime_name
-           from workstreams w where w.id = $1`,
+        `select w.id, w.repo_id, w.branch, w.base_branch,
+                r.mirror_path, r.remote_url, r.default_branch
+           from workstreams w left join repos r on r.id = w.repo_id where w.id = $1`,
         [req.params.id],
       );
       if (!ws) return reply.code(404).send({ error: "not found" });
-      if (ws.workspace_mode === "forge") {
-        return reply.code(400).send({ error: forgeTerminalMessage(ws.runtime_name ? String(ws.runtime_name) : null) });
-      }
       const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
       const name = body && typeof body.name === "string" ? body.name : undefined;
       const cols = body && typeof body.cols === "number" && Number.isFinite(body.cols) ? body.cols : undefined;
       const rows = body && typeof body.rows === "number" && Number.isFinite(body.rows) ? body.rows : undefined;
       try {
+        // A workstream that ran on another computer, or whose checkout was
+        // released, has no checkout here: Autopilot makes one from its branch.
+        if (ws.repo_id && ws.mirror_path) {
+          await repos.ensureHomeCheckout(
+            req.params.id,
+            String(ws.repo_id),
+            String(ws.mirror_path),
+            ws.remote_url ? String(ws.remote_url) : null,
+            String(ws.branch),
+            String(ws.base_branch || ws.default_branch || "main"),
+          );
+        }
         const terminal = await terminals.create(req.params.id, { name, cols, rows });
         return { terminal };
       } catch (err) {

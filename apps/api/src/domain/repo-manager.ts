@@ -146,6 +146,50 @@ export class RepoManager {
     return path.join(this.dataDir, "main", repoId);
   }
 
+  /**
+   * The mirror to work from: the stored one when it is a repository, else the
+   * platform's own path, cloned from the remote. A project whose mirror was
+   * never made (or was lost) needs no setup from the user.
+   */
+  private async usableMirror(repoId: string, mirrorPath: string, remoteUrl: string | null): Promise<string> {
+    if (await git(["-C", mirrorPath, "rev-parse", "--git-dir"]).then(() => true, () => false)) return mirrorPath;
+    if (!remoteUrl?.trim()) {
+      throw new Error("Autopilot has no copy of this repository yet and no remote to clone it from. Add the repository's remote URL in the project settings and try again.");
+    }
+    return this.ensureMirror(repoId, remoteUrl);
+  }
+
+  private async fetchRefspec(mirrorPath: string, remoteUrl: string, refspec: string): Promise<void> {
+    const env = await forgeGitEnv(remoteUrl);
+    await this.withLock(mirrorPath, () =>
+      git(["-C", mirrorPath, "fetch", "--no-tags", remoteUrl, refspec], undefined, env, this.networkTimeoutMs),
+    );
+  }
+
+  /**
+   * A commit for the default branch that always exists once the mirror has any
+   * history: the fetched tracking ref, then (after refreshing every branch)
+   * the local branch, the mirror's HEAD, and finally any branch at all.
+   */
+  private async defaultBranchCommit(mirrorPath: string, remoteUrl: string | null, defaultBranch: string): Promise<string> {
+    if (remoteUrl?.trim()) {
+      const fetched = await this.fetchBase(mirrorPath, remoteUrl, defaultBranch).then(() => true, () => false);
+      if (!fetched) {
+        await this.fetchRefspec(mirrorPath, remoteUrl, "+refs/heads/*:refs/remotes/origin/*").catch(() => undefined);
+      }
+    }
+    const candidates = [baseRefFor(remoteUrl, defaultBranch), `refs/heads/${defaultBranch}`, "refs/remotes/origin/HEAD", "HEAD"];
+    const others = await git(["-C", mirrorPath, "for-each-ref", "--format=%(refname)", "refs/remotes/origin", "refs/heads"]).catch(() => "");
+    candidates.push(...others.split("\n").map((line) => line.trim()).filter((line) => line && !line.endsWith("/HEAD")));
+    for (const ref of candidates) {
+      const commit = await git(["-C", mirrorPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(() => "");
+      if (commit) return commit;
+    }
+    throw new Error(
+      `Autopilot refreshed this repository's copy but the remote has no commits to open a terminal on (looked for ${defaultBranch}). Push a first commit to the repository, then try again.`,
+    );
+  }
+
   async ensureMainCheckout(
     repoId: string,
     mirrorPath: string,
@@ -153,21 +197,55 @@ export class RepoManager {
     defaultBranch: string,
   ): Promise<string> {
     const target = this.mainPath(repoId);
-    if (remoteUrl?.trim()) await this.fetchBase(mirrorPath, remoteUrl, defaultBranch).catch(() => undefined);
-    const ref = baseRefFor(remoteUrl, defaultBranch);
-    return this.withLock(mirrorPath, async () => {
-      const commit = await git(["-C", mirrorPath, "rev-parse", "--verify", `${ref}^{commit}`]).catch(() => null);
-      if (!commit) throw new Error(`The default branch ${defaultBranch} is not available in this repository's mirror.`);
+    const mirror = await this.usableMirror(repoId, mirrorPath, remoteUrl);
+    const commit = await this.defaultBranchCommit(mirror, remoteUrl, defaultBranch);
+    return this.withLock(mirror, async () => {
       if (existsSync(path.join(target, ".git"))) {
         const dirty = await git(["-C", target, "status", "--porcelain"]).catch(() => "dirty");
         if (!dirty) await git(["-C", target, "checkout", "--detach", "--quiet", commit]).catch(() => undefined);
         return target;
       }
       await mkdir(path.dirname(target), { recursive: true });
-      await git(["-C", mirrorPath, "worktree", "prune"]).catch(() => undefined);
-      await git(["-C", mirrorPath, "worktree", "add", "--detach", "--force", target, commit]);
+      await git(["-C", mirror, "worktree", "prune"]).catch(() => undefined);
+      await git(["-C", mirror, "worktree", "add", "--detach", "--force", target, commit]);
       return target;
     });
+  }
+
+  /**
+   * A workstream's `home` checkout on this machine, made when it is missing,
+   * for a terminal on a workstream that ran elsewhere or was released.
+   *
+   * The branch is brought in from the remote when it is there; a local branch
+   * is only ever fast-forwarded, never rewound, so unmerged commits survive. A
+   * branch that exists nowhere starts from the default branch. An existing
+   * checkout is returned untouched.
+   */
+  async ensureHomeCheckout(
+    workstreamId: string,
+    repoId: string,
+    mirrorPath: string,
+    remoteUrl: string | null,
+    branch: string,
+    baseBranch: string,
+  ): Promise<string> {
+    const home = this.homePath(workstreamId);
+    if (existsSync(path.join(home, ".git"))) return home;
+    const mirror = await this.usableMirror(repoId, mirrorPath, remoteUrl);
+    const local = `refs/heads/${branch}`;
+    const tracking = `refs/remotes/origin/${branch}`;
+    if (remoteUrl?.trim()) {
+      await this.fetchRefspec(mirror, remoteUrl, `+refs/heads/${branch}:${tracking}`).catch(() => undefined);
+    }
+    const remoteSha = await git(["-C", mirror, "rev-parse", "--verify", "--quiet", `${tracking}^{commit}`]).catch(() => "");
+    if (!(await this.hasRef(mirror, local))) {
+      const start = remoteSha || (await this.defaultBranchCommit(mirror, remoteUrl, baseBranch));
+      await this.withLock(mirror, () => git(["-C", mirror, "update-ref", local, start]));
+    } else if (remoteSha && (await this.isAncestor(mirror, local, remoteSha))) {
+      await this.withLock(mirror, () => git(["-C", mirror, "update-ref", local, remoteSha]));
+    }
+    await this.resetTo(mirror, home, branch);
+    return home;
   }
 
   /** The workstreams that have a checkout on disk. */
