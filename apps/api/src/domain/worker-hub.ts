@@ -32,7 +32,7 @@ import { NodeTurnSource } from "./chat/node-turns";
 import { DesignTurnSource } from "./chat/sources/design";
 import { PlanningTurnSource } from "./chat/sources/planning";
 import { WORKSTREAM_LEASE_TTL_MS, WorkstreamTurnSource } from "./chat/sources/workstream";
-import { claimFairly, type EndedTurn, type LeaseCompleteMessage, type LeaseGrant, type TurnSource } from "./chat/turn-source";
+import { claimFairly, type ClaimOptions, type EndedTurn, type LeaseCompleteMessage, type LeaseGrant, type TurnSource } from "./chat/turn-source";
 import type { CommandService } from "./commands";
 import { StaleLeaseError } from "./lease-fence";
 import { mergeModelCatalogWithLastKnown } from "./model-selection";
@@ -42,7 +42,7 @@ import { CheckoutLeases, WORKSPACE_EXEC_TIMEOUT_MS, type VerifyRuntime } from ".
 import type { RepoManager } from "./repo-manager";
 import type { AgentSlots } from "./project-task-start";
 import type { EventStore, StreamMessage } from "./store";
-import { HubLink, type LinkSocket, type WorkerSocket } from "./worker-hub-link";
+import { HubLink, LinkSocket, type DispatchState, type GrantRequest, type WorkerSocket } from "./worker-hub-link";
 
 type Row = Record<string, any>;
 
@@ -383,7 +383,11 @@ export class WorkerHub {
     if (linkToken) {
       this.link = new HubLink(server, linkToken, {
         opened: () => {
-          this.link?.config({ workspaceProbe: this.workspaceProbe?.path ?? null, heartbeatMs: HEARTBEAT_MS });
+          this.link?.config({
+            workspaceProbe: this.workspaceProbe?.path ?? null,
+            heartbeatMs: HEARTBEAT_MS,
+            sources: this.sources.map((source) => source.surface),
+          });
           this.link?.plugins(this.workerPlugins());
         },
         connected: (socket, approved, hello) => {
@@ -402,6 +406,8 @@ export class WorkerHub {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
         },
         released: (runtimeId, workstreamId) => this.turnEnded({ runtimeId, ref: { surface: "workstream", id: workstreamId } }),
+        dispatchState: () => this.linkedDispatchState(),
+        grant: (request) => this.grantLinked(request),
       });
     } else {
       this.wss = new WebSocketServer({ server, path: "/api/worker" });
@@ -1491,7 +1497,10 @@ export class WorkerHub {
         }
         for (const turn of ended) this.turnEnded(turn, false);
       }
-      if (this.dispatchPending) {
+      if (this.dispatchPending && this.link) {
+        this.dispatchPending = false;
+        this.link.wake();
+      } else if (this.dispatchPending) {
         this.dispatchPending = false;
         // Drain every idle worker; stop as soon as the queue or fleet is empty.
         for (let granted = 0; granted < 10 && (await this.dispatch()); granted += 1) {
@@ -1564,9 +1573,7 @@ export class WorkerHub {
           this.cursor,
           slot.entry.runtimeId,
           slot.adapters,
-          (source, err) => {
-            console.warn(`[api] could not lease a ${source.surface} turn: ${err instanceof Error ? err.message : String(err)}`);
-          },
+          (source, err) => this.leaseFailed(source.surface, err),
           { transport, forgeWorkspace: slot.entry.forgeWorkspace, fleet, incarnation: slot.entry.incarnation ?? undefined },
         );
         if (!claim) {
@@ -1574,18 +1581,72 @@ export class WorkerHub {
           continue;
         }
         this.cursor = claim.cursor;
-        slot.entry.active += 1;
-        // Scratch turns need nothing from the control plane's disk; the
-        // marker tells the worker to use its own directory and reach tool
-        // endpoints at the address it connected to.
-        const lease = transport === "git" ? { ...claim.lease, workspace: { ...claim.lease.workspace, transport } } : claim.lease;
-        this.send(slot.entry.ws, lease);
-        const leasedSurface = claim.lease.chat ? ChatSurface.safeParse(claim.lease.chat.surface) : null;
-        if (leasedSurface?.success) this.chatChanged({ surface: leasedSurface.data, id: claim.lease.workstreamId });
+        this.send(slot.entry.ws, this.leaseFrame(slot.entry, claim.lease));
+        this.announceLease(claim.lease);
         granted = true;
         progress = true;
       }
     }
     return granted;
+  }
+
+  private leaseFailed(surface: string, err: unknown) {
+    console.warn(`[api] could not lease a ${surface} turn: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  /** Count a granted turn against its runtime and put it the way that runtime reaches the workspace. */
+  private leaseFrame(entry: SocketEntry, lease: LeaseGrant): LeaseGrant {
+    entry.active += 1;
+    // Scratch turns need nothing from the control plane's disk; the
+    // marker tells the worker to use its own directory and reach tool
+    // endpoints at the address it connected to.
+    return entry.mode === "git" ? { ...lease, workspace: { ...lease.workspace, transport: "git" } } : lease;
+  }
+
+  private announceLease(lease: LeaseGrant) {
+    const leasedSurface = lease.chat ? ChatSurface.safeParse(lease.chat.surface) : null;
+    if (leasedSurface?.success) this.chatChanged({ surface: leasedSurface.data, id: lease.workstreamId });
+  }
+
+  /** Each connection the Rust server holds, for its dispatcher. */
+  private async linkedDispatchState(): Promise<DispatchState[]> {
+    const states: DispatchState[] = [];
+    for (const entry of this.sockets.values()) {
+      if (!(entry.ws instanceof LinkSocket)) continue;
+      let turns = 0;
+      for (const source of this.sources) if (source !== this.workstream) turns += await source.activeForRuntime(entry.runtimeId);
+      states.push({ runtimeId: entry.runtimeId, conn: entry.ws.conn, mode: entry.mode, turns });
+    }
+    return states;
+  }
+
+  /**
+   * Lease what the Rust server's dispatcher chose: a turn of one source for
+   * one connection, or one queued workstream run. Null when it cannot be had now.
+   */
+  private async grantLinked(request: GrantRequest): Promise<LeaseGrant | null> {
+    const entry = this.sockets.get(request.runtimeId);
+    const source = this.sources.find((candidate) => candidate.surface === request.source);
+    if (!entry || !(entry.ws instanceof LinkSocket) || entry.ws.conn !== request.conn || !source) return null;
+    const options: ClaimOptions = {
+      transport: request.transport,
+      forgeWorkspace: request.forgeWorkspace,
+      fleet: request.fleet,
+      ...(request.incarnation ? { incarnation: request.incarnation } : {}),
+    };
+    let lease: LeaseGrant | null;
+    try {
+      lease =
+        source === this.workstream && request.runId
+          ? await this.workstream.claimRun(request.runtimeId, request.runId, options)
+          : await source.claimNext(request.runtimeId, request.adapters, options);
+    } catch (err) {
+      this.leaseFailed(source.surface, err);
+      throw err;
+    }
+    if (!lease) return null;
+    const frame = this.leaseFrame(entry, lease);
+    this.announceLease(lease);
+    return frame;
   }
 }

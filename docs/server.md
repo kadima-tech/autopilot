@@ -268,8 +268,12 @@ With `rust`, the hub is split by what each side can do faithfully today:
   connection, and rebuilds them at boot (`recover`, before any worker is
   admitted). The TypeScript hub skips all of these for workstream runs
   (`useServerLeases`).
-- **The TypeScript API keeps the rest of the runs.** Granting a lease and
-  dispatch, the turn sources (workstream runs, plugin nodes, planning,
+- **This server dispatches** (`domain/dispatch.rs`, "Dispatch" below): it
+  decides which connection has a free slot, which source's turn it gets next
+  and which queued workstream run, and asks the TypeScript hub to build each
+  grant.
+- **The TypeScript API keeps the rest of the runs.** Building a grant, the
+  turn sources (workstream runs, plugin nodes, planning,
   design, supervisor), a run's events and completion, the requests that wait
   for an answer (`workspace.exec`, `investigate.exec`, `desktop.exec`,
   installs, model refreshes), subscription tokens (`broker.token`),
@@ -289,10 +293,13 @@ With `rust`, the hub is split by what each side can do faithfully today:
   hub keeps a mirror entry per connection whose socket sends `send` and
   `close` frames back. The server also sends `released` (a runtime id and a
   workstream) when it expired a lease, so the hub frees that slot and
-  dispatches again. It also sends `config` (the workspace probe path
-  `hello.ok` carries) and `plugins` (the worker halves of the installed
-  plugins, resent on every reload) when the link opens, and `push-vault` for
-  the TypeScript vault and account commands. The TypeScript callers that run
+  announces the chat. It also sends `config` (the workspace probe path
+  `hello.ok` carries, and the turn sources in their round-robin order) and
+  `plugins` (the worker halves of the installed plugins, resent on every
+  reload) when the link opens, and `push-vault` for the TypeScript vault and
+  account commands. Dispatch adds two requests the server sends with an `id`
+  that the hub answers with the same `type` and `id` (or an `error`):
+  `dispatch-state` and `grant`; and the hub's `wake`. The TypeScript callers that run
   in process (task, cancel, message and archive commands, the chat engine,
   planning, workflow dispatch, approvals) reach a worker exactly as before,
   through the `WorkerHub` methods; only the socket under them is a frame on
@@ -307,6 +314,51 @@ With `rust`, the hub is split by what each side can do faithfully today:
   reconnect and re-adopt their runs. The leases themselves are rows, so they
   survive it.
 
+### Dispatch
+
+With `rust` the server runs the dispatcher; with `typescript` the TypeScript
+hub's `dispatch` does the same steps itself, unchanged. A pass, as
+`WorkerHub.dispatch` did it:
+
+1. **Slots.** A connection takes leases when it is approved, open, and its
+   workspace mode (decided by the TypeScript hub from the worker's
+   `workspace.probe`, since it owns the data directory and the git backend)
+   is `shared` or `git`. Its capacity is `agents_per_computer` over the
+   `runtimes` row and `AUTOPILOT_MAX_CONCURRENT_RUNS`; its adapters are the
+   offered ones (`offered_capabilities`). Connections are visited in the
+   order their runtime id first connected.
+2. **What is held.** A slot counts the runtime's active `leases` rows plus
+   the planning, design, node and supervisor turns it holds. Those turns'
+   leases live in the TypeScript services' memory, not in a table, so moving
+   their accounting to Postgres would mean moving those services; instead
+   the server asks for them at the start of every pass (`dispatch-state`:
+   each connection the hub holds, with its mode and that count). Counting
+   afresh each pass replaces the hub's running counter, which it adjusted on
+   every grant, completion, expiry and cancellation; the two agree whenever
+   the counter was right.
+3. **Which turn.** For each connection with a free slot, the sources are
+   taken round-robin from a cursor kept across passes (`claimFairly`); one
+   grant per connection per round, rounds until nothing more is granted, and
+   at most ten passes per wake. For `workstream` the server selects the
+   candidates itself: the 50 oldest `queued` or `recovering` runs, minus
+   those whose workstream has a run in flight and those whose adapter the
+   computer does not offer, and asks for them one at a time
+   (`grant` with a `runId`). For the other sources it asks for that source's
+   next turn (`grant` without one): their queues are those services'.
+4. **The grant.** The TypeScript hub builds it exactly as before
+   (`WorkstreamTurnSource.claimRun`, the per-candidate half of `claimNext`;
+   or the source's `claimNext`): it can refuse a candidate, recording why it
+   waits (another computer holds its unpushed commits, the vault, the
+   workspace mode, a mirror still cloning) or failing it, and the server
+   moves on to the next. It answers with the frame to send, already in the
+   connection's transport, or null. The server sends it.
+5. **When.** The TypeScript hub still decides when a pass is due (a queued
+   run, a `board`, `planning` or `design` hint, a connection, an approval, a
+   probe, a completion, an expiry, its five-second sweep) and sends `wake`
+   where it used to dispatch; it still runs its own tick for the turns its
+   sources expire and the runs paused on a usage limit. The server also
+   dispatches when the link opens. A failed pass is retried two seconds later.
+
 ### The lease table
 
 A workstream run's lease is its `leases` row and nothing else; neither
@@ -315,12 +367,13 @@ decides every race between the two processes:
 
 | Step | Statement | Who, with `rust` |
 |---|---|---|
-| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s) | TypeScript (`grant`) |
+| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s) | TypeScript (`grant`), when this server's dispatcher asks |
 | Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | This server, then TypeScript again for events and completions |
 | Complete | the same fence, also setting `completed`, before the pushed ref is read | TypeScript |
 | Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | This server |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it | This server |
-| Holder, slots, git token | read `active` rows | TypeScript |
+| Slots | count `active` rows per runtime | This server (dispatch) |
+| Holder, git token | read `active` rows | TypeScript |
 
 A completion and an expiry cannot both win: the fence wants an unexpired
 active row, the expiry an expired one. The TypeScript half is
@@ -345,8 +398,13 @@ fresh databases (enrolment, approval, a leased run with its heartbeat, events
 and completion, renewal, a forged and a stale fence, an expired lease and its
 re-grant, a cancelled run, a vault push, a restart that rebuilds the lease
 and the same worker adopting it, and removal) and requires the same frames
-and the same stored rows. It also races a completion against an expiry with
-`rust` and requires exactly one of them to win.
+and the same stored rows. A second transcript holds dispatch to the same
+frames and rows under both values: two computers of different capacity, a
+design turn holding the only slot of the computer that runs its harness,
+runs granted oldest first past one the hub refuses (another computer holds
+its unpushed commits) and one whose harness no computer offers, a full
+computer skipped, and completions freeing slots. It also races a completion
+against an expiry with `rust` and requires exactly one of them to win.
 
 ## Status
 
@@ -395,7 +453,8 @@ and the same stored rows. It also races a completion against an expiry with
 | Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust`, TypeScript with `typescript` (the default); `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
 | The workstream lease table | In Postgres for both processes (`leases`; "The lease table", above). With `rust` this server fences and renews lease messages, answers heartbeats, expires, adopts and rebuilds at boot (`domain/lease_fence.rs`, `domain/run_checkpoint.rs`); `tests/parity_runs.rs` holds both hubs to the same frames and rows through renewal, a forged and a stale fence, expiry and re-grant, and a restart, and races a completion against an expiry |
 | `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run` and the TypeScript hub (steering's `keepWork` is its in-memory state). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
-| Runs: granting a lease, dispatch, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, the agent tool routes, `…/verify-status`, `GET /api/step-runs/:id`, watches | Still TypeScript, behind the link. A grant is built from forge plugin code and a completion ends in `CommandService.completeRun` and the repository manager's fast-forward, so a grant is still requested of the TypeScript hub, which also keeps dispatch (its slot counts include the planning, design, node and supervisor turns it holds in memory). Archiving releases checkouts on disk and closes the change request through the forge plugin. `approval.resolve` and the agent tool routes check the lease in SQL already (`activeRunForToken`), but their bodies (discovery, access grants, investigations, the desktop, change requests, approvals' write decisions) are TypeScript modules of their own; they move with those. Verify status, step runs and watches are state of the TypeScript process (child processes, in-memory activity) |
+| Dispatch (free slots, fairness across sources, which queued workstream run) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/dispatch.rs`, "Dispatch" above), TypeScript with `typescript`; `tests/parity_runs.rs` holds both to the same frames and rows. The grant is still built by the TypeScript hub, which the dispatcher asks over the link |
+| Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, the agent tool routes, `…/verify-status`, `GET /api/step-runs/:id`, watches | Still TypeScript, behind the link. A grant is built from forge plugin code and a completion ends in `CommandService.completeRun` and the repository manager's fast-forward. A worker's events stay with the TypeScript turn source too: appending them here (`store::append_workstream`) would hand them to the TypeScript consumers through the stream bridge, after the TypeScript completion that follows them had already reached its bus in process, so the two could arrive out of order; and their bookkeeping (`observeCheckpointEvent`, the project MCP report, the session row) is TypeScript only. Archiving releases checkouts on disk and closes the change request through the forge plugin. `approval.resolve` and the agent tool routes check the lease in SQL already (`activeRunForToken`), but their bodies (discovery, access grants, investigations, the desktop, change requests, approvals' write decisions) are TypeScript modules of their own; they move with those. Verify status, step runs and watches are state of the TypeScript process (child processes, in-memory activity) |
 | Event store reads and rebuilds, `/api/stream`, the remaining commands, chat, planning, design | Last: everything else depends on them |
 
 Known gaps:
