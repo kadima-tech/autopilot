@@ -44392,7 +44392,7 @@
       },
       "post": {
         "summary": "Open a terminal",
-        "description": "Starts a login shell with a pseudo-terminal in the workstream's\ncheckout on this machine (its `home` worktree), so what is typed acts\non the branch under review. Follow it with\n`GET /api/terminals/{id}/output` and type with\n`POST /api/terminals/{id}/input`. A forge workspace has no checkout on\nthe control plane, and neither has a workstream whose run has not been\nleased, so both are refused.\n",
+        "description": "Starts a login shell with a pseudo-terminal in the workstream's\ncheckout on this machine (its `home` worktree), so what is typed acts\non the branch under review. Follow it with\n`GET /api/terminals/{id}/output` and type with\n`POST /api/terminals/{id}/input`. When the workstream has no checkout on\nthis machine (it ran elsewhere, is a forge workspace, or has not been\nleased), Autopilot prepares one first: it clones the mirror if missing,\nfetches the branch (fast-forward only, so unmerged work is kept) and\nadds the `home` worktree.\n",
         "parameters": [
           {
             "$ref": "#/components/parameters/WorkstreamsId"
@@ -44466,14 +44466,16 @@
             }
           },
           "400": {
-            "description": "The workstream has no checkout on this machine (a forge workspace, or no run leased yet), or the shell could not start.",
+            "description": "Autopilot could not prepare the checkout (for example the remote is unreachable), or the shell could not start. The message says what failed.",
+            "x-unverified": true,
+            "x-unverified-reason": "Preparing the checkout needs a remote that fails on demand, which the contract harness has none of.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
                 "example": {
-                  "error": "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first."
+                  "error": "Could not fetch the branch from the remote."
                 }
               }
             }

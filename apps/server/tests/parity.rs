@@ -37,12 +37,36 @@ fn is_generated(text: &str) -> bool {
     id || timestamp
 }
 
+/// A memory citation ends in the day it was assessed (`mem_a · v1 · pm · 2026-12-01`),
+/// which is the day the test runs.
+fn mask_citation_date(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut last = 0;
+    let mut i = 0;
+    while i + 10 <= bytes.len() {
+        let d = &bytes[i..i + 10];
+        let date = d.iter().enumerate().all(|(n, b)| if n == 4 || n == 7 { *b == b'-' } else { b.is_ascii_digit() });
+        if date && text.is_char_boundary(i) && text[..i].ends_with("· ") {
+            out.push_str(&text[last..i]);
+            out.push_str("<date>");
+            last = i + 10;
+            i += 10;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 /// Numbers compare by value (JavaScript has one number type), and with
 /// `mask` generated ids and timestamps compare as equal.
 fn normalize(value: &Value, mask: bool) -> Value {
     match value {
         Value::Number(number) => json!(number.as_f64()),
         Value::String(text) if mask && is_generated(text) => json!("<generated>"),
+        Value::String(text) if mask => json!(mask_citation_date(text)),
         Value::Array(items) => Value::Array(items.iter().map(|item| normalize(item, mask)).collect()),
         Value::Object(map) => {
             let mut sorted: Vec<_> = map.iter().collect();
