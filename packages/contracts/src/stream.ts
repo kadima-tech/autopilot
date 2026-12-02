@@ -32,17 +32,20 @@ export const STREAM_HINT_KINDS = [
 export type StreamHintKind = (typeof STREAM_HINT_KINDS)[number];
 
 /** What the worker hub does about one runtime after another process decided about it. */
-export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect"] as const;
+export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect", "push-vault"] as const;
 export type RuntimeControlAction = (typeof RUNTIME_CONTROL_ACTIONS)[number];
 
-export interface RuntimeControlMessage {
-  kind: "runtime-control";
-  runtimeId: string;
-  /** `approved`: trust the open connection; `limit`: reread its agent limit; `disconnect`: close it with `code` and `reason`. */
-  action: RuntimeControlAction;
-  code?: number;
-  reason?: string;
-}
+export type RuntimeControlMessage =
+  | {
+      kind: "runtime-control";
+      runtimeId: string;
+      /** `approved`: trust the open connection; `limit`: reread its agent limit; `disconnect`: close it with `code` and `reason`. */
+      action: Exclude<RuntimeControlAction, "push-vault">;
+      code?: number;
+      reason?: string;
+    }
+  /** The vault or a subscription account changed: send every approved connection a fresh vault copy. */
+  | { kind: "runtime-control"; action: "push-vault" };
 
 export type BridgedStreamMessage =
   | RuntimeControlMessage
@@ -63,12 +66,13 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const message = value as Record<string, unknown>;
   if (message.kind === "runtime-control") {
+    if (message.action === "push-vault") return { kind: "runtime-control", action: "push-vault" };
     if (typeof message.runtimeId !== "string" || !message.runtimeId) return null;
     if (!(RUNTIME_CONTROL_ACTIONS as readonly unknown[]).includes(message.action)) return null;
     return {
       kind: "runtime-control",
       runtimeId: message.runtimeId,
-      action: message.action as RuntimeControlAction,
+      action: message.action as Exclude<RuntimeControlAction, "push-vault">,
       ...(typeof message.code === "number" ? { code: message.code } : {}),
       ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
     };

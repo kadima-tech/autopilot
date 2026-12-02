@@ -179,10 +179,14 @@ the runtimes' live connections in the TypeScript API, acts on it: it trusts
 an approved connection, rereads a limit, or closes a rejected or removed
 runtime's socket. The runtime routes send it in the decision's transaction,
 so a rolled-back decision never disconnects anyone.
+`{ kind: "runtime-control", action: "push-vault" }` names no runtime: the
+vault or a subscription account changed, so the hub sends every approved
+connection a fresh vault copy. The broker routes send it in the write's
+transaction.
 The hub reads the committed approval and limit rather than trusting an old
-notification. After every bridge reconnect it reconciles all live workers,
-so decisions missed during a connection gap still take effect. A failed
-reconciliation reconnects and retries.
+notification. After every bridge reconnect it reconciles all live workers
+and pushes the vault again, so decisions missed during a connection gap
+still take effect. A failed reconciliation reconnects and retries.
 
 When the stream itself moves to Rust, the TypeScript publishers switch to
 `NOTIFY` too and this server listens instead; the publishing side stays.
@@ -210,7 +214,8 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Usage (`GET /api/usage`) | Rust, held to recorded answers. A duration derived from a run's timestamps keeps its milliseconds (TypeScript dropped them) |
 | Runtimes (`GET /api/runtimes`, approve, reject, remove, limit) | Rust, held to recorded answers; the worker hub is told through the stream bridge (`runtime-control`, above) |
 | Settings › Access (`GET /api/investigations`; target reach and revoke; rules add, reach and revoke; mode) | Rust, held to recorded answers with their audit entries. A computer's `online` reads `runtimes.status`, which the hub keeps in step with its connections. Still TypeScript: the agent's investigation tool and the watches a run holds open |
-| Accounts and the vault (`GET /api/accounts`, `/api/vault`, `/api/vault/settings`) | Rust, held to recorded answers. Still TypeScript: vault rotation (`/api/vault/rotation`) and every vault and account write |
+| Accounts and the vault (`GET /api/accounts`, `/api/vault`, `/api/vault/settings`, `/api/vault/rotation`, `/api/projects/:id/vault`) | Rust, held to recorded answers. Still TypeScript: the vault and account commands, including the rotation write |
+| Credential broker (`GET /api/broker/settings`; `POST /api/broker/vault-key`, `…/accounts`, `…/accounts/:id/reconnect`, `revoke`, `billing-evidence`) | Rust, held to recorded answers with their audit entries. A connect, reconnect or revoke tells the worker hub to push the vault through the stream bridge (`runtime-control`, `push-vault`). Still TypeScript: `POST /api/broker/mint`, which refreshes the vendor's single-use token over the network under a refresh lease, and billing resolution for leases |
 | Harnesses (`GET /api/harnesses`; `harness.profile.create`, `update`, `delete`) | Rust, held to recorded answers. The TypeScript API keeps its own `listHarnessViews` and profile reader for planning, run pausing and choosing an account; importing a profile from a config folder (`harness.profile.import`) reads that machine's files and stays TypeScript |
 | Design capabilities (`GET /api/design/capabilities`) | Rust, held to recorded answers. The TypeScript API keeps `loadDesignCapabilities` for starting and running reviews. Still TypeScript: the reviews (`/api/design/reviews*`), whose reads first migrate legacy reviews into tickets |
 | Workstream events (`GET /api/workstreams/:id/events`) | Rust, held to recorded answers |

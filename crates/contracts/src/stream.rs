@@ -47,7 +47,7 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
 }
 
 /// What the worker hub does about one runtime after this server decided about it.
-#[contract]
+#[contract(rename_all = "kebab-case")]
 pub enum RuntimeControlAction {
     /// Trust the open connection.
     Approved,
@@ -55,6 +55,8 @@ pub enum RuntimeControlAction {
     Limit,
     /// Close it.
     Disconnect,
+    /// Send every approved connection a fresh copy of the vault (install-wide, no runtime).
+    PushVault,
 }
 
 pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
@@ -67,6 +69,11 @@ pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Op
         message["reason"] = json!(reason);
     }
     message
+}
+
+/// The vault or a subscription account changed: every approved runtime gets a fresh vault copy.
+pub fn push_vault() -> Value {
+    json!({ "kind": "runtime-control", "action": RuntimeControlAction::PushVault.as_str() })
 }
 
 #[cfg(test)]
@@ -88,5 +95,6 @@ mod tests {
             json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "disconnect", "code": 4003, "reason": "runtime rejected" })
         );
         assert_eq!(runtime_control("rt_1", RuntimeControlAction::Approved, None), json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "approved" }));
+        assert_eq!(push_vault(), json!({ "kind": "runtime-control", "action": "push-vault" }));
     }
 }

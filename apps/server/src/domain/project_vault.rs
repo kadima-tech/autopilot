@@ -1,0 +1,94 @@
+//! The project vault as it is read: a project's files (metadata only) and
+//! its repositories' checkouts, and every file's ciphertext for a vault-key
+//! rotation. Saving and removing files, recording checkouts and handing files
+//! to a lease are still the TypeScript API's
+//! (`apps/api/src/domain/project-vault.ts`), which keeps its own
+//! `localSourcesByRepo` for the project views.
+
+use std::collections::HashMap;
+
+use autopilot_contracts::computers::short_host_name;
+use autopilot_contracts::js;
+use autopilot_contracts::project_vault::{ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, VaultRotationProjectFile};
+use serde_json::Value;
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
+
+use crate::db::iso;
+use crate::domain::vault::stored_ciphertext;
+
+/// The name each known machine goes by: its worker's, else its app's.
+async fn computer_names(db: &PgPool) -> sqlx::Result<HashMap<String, String>> {
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "select machine_id, name, host from (
+           select machine_id, name, host, 0 as rank from runtimes where machine_id is not null
+           union all
+           select machine_id, name, host, 1 as rank from client_devices where machine_id is not null
+         ) known order by rank desc",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut names = HashMap::new();
+    for (machine, name, host) in rows {
+        let name = name.map(|name| js::trim(&name).to_string()).filter(|name| !name.is_empty()).or_else(|| short_host_name(host.as_deref()));
+        if let Some(name) = name {
+            names.insert(machine, name);
+        }
+    }
+    Ok(names)
+}
+
+fn file_view(row: &PgRow, names: &HashMap<String, String>) -> sqlx::Result<ProjectVaultFileView> {
+    let repo_id: String = row.try_get("repo_id")?;
+    let machine = row.try_get::<Option<String>, _>("source_machine")?.filter(|machine| !machine.is_empty());
+    Ok(ProjectVaultFileView {
+        id: row.try_get("id")?,
+        repo_name: row.try_get::<Option<String>, _>("repo_name")?.unwrap_or_else(|| repo_id.clone()),
+        repo_id,
+        path: row.try_get("rel_path")?,
+        size: i64::from(row.try_get::<i32, _>("size")?),
+        sha256: row.try_get("sha256")?,
+        mode: i64::from(row.try_get::<i32, _>("mode")?),
+        source_computer: machine.as_ref().and_then(|machine| names.get(machine).cloned()),
+        source_machine_id: machine,
+        created_at: iso(row.try_get("created_at")?),
+        updated_at: iso(row.try_get("updated_at")?),
+    })
+}
+
+/// A project's vault page: its files and its repositories' checkouts.
+pub async fn project_vault(db: &PgPool, project_id: &str) -> sqlx::Result<ProjectVaultView> {
+    let rows = sqlx::query(
+        "select f.id, f.repo_id, r.name as repo_name, f.rel_path, f.size, f.sha256, f.mode, f.source_machine, f.created_at, f.updated_at
+           from project_vault_files f join repos r on r.id = f.repo_id
+          where r.project_id = $1 order by r.sort_order asc, r.created_at asc, f.rel_path asc",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await?;
+    let checkouts: Vec<(String, String, String)> = sqlx::query_as(
+        "select s.repo_id, s.machine_id, s.path from repo_local_sources s join repos r on r.id = s.repo_id
+          where r.project_id = $1 order by r.sort_order asc, r.created_at asc, s.repo_id, s.created_at asc, s.machine_id asc",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await?;
+    let names = computer_names(db).await?;
+    Ok(ProjectVaultView {
+        files: rows.iter().map(|row| file_view(row, &names)).collect::<sqlx::Result<_>>()?,
+        checkouts: checkouts
+            .into_iter()
+            .map(|(repo_id, machine_id, path)| RepositoryLocalSource { repo_id, computer_name: names.get(&machine_id).cloned(), machine_id, path })
+            .collect(),
+    })
+}
+
+/// Every vault file's ciphertext, for the one client action that re-encrypts the vault.
+pub async fn rotation_project_files(db: &PgPool) -> sqlx::Result<Vec<VaultRotationProjectFile>> {
+    let rows: Vec<(String, String, String, String, Value)> =
+        sqlx::query_as("select id, project_id, repo_id, rel_path, ciphertext from project_vault_files order by id").fetch_all(db).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, project_id, repo_id, path, value)| Some(VaultRotationProjectFile { id, project_id, repo_id, path, ciphertext: stored_ciphertext(&value)? }))
+        .collect())
+}

@@ -476,6 +476,11 @@ pub fn sealed_box_public_key(secret: &[u8; VAULT_KEY_BYTES]) -> String {
     format!("x25519:{}", encode(SecretKey::from_bytes(*secret).public_key().as_bytes()))
 }
 
+/// The same for a base64url secret key, as `sealedBoxPublicKey` takes it.
+pub fn sealed_box_public_key_for(secret_key_text: &str) -> Result<String, String> {
+    Ok(format!("x25519:{}", encode(secret_key(secret_key_text)?.public_key().as_bytes())))
+}
+
 /// Seal arbitrary bytes to a recipient public key (libsodium's sealed box).
 ///
 /// `seal_vault_key_for_recipient` is the 32-byte case of this one

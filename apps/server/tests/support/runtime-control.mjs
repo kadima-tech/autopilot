@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { runtimeFingerprint } from "../../../../packages/contracts/src/runtime-identity.ts";
 
-const [base, token] = process.argv.slice(2);
+// `revocation` waits to be disconnected as removed; `vault` waits for a vault push.
+const [base, token, expect = "revocation"] = process.argv.slice(2);
 const { publicKey: key } = generateKeyPairSync("x25519");
 const publicKey = `x25519:${key.export({ format: "jwk" }).x}`;
 const ws = new WebSocket(`${base.replace(/^http/, "ws")}/api/worker`);
@@ -17,6 +18,11 @@ let timer;
 ws.addEventListener("open", hello);
 ws.addEventListener("message", async ({ data }) => {
   const message = JSON.parse(String(data));
+  if (ready && expect === "vault" && message.type === "vault.update") {
+    clearTimeout(timer);
+    console.log("vault pushed");
+    process.exit(0);
+  }
   if (message.type !== "hello.ok") return;
   if (!approved) {
     approved = true;
@@ -29,9 +35,9 @@ ws.addEventListener("message", async ({ data }) => {
     ready = true;
     console.log("approved worker connected");
     timer = setTimeout(() => {
-      console.error("The removed runtime's socket stayed open after the bridge reconnected");
+      console.error(expect === "vault" ? "No vault push arrived" : "The removed runtime's socket stayed open after the bridge reconnected");
       process.exit(1);
-    }, 5000);
+    }, expect === "vault" ? 15000 : 5000);
   }
 });
 ws.addEventListener("close", ({ code, reason }) => {

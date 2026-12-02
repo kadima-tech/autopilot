@@ -5,7 +5,9 @@
  * native app reads a checkout on its own computer, encrypts the files the user
  * ticked, and uploads ciphertext. This module validates and stores those
  * envelopes and hands them to approved runtimes. It never opens a path that
- * belongs to someone's computer and never sees a plaintext file.
+ * belongs to someone's computer and never sees a plaintext file. The vault
+ * page and the rotation read are the Rust server's
+ * (apps/server/src/domain/project_vault.rs).
  */
 
 import { existsSync } from "node:fs";
@@ -22,9 +24,7 @@ import {
   type LeaseProjectFile,
   type LocalCheckoutInput,
   type ProjectVaultFileView,
-  type ProjectVaultView,
   type RepositoryLocalSource,
-  type VaultRotationProjectFile,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
@@ -305,27 +305,6 @@ export async function removeVaultFile(
   return { ok: true, fileId: input.fileId };
 }
 
-/** A project's vault page: its files (metadata only) and its repositories' checkouts. */
-export async function getProjectVault(db: Db, projectId: string): Promise<ProjectVaultView> {
-  const [rows, repos, names] = await Promise.all([
-    db.rows<Row>(
-      `select ${FILE_COLUMNS} from project_vault_files f join repos r on r.id = f.repo_id
-        where r.project_id = $1 order by r.sort_order asc, r.created_at asc, f.rel_path asc`,
-      [projectId],
-    ),
-    db.rows<Row>(`select id from repos where project_id = $1 order by sort_order asc, created_at asc`, [projectId]),
-    computerNames(db),
-  ]);
-  const sources = await localSourcesByRepo(
-    db,
-    repos.map((repo) => String(repo.id)),
-  );
-  return {
-    files: rows.map((row) => fileView(row, names)),
-    checkouts: repos.flatMap((repo) => sources.get(String(repo.id)) ?? []),
-  };
-}
-
 function ciphertextRows<T>(rows: Row[], map: (row: Row) => T): T[] {
   return rows.filter((row) => isCredentialCiphertext(row.ciphertext)).map(map);
 }
@@ -343,20 +322,6 @@ export async function leaseProjectFiles(db: Db, repoId: string): Promise<LeasePr
     path: String(row.rel_path),
     mode: Number(row.mode ?? 0o600),
     sha256: String(row.sha256),
-    ciphertext: row.ciphertext,
-  }));
-}
-
-/** Ciphertext only, for the one client action that re-encrypts the vault. */
-export async function listRotationProjectFiles(db: Db): Promise<VaultRotationProjectFile[]> {
-  const rows = await db.rows<Row>(
-    `select id, project_id, repo_id, rel_path, ciphertext from project_vault_files order by id`,
-  );
-  return ciphertextRows(rows, (row) => ({
-    id: String(row.id),
-    projectId: String(row.project_id),
-    repoId: String(row.repo_id),
-    path: String(row.rel_path),
     ciphertext: row.ciphertext,
   }));
 }

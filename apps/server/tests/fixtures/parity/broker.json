@@ -1,0 +1,1600 @@
+[
+  {
+    "step": "GET /api/broker/settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accounts": [
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_1",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Me",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "brk_sub",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": "plus",
+          "profileId": "prof_sub",
+          "reconnectReason": null,
+          "revokedAt": null,
+          "status": "active",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_2",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Codex",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "brk_old",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": "The last refresh did not succeed.",
+          "revokedAt": null,
+          "status": "needs_reconnect",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_4",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Ancient",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "brk_ancient",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_3",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Gone",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "brk_gone",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        }
+      ],
+      "available": true,
+      "detail": null,
+      "harnesses": [
+        {
+          "account": {
+            "accessTokenExpiresAt": null,
+            "accountId": "acct_1",
+            "billingEvidence": "unverified",
+            "billingLabel": "Subscription usage (unverified)",
+            "createdAt": "<generated>",
+            "displayName": "Me",
+            "harnessId": "codex",
+            "harnessName": "Codex",
+            "id": "brk_sub",
+            "lastMintAt": null,
+            "lastRefreshAt": null,
+            "planType": "plus",
+            "profileId": "prof_sub",
+            "reconnectReason": null,
+            "revokedAt": null,
+            "status": "active",
+            "statusReason": null,
+            "updatedAt": "<generated>"
+          },
+          "action": null,
+          "billingLabel": "Subscription usage (unverified)",
+          "harnessId": "codex",
+          "harnessName": "Codex"
+        },
+        {
+          "account": {
+            "accessTokenExpiresAt": null,
+            "accountId": "acct_4",
+            "billingEvidence": "unverified",
+            "billingLabel": "Subscription usage (unverified)",
+            "createdAt": "<generated>",
+            "displayName": "Ancient",
+            "harnessId": "grok",
+            "harnessName": "Grok",
+            "id": "brk_ancient",
+            "lastMintAt": null,
+            "lastRefreshAt": null,
+            "planType": null,
+            "profileId": null,
+            "reconnectReason": null,
+            "revokedAt": "<generated>",
+            "status": "revoked",
+            "statusReason": null,
+            "updatedAt": "<generated>"
+          },
+          "action": "Connect a new subscription account",
+          "billingLabel": "Subscription usage (unverified)",
+          "harnessId": "grok",
+          "harnessName": "Grok"
+        }
+      ],
+      "publicKey": "x25519:j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8",
+      "vaultKeySealed": false
+    }
+  },
+  {
+    "step": "GET /api/vault/rotation",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accessGrants": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "id": "agr_ok"
+        }
+      ],
+      "brokerAccounts": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "displayName": "Me",
+          "harnessId": "codex",
+          "id": "brk_sub"
+        }
+      ],
+      "credentials": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "harnessId": "claude",
+          "harnessName": "Claude Code",
+          "id": "hcred_1",
+          "kind": "claude_code_oauth_token",
+          "profileId": "prof_claude",
+          "profileName": "Work"
+        }
+      ],
+      "projectFiles": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "id": "pvf_env",
+          "path": ".env",
+          "projectId": "proj_notes",
+          "repoId": "repo_web"
+        },
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "id": "pvf_lost",
+          "path": ".env",
+          "projectId": "proj_notes",
+          "repoId": "repo_api"
+        }
+      ],
+      "recipients": [
+        {
+          "fingerprint": "rtfp-stale",
+          "id": "cdev_old",
+          "kind": "device"
+        },
+        {
+          "fingerprint": "rtfp-0123-4567",
+          "id": "rt_pending",
+          "kind": "runtime"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_notes/vault",
+    "request": null,
+    "status": 200,
+    "response": {
+      "vault": {
+        "checkouts": [
+          {
+            "computerName": null,
+            "machineId": "mach_gone",
+            "path": "/srv/api",
+            "repoId": "repo_api"
+          },
+          {
+            "computerName": "laptop",
+            "machineId": "mach_other",
+            "path": "/Users/other/web",
+            "repoId": "repo_web"
+          },
+          {
+            "computerName": "Studio",
+            "machineId": "mach_studio",
+            "path": "/Users/me/web",
+            "repoId": "repo_web"
+          }
+        ],
+        "files": [
+          {
+            "createdAt": "<generated>",
+            "id": "pvf_lost",
+            "mode": 384.0,
+            "path": ".env",
+            "repoId": "repo_api",
+            "repoName": "api",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 5.0,
+            "sourceComputer": null,
+            "sourceMachineId": "mach_gone",
+            "updatedAt": "<generated>"
+          },
+          {
+            "createdAt": "<generated>",
+            "id": "pvf_local",
+            "mode": 420.0,
+            "path": "config/local.json",
+            "repoId": "repo_api",
+            "repoName": "api",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 3.0,
+            "sourceComputer": null,
+            "sourceMachineId": null,
+            "updatedAt": "<generated>"
+          },
+          {
+            "createdAt": "<generated>",
+            "id": "pvf_env",
+            "mode": 384.0,
+            "path": ".env",
+            "repoId": "repo_web",
+            "repoName": "web",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12.0,
+            "sourceComputer": "Studio",
+            "sourceMachineId": "mach_studio",
+            "updatedAt": "<generated>"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_other/vault",
+    "request": null,
+    "status": 200,
+    "response": {
+      "vault": {
+        "checkouts": [],
+        "files": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_missing/vault",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/broker/vault-key",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "The sealed vault key is malformed",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/vault-key",
+    "request": {
+      "envelope": {
+        "v": 1.0
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "The sealed vault key is malformed",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/vault-key",
+    "request": {
+      "envelope": {
+        "alg": "x25519-xsalsa20-poly1305-sealedbox",
+        "ciphertext": "c2VhbGVk",
+        "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "v": 1.0
+      },
+      "fingerprint": 42.0
+    },
+    "status": 200,
+    "response": {
+      "fingerprint": null,
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/vault-key",
+    "request": {
+      "envelope": {
+        "alg": "x25519-xsalsa20-poly1305-sealedbox",
+        "ciphertext": "c2VhbGVk",
+        "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "v": 1.0
+      },
+      "fingerprint": "  bkfp-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  "
+    },
+    "status": 200,
+    "response": {
+      "fingerprint": "bkfp-fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Only Codex and Grok support subscription accounts",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "a",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "harnessId": "claude"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only Codex and Grok support subscription accounts",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "   ",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "harnessId": "codex"
+    },
+    "status": 400,
+    "response": {
+      "error": "The vendor account id is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "acct_new",
+      "ciphertext": {
+        "v": 1.0
+      },
+      "harnessId": "codex"
+    },
+    "status": 400,
+    "response": {
+      "error": "The refresh token must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "acct_new",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "harnessId": "codex",
+      "profileId": "prof_grok"
+    },
+    "status": 400,
+    "response": {
+      "error": "The account's profile does not exist for this harness",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "acct_new",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y2lwaGVy",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "harnessId": "codex",
+      "profileId": "prof_missing"
+    },
+    "status": 400,
+    "response": {
+      "error": "The account's profile does not exist for this harness",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "  acct_grok  ",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Z3Jvaw",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "clientId": 7.0,
+      "displayName": "  Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök   ",
+      "harnessId": "grok",
+      "planType": "  ",
+      "profileId": " prof_grok ",
+      "tokenEndpoint": "https://grok.example/token"
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_grok",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök ",
+        "harnessId": "grok",
+        "harnessName": "Grok",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": null,
+        "profileId": "prof_grok",
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "acct_new",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "Y29kZXg",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "harnessId": "codex",
+      "planType": "pro"
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_new",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Codex account",
+        "harnessId": "codex",
+        "harnessName": "Codex",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": "pro",
+        "profileId": null,
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/broker/settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accounts": [
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_1",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Me",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "brk_sub",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": "plus",
+          "profileId": "prof_sub",
+          "reconnectReason": null,
+          "revokedAt": null,
+          "status": "active",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_2",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Codex",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "brk_old",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": "The last refresh did not succeed.",
+          "revokedAt": null,
+          "status": "needs_reconnect",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_new",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Codex account",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "<generated>",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": "pro",
+          "profileId": null,
+          "reconnectReason": "The refresh token was already used (a second refresher spent it).",
+          "revokedAt": null,
+          "status": "needs_reconnect",
+          "statusReason": "refresh_token_reused",
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_4",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Ancient",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "brk_ancient",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_3",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Gone",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "brk_gone",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_grok",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök ",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "<generated>",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": "prof_grok",
+          "reconnectReason": null,
+          "revokedAt": null,
+          "status": "active",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        }
+      ],
+      "available": true,
+      "detail": null,
+      "harnesses": [
+        {
+          "account": {
+            "accessTokenExpiresAt": null,
+            "accountId": "acct_1",
+            "billingEvidence": "unverified",
+            "billingLabel": "Subscription usage (unverified)",
+            "createdAt": "<generated>",
+            "displayName": "Me",
+            "harnessId": "codex",
+            "harnessName": "Codex",
+            "id": "brk_sub",
+            "lastMintAt": null,
+            "lastRefreshAt": null,
+            "planType": "plus",
+            "profileId": "prof_sub",
+            "reconnectReason": null,
+            "revokedAt": null,
+            "status": "active",
+            "statusReason": null,
+            "updatedAt": "<generated>"
+          },
+          "action": null,
+          "billingLabel": "Subscription usage (unverified)",
+          "harnessId": "codex",
+          "harnessName": "Codex"
+        },
+        {
+          "account": {
+            "accessTokenExpiresAt": null,
+            "accountId": "acct_grok",
+            "billingEvidence": "unverified",
+            "billingLabel": "Subscription usage (unverified)",
+            "createdAt": "<generated>",
+            "displayName": "Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök ",
+            "harnessId": "grok",
+            "harnessName": "Grok",
+            "id": "<generated>",
+            "lastMintAt": null,
+            "lastRefreshAt": null,
+            "planType": null,
+            "profileId": "prof_grok",
+            "reconnectReason": null,
+            "revokedAt": null,
+            "status": "active",
+            "statusReason": null,
+            "updatedAt": "<generated>"
+          },
+          "action": null,
+          "billingLabel": "Subscription usage (unverified)",
+          "harnessId": "grok",
+          "harnessName": "Grok"
+        }
+      ],
+      "publicKey": "x25519:j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8",
+      "vaultKeySealed": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "acct_new",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "YWdhaW4",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "displayName": "Again",
+      "harnessId": "codex"
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_new",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Again",
+        "harnessId": "codex",
+        "harnessName": "Codex",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": null,
+        "profileId": null,
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/reconnect",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "bmV3",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_grok",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök",
+        "harnessId": "grok",
+        "harnessName": "Grok",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": null,
+        "profileId": "prof_grok",
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/reconnect",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "bmV3",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "displayName": null,
+      "oauthScope": "openid",
+      "planType": "team"
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_new",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Again",
+        "harnessId": "codex",
+        "harnessName": "Codex",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": "team",
+        "profileId": null,
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/reconnect",
+    "request": {
+      "ciphertext": "plain"
+    },
+    "status": 400,
+    "response": {
+      "error": "The refresh token must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/reconnect",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "The refresh token must be the native app's ciphertext envelope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/brk_missing/reconnect",
+    "request": {
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "bmV3",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      }
+    },
+    "status": 404,
+    "response": {
+      "error": "Unknown subscription account",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/billing-evidence",
+    "request": null,
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_new",
+        "billingEvidence": "recorded",
+        "billingLabel": "Subscription usage",
+        "createdAt": "<generated>",
+        "displayName": "Again",
+        "harnessId": "codex",
+        "harnessName": "Codex",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": "team",
+        "profileId": null,
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/brk_missing/billing-evidence",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown subscription account",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_grok",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök",
+        "harnessId": "grok",
+        "harnessName": "Grok",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": null,
+        "profileId": "prof_grok",
+        "reconnectReason": null,
+        "revokedAt": "<generated>",
+        "status": "revoked",
+        "statusReason": "revoked",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/brk_old/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_2",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Codex",
+        "harnessId": "codex",
+        "harnessName": "Codex",
+        "id": "brk_old",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": null,
+        "profileId": null,
+        "reconnectReason": null,
+        "revokedAt": "<generated>",
+        "status": "revoked",
+        "statusReason": "revoked",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/brk_missing/revoke",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Unknown subscription account",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts",
+    "request": {
+      "accountId": "acct_grok",
+      "ciphertext": {
+        "alg": "xchacha20poly1305-ietf",
+        "ciphertext": "YmFjaw",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "v": 1.0
+      },
+      "harnessId": "grok"
+    },
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_grok",
+        "billingEvidence": "unverified",
+        "billingLabel": "Subscription usage (unverified)",
+        "createdAt": "<generated>",
+        "displayName": "Grok account",
+        "harnessId": "grok",
+        "harnessName": "Grok",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": null,
+        "profileId": "prof_grok",
+        "reconnectReason": null,
+        "revokedAt": null,
+        "status": "active",
+        "statusReason": null,
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/broker/accounts/<generated>/revoke",
+    "request": null,
+    "status": 200,
+    "response": {
+      "account": {
+        "accessTokenExpiresAt": null,
+        "accountId": "acct_new",
+        "billingEvidence": "recorded",
+        "billingLabel": "Subscription usage",
+        "createdAt": "<generated>",
+        "displayName": "Again",
+        "harnessId": "codex",
+        "harnessName": "Codex",
+        "id": "<generated>",
+        "lastMintAt": null,
+        "lastRefreshAt": null,
+        "planType": "team",
+        "profileId": null,
+        "reconnectReason": null,
+        "revokedAt": "<generated>",
+        "status": "revoked",
+        "statusReason": "revoked",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "GET /api/broker/settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accounts": [
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_1",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Me",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "brk_sub",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": "plus",
+          "profileId": "prof_sub",
+          "reconnectReason": null,
+          "revokedAt": null,
+          "status": "active",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_2",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Codex",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "brk_old",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": "revoked",
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_new",
+          "billingEvidence": "recorded",
+          "billingLabel": "Subscription usage",
+          "createdAt": "<generated>",
+          "displayName": "Again",
+          "harnessId": "codex",
+          "harnessName": "Codex",
+          "id": "<generated>",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": "team",
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": "revoked",
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_4",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Ancient",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "brk_ancient",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_3",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Gone",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "brk_gone",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": null,
+          "reconnectReason": null,
+          "revokedAt": "<generated>",
+          "status": "revoked",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        },
+        {
+          "accessTokenExpiresAt": null,
+          "accountId": "acct_grok",
+          "billingEvidence": "unverified",
+          "billingLabel": "Subscription usage (unverified)",
+          "createdAt": "<generated>",
+          "displayName": "Grok account",
+          "harnessId": "grok",
+          "harnessName": "Grok",
+          "id": "<generated>",
+          "lastMintAt": null,
+          "lastRefreshAt": null,
+          "planType": null,
+          "profileId": "prof_grok",
+          "reconnectReason": null,
+          "revokedAt": null,
+          "status": "active",
+          "statusReason": null,
+          "updatedAt": "<generated>"
+        }
+      ],
+      "available": true,
+      "detail": null,
+      "harnesses": [
+        {
+          "account": {
+            "accessTokenExpiresAt": null,
+            "accountId": "acct_1",
+            "billingEvidence": "unverified",
+            "billingLabel": "Subscription usage (unverified)",
+            "createdAt": "<generated>",
+            "displayName": "Me",
+            "harnessId": "codex",
+            "harnessName": "Codex",
+            "id": "brk_sub",
+            "lastMintAt": null,
+            "lastRefreshAt": null,
+            "planType": "plus",
+            "profileId": "prof_sub",
+            "reconnectReason": null,
+            "revokedAt": null,
+            "status": "active",
+            "statusReason": null,
+            "updatedAt": "<generated>"
+          },
+          "action": null,
+          "billingLabel": "Subscription usage (unverified)",
+          "harnessId": "codex",
+          "harnessName": "Codex"
+        },
+        {
+          "account": {
+            "accessTokenExpiresAt": null,
+            "accountId": "acct_grok",
+            "billingEvidence": "unverified",
+            "billingLabel": "Subscription usage (unverified)",
+            "createdAt": "<generated>",
+            "displayName": "Grok account",
+            "harnessId": "grok",
+            "harnessName": "Grok",
+            "id": "<generated>",
+            "lastMintAt": null,
+            "lastRefreshAt": null,
+            "planType": null,
+            "profileId": "prof_grok",
+            "reconnectReason": null,
+            "revokedAt": null,
+            "status": "active",
+            "statusReason": null,
+            "updatedAt": "<generated>"
+          },
+          "action": null,
+          "billingLabel": "Subscription usage (unverified)",
+          "harnessId": "grok",
+          "harnessName": "Grok"
+        }
+      ],
+      "publicKey": "x25519:j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8",
+      "vaultKeySealed": true
+    }
+  },
+  {
+    "step": "GET /api/vault/rotation",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accessGrants": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "id": "agr_ok"
+        }
+      ],
+      "brokerAccounts": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "YmFjaw",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "displayName": "Grok account",
+          "harnessId": "grok",
+          "id": "<generated>"
+        },
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "displayName": "Me",
+          "harnessId": "codex",
+          "id": "brk_sub"
+        }
+      ],
+      "credentials": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "harnessId": "claude",
+          "harnessName": "Claude Code",
+          "id": "hcred_1",
+          "kind": "claude_code_oauth_token",
+          "profileId": "prof_claude",
+          "profileName": "Work"
+        }
+      ],
+      "projectFiles": [
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "id": "pvf_env",
+          "path": ".env",
+          "projectId": "proj_notes",
+          "repoId": "repo_web"
+        },
+        {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "Y2lwaGVy",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          },
+          "id": "pvf_lost",
+          "path": ".env",
+          "projectId": "proj_notes",
+          "repoId": "repo_api"
+        }
+      ],
+      "recipients": [
+        {
+          "fingerprint": "rtfp-stale",
+          "id": "cdev_old",
+          "kind": "device"
+        },
+        {
+          "fingerprint": "rtfp-0123-4567",
+          "id": "rt_pending",
+          "kind": "runtime"
+        }
+      ]
+    }
+  },
+  {
+    "step": "broker accounts as stored",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "acct_1",
+        "Me",
+        "prof_sub",
+        1.0,
+        {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "https://x",
+        null,
+        "c",
+        true,
+        false
+      ],
+      [
+        "acct_2",
+        "",
+        null,
+        2.0,
+        null,
+        "https://x",
+        null,
+        "c",
+        true,
+        false
+      ],
+      [
+        "acct_3",
+        "Gone",
+        null,
+        1.0,
+        {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "Y2lwaGVy",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "https://x",
+        null,
+        "c",
+        true,
+        false
+      ],
+      [
+        "acct_4",
+        "Ancient",
+        null,
+        1.0,
+        null,
+        "https://x",
+        null,
+        "c",
+        true,
+        false
+      ],
+      [
+        "acct_grok",
+        "Grok account",
+        "prof_grok",
+        4.0,
+        {
+          "alg": "xchacha20poly1305-ietf",
+          "ciphertext": "YmFjaw",
+          "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "v": 1.0
+        },
+        "https://auth.x.ai/oauth2/token",
+        "openid profile email offline_access",
+        "b1a00492-073a-47ea-816f-4c329264a828",
+        true,
+        false
+      ],
+      [
+        "acct_new",
+        "Again",
+        null,
+        4.0,
+        null,
+        "https://auth.openai.com/oauth/token",
+        "openid",
+        "app_EMoamEEZ73f0CkXaXp7hrann",
+        true,
+        true
+      ]
+    ]
+  },
+  {
+    "step": "refresh lineage after the reconnect",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "abandoned",
+        null
+      ]
+    ]
+  },
+  {
+    "step": "sealed vault key",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "broker_install",
+        {
+          "alg": "x25519-xsalsa20-poly1305-sealedbox",
+          "ciphertext": "c2VhbGVk",
+          "ephemeralPublicKey": "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "v": 1.0
+        },
+        "bkfp-fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      ]
+    ]
+  },
+  {
+    "step": "broker audit entries",
+    "request": null,
+    "status": 200,
+    "response": [
+      [
+        "broker.vault.seal",
+        "vault",
+        "broker_install",
+        "Credential broker",
+        "local-user",
+        {
+          "fingerprint": null
+        }
+      ],
+      [
+        "broker.vault.seal",
+        "vault",
+        "broker_install",
+        "Credential broker",
+        "local-user",
+        {
+          "fingerprint": "bkfp-fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      [
+        "broker.account.create",
+        "broker",
+        "<generated>",
+        "Grok · Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök ",
+        "local-user",
+        {
+          "accountId": "acct_grok",
+          "harnessId": "grok"
+        }
+      ],
+      [
+        "broker.account.create",
+        "broker",
+        "<generated>",
+        "Codex · Codex account",
+        "local-user",
+        {
+          "accountId": "acct_new",
+          "harnessId": "codex"
+        }
+      ],
+      [
+        "broker.account.reconnect",
+        "broker",
+        "<generated>",
+        "Codex · Again",
+        "local-user",
+        {
+          "accountId": "acct_new",
+          "harnessId": "codex"
+        }
+      ],
+      [
+        "broker.account.reconnect",
+        "broker",
+        "<generated>",
+        "Grok · Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök",
+        "local-user",
+        {
+          "accountId": "acct_grok",
+          "harnessId": "grok"
+        }
+      ],
+      [
+        "broker.account.reconnect",
+        "broker",
+        "<generated>",
+        "Codex · Again",
+        "local-user",
+        {
+          "accountId": "acct_new",
+          "harnessId": "codex"
+        }
+      ],
+      [
+        "broker.account.billing-evidence",
+        "broker",
+        "<generated>",
+        "Codex · Again",
+        "local-user",
+        {
+          "accountId": "acct_new",
+          "harnessId": "codex"
+        }
+      ],
+      [
+        "broker.account.revoke",
+        "broker",
+        "<generated>",
+        "Grok · Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök Grök",
+        "local-user",
+        {
+          "accountId": "acct_grok",
+          "harnessId": "grok"
+        }
+      ],
+      [
+        "broker.account.revoke",
+        "broker",
+        "brk_old",
+        "Codex · ",
+        "local-user",
+        {
+          "accountId": "acct_2",
+          "harnessId": "codex"
+        }
+      ],
+      [
+        "broker.account.reconnect",
+        "broker",
+        "<generated>",
+        "Grok · Grok account",
+        "local-user",
+        {
+          "accountId": "acct_grok",
+          "harnessId": "grok"
+        }
+      ],
+      [
+        "broker.account.revoke",
+        "broker",
+        "<generated>",
+        "Codex · Again",
+        "local-user",
+        {
+          "accountId": "acct_new",
+          "harnessId": "codex"
+        }
+      ]
+    ]
+  }
+]

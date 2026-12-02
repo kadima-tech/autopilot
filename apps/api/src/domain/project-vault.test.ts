@@ -28,10 +28,10 @@ import { PROJECT_VAULT_WAIT, WorkstreamTurnSource } from "./chat/sources/workstr
 import type { ClaimOptions } from "./chat/turn-source";
 import { registerRoutes } from "../routes";
 import { registerAuth } from "./auth";
-import { decideApproval, storeClientDevice } from "./testing";
+import { decideApproval, storeClientDevice, storedVaultFiles } from "./testing";
 import { CommandService } from "./commands";
 import { rotateVault, saveVault } from "./harness-credentials";
-import { getProjectVault, isLocalPath, listRotationProjectFiles } from "./project-vault";
+import { isLocalPath } from "./project-vault";
 import {
   RepositoryCatalogError,
   repositoryOwners,
@@ -41,7 +41,6 @@ import {
 } from "./providers";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
-import { getVaultRotation } from "./vault-settings";
 import { loadProjectView } from "./views";
 
 type Row = Record<string, any>;
@@ -320,9 +319,10 @@ test("the vault stores ciphertext only, behind the same gate as a credential", a
   assert.equal((replaced.result?.file as Row).mode, 0o640);
   assert.equal((await f.saveFile("repo_2", "apps/web/.env.local")).ok, true);
 
-  const view = await getProjectVault(f.db, "proj_1");
-  assert.deepEqual(view.files.map((entry) => [entry.repoId, entry.path]), [["repo_1", ".env"], ["repo_2", "apps/web/.env.local"]]);
-  assert.doesNotMatch(JSON.stringify(view), /ciphertext/);
+  assert.deepEqual(
+    (await f.db.rows<Row>(`select repo_id, rel_path from project_vault_files order by repo_id, rel_path`)).map((entry) => [entry.repo_id, entry.rel_path]),
+    [["repo_1", ".env"], ["repo_2", "apps/web/.env.local"]],
+  );
 
   const other = await f.run("project.vault.file.remove", { projectId: "proj_other", fileId: file.id });
   assert.equal(other.ok, false);
@@ -374,11 +374,7 @@ test("a vault rotation must re-encrypt every project vault file", async (t) => {
   assert.equal((await f.saveFile("repo_1", ".env")).ok, true);
   assert.equal((await f.saveFile("repo_2", "config/key.pem", "-----BEGIN KEY-----\n")).ok, true);
 
-  const rotation = await getVaultRotation(f.db);
-  assert.deepEqual(
-    rotation.projectFiles.map((file) => [file.projectId, file.repoId, file.path]),
-    (await listRotationProjectFiles(f.db)).map((file) => [file.projectId, file.repoId, file.path]),
-  );
+  const rotation = { projectFiles: await storedVaultFiles(f.db) };
   assert.equal(rotation.projectFiles.length, 2);
 
   const nextKey = await createVaultKey();
@@ -409,7 +405,7 @@ test("a vault rotation must re-encrypt every project vault file", async (t) => {
 
   const done = await f.run("harness.vault.rotate", { ...base, projectFiles: rotated });
   assert.equal(done.ok, true, done.error);
-  for (const file of (await getVaultRotation(f.db)).projectFiles) {
+  for (const file of await storedVaultFiles(f.db)) {
     await assert.rejects(decryptProjectVaultFile(f.vaultKey, file.ciphertext, file), "the old key no longer opens it");
     assert.ok((await decryptProjectVaultFile(nextKey, file.ciphertext, file)).length > 0);
   }
@@ -531,16 +527,8 @@ test("the owners a repository can be created under are listed per forge, with th
   });
 });
 
-test("the vault and owners routes need the operator and answer with metadata only", async (t) => {
+test("the owners route needs the operator", async (t) => {
   const f = await fixture(t);
-  await f.createVault();
-  await f.run("project.repository.linkCheckout", {
-    projectId: "proj_1",
-    repoId: "repo_1",
-    localCheckout: { path: "/Users/me/checkout", machineId: MAC },
-  });
-  assert.equal((await f.saveFile("repo_1", ".env")).ok, true);
-
   const token = "o".repeat(32);
   const app = Fastify({ logger: false });
   t.after(() => app.close());
@@ -559,23 +547,7 @@ test("the vault and owners routes need the operator and answer with metadata onl
   const get = (url: string, authorized = true) =>
     app.inject({ method: "GET", url, headers: authorized ? { authorization: `Bearer ${token}` } : {} });
 
-  for (const url of ["/api/projects/proj_1/vault", "/api/forges/repository-owners"]) {
-    assert.equal((await get(url, false)).statusCode, 401, url);
-  }
-
-  const vault = await get("/api/projects/proj_1/vault");
-  assert.equal(vault.statusCode, 200);
-  const body = vault.json().vault;
-  assert.deepEqual(
-    body.files.map((file: Row) => [file.repoId, file.path, file.size, file.mode, file.sourceComputer]),
-    [["repo_1", ".env", 25, 0o600, "Studio"]],
-  );
-  assert.deepEqual(body.checkouts, [
-    { repoId: "repo_1", machineId: MAC, computerName: "Studio", path: "/Users/me/checkout" },
-  ]);
-  assert.equal(vault.body.includes("ciphertext"), false);
-  assert.equal((await get("/api/projects/proj_missing/vault")).statusCode, 404);
-
+  assert.equal((await get("/api/forges/repository-owners", false)).statusCode, 401);
   const owners = await get("/api/forges/repository-owners");
   assert.equal(owners.statusCode, 200);
   assert.deepEqual(owners.json(), await repositoryOwners());
