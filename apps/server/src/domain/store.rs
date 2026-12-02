@@ -1,5 +1,6 @@
 //! The event log. Port of `EventStore.append` (with its projection),
-//! `appendChat` and `forWorkstreamPage` in `apps/api/src/domain/store.ts`.
+//! `appendChat`, `forWorkstreamPage` and the stream's readers in
+//! `apps/api/src/domain/store.ts`.
 //! Every row is announced through the stream bridge in the transaction that
 //! stored it; the TypeScript API reads it back and publishes what its own bus
 //! would have.
@@ -7,7 +8,7 @@
 use anyhow::{anyhow, Result};
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::events::{cap_event_payload, cap_stored_event, event_payload_schema, StoredEvent};
-use autopilot_contracts::stream::{chat_pointer, event_pointer, workstream_pointer};
+use autopilot_contracts::stream::{self, chat_pointer, event_pointer, workstream_pointer};
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -140,4 +141,73 @@ pub async fn append_chat(
     .await?;
     publish(tx, &chat_pointer(seq)).await?;
     Ok(seq)
+}
+
+const EVENT_COLUMNS: &str = "seq, workstream_id, run_id, type, payload, actor_id, created_at";
+const CHAT_COLUMNS: &str = "seq, chat_surface, chat_id, turn_id, type, payload, actor_id, created_at";
+
+/// A row of a chat other than a workstream, as a `ChatStoredEvent` (`mapChatRow`).
+fn chat_stored_event(row: &PgRow) -> sqlx::Result<Value> {
+    let kind: String = row.try_get("type")?;
+    let payload = match row.try_get::<Option<Value>, _>("payload")? {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    Ok(json!({
+        "seq": row.try_get::<i64, _>("seq")?,
+        "surface": row.try_get::<Option<String>, _>("chat_surface")?,
+        "chatId": row.try_get::<Option<String>, _>("chat_id")?,
+        "turnId": row.try_get::<Option<String>, _>("turn_id")?,
+        "type": kind,
+        "payload": cap_event_payload(&kind, &payload),
+        "actorId": row.try_get::<Option<String>, _>("actor_id")?,
+        "createdAt": iso(row.try_get("created_at")?),
+    }))
+}
+
+/// A stored workstream row as `/api/stream` sends it; `None` when `seq` is no workstream row.
+pub async fn event_message_at(db: &PgPool, seq: i64) -> sqlx::Result<Option<Value>> {
+    let row = sqlx::query(&format!(
+        "select {EVENT_COLUMNS} from events where seq = $1 and workstream_id is not null and (chat_surface is null or chat_surface = 'workstream')"
+    ))
+    .bind(seq)
+    .fetch_optional(db)
+    .await?;
+    row.as_ref().map(|row| stored_event(row).map(|event| stream::event_message(&event))).transpose()
+}
+
+/// A stored row of another chat as `/api/stream` sends it; `None` when `seq` is none.
+pub async fn chat_message_at(db: &PgPool, seq: i64) -> sqlx::Result<Option<Value>> {
+    let row = sqlx::query(&format!(
+        "select {CHAT_COLUMNS} from events where seq = $1 and chat_surface is not null and chat_surface <> 'workstream'"
+    ))
+    .bind(seq)
+    .fetch_optional(db)
+    .await?;
+    row.as_ref().map(|row| chat_stored_event(row).map(stream::chat_message)).transpose()
+}
+
+/// Every row after `cursor`, oldest first and at most `limit`, with its seq,
+/// as the stream replays them (`replaySince`): workstream rows as `kind:
+/// "event"`, the other chats' as `kind: "chat"`.
+pub async fn replay_since(db: &PgPool, cursor: i64, limit: i64) -> sqlx::Result<Vec<(i64, Value)>> {
+    let rows = sqlx::query(&format!(
+        "select {EVENT_COLUMNS}, chat_surface, chat_id, turn_id from events where seq > $1 order by seq asc limit $2"
+    ))
+    .bind(cursor)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let seq: i64 = row.try_get("seq")?;
+            let surface: Option<String> = row.try_get("chat_surface")?;
+            let message = if surface.as_deref().is_none_or(|surface| surface == "workstream") {
+                stream::event_message(&stored_event(row)?)
+            } else {
+                stream::chat_message(chat_stored_event(row)?)
+            };
+            Ok((seq, message))
+        })
+        .collect()
 }

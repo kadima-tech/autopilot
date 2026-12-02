@@ -26,6 +26,27 @@ pub struct Config {
     pub parity: bool,
     /// Who holds the workers' sockets (`AUTOPILOT_WORKER_HUB`).
     pub worker_hub: WorkerHubMode,
+    /// Who serves `/api/stream` (`AUTOPILOT_STREAM`).
+    pub stream: StreamMode,
+}
+
+/// `typescript` (the default): `/api/stream` is forwarded to the TypeScript
+/// API, as before. `rust`: this server serves it from Postgres notifications,
+/// and the TypeScript API sends its own messages there; switching needs only
+/// a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamMode {
+    Rust,
+    TypeScript,
+}
+
+impl StreamMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamMode::Rust => "rust",
+            StreamMode::TypeScript => "typescript",
+        }
+    }
 }
 
 /// `typescript` (the default): the socket is forwarded to the TypeScript hub,
@@ -93,8 +114,15 @@ impl Config {
             None | Some("typescript") => WorkerHubMode::TypeScript,
             Some(other) => anyhow::bail!("AUTOPILOT_WORKER_HUB={other} is neither rust nor typescript"),
         };
-        // The link's secret reaches only a TypeScript API this server starts.
-        let worker_hub = if matches!(legacy, LegacyConfig::External { .. }) { WorkerHubMode::TypeScript } else { worker_hub };
+        let stream = match var("AUTOPILOT_STREAM").as_deref() {
+            Some("rust") => StreamMode::Rust,
+            None | Some("typescript") => StreamMode::TypeScript,
+            Some(other) => anyhow::bail!("AUTOPILOT_STREAM={other} is neither rust nor typescript"),
+        };
+        // The link's secret and the stream switch reach only a TypeScript API this server starts.
+        let external = matches!(legacy, LegacyConfig::External { .. });
+        let worker_hub = if external { WorkerHubMode::TypeScript } else { worker_hub };
+        let stream = if external { StreamMode::TypeScript } else { stream };
         Ok(Config {
             data_dir,
             port,
@@ -106,6 +134,7 @@ impl Config {
             legacy,
             parity: var("AUTOPILOT_PARITY").as_deref() == Some("1"),
             worker_hub,
+            stream,
         })
     }
 }

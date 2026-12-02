@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import test from "node:test";
 import { parseCommand, repositoryNameFromRemote } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
 import { CommandService, projectRepositoryInputs } from "./commands";
+import { EventStore } from "./store";
 import type { CommandResult } from "./commands";
 import { listProjectViews } from "./views";
 import { startBuiltinPlugins } from "../plugins/testing";
@@ -235,8 +235,7 @@ async function testDb(): Promise<Db> {
 }
 
 function commandService(db: Db): CommandService {
-  const store = { bus: new EventEmitter() } as any;
-  return new CommandService(db, store, {} as any, {} as any);
+  return new CommandService(db, new EventStore(db), {} as any, {} as any);
 }
 
 async function assignRepository(

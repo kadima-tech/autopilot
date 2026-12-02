@@ -2952,6 +2952,7 @@
     "pg_ls_dir",
     "pg_sleep"
   ],
+  "STREAM_API_NOTIFY_CHANNEL": "autopilot_stream_api",
   "STREAM_HINT_KINDS": [
     "planning",
     "design",
@@ -2964,6 +2965,7 @@
     "canvas"
   ],
   "STREAM_NOTIFY_CHANNEL": "autopilot_stream",
+  "STREAM_NOTIFY_MAX_BYTES": 7999,
   "SUPERVISOR_ID": "head-of-product",
   "SUPERVISOR_INITIATIVE_SUMMARY_MAX": 280,
   "SUPERVISOR_LIMITS": "I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.",

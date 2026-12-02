@@ -27,6 +27,7 @@ mod routing;
 mod runtimes;
 mod settings;
 mod stages;
+mod stream;
 mod tools;
 mod usage;
 mod vault;
@@ -36,6 +37,7 @@ mod workstreams;
 
 use axum::Router;
 
+use crate::config::StreamMode;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -72,6 +74,14 @@ pub fn router() -> Router<AppState> {
         .merge(workspace::routes())
         .merge(workstreams::routes())
         .merge(worker::link_routes())
+}
+
+/// `/api/stream` with `AUTOPILOT_STREAM=rust`; with `typescript` it is forwarded unchanged.
+pub fn stream(mode: StreamMode) -> Router<AppState> {
+    match mode {
+        StreamMode::Rust => stream::routes(),
+        StreamMode::TypeScript => Router::new(),
+    }
 }
 
 /// The workers' socket, outside operator auth: a worker proves itself in its `hello`.

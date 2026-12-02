@@ -33,6 +33,7 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .merge(auth::routes())
         .merge(routes::router())
+        .merge(routes::stream(state.config.stream))
         .route_layer(from_fn_with_state(state.clone(), auth::require_operator))
         // Outside auth, so a refusal carries the CORS headers too.
         .route_layer(from_fn_with_state(state.clone(), proxy::cors))

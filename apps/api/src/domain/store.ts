@@ -41,6 +41,7 @@ export type StreamMessage =
   | { kind: "projects" }
   | { kind: "runtime" }
   | { kind: "workspace" }
+  | { kind: "canvas"; projectId: string }
   | { kind: "ready" };
 
 export type ReplayMessage = { kind: "event"; seq: number; event: StoredEvent } | ChatStreamMessage;
@@ -163,10 +164,26 @@ async function insertWorkstreamEvents(
  * events and the projector derives the rest.
  */
 export class EventStore {
+  /** Every message, for in-process consumers and, with `AUTOPILOT_STREAM=typescript`, for `/api/stream`. */
   readonly bus = new EventEmitter();
+  private forward: ((message: StreamMessage) => void) | null = null;
 
   constructor(private db: Db) {
     this.bus.setMaxListeners(1000);
+  }
+
+  /**
+   * Announce a change this process made: on the bus, and to the Rust server
+   * when it serves the stream (`forwardTo`). Messages another process
+   * announced are emitted on the bus only (`stream-bridge.ts`).
+   */
+  publish(message: StreamMessage) {
+    this.bus.emit("message", message);
+    this.forward?.(message);
+  }
+
+  forwardTo(forward: (message: StreamMessage) => void) {
+    this.forward = forward;
   }
 
   async append(workstreamId: string, inputs: EventInput[], actorId = "local-user"): Promise<StoredEvent[]> {
@@ -218,8 +235,8 @@ export class EventStore {
       return { result, stored, view: projects ? await refreshWorkstream(tx, workstreamId) : null };
     });
 
-    for (const event of written.stored) this.bus.emit("message", { kind: "event", seq: event.seq, event } satisfies StreamMessage);
-    if (written.view) this.bus.emit("message", { kind: "workstream", workstream: written.view } satisfies StreamMessage);
+    for (const event of written.stored) this.publish({ kind: "event", seq: event.seq, event } satisfies StreamMessage);
+    if (written.view) this.publish({ kind: "workstream", workstream: written.view } satisfies StreamMessage);
 
     return { result: written.result, stored: written.stored };
   }
@@ -283,7 +300,7 @@ export class EventStore {
   }
 
   publishChat(events: ChatStoredEvent[]) {
-    for (const event of events) this.bus.emit("message", chatMessage(event) satisfies StreamMessage);
+    for (const event of events) this.publish(chatMessage(event) satisfies StreamMessage);
   }
 
   /**
@@ -320,7 +337,7 @@ export class EventStore {
       [seq],
     );
     if (!row) return false;
-    this.publishChat([mapChatRow(row)]);
+    this.bus.emit("message", chatMessage(mapChatRow(row)) satisfies StreamMessage);
     return true;
   }
 

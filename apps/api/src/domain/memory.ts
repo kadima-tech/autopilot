@@ -431,7 +431,7 @@ export class MemoryService {
     if (!conversationId) return;
     const conversation = await this.db.one<Row>(`select kind from planning_conversations where id=$1`, [conversationId]);
     await this.store.appendChat(planningChatRef(conversationId, conversation?.kind), sessionId, type, { memory, ...extra });
-    this.store.bus.emit("message", { kind: "planning", projectId: memory.ownerProjectId, conversationId });
+    this.store.publish({ kind: "planning", projectId: memory.ownerProjectId, conversationId });
   }
 
   /**

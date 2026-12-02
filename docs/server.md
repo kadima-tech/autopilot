@@ -166,8 +166,9 @@ endpoint, auto-update); it is deleted when they move.
 
 ## Announcing writes: the stream bridge
 
-Open clients hold `/api/stream`, which the TypeScript API still serves from its
-in-memory bus. A write this server makes reaches them through Postgres:
+Open clients hold `/api/stream`, which the TypeScript API serves from its
+in-memory bus by default (`AUTOPILOT_STREAM`, below). A write this server
+makes reaches them through Postgres:
 
 - `stream::publish` sends `NOTIFY autopilot_stream` inside the transaction
   that made the write. Postgres delivers it only on commit, so a rolled-back
@@ -221,8 +222,86 @@ still take effect. A failed reconciliation reconnects and retries. When this
 server holds the sockets (`AUTOPILOT_WORKER_HUB=rust`, below) it acts on its
 own decisions directly, and the TypeScript hub only rereads the limit.
 
-When the stream itself moves to Rust, the TypeScript publishers switch to
-`NOTIFY` too and this server listens instead; the publishing side stays.
+## The stream
+
+`/api/stream` is the server-sent events every client holds.
+`AUTOPILOT_STREAM` says who serves it:
+
+| Value | `/api/stream` |
+|---|---|
+| `rust` | This server (`routes/stream.rs`, over `stream::StreamHub`) |
+| `typescript` (default) | Forwarded unchanged to the TypeScript API, which serves it from its in-memory bus, exactly as before |
+
+Changing it needs a restart and nothing else. The server hands the value to
+the TypeScript API it starts; one it did not start
+(`AUTOPILOT_LEGACY_API_URL`) always gets `typescript`, since that API would
+not send its messages here. The default stays `typescript` until the Rust
+stream has run on the cluster.
+
+With `rust`, the publishing side stays and the listening side moves:
+
+- **Every announcement goes through Postgres.** This server's writes already
+  did (above). The TypeScript publishers call `EventStore.publish`, which
+  emits on the in-process bus as before and, with `rust`, queues the message
+  for `NOTIFY autopilot_stream_api` (`forwardToStream` in
+  `stream-bridge.ts`). The queue sends one at a time in publish order, and
+  the publishers emit after their write committed, so a hint never overtakes
+  the row it follows. A message goes whole (`{ kind: "message", message }`)
+  when it fits under Postgres' 8000-byte limit, so this server publishes
+  exactly what TypeScript published; a larger one goes as a pointer (a row by
+  `seq`, a workstream or note capture by id) that this server reads back.
+  The TypeScript API has a channel of its own because its bridge listens on
+  `autopilot_stream` only: it never republishes its own messages.
+- **The TypeScript bus stays** for the consumers in that process (the worker
+  hub, PM reports, agent threads). The bridge still republishes this
+  server's announcements on it, and still acts on `runtime-control` and
+  `ticket-access`. What those consumers publish in turn reaches clients
+  through `publish` like anything else. Only the bridge's republishing emits
+  on the bus without forwarding.
+- **This server listens on both channels on one connection**
+  (`StreamHub::listen`, before it accepts requests), so Postgres delivers
+  them in commit order. One task reads each notification
+  (`autopilot_contracts::stream::read_bridged_message`), skips
+  `runtime-control` and `ticket-access`, reads pointers back
+  (`store::event_message_at`, `chat_message_at`,
+  `views::load_workstream_view`, `note_capture::get`), and hands each message
+  to every open stream in delivery order.
+- **A stream is the TypeScript route's.** It sends `retry: 1000`; takes the
+  later of `?cursor=` and `Last-Event-ID` (`Number(x) || 0`); subscribes,
+  then replays every row after the cursor a page of 1000 at a time
+  (`store::replay_since`: workstream rows as `event`, other chats' as
+  `chat`, each with its seq as the SSE id); sends `{ kind: "snapshot" }`
+  (`views::load_snapshot`); then the messages that arrived meanwhile, less
+  the rows the replay sent; then each live message. A failed replay or
+  snapshot (a cursor that is no whole number fails its query) skips both and
+  the stream goes on live, as TypeScript's `catch` did. `: ping` every 20 s,
+  and the same headers.
+
+What differs with `rust`:
+
+- A message too large to send whole is read back, so a workstream or capture
+  view is as it is by then, not as of the write: a later state, never an
+  older one. A row is the same either way.
+- `NOTIFY` has no replay. When the listening connection drops (the bridge
+  has the same gap), every open stream is closed, and its client reconnects,
+  is replayed from its cursor and gets a fresh snapshot. A stream that falls
+  8192 messages behind is closed the same way instead of skipping any.
+- The answer carries `x-autopilot-served-by: rust`, and with auth off the
+  CORS headers every Rust route sends (the TypeScript route wrote its own
+  headers and sent none).
+
+`tests/parity_stream.rs` makes the same writes against a control plane with
+each value and requires the same ordered frames (generated ids and
+timestamps masked): the opening; a TypeScript route's and a Rust command's
+workstream event with its projection; a Rust chat row and its hint; a
+TypeScript note capture and its routing; hints from both sides; a burst of
+rows and hints in one Rust transaction, which must arrive interleaved and in
+order; concurrent TypeScript archives, each row before its workstream's
+view; and reconnecting with `Last-Event-ID`, `?cursor=`, both, a cursor past
+the end and cursors that are no whole number. The stream checks in
+`tests/parity.rs`, `tests/parity_commands.rs` and
+`tests/parity_workstream_events.rs`
+pass under both values.
 
 ## The worker hub
 
@@ -444,11 +523,12 @@ against an expiry with `rust` and requires exactly one of them to win.
 | Restoring an archived workstream (`POST /api/workstreams/:id/unarchive`, `workstream.unarchive`) | Rust, held to recorded answers with the event and projection it leaves. Archiving stays TypeScript: it cancels the runs (the worker hub), releases the checkouts and closes the change request on the forge |
 | Project applications, routing and tab order (`project.application.save`, `project.routing.save`, `project.reorder`), moving, removing and locating a repository (`project.assignRepository`, `removeRepository`, `repository.linkCheckout`) | Rust, held to recorded answers (the repository commands in `tests/parity_commands.rs`); the `projects` hint reaches open clients through the stream bridge. Still TypeScript: `project.create` and `addRepository` (they prepare a mirror with git), `project.update` (turning on tool auto-approval resolves the pending approvals, which resumes runs), `project.integration.save`, `delete` and `sync` (the published view is the tracker plugin's) |
 | Projects (`GET /api/projects`, `GET /api/projects/:id`, `GET /api/projects/:id/integrations`) | Rust, held to recorded answers (`tests/parity_projects.rs`). Forges and trackers come from `plugin_runtime`, each connection's view from `project_integrations.published`. The TypeScript API keeps `listProjectViews` for the commands that answer with a project, planning, the MCP endpoint and the snapshot. Still TypeScript: `GET /api/providers` and `GET /api/forges/repository-owners`, which probe each forge's credentials over the network |
-| The snapshot (`GET /api/snapshot`) and the workspace (`GET /api/workspace`) | Rust, held to recorded answers (`tests/parity_reads.rs`). Each plugin's server status and what it provides come from `plugin_runtime` (`PluginsInEffect.plugins`). The TypeScript API keeps `loadSnapshot` for opening `/api/stream` |
+| The snapshot (`GET /api/snapshot`) and the workspace (`GET /api/workspace`) | Rust, held to recorded answers (`tests/parity_reads.rs`). Each plugin's server status and what it provides come from `plugin_runtime` (`PluginsInEffect.plugins`). The TypeScript API keeps `loadSnapshot` for opening `/api/stream` with `AUTOPILOT_STREAM=typescript` |
 | `GET /api/version`, `GET /api/chat/:surface/:id` | Still TypeScript: the version is the commit and start time the TypeScript process read when it started (after an update restarts that process it can name a different commit than this binary), and a chat page is the chat engine's projection (planning detail, agent threads, the supervisor, pending messages and turn state, per surface) |
 | Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke, `POST /api/access-grants/:id/credential`, `…/steps/:stepId/complete`) | Rust, held to recorded answers with their audit entries; finishing setup closes the run's "Verify setup" approvals and appends `approval.resolved` with the projection. The agent's access tools are Rust too (below). Still TypeScript: the verify step, identity and write decisions (`approval.resolve`), and the per-project inventory the run context snapshot reads |
 | Project MCPs and configuration values (`GET /api/projects/:id/mcps`; `project.mcp.save`, `remove`, `credential`, `oauth.disconnect`; `config.value.save`, `revoke`) | Rust, held to recorded answers with what each leaves in the credential store, the request ledger and the PM conversation. The `projects` hint and the `config.updated` chat row reach open clients through the stream bridge; a saved value also sends `ticket-access`, on which the planning service starts the tickets it unblocked. Still TypeScript: the OAuth sign-in (`project.mcp.oauth.start` and its callback), what a run is leased, and the PM's `save_mcp` proposal and configuration requests |
-| Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
+| Announcing writes to `/api/stream` | The stream bridge ("Announcing writes", above) |
+| `/api/stream` | Rust with `AUTOPILOT_STREAM=rust`, TypeScript with `typescript` (the default); `tests/parity_stream.rs` holds both to the same frames ("The stream", above) |
 | Agent tools (`POST /api/agent/tools/*`: `memory-candidate` and `memory`, `status`, `playbook`, `repo-switch`, `attach-image`/`image`/`screenshot`, `access/propose`, `read`, `write` and `write/:id/status`, `authorize`, `complete`, `discovery/status`, `investigate/status`, and the image names of `POST /api/agent/tools`) | Rust, held to recorded answers (`tests/parity_agent_tools.rs`) with the rows and events each leaves, including the token refusals (missing, unknown, expired, a finished run's, a tool the lease was not granted). The run token is checked against its `leases` row (`domain::agent_tools::active_run_for_token`, as `activeRunForToken`); workstream events go through `store::append_workstream` and a recorded playbook entry sends the `projects` hint. The server owns the paths and forwards what stays TypeScript: `discovery` (recording it needs `DiscoveryRecordSchema` and the discovery rules, which the contracts crate does not have yet, and asks its questions through the approvals the planning service answers), the pull-request tools (`open-change`, `open-pull-request`, `open-pr`, `pr` and those names on `POST /api/agent/tools`: the provider check is forge plugin code), `desktop/:op` (the run's VM through the worker hub), every other investigation operation (targets read the hub's live connections; the rest run on a worker or hold watches in memory), tool approvals and `GET /api/agent/tools` |
 | Supervisor | With the chat engine |
 | Installing, enabling and running plugins | The GitHub, GitLab and Linear plugins move with the rest |
@@ -460,7 +540,7 @@ against an expiry with `rust` and requires exactly one of them to win.
 | Git's smart HTTP (`/api/git/<repoId>.git/info/refs`, `git-upload-pack`, `git-receive-pack`) | Rust for a workstream lease's token (`domain/git_http.rs`, `routes/git.rs`): the token must be the active, unexpired `leases` row's for that repository, as in `authorizeGit`, and `git http-backend` runs with the same environment, hidden refs and pre-receive hook (`GIT_PRE_RECEIVE_HOOK`, from the contracts), its input and output streamed. A push only moves the lease's ref; the completion reads it. Any other token is forwarded: a Verify step's checkout lease lives in the TypeScript hub's memory (`CheckoutLeases`), so the TypeScript endpoint serves it or answers 401; it also serves everything when this git has no `http-backend`. `tests/parity_git.rs` clones, fetches and pushes through both with a valid, unknown, expired, completed and other repository's token, and compares outcomes, refs and lease rows |
 | Diffs (`GET /api/workstreams/:id/diff`, `GET /api/runs/:id/diff`) | Rust when the mirror and the checkouts on this disk answer as they are (`domain/diffs.rs`, over the reads of `domain/repo_manager.rs`), held to recorded answers (`tests/parity_git.rs`). Forwarded to the TypeScript handler, which stays, when the answer needs the forge plugin (a `forge` workstream, a linked change request's own diff) or a mirror write (a clone, a config `ensureMirrorConfig` would rewrite, fetching a branch from a local source or a branch or base from the remote): the TypeScript `RepoManager` serialises mirror writes in its memory and fetches with the forge plugin's credentials (`forgeGitEnv`) |
 | A change request's state, CI (`GET /api/workstreams/:id/change`, `…/ci`, `…/ci/runs/:runId`, `PUT …/ci-source`, `GET /api/projects/:id/ci`) | Still TypeScript: each reads the forge or CI provider live through its plugin (a change read also records `change.observed` and the repository reading), and `ci-source` checks the provider reports CI in the plugin registry and answers with the live view |
-| Event store reads and rebuilds, `/api/stream`, the remaining commands, chat, planning, design | Last: everything else depends on them |
+| Event store reads and rebuilds, the remaining commands, chat, planning, design | Last: everything else depends on them |
 
 Known gaps:
 
@@ -482,4 +562,5 @@ Known gaps:
 | `AUTOPILOT_LEGACY_API_PORT` | A fixed port for the TypeScript API (default: a free one). |
 | `AUTOPILOT_LEGACY_API_URL` | Use a TypeScript API that is already running instead of starting one. |
 | `AUTOPILOT_WORKER_HUB` | `typescript` (default) or `rust`: who holds the workers' sockets ("The worker hub"). |
+| `AUTOPILOT_STREAM` | `typescript` (default) or `rust`: who serves `/api/stream` ("The stream"). |
 | `AUTOPILOT_PARITY=1` | Requests with `x-autopilot-legacy: 1` are answered by the TypeScript API even on routes the server owns. Tests only. |

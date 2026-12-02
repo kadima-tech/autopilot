@@ -261,7 +261,7 @@ export class WorkstreamTurnSource implements TurnSource {
     if (mcpReports) {
       const ws = await this.db.one<Row>(`select project_id from workstreams where id = $1`, [lease.workstreamId]);
       if (ws?.project_id && (await recordProjectMcpReport(this.db, String(ws.project_id), mcpReports))) {
-        this.store.bus.emit("message", { kind: "projects" });
+        this.store.publish({ kind: "projects" });
       }
     }
     const [stored] = await this.store.append(lease.workstreamId, [event as EventInput], "worker");
@@ -345,7 +345,7 @@ export class WorkstreamTurnSource implements TurnSource {
       unpushedHead: msg.unpushedHead,
       pushRefused: msg.pushRefused,
     });
-    this.store.bus.emit("message", { kind: "runtime" });
+    this.store.publish({ kind: "runtime" });
     return { surface: "workstream", id: lease.workstreamId };
   }
 
@@ -432,14 +432,14 @@ export class WorkstreamTurnSource implements TurnSource {
       this.recovered.add(String(run.id));
       marked += 1;
     }
-    if (marked > 0) this.store.bus.emit("message", { kind: "runtime" });
+    if (marked > 0) this.store.publish({ kind: "runtime" });
     return marked;
   }
 
   async expire(): Promise<EndedTurn[]> {
     const ended: EndedTurn[] = [];
     // A run paused on a usage limit continues here once the limit has reset, on the dispatcher's own tick.
-    if (await this.commands.continuePausedRuns?.()) this.store.bus.emit("message", { kind: "runtime" });
+    if (await this.commands.continuePausedRuns?.()) this.store.publish({ kind: "runtime" });
     if (this.serverOwnsLeases) return ended;
     for (const lease of await expireLapsedLeases(this.db)) {
       // A newer lease of the same run is its current one; an older row lapsing changes nothing.
@@ -450,7 +450,7 @@ export class WorkstreamTurnSource implements TurnSource {
       if (!run || run.held || run.status === "completed" || run.status === "failed" || run.status === "cancelled") continue;
       await this.interruptLease(run, "lease expired — worker stopped heartbeating");
       ended.push({ runtimeId: lease.runtimeId, ref: { surface: "workstream", id: String(run.workstream_id) } });
-      this.store.bus.emit("message", { kind: "runtime" });
+      this.store.publish({ kind: "runtime" });
     }
     return ended;
   }
@@ -576,7 +576,7 @@ export class WorkstreamTurnSource implements TurnSource {
       `update runs set waiting = $2 where id = $1 and status = 'queued' and waiting is distinct from $2 returning id`,
       [run.id, reason],
     );
-    if (changed) this.store.bus.emit("message", { kind: "chat", surface: "workstream", id: String(run.workstream_id) });
+    if (changed) this.store.publish({ kind: "chat", surface: "workstream", id: String(run.workstream_id) });
   }
 
   /** False when the repository has vault files this runtime could not decrypt. */

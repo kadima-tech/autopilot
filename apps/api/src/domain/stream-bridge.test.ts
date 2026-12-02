@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb } from "../db/testing";
 import { EventStore, type StreamMessage } from "./store";
-import { publishBridged } from "./stream-bridge";
+import { STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_MAX_BYTES } from "@autopilot/contracts";
+import type { Db } from "../db";
+import { forwardToStream, publishBridged } from "./stream-bridge";
 import { setTicketRequester } from "./discovery-requests";
 
 async function harness() {
@@ -103,4 +105,51 @@ test("a granted value resumes the project's blocked tickets, never reaching clie
   assert.equal(await publishBridged(store, '{"kind":"ticket-access","projectId":"p1"}'), true);
   assert.deepEqual(resumed, ["p1"]);
   assert.deepEqual(published, []);
+});
+
+test("with the Rust stream, this API's messages go to it in order, whole when they fit and as pointers otherwise", async (t) => {
+  const { db, store, published } = await harness();
+  t.after(() => db.close());
+  const sent: unknown[][] = [];
+  // Earlier sends answer slower, so only the queue keeps them in order.
+  let delay = 30;
+  const notifier = {
+    one: async (_sql: string, params: unknown[]) => {
+      await new Promise((resolve) => setTimeout(resolve, (delay = Math.max(0, delay - 10))));
+      sent.push(params);
+      return null;
+    },
+  } as unknown as Db;
+  store.forwardTo(forwardToStream(notifier));
+  const event = { seq: 5, surface: "planning", chatId: "c1", turnId: null, type: "memory.corrected", payload: {}, actorId: "x", createdAt: "2026-01-01T00:00:00.000Z" } as const;
+  const huge = { ...event, seq: 6, payload: { reason: "x".repeat(STREAM_NOTIFY_MAX_BYTES) } };
+  const messages: StreamMessage[] = [
+    { kind: "chat", seq: 5, surface: "planning", id: "c1", event },
+    { kind: "planning", projectId: "p1", conversationId: "c1" },
+    { kind: "chat", seq: 6, surface: "planning", id: "c1", event: huge },
+    { kind: "projects" },
+  ];
+  for (const message of messages) store.publish(message);
+  assert.deepEqual(published, messages);
+  while (sent.length < messages.length) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(sent.map(([channel]) => channel), Array(messages.length).fill(STREAM_API_NOTIFY_CHANNEL));
+  assert.deepEqual(sent.map(([, payload]) => JSON.parse(String(payload))), [
+    { kind: "message", message: messages[0] },
+    { kind: "message", message: messages[1] },
+    { kind: "chat", seq: 6 },
+    { kind: "message", message: messages[3] },
+  ]);
+});
+
+test("what another process announced is published here but never sent back", async (t) => {
+  const { db, store, published } = await harness();
+  t.after(() => db.close());
+  const forwarded: StreamMessage[] = [];
+  store.forwardTo((message) => forwarded.push(message));
+  const stored = await store.appendChat({ surface: "planning", id: "pconv_1" }, null, "memory.corrected", {}, { db });
+  assert.equal(await publishBridged(store, JSON.stringify({ kind: "chat", seq: stored.seq })), true);
+  assert.equal(await publishBridged(store, '{"kind":"message","message":{"kind":"board"}}'), true);
+  assert.equal(await publishBridged(store, '{"kind":"note-capture","captureId":"ncap_1"}'), false);
+  assert.deepEqual(published.map((message) => message.kind), ["chat", "board"]);
+  assert.deepEqual(forwarded, []);
 });

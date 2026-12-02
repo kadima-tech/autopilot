@@ -20299,6 +20299,22 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "canvas"
+              },
+              "projectId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "projectId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "ready"
               }
             },
@@ -40927,8 +40943,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stream.rs",
         "security": [
           {
             "operatorToken": []

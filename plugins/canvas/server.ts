@@ -20,7 +20,7 @@ export default defineTrustedPlugin({
     const { db, store: events, runtimes } = host.core;
     // A design ticket's isolated canvas announces itself as its project's canvas.
     const store = new CanvasStore(host.storage, (key) => {
-      events.bus.emit("message", { kind: "canvas", projectId: canvasProject(key) });
+      events.publish({ kind: "canvas", projectId: canvasProject(key) });
     });
     current = store;
     for (const tool of canvasTools(started, playbookRenderer(db, runtimes), (message) => host.log(message), Date.now, canvasTarget(db))) host.tools.register(tool);
@@ -29,7 +29,7 @@ export default defineTrustedPlugin({
   // Registered once per process, before the plugin may have started; they
   // answer only while it is in effect and read the store of the latest setup.
   routes(app, { db, store }) {
-    registerCanvasRoutes(app, db, started, () => store.bus.emit("message", { kind: "board" }));
+    registerCanvasRoutes(app, db, started, () => store.publish({ kind: "board" }));
   },
 });
 
