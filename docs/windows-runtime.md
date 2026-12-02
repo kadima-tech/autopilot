@@ -65,9 +65,9 @@ says so). Lines starting with `#` are comments.
 ### 0. What you need to know first
 
 - Where the control plane runs, and the address the PC can reach it at:
-  - **The home cluster (Pi)**: its LAN address and the published port,
+  - **A server deployment** (docs/deployment.md): its address and the published port,
     usually `3001` (`AUTOPILOT_PORT` in the stack). The URL is
-    `ws://<pi-address>:3001/api/worker`, or `wss://<host>/api/worker` behind TLS.
+    `ws://<server-address>:3001/api/worker`, or `wss://<host>/api/worker` behind TLS.
   - **`pnpm dev` on your Mac**: the API listens only on `127.0.0.1`. Restart it
     so it listens on the network, with a token (it refuses to listen on the
     network without one):
@@ -124,7 +124,7 @@ Windows.
 ### 2. Check that the PC can reach the control plane
 
 ```powershell
-$cp = "192.168.1.20"     # the control plane's address
+$cp = "192.0.2.10"     # the control plane's address
 Test-NetConnection $cp -Port 3001          # TcpTestSucceeded : True
 curl.exe -s "http://${cp}:3001/api/health"  # prints JSON
 ```
@@ -179,9 +179,9 @@ PowerShell and check `claude --version`.
 Unblock-File .\deploy\windows\install-worker.ps1   # needed for a downloaded copy
 powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-worker.ps1 `
   -Worker .\target\release\autopilot-worker.exe `
-  -ControlUrl ws://192.168.1.20:3001/api/worker `
-  -RuntimeId rt_gaming_pc `
-  -RuntimeName "Gaming PC"
+  -ControlUrl ws://192.0.2.10:3001/api/worker `
+  -RuntimeId rt_windows_pc `
+  -RuntimeName "Windows PC"
 ```
 
 It asks for the enrollment token once. Then it:
@@ -214,10 +214,10 @@ powercfg /change standby-timeout-ac 0
 The log is `C:\autopilot\<runtime id>\worker.log`:
 
 ```powershell
-Get-Content C:\autopilot\rt_gaming_pc\worker.log -Tail 20
+Get-Content C:\autopilot\rt_windows_pc\worker.log -Tail 20
 # identity fingerprint rtfp-xxxx-…
 # connected
-# registered as rt_gaming_pc (worker protocol v…)
+# registered as rt_windows_pc (worker protocol v…)
 # approval pending for fingerprint rtfp-xxxx-…; approve this runtime in the Autopilot app …
 ```
 
@@ -245,10 +245,10 @@ runtime that can take work:
      ```
 2. In the app, start a small task with **Claude Code** on a scratch project,
    for example "Add a line to README.md saying this run was made on Windows".
-3. Watch the PC's log: `Get-Content C:\autopilot\rt_gaming_pc\worker.log -Wait`.
+3. Watch the PC's log: `Get-Content C:\autopilot\rt_windows_pc\worker.log -Wait`.
 4. When the run finishes, open it in the app. In the run's context
    (the **Run** inspector tab), **Computer** shows the PC's name
-   (`Gaming PC`, or `rt_gaming_pc` when no name was given).
+   (`Windows PC`, or `rt_windows_pc` when no name was given).
 5. Start your other workers again.
 
 ### Update, stop, remove

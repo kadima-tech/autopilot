@@ -23,25 +23,18 @@ concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: true
 
-# Docker's layer cache. A runner far from GitHub's cache (ours at home) fetches
-# it at a crawl, so BUILD_CACHE_REGISTRY names a registry beside that runner to
-# use instead (host:port, plain HTTP). Unset means GitHub's cache.
+# Docker's layer cache, in GitHub's Actions cache, one scope per image.
 env:
-  CACHE_API: ${{ vars.BUILD_CACHE_REGISTRY && format('type=registry,ref={0}/autopilot-api', vars.BUILD_CACHE_REGISTRY) || 'type=gha,scope=autopilot-api' }}
-  CACHE_WORKER: ${{ vars.BUILD_CACHE_REGISTRY && format('type=registry,ref={0}/autopilot-worker', vars.BUILD_CACHE_REGISTRY) || 'type=gha,scope=autopilot-worker' }}
-  BUILDKIT_CONFIG: ${{ vars.BUILD_CACHE_REGISTRY && format('registry."{0}".http = true', vars.BUILD_CACHE_REGISTRY) || '' }}
+  CACHE_API: type=gha,scope=autopilot-api
+  CACHE_WORKER: type=gha,scope=autopilot-worker
 
-# Every job runs on the repository variable CI_RUNNER (the Blacksmith runner,
-# e.g. blacksmith-2vcpu-ubuntu-2404), as in our other repositories. Unset falls
-# back to GitHub's ubuntu-latest, so deleting the variable is the way back.
-#
 # The Rust caches are saved by main only: a pull request restores main's and
-# skips the upload, which was the slowest step of a job on a far-away runner
-# and is never read by anything but that branch.
+# skips the upload, which is slow and is never read by anything but that
+# branch.
 jobs:
   # Typecheck plus the small suites; the API suite runs beside it in shards.
   check:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -59,7 +52,7 @@ jobs:
   # TypeScript side fails `check` when a fixture is stale; this side fails when
   # the Rust no longer answers the same.
   contracts-rust:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -75,7 +68,7 @@ jobs:
   # layer it shares with the native app. The Codex app-server bridge test
   # drives a fake app-server with Node.
   worker-rust:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -97,7 +90,7 @@ jobs:
   # setup. Tests cannot run here; `pnpm worker:check-windows` is the local
   # equivalent of the clippy step.
   worker-windows:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang lld llvm
@@ -128,7 +121,7 @@ jobs:
   # which starts the TypeScript API behind it, and holds every route the
   # server owns to the TypeScript answer, so it needs Node and the install.
   server-rust:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -142,9 +135,8 @@ jobs:
           components: clippy
       # pglite-rs-sys downloads the PGlite engine into ~/.cache/pglite-rs from
       # its build script, and cargo does not rerun that script once target/ is
-      # restored. Keep the engine in the same cache entry, so a runner whose
-      # home starts empty (the self-hosted runner containers) gets both or
-      # neither. The key keeps entries saved without it from being restored.
+      # restored. Keep the engine in the same cache entry, so a runner gets
+      # both or neither. The key keeps entries saved without it from being restored.
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -157,7 +149,7 @@ jobs:
   # files across runners. Four shards: each runner's install is about 30 s, the
   # suite about 550 s of work in total.
   api-tests:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -176,15 +168,13 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}
 
   smoke:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: docker/setup-buildx-action@v3
-        with:
-          buildkitd-config-inline: ${{ env.BUILDKIT_CONFIG }}
       # The same daily value as publish, so both reuse the harness-CLI layer.
       - id: day
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
@@ -207,7 +197,7 @@ jobs:
   publish:
     if: github.event_name != 'pull_request'
     needs: [check, contracts-rust, worker-rust, worker-windows, server-rust, api-tests, smoke]
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
@@ -226,8 +216,6 @@ jobs:
       - run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-        with:
-          buildkitd-config-inline: ${{ env.BUILDKIT_CONFIG }}
       - id: day
         run: echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - id: meta

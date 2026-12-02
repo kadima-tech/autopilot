@@ -145,7 +145,7 @@ export function machineIdFromRaw(raw: string): string | null {
   return `mach_${digest.slice(0, 20)}`;
 }
 
-/** `Sjaaks-MacBook-Pro-2.home` and `sjaaks-macbook-pro-2.local` are one host. */
+/** `Sams-MacBook-Pro-2.home` and `sams-macbook-pro-2.local` are one host. */
 export function shortHostName(host: string | null | undefined): string | null {
   const value = (host ?? "").trim().toLowerCase();
   if (!value || value === "localhost") return null;

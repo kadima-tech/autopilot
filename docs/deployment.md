@@ -1,18 +1,19 @@
-# Running Autopilot on the cluster
+# Running Autopilot on a server
 
-Autopilot normally runs entirely on one Mac. This guide runs an always-on
-**control plane and one runtime worker** on the home Docker Swarm (Raspberry Pi
-4B nodes, arm64, managed in Portainer), and connects the native app and other
-machines to it.
+Autopilot normally runs entirely on one computer. This guide runs an always-on
+**control plane and one runtime worker** as containers on a Docker Swarm (the
+example stack works with `docker stack deploy` or as a Portainer stack, on
+amd64 or arm64 nodes such as a Raspberry Pi 4), and connects the native app
+and other machines to it.
 
 ```
- native app ──────────https──► cloudflared ─┐
- LAN native app ──────http───► Caddy :80 ────┤
-                                             ▼
-                              autopilot-api  (Fastify control plane)
+ native app ──────────https──► TLS reverse proxy / tunnel ─┐
+ LAN native app ──────http───► reverse proxy :80 ──────────┤
+                                                            ▼
+                              autopilot-api  (control plane)
                                 │   │
             DATABASE_URL ───────┘   └── ws /api/worker ── autopilot-worker (Claude Code, Codex, OpenCode)
-            shared Postgres `db`                               │
+            Postgres `db`                                      │
                                 autopilot_data volume (/data) ─┘  same node, same path
 ```
 
@@ -23,9 +24,9 @@ are built and pushed.
 
 ### Postgres, not PGlite
 
-The stack uses the cluster's existing Postgres (Portainer stack 2, service `db`
-on the `shared` network) through `DATABASE_URL`, with its own `autopilot` role
-and database. Reasons:
+The stack uses a Postgres server reachable as `db` on an external overlay
+network named `shared` (`AUTOPILOT_DB_HOST` names another service) through
+`DATABASE_URL`, with its own `autopilot` role and database. Reasons:
 
 - PGlite is single-process with no cross-process locking. `acquireDataDirLock`
   guards it with a pid file, and every container's main process is pid 1, so
@@ -33,9 +34,8 @@ and database. Reasons:
   failure mode instead of relying on placement.
 - The recent PGlite history (too-large-to-boot recovery, WAL checkpoints, index
   rebuilds, WASM aborts under memory pressure) is the wrong risk profile for an
-  unattended 4 GB Pi.
-- The shared Postgres already has a home, a placement, and the same backup story
-  as n8n and the dashboard.
+  unattended small server.
+- A Postgres server you already run comes with its own placement and backups.
 
 The API still keeps git mirrors, worktrees and attachments on disk, so it still
 needs the `autopilot_data` volume, and it still runs as exactly **one replica**
@@ -183,10 +183,10 @@ When the only connected runtimes work from the forge, such a run stays queued
 and its chat says to start the ticket again as a new workstream; nothing is
 migrated.
 
-For a control plane on a small machine with workers elsewhere (the Pi cluster),
-every forge repository runs in `forge` mode and `DATA_DIR/repos` stops growing.
-Adding a forge repository to a project no longer clones it either. Mirrors that
-are already there are left on disk; see `MAINTENANCE.md` for removing them.
+For a control plane on a small machine with workers elsewhere, every forge
+repository runs in `forge` mode and `DATA_DIR/repos` stops growing. Adding a
+forge repository to a project no longer clones it either. Mirrors that are
+already there are left on disk.
 What still runs git on the API is `mirror` mode, where its memory is bounded by
 the mirror's own config (`pack.threads=1`, `pack.windowMemory=64m`,
 `pack.deltaCacheSize=32m`, `core.packedGitLimit=128m`,
@@ -244,7 +244,8 @@ since the token travels with every git request.
 see the data directory (a sandboxed worker on the API's host, or testing).
 
 The stack still pins its own worker to the API's node and volume, so that
-worker uses shared mode. Workers elsewhere (your Mac, a second Pi) use git mode.
+worker uses shared mode. Workers elsewhere (your laptop, a second server) use
+git mode.
 The API's image must include git's `http-backend` (Debian's `git` package
 does).
 
@@ -286,7 +287,7 @@ nothing and never reads that path.
 Nothing is baked into the image. The worker image installs the CLIs
 (`claude`, `codex`, `opencode`); credentials arrive one of two ways:
 
-1. **Environment** (set in Portainer): `CLAUDE_CODE_OAUTH_TOKEN` from
+1. **Environment** (set in the stack): `CLAUDE_CODE_OAUTH_TOKEN` from
    `claude setup-token` (a long-lived subscription token; run it on any machine),
    `OPENAI_API_KEY` for Codex, provider keys such as `DEEPSEEK_API_KEY` for
    OpenCode.
@@ -323,7 +324,8 @@ needs the `repo` scope (the default the OAuth flow asks for).
 CI builds them: `.github/workflows/images.yml` typechecks and tests, builds both
 targets and runs `deploy/docker/smoke-test.sh` against them on every pull request
 and push. On `main` (and `v*` tags) it pushes multi-arch (`linux/amd64`,
-`linux/arm64`) images to Artifact Registry, tagged with the full commit SHA and
+`linux/arm64`) images to the Google Artifact Registry repository named by
+the `GCP_*` repository variables, tagged with the full commit SHA and
 `latest` (plus the version for tags). Deploy a SHA tag to know exactly what runs.
 A newer push cancels the run still going for an older commit on the same
 branch, so `latest` is always the newest commit, and a commit pushed over before
@@ -336,16 +338,17 @@ on another machine before deploying:
 deploy/docker/smoke-test.sh $REG/autopilot-api:<sha> $REG/autopilot-worker:<sha>
 ```
 
-CI authenticates with the `home-network` workload identity provider, which must
-trust `kadima-tech/autopilot` (the `github_repos` Terraform variable in
-`home-network/terraform`)<!-- docs-check: external github_repos -->, and reads the `GCP_*` repository variables.
+CI authenticates to Google Cloud with workload identity federation
+(`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`) and pushes to
+`GCP_REGION`, `GCP_PROJECT_ID` and `GCP_REPOSITORY`. A fork without those
+variables still runs every check; only the publish job fails.
 
-To build by hand, use an Apple Silicon Mac (native arm64) or anywhere with buildx:
+To build by hand, use an Apple Silicon Mac (native arm64) or anywhere with
+buildx, and push to any registry you can reach:
 
 ```sh
-REG=europe-west1-docker.pkg.dev/kadima-home-network/home-network-apps
+REG=registry.example.com/autopilot
 SHA=$(git rev-parse --short HEAD)
-gcloud auth configure-docker europe-west1-docker.pkg.dev
 
 docker buildx build -f deploy/docker/Dockerfile --target api --platform linux/arm64 \
   --build-arg AUTOPILOT_COMMIT=$SHA -t $REG/autopilot-api:latest -t $REG/autopilot-api:$SHA --push .
@@ -364,12 +367,13 @@ redeploying.
 ## Deploy (one time)
 
 1. **Pick and label the node.** Use an SSD-backed node: agents install
-   dependencies and run tests, which is the write-heavy work that killed the SD
-   nodes. From a manager:
+   dependencies and run tests, which is write-heavy work that wears out SD
+   cards. From a manager:
    ```sh
    docker node update --label-add autopilot=true <node>
    ```
-2. **Create the database** on the shared Postgres (on the manager):
+2. **Create the database** on your Postgres server, for example a `postgres`
+   service on the same swarm:
    ```sh
    docker exec -it $(docker ps -q -f name=postgres_db) psql -U postgres \
      -c "CREATE ROLE autopilot LOGIN PASSWORD '<db password>';" \
@@ -380,21 +384,18 @@ redeploying.
    openssl rand -base64 32 | tr -d '=+/'   # AUTOPILOT_API_TOKEN
    openssl rand -base64 32 | tr -d '=+/'   # AUTOPILOT_WORKER_TOKEN
    ```
-4. **Create the Portainer stack** `autopilot` from
+4. **Create the stack** `autopilot` from
    `deploy/portainer/autopilot-stack.yml` with the variables in
-   `deploy/portainer/autopilot.env.example`. Both services must land on the
+   `deploy/portainer/autopilot.env.example` (in Portainer, or
+   `docker stack deploy -c deploy/portainer/autopilot-stack.yml autopilot`
+   with the variables in the environment). Both services must land on the
    labelled node.
 5. **Expose it.**
-   - LAN: add to the Caddyfile on the manager and reload Caddy:
-     ```
-     http://autopilot.local {
-     	reverse_proxy autopilot-api:3001
-     }
-     ```
-     (Or use `http://<any node>:3001`, the published ingress port.)
-   - Anywhere: in Cloudflare Zero Trust, add a public hostname on the existing
-     tunnel, for example `autopilot.kadima-tech.online` → `http://autopilot-api:3001`.
-     Prefer this URL from outside the house: the token then travels over HTTPS.
+   - LAN: `http://<any node>:3001`, the published ingress port, or a reverse
+     proxy in front of `autopilot-api:3001`.
+   - Anywhere: put it behind HTTPS (a reverse proxy with a certificate, or a
+     tunnel such as Cloudflare Tunnel). Prefer that URL from outside your
+     network: the token then travels over HTTPS.
 6. **Log the harnesses in** (unless you set the env credentials):
    ```sh
    W=$(docker ps -q -f name=autopilot_autopilot-worker)
@@ -405,13 +406,13 @@ redeploying.
    The runtime rescans every 45 s and advertises the harnesses that became
    ready.
 7. **Check:** `curl https://<host>/api/health`, then open `https://<host>/`,
-   sign in with the API token, and confirm the runtime `pi-worker` is online.
-   The API log should say `runtime rt_pi shares this data directory`.
+   sign in with the API token, and confirm the runtime `swarm-worker` is online.
+   The API log should say `runtime rt_swarm shares this data directory`.
 
-## Move an existing install to the cluster
+## Move an existing install to the server
 
-`db:export-to-postgres` copies the Mac's embedded database into the cluster's
-Postgres and packs the files the cluster API still reads from disk. Do this
+`db:export-to-postgres` copies a local install's embedded database into the
+server's Postgres and packs the files the server's API still reads from disk. Do this
 before the stack's API has run against the new database, or pass
 `--force-empty-target` to replace whatever it created.
 
@@ -427,16 +428,16 @@ What it does:
   value and the source sequence.
 - Checks each table's row count and fingerprint against the source before
   committing, and again after the path rewrite.
-- Rewrites paths under the Mac's data directory to the target's (`/data`):
+- Rewrites paths under the local data directory to the target's (`/data`):
   `repos.mirror_path`, `repos.remote_url` (the demo project's seed),
   `runs.worktree_path`, `worktrees.path`, the `worktree` of `run.leased` events,
   and any other text column whose whole value sits under the data directory.
   Mentions in agent transcripts are reported and left as written.
-- Flags paths outside the data directory that will not exist on the Pi:
-  `repos.source_path` (your checkouts; the cluster seeds mirrors from
+- Flags paths outside the data directory that will not exist on the server:
+  `repos.source_path` (your checkouts; the server seeds mirrors from
   `remote_url`), `repo_local_sources.path` (a checkout on someone's computer,
-  read only by a worker on that computer), `harness_profiles.source_path` (Mac harness config dirs:
-  re-create those profiles on the cluster) and `workstreams.external_path`
+  read only by a worker on that computer), `harness_profiles.source_path` (local harness config dirs:
+  re-create those profiles on the server) and `workstreams.external_path`
   (Conductor workspaces, display only).
 - Skips the `*_legacy` tables. They are rollback archives whose rows were
   merged into `events` and `chat_turns` at upgrade, and nothing reads them.
@@ -444,7 +445,7 @@ What it does:
   `worktrees/` bookkeeping) and `seed/`, with mirror configs that named the old
   path rewritten. It leaves out `pgdata`, `worktrees/` (recreated from the
   mirrors' branches on the next turn), the `design/`, `planning/` and
-  `breakouts/` scratch space, the desktop caches, and `install-id`: the cluster
+  `breakouts/` scratch space, the desktop caches, and `install-id`: the server's
   API keeps its own id, which is what its runtimes check.
 
 Steps:
@@ -452,10 +453,10 @@ Steps:
 1. **Stop the app** (quit the desktop app, stop `pnpm dev`). Wait for running
    turns to finish first: uncommitted worktree changes do not move, and the
    dry run lists any worktree that has them.
-2. **Back up** `cp -Rp .data/pgdata .data/pgdata.pre-cluster`.
+2. **Back up** `cp -Rp .data/pgdata .data/pgdata.pre-server`.
 3. **Prepare the target.** Create the role and database (step 2 of *Deploy*).
-   The shared Postgres is only on the `shared` overlay network. Reach it from
-   the Mac through a relay on the manager, bound to the manager's loopback, and
+   When Postgres is only on the `shared` overlay network, reach it from your
+   computer through a relay on a manager, bound to the manager's loopback, and
    an SSH tunnel:
    ```sh
    ssh <manager> docker run --rm -d --name autopilot-pg-relay --network shared \
@@ -480,8 +481,8 @@ Steps:
    pnpm --filter @autopilot/api db:export-to-postgres --to "$TARGET" --files-out ~/autopilot-data.tgz
    ```
 6. **Load the files** into the `autopilot_data` volume on the node labelled
-   `autopilot=true` (the volume is local to that node, which need not be
-   manager-01). With the stack not yet deployed, or its API and worker scaled to
+   `autopilot=true` (the volume is local to that node, which need not be a
+   manager). With the stack not yet deployed, or its API and worker scaled to
    0:
    ```sh
    scp ~/autopilot-data.tgz <autopilot node>:/tmp/
@@ -497,10 +498,10 @@ Steps:
    `cat autopilot-data.tgz | ssh <node> 'cat > /path/autopilot-data.tgz'`.
 7. **Deploy** the stack (or scale the services back to 1).
 8. **Verify:** the API logs `reconciled N workstream projection(s)` with the
-   Mac's workstream count, `/api/snapshot` lists the same projects and
-   workstreams, an attachment and a run diff open in the native app, and
-   `select max(seq) from events` matches the export report. Keep the Mac's
-   `pgdata` backup until you have used the cluster for a while.
+   local install's workstream count, `/api/snapshot` lists the same projects
+   and workstreams, an attachment and a run diff open in the native app, and
+   `select max(seq) from events` matches the export report. Keep the local
+   `pgdata` backup until you have used the server for a while.
 
 ## Connect from a Mac
 
@@ -508,12 +509,13 @@ Steps:
 
 | Goal | Command |
 |---|---|
-| Native app against the cluster | `AUTOPILOT_API_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm native` |
+| Native app against the server | `AUTOPILOT_API_URL=https://<host> AUTOPILOT_API_TOKEN=<token> pnpm native` |
 | This Mac's worker enrolled remotely | `AUTOPILOT_REMOTE_URL=https://<host> AUTOPILOT_API_TOKEN=<token> AUTOPILOT_REMOTE_WORKER=1 pnpm dev` |
 | Back to fully local | unset `AUTOPILOT_API_URL` / `AUTOPILOT_REMOTE_URL` |
 
-**Macs as the only workers.** Set `AUTOPILOT_WORKER_REPLICAS=0` in the stack so
-the Pi runs only the control plane, and run `pnpm dev` in remote mode on each Mac.
+**Other computers as the only workers.** Set `AUTOPILOT_WORKER_REPLICAS=0` in
+the stack so the server runs only the control plane, and run `pnpm dev` in
+remote mode on each computer.
 Set `RUNTIME_ID` to the id a Mac already had (for example `rt_local` on the Mac
 that used to host everything) to keep its runtime key, approval and profile
 assignments after a move; a new id enrolls as pending and must be approved under
@@ -543,21 +545,20 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 
 ## Operations
 
-- **Logs:** Portainer, or `docker service logs -f autopilot_autopilot-api`. `[server]` lines
+- **Logs:** `docker service logs -f autopilot_autopilot-api` (or Portainer). `[server]` lines
   come from the Rust server, `[api]` lines from the TypeScript API behind it,
   and each response's `x-autopilot-served-by` header says which one answered.
-- **Update:** automatic. `autopilot-api` carries the `autodeploy=true` label, so
-  within 5 minutes of a new `latest` the home-network `autodeploy` stack does a
-  *Pull and redeploy* of this whole stack, worker included. To update by hand, do
-  the same in Portainer. `stop-first` briefly stops the API; in-flight runs are
-  marked stalled and can be retried.
-- **Backups:** the database with the rest of the shared Postgres; the
+- **Update:** push a new image and redeploy the stack with the image pulled
+  again (`docker service update --image … --force`, or *Pull and redeploy* in
+  Portainer). `stop-first` briefly stops the API; in-flight runs are marked
+  stalled and can be retried.
+- **Backups:** the database with the rest of your Postgres backups; the
   `autopilot_autopilot_data` volume (git mirrors, worktrees, attachments) with
   `docker run --rm -v autopilot_autopilot_data:/data -v $PWD:/out alpine tar czf /out/autopilot-data.tgz -C /data .`
   on the labelled node.
-- **Rotate a token:** change it in Portainer and redeploy. A new API token signs
+- **Rotate a token:** change it in the stack's environment and redeploy. A new API token signs
   out every session; a new worker token must also be given to every worker.
-- **Move a Mac install here:** see *Move an existing install to the cluster*.
+- **Move a local install here:** see *Move an existing install to the server*.
 - **Idle connections:** Cloudflare drops idle streams after about 100 s. The
   native app's event stream and a remote worker reconnect on their own and
   resume from their cursor.

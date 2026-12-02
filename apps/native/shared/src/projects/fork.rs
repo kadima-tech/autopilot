@@ -127,7 +127,7 @@ mod tests {
             adapter: Some("claude".into()),
             profiles: vec![account("prof_work", "work")],
             instances: vec![HarnessInstance {
-                account: Some("sjaak@kadima.tech".into()),
+                account: Some("sam@example.com".into()),
                 config_path: Some("~/.claude-work".into()),
                 profile_id: Some("prof_work".into()),
                 usage: HarnessUsage {
@@ -214,8 +214,8 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Same as this run (Claude Code · sjaak@kadima.tech)",
-                "Claude Code · sjaak@kadima.tech — Claude Max",
+                "Same as this run (Claude Code · sam@example.com)",
+                "Claude Code · sam@example.com — Claude Max",
                 "Scripted (deterministic)",
             ]
         );

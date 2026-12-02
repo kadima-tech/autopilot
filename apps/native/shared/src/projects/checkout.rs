@@ -285,7 +285,7 @@ fn unpushed(root: &Path, branch: &str) -> Result<Option<Unpushed>, CheckoutError
     Ok((count > 0).then_some(Unpushed::Commits(count)))
 }
 
-/// `github.com/kadima-tech/home-network` for an SSH or HTTPS remote; the
+/// `github.com/acme/web-app` for an SSH or HTTPS remote; the
 /// remote as written when it has another shape.
 pub fn remote_label(remote: &str) -> String {
     let trimmed = remote.trim().trim_end_matches('/');
@@ -320,7 +320,7 @@ pub fn unpushed_note(checkout: &Checkout) -> Option<String> {
     })
 }
 
-/// `github.com/kadima-tech/home-network · main · 2 local config files found`.
+/// `github.com/acme/web-app · main · 2 local config files found`.
 pub fn summary(checkout: &Checkout, config_files: Option<usize>) -> String {
     let mut parts = vec![
         match &checkout.origin {
@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn a_folder_is_told_from_a_remote() {
         for path in [
-            "/Volumes/Development/home-network",
+            "/Volumes/Code/web-app",
             " /tmp/x ",
             "~",
             "~/code/app",
@@ -497,8 +497,8 @@ mod tests {
     #[test]
     fn remotes_are_named_and_labelled() {
         assert_eq!(
-            remote_label("git@github.com:kadima-tech/home-network.git"),
-            "github.com/kadima-tech/home-network"
+            remote_label("git@github.com:acme/web-app.git"),
+            "github.com/acme/web-app"
         );
         assert_eq!(remote_label("https://github.com/acme/app.git"), "github.com/acme/app");
         assert_eq!(remote_label("https://token@github.com/acme/app"), "github.com/acme/app");

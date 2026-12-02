@@ -90,7 +90,7 @@ impl Gallery {
             folder: cx.new(|cx| {
                 let field = PathField::new("git@github.com:acme/checkout.git, or drop a folder", cx);
                 field.input().update(cx, |input, cx| {
-                    input.set_text("/Volumes/Development/Web/Kadima/home-network", cx)
+                    input.set_text("/Volumes/Code/acme/web-app", cx)
                 });
                 field
             }),
@@ -308,7 +308,7 @@ impl Render for Gallery {
         ];
         let folders = section("Path field, checkout summary and vault scan list").children([
             Field::new("Remote URL or local checkout", self.folder.clone())
-                .hint("github.com/kadima-tech/home-network · main · 3 local config files found")
+                .hint("github.com/acme/web-app · main · 3 local config files found")
                 .into_any_element(),
             div()
                 .flex()

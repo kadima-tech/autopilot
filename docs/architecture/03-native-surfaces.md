@@ -548,10 +548,8 @@ Every registry is `widgets::builtins()` plus the surface's own widgets.
   filed shows a 12 s toast whose "Open note" switches to that project's
   Planning → Notes, and whose ✕ sends `note.capture.ack`.
 
-The removed workbench's remaining gaps are recorded in
-[`docs/workbench-removal-parity.md`](../workbench-removal-parity.md): the
-terminal, the Plan and Details tabs, the project filter menu, and the harness
-detail panel.
+Not yet in the native app: the terminal, the Plan and Details tabs, the
+project filter menu, and the harness detail panel.
 
 ## What the native Planning and Design screens do today
 
@@ -645,8 +643,7 @@ detail panel.
   failed turn's error goes.
 - The selected tab of each screen and the hidden context panel are kept in
   the `--state` file (`planningTab`, `designTab`, `planningContextHidden`).
-- Gaps, recorded in
-  [`docs/workbench-removal-parity.md`](../workbench-removal-parity.md): Return
+- Not yet in the native app: Return
   findings, the PM history popover's per-conversation titles, project planning
   settings beyond the autonomy policy, refinement "Approve selected", Follow
   PM and the task focus panel, the board's new task, spawn, task page and
@@ -793,8 +790,7 @@ screen loads `/api/project-tasks` itself.
 The removed workbench's project filter menu (organisations, active only,
 search) has no native equivalent; native tabs are explicit open membership
 instead. Opening a planning task's detail is also a recorded gap (rows open
-the Planning screen). See
-[`docs/workbench-removal-parity.md`](../workbench-removal-parity.md).
+the Planning screen).
 
 ### End-to-end checks
 
@@ -845,9 +841,8 @@ on, and capture, a stale frame.
 3. Reach other views with an `Intent`, never by their type.
 4. Add any endpoints it reads to `autopilot_shared::api`, and pure
    formatting to `present`, with tests.
-5. Record any interaction that is not ported in
-   [`docs/workbench-removal-parity.md`](../workbench-removal-parity.md); there
-   is no browser fallback any more.
+5. There is no browser fallback: every interaction a screen needs is
+   ported.
 6. Promote write actions by POSTing the existing `/api/commands`.
 
 Next: the board's new task and spawn.

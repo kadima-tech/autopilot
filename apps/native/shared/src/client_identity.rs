@@ -120,7 +120,7 @@ pub fn device_name() -> String {
     {
         return name.chars().take(120).collect();
     }
-    // The name a person gave this computer, so Settings shows "Sjaak's MacBook
+    // The name a person gave this computer, so Settings shows "Sam's MacBook
     // Pro" rather than "This device".
     if let Some(name) = crate::machine::computer_name() {
         return name;

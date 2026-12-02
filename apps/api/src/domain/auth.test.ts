@@ -25,7 +25,7 @@ const req = (method: string, url: string, headers: Record<string, string> = {}) 
 
 test("loopback detection covers the forms a bind address takes", () => {
   for (const host of ["127.0.0.1", "127.1.2.3", "localhost", "::1", "[::1]"]) assert.ok(isLoopbackHost(host), host);
-  for (const host of ["0.0.0.0", "::", "192.168.2.66", "autopilot.local"]) assert.ok(!isLoopbackHost(host), host);
+  for (const host of ["0.0.0.0", "::", "192.0.2.66", "autopilot.local"]) assert.ok(!isLoopbackHost(host), host);
 });
 
 test("a network bind without a token refuses to start", () => {

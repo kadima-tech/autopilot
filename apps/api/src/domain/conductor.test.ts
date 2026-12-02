@@ -35,7 +35,7 @@ test("organizationFromRemote understands https, scp and ssh remotes", () => {
   assert.equal(organizationFromRemote("git@github.com:kadima-tech/canvas-ai.git"), "kadima-tech");
   assert.equal(organizationFromRemote("ssh://git@gitlab.com/veedstudio/app.git"), "veedstudio");
   assert.equal(organizationFromRemote("https://gitlab.com/group/subgroup/repo.git"), "group");
-  assert.equal(organizationFromRemote("/Volumes/Development/Web/Kadima/admin-ui"), null);
+  assert.equal(organizationFromRemote("/Volumes/Code/acme/admin-ui"), null);
   assert.equal(organizationFromRemote(null), null);
 });
 

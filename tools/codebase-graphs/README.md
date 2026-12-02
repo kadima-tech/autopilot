@@ -6,7 +6,7 @@ Two interactive maps of this repository, regenerated from the checkout with one 
 tools/codebase-graphs/generate.sh
 ```
 
-Then open:
+Then open (the output is written to `snapshot/`, which is not committed):
 
 - [snapshot/index.html](snapshot/index.html) — both graphs, plus the tables for this commit
 - [snapshot/structure.html](snapshot/structure.html) — modules, functions, types, and where each external system lives
@@ -51,28 +51,6 @@ A file is flagged **hot** (top 15 scores), **complex** (a function at 20 or a fi
 
 Ownership is the share of *added lines*, which is the code-maat entity-ownership measure. Git names that belong to one person are merged. The label is the name used most often, and the other spellings are listed. Emails are discarded and never written out.
 
-## What this checkout shows
-
-History runs from **2026-11-08 to 2026-11-24** (994 commits). Age is in days across that window, not years. “Old” means the first days of the repository.
-
-One person made the human commits, under the git names Jacobus Meulen (the label, because it is the most frequent), Sjaak Meulen and sjaakiejj: **621 commits, 199,289 lines added**. The Autopilot bot made **372 commits and more added lines (243,334)**. A third name, `check`, has a single commit and no source lines. The bot owning a file means it inserted the most lines there, not that a second engineer understands it.
-
-The worst concentration is the TypeScript API, and inside it `apps/api/src/domain`:
-
-| Score | Revisions | Complexity | Lines | Path |
-|---:|---:|---:|---:|---|
-| 278,293 | 151 | 1,843 | 6,267 | `apps/api/src/domain/commands.ts` |
-| 48,848 | 71 | 688 | 2,233 | `apps/api/src/domain/planning.ts` |
-| 30,888 | 156 | 198 | 2,830 | `packages/contracts/src/index.ts` |
-| 30,178 | 79 | 382 | 1,441 | `apps/api/src/routes.ts` |
-| 18,100 | 50 | 362 | 1,032 | `apps/api/src/domain/worker-hub.ts` |
-
-`commands.ts` is in a class of its own. `execute` alone is cyclomatic complexity **178** across **504** lines (line 637). `completeRun`, `createTask`, `updateProjectTask` and `integrate` in the same file are all above 60. It also changes with `packages/contracts/src/index.ts` (95 shared commits), `apps/api/src/db/schema.ts` (56) and `apps/api/src/routes.ts` (45). Those four files move as one cluster: the command surface, the contract barrel, the schema and the route table.
-
-Other functions worth opening: `project` in `projector.ts` (134), `runDesignStage` in `design-review.ts` (115), `grant` in `chat/sources/workstream.ts` (113), `applyOps` in `plugins/canvas/canvas.ts` (92), `syncGithubIntegration` (72) and `syncLinearIntegration` (69).
-
-On the Rust side the hottest files are `apps/native/shared/src/api.rs`, `apps/native/plugins/settings/src/settings.rs` (3,482 lines) and `apps/native/shared/src/planning.rs`. They are real, and they are an order of magnitude under `commands.ts`.
-
 ## Repo facts this was built against
 
 The native client is the Rust app in `apps/native` (`pnpm native`). `apps/server` (`autopilot-server`, axum) owns the port and the database and still proxies to the TypeScript API in `apps/api` (fastify). The worker is `apps/worker`. Contracts exist twice, on purpose, until the API moves: `packages/contracts` and `crates/contracts`. Harnesses are plugins with a TypeScript half in `plugins/harness-*` and a Rust half in `apps/worker/plugins/harness-*`. PostgreSQL is sqlx on the server and `pg` on the API; PGlite is the embedded default. `docker-compose.yml` runs Postgres 17.
@@ -93,4 +71,4 @@ cd tools/codebase-graphs && python3 -m unittest test_graphs
 | Revisions, coupling, age, ownership | one `git log -M --numstat` pass, using the measures published with code-maat |
 | The map | d3 7.9 (vendored, MIT), inlined into each HTML file so the snapshot needs no network |
 
-Regenerate after a move that matters. The snapshot in git is the picture of commit `d255cc58`.
+Regenerate after a move that matters.

@@ -164,7 +164,7 @@ Overlays dim the app with `rgba(5, 6, 8, 0.62)` and a 2px backdrop blur.
   `panel_2`. It holds whatever was typed, so one field serves "remote URL or
   folder".
 - **Checkout summary.** Under the field, one small dim line of facts joined by
-  ` · `: `github.com/kadima-tech/home-network · main · 2 local config files
+  ` · `: `github.com/acme/web-app · main · 2 local config files
   found`. A warning banner follows only when it changes what the user should do
   (commits the remote lacks, no remote). Name and branch are filled from the
   folder unless the user typed their own.

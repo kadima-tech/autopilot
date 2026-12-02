@@ -210,10 +210,10 @@ test("a folder on some computer's disk is told apart from a git remote", () => {
 
 test("a repository added from a checkout records where it is and clones nothing", async (t) => {
   const f = await fixture(t);
-  const checkout = { path: "/Users/me/code/home-network", machineId: MAC };
+  const checkout = { path: "/Users/me/code/web-app", machineId: MAC };
   const created = await f.run("project.create", {
     name: "Home Network",
-    repository: { remoteUrl: "git@forge.example:acme/home-network.git", defaultBranch: "trunk", localCheckout: checkout },
+    repository: { remoteUrl: "git@forge.example:acme/web-app.git", defaultBranch: "trunk", localCheckout: checkout },
   });
   assert.equal(created.ok, true, created.error);
   assert.deepEqual(f.used, [], "the checkout's path is never opened and the forge repository is not cloned");
@@ -241,12 +241,12 @@ test("a repository added from a checkout records where it is and clones nothing"
   const moved = await f.run("project.repository.linkCheckout", {
     projectId,
     repoId,
-    localCheckout: { path: "/Volumes/Code/home-network", machineId: MAC },
+    localCheckout: { path: "/Volumes/Code/web-app", machineId: MAC },
   });
   assert.equal(moved.ok, true, moved.error);
   assert.deepEqual(
     (await f.db.rows<Row>(`select path from repo_local_sources where repo_id = $1`, [repoId])).map((row) => row.path),
-    ["/Volumes/Code/home-network"],
+    ["/Volumes/Code/web-app"],
   );
   const foreign = await f.run("project.repository.linkCheckout", { projectId: "proj_1", repoId, localCheckout: checkout });
   assert.deepEqual([foreign.ok, foreign.error], [false, "The repository does not belong to this project"]);
@@ -262,7 +262,7 @@ test("a repository added from a checkout records where it is and clones nothing"
 
 test("a path the control plane cannot see is refused before any clone; one it can see works as before", async (t) => {
   const f = await fixture(t);
-  const missing = path.join(os.tmpdir(), "autopilot-no-such-checkout", "home-network");
+  const missing = path.join(os.tmpdir(), "autopilot-no-such-checkout", "web-app");
   for (const repository of [{ remoteUrl: missing }, { sourcePath: missing, remoteUrl: REMOTE }, { remoteUrl: `file://${missing}` }]) {
     const refused = await f.run("project.create", { name: "Home Network", repository });
     assert.equal(refused.ok, false);
@@ -272,7 +272,7 @@ test("a path the control plane cannot see is refused before any clone; one it ca
   const legacy = await f.run("project.create", { name: "Home Network", remoteUrl: missing });
   assert.match(legacy.error ?? "", /^That folder is on your Mac/);
   assert.deepEqual(f.used, [], "nothing was cloned");
-  assert.equal((await f.db.rows(`select 1 from projects where slug = 'home-network'`)).length, 0);
+  assert.equal((await f.db.rows(`select 1 from projects where slug = 'web-app'`)).length, 0);
 
   // A folder on the control plane's own disk reaches the mirror clone, as on a single-machine install.
   const local = await f.run("project.create", { name: "Local", remoteUrl: os.tmpdir() });
@@ -489,16 +489,16 @@ test("a private repository is created for a checkout and its push credential is 
   const deviceSecret = randomBytes(32).toString("base64url");
   const deviceId = await storeClientDevice(f.db, { name: "MacBook", machineId: MAC, publicKey: await sealedBoxPublicKey(deviceSecret) });
 
-  const pending = await f.run("forge.repository.create", { forge: "fake-forge", name: "home-network", deviceId });
+  const pending = await f.run("forge.repository.create", { forge: "fake-forge", name: "web-app", deviceId });
   assert.equal(pending.ok, true, pending.error);
   assert.equal(pending.result?.access, null, "a device that is not approved is handed no credential");
 
   await decideApproval(f.db, "device", deviceId, "approved");
-  const created = await f.run("forge.repository.create", { forge: "fake-forge", owner: "acme", name: "home-network", deviceId });
+  const created = await f.run("forge.repository.create", { forge: "fake-forge", owner: "acme", name: "web-app", deviceId });
   assert.equal(created.ok, true, created.error);
   const repository = created.result?.repository as Row;
-  assert.deepEqual([repository.fullName, repository.private, repository.remoteUrl], ["acme/home-network", true, "https://forge.example/acme/home-network.git"]);
-  assert.deepEqual(f.forge.created.at(-1), { owner: "acme", name: "home-network", visibility: "private" });
+  assert.deepEqual([repository.fullName, repository.private, repository.remoteUrl], ["acme/web-app", true, "https://forge.example/acme/web-app.git"]);
+  assert.deepEqual(f.forge.created.at(-1), { owner: "acme", name: "web-app", visibility: "private" });
   assert.deepEqual(await openForgeGitAccess(created.result?.access as any, deviceSecret), { env: { FAKE_FORGE_TOKEN: "tok-123" }, config: [] });
   assert.doesNotMatch(JSON.stringify(created), /tok-123/);
   await assert.rejects(openForgeGitAccess(created.result?.access as any, f.secretKey));
@@ -507,10 +507,10 @@ test("a private repository is created for a checkout and its push credential is 
     const result = await f.run("forge.repository.create", { forge: "fake-forge", name: "x", ...other });
     assert.equal(result.result?.access, null);
   }
-  assert.equal((await f.db.rows(`select 1 from repos where name = 'home-network'`)).length, 0, "nothing is linked to a project yet");
+  assert.equal((await f.db.rows(`select 1 from repos where name = 'web-app'`)).length, 0, "nothing is linked to a project yet");
 
   f.forge.state.refuse = new RepositoryCatalogError("refused", "name already exists on this account");
-  const refused = await f.run("forge.repository.create", { forge: "fake-forge", name: "home-network", deviceId });
+  const refused = await f.run("forge.repository.create", { forge: "fake-forge", name: "web-app", deviceId });
   assert.deepEqual([refused.ok, refused.error], [false, "The repository was not created: name already exists on this account"]);
   const unknown = await f.run("forge.repository.create", { forge: "nowhere", name: "x" });
   assert.deepEqual([unknown.ok, unknown.error], [false, 'The forge "nowhere" cannot create repositories here.']);

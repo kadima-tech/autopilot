@@ -348,7 +348,7 @@ mod tests {
     fn computer(roles: &[&str], harnesses: &[&str], state: &str) -> ComputerView {
         ComputerView {
             id: "machine:m".into(),
-            name: "Sjaak's MacBook Pro".into(),
+            name: "Sam's MacBook Pro".into(),
             host: Some("mbp.home".into()),
             os: Some("darwin".into()),
             arch: Some("arm64".into()),

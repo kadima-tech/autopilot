@@ -730,7 +730,7 @@ Every step ships alone and passes `pnpm typecheck && pnpm test` (native:
 - Where the global harness order lives in settings, and how a project policy
   narrows it.
 - When `purpose` and the v1 message prefixes are removed. Proposed: one
-  release after every enrolled runtime reports `capabilities.protocol >= 2`
-  (see MAINTENANCE.md); C8 is the latest point.
+  release after every enrolled runtime reports `capabilities.protocol >= 2`;
+  C8 is the latest point.
 - What `context.file` should say once planning context is passed as a prompt
   part rather than a scratch-directory file.
