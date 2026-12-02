@@ -1,0 +1,258 @@
+[
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_access_wait"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_access_wait",
+        "decision": "pending",
+        "message": "Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait apv_access_wait` to keep waiting."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_access_yes"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_access_yes",
+        "decision": "allow",
+        "message": "The user gave the access you asked for.\n\nDiscovery is open again on this run: inspect what you could not before, then record discovery again with `autopilot discovery record`."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_access_said"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_access_said",
+        "decision": "allow",
+        "message": "The user answered your access request.\n\nThe user said: use the staging DB\n\nDiscovery is open again on this run: inspect what you could not before, then record discovery again with `autopilot discovery record`.",
+        "note": "  use the staging DB  "
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_access_no"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_access_no",
+        "decision": "deny",
+        "message": "The user declined the access request.\n\nThe user said: not now\n\nStop now: nothing is implemented until the access is supplied.",
+        "note": "not now"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_choice_wait"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_choice_wait",
+        "decision": "pending",
+        "message": "Nobody has chosen an approach yet. Keep the run open: run `autopilot discovery wait apv_choice_wait` to keep waiting."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_choice_yes"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_choice_yes",
+        "decision": "allow",
+        "message": "The user chose option 1:\n1. Resolve mode (Small)\n   Changes: the runner\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: api\n\nThe user added: and test it\n\nTheir constraints still hold: \"no downtime\"\n\nImplement this approach as the ticket's plan. Do not run discovery again and do not record another recommendation. If it turns out it cannot be done this way, say so and stop rather than switching to another approach."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_choice_none"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_choice_none",
+        "decision": "allow",
+        "message": "The user did not choose an approach.\n\nStop now: nothing is implemented until an approach is chosen."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_choice_no"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "apv_choice_no",
+        "decision": "deny",
+        "message": "The user did not choose an approach.\n\nStop now: nothing is implemented until an approach is chosen.",
+        "note": ""
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_other_run"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown access request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_target"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown access request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown access request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_target"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "message": "Target approved."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_command"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "pending",
+        "message": "Waiting for the user's decision in Autopilot."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_write"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "message": "Write approved: run the same command again with --approval to perform it once."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_other"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown approval",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_declined"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "The user declined this and said what to do instead: read the logs instead",
+        "note": " read the logs instead "
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_declined_bare"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "The user declined this. Do not retry it; continue with what is approved, or ask the user what to do instead."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {
+      "approvalId": "apv_access_wait"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown approval",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown approval",
+      "ok": false
+    }
+  }
+]

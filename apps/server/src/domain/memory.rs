@@ -1,10 +1,11 @@
 //! Durable project memory: search, detail, the index state, the candidate
 //! inbox, the context a run was given, sharing, corrections and index
-//! rebuilds. Port of `MemoryService` in `apps/api/src/domain/memory.ts`.
+//! rebuilds, and a run's candidate proposals. Port of `MemoryService` in
+//! `apps/api/src/domain/memory.ts`.
 //!
-//! Still in the TypeScript API: assessing (the PM's write) and a run's
-//! candidate proposals, which authenticate a lease. Both use the same content
-//! filter and search-vector SQL from `autopilot_contracts::memory_content`.
+//! Still in the TypeScript API: assessing (the PM's write), which uses the
+//! same content filter and search-vector SQL from
+//! `autopilot_contracts::memory_content`.
 
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
@@ -22,7 +23,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use autopilot_contracts::chat::ChatSurface;
-use autopilot_contracts::memory::MemoryCorrection;
+use autopilot_contracts::memory::{MemoryCandidateInput, MemoryCorrection};
 use autopilot_contracts::memory_content::{sanitize_memory_statement, MEMORY_SEARCH_VECTOR_SQL};
 
 use crate::db::{iso, iso_opt};
@@ -427,6 +428,66 @@ pub async fn list_candidates(db: &PgPool, project_id: &str, status: &str, limit:
     .fetch_all(db)
     .await?;
     Ok(rows.iter().map(candidate_from_row).collect())
+}
+
+/// A worker's candidate learning, proposed with its run token. Not a durable
+/// memory write. `MemoryCandidate` and whether the same claim was already
+/// proposed by this run.
+pub async fn propose_candidate(db: &PgPool, token: &str, input: &MemoryCandidateInput) -> Result<(MemoryCandidate, bool)> {
+    // `r.*` shadows the lease's columns: `id` is the run's, as in the TypeScript query.
+    let lease = sqlx::query(
+        "select l.run_id, l.status as lease_status, r.*, w.project_id, w.project_task_id
+           from leases l
+           join runs r on r.id = l.run_id
+           join workstreams w on w.id = r.workstream_id
+          where l.tool_token = $1 and l.status = 'active' and l.expires_at > now()
+          order by l.created_at desc limit 1",
+    )
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
+    let Some(lease) = lease.map(|row| crate::db::node_row(&row)) else { bail!("This run token is invalid or expired") };
+    if !matches!(lease.get("status").and_then(Value::as_str), Some("leased" | "running")) {
+        bail!("The run has already finished; it cannot propose a learning");
+    }
+    let field = |key: &str| js::to_string(lease.get(key)).unwrap_or_default();
+    let (run_id, project_id) = (field("id"), field("project_id"));
+    if crate::domain::tools::lease_has_pinned_tools(db, &run_id).await? {
+        if let Some(error) = crate::domain::tools::check_tool_access(db, &run_id, &project_id, "engineering", "memory.propose").await? {
+            bail!(error);
+        }
+    }
+    let clean = sanitize_memory_statement(Some(&json!(input.statement)), None, Some(&json!(input.evidence)), Some(&json!(input.tags)))?;
+    let total: i64 = sqlx::query_scalar("select count(*) from memory_candidates where run_id=$1").bind(&run_id).fetch_one(db).await?;
+    if total >= 5 {
+        bail!("A run can propose at most 5 candidate learnings");
+    }
+    let hash = crate::domain::attachments::digest(clean.statement.to_lowercase().as_bytes());
+    let id = new_id("memcand");
+    let author = js::to_string(lease.get("adapter")).unwrap_or_else(|| "worker".into());
+    sqlx::query(
+        "insert into memory_candidates(id,project_id,session_kind,session_id,task_id,run_id,author_kind,author_id,statement,evidence,tags,content_hash)
+         values($1,$2,'worker_run',$3,$4,$3,'worker',$5,$6,$7,$8::jsonb,$9) on conflict (session_kind,session_id,content_hash) do nothing",
+    )
+    .bind(&id)
+    .bind(&project_id)
+    .bind(&run_id)
+    .bind(lease.get("project_task_id").and_then(Value::as_str))
+    .bind(&author)
+    .bind(&clean.statement)
+    .bind(&clean.evidence)
+    .bind(json!(clean.tags))
+    .bind(&hash)
+    .execute(db)
+    .await?;
+    let row = sqlx::query("select * from memory_candidates where session_kind='worker_run' and session_id=$1 and content_hash=$2")
+        .bind(&run_id)
+        .bind(&hash)
+        .fetch_one(db)
+        .await?;
+    let candidate = candidate_from_row(&row);
+    let duplicate = candidate.id != id;
+    Ok((candidate, duplicate))
 }
 
 /// Make a memory visible to another project. Only its owner can share it.

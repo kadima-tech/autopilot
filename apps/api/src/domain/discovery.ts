@@ -686,16 +686,6 @@ export function discoveryAccessWaiting(approvalId: string): string {
   return `Nobody has answered the access request yet. Keep the run open: run \`${DISCOVERY_WAIT_COMMAND} ${approvalId}\` to keep waiting.`;
 }
 
-/** What the agent is told once the user answered its access request. */
-export function discoveryAccessAnswer(decision: "approved" | "denied", note: string | null | undefined): string {
-  const said = note?.trim() ? `\n\nThe user said: ${note.trim()}` : "";
-  if (decision === "denied") {
-    return `The user declined the access request.${said}\n\nStop now: nothing is implemented until the access is supplied.`;
-  }
-  const lead = note?.trim() ? "The user answered your access request." : "The user gave the access you asked for.";
-  return `${lead}${said}\n\nDiscovery is open again on this run: inspect what you could not before, then record discovery again with \`${DISCOVERY_RECORD_COMMAND}\`.`;
-}
-
 /**
  * The user answered a block while its run waits: discovery opens again on the
  * same run, so the agent inspects with the access and records once more.

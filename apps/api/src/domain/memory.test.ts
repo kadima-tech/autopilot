@@ -211,28 +211,16 @@ test("bounded selection never injects the full store at realistic scale", async 
   assert.ok(pm.selection.charCount <= 2800);
 });
 
-test("worker candidates are proposals only, linked to a live run token", async (t) => {
+test("a worker's candidate is accepted by the PM's assessment, which links it to the memory", async (t) => {
   const f = await fixture();
   t.after(f.close);
-  await f.db.rows(`insert into project_tasks(id,project_id,title) values('task_1','p1','Retry work')`);
-  await f.db.rows(`insert into workstreams(id,project_id,project_task_id,title,branch) values('ws_1','p1','task_1','Retry work','agent/retry')`);
-  await f.db.rows(`insert into tasks(id,workstream_id,title,objective) values('t_1','ws_1','Retry work','Implement retries')`);
-  await f.db.rows(`insert into runs(id,task_id,workstream_id,adapter,status) values('run_1','t_1','ws_1','claude','running')`);
-  await f.db.rows(`insert into leases(id,run_id,runtime_id,epoch,expires_at,tool_token,status) values('lease_1','run_1','rt',1,now()+interval '1 hour','token_1','active')`);
-
-  const result = await f.memory.proposeCandidate("token_1", {
-    statement: "Bounded retries with jitter worked better than a fixed delay in this project.",
-    evidence: "The retry suite passed only with jittered backoff.",
-    tags: ["retry"],
-  });
-  assert.equal(result.candidate.status, "pending");
-  assert.equal((await f.db.one<any>(`select count(*)::int as n from memories`))?.n, 0);
-  assert.equal((await f.memory.listCandidates("p1")).length, 1);
-  await assert.rejects(f.memory.proposeCandidate("wrong", { statement: "A durable claim that should not land.", evidence: "", tags: [] }), /token/);
-  await assert.rejects(
-    f.memory.proposeCandidate("token_1", { statement: "User: a transcript cannot become a candidate.", evidence: "", tags: [] }),
-    MemoryContentError,
+  // Proposed with `autopilot memory propose`, as the Rust server stores it (apps/server/src/domain/memory.rs).
+  await f.db.rows(
+    `insert into memory_candidates(id,project_id,session_kind,session_id,task_id,run_id,author_kind,author_id,statement,evidence,tags,content_hash)
+     values('memcand_1','p1','worker_run','run_1',null,'run_1','worker','claude',$1,'The retry suite passed only with jittered backoff.','["retry"]'::jsonb,'hash_1')`,
+    ["Bounded retries with jitter worked better than a fixed delay in this project."],
   );
+  assert.equal((await f.memory.listCandidates("p1")).length, 1);
 
   const assessed = await f.memory.assess({
     projectId: "p1",
@@ -245,7 +233,7 @@ test("worker candidates are proposals only, linked to a live run token", async (
       statement: "Bounded retries with jitter worked better than a fixed delay in this project.",
       tags: ["retry"],
       importance: 3,
-      candidateId: result.candidate.id,
+      candidateId: "memcand_1",
     }],
   });
   const candidate = (await f.memory.listCandidates("p1", "accepted"))[0]!;

@@ -1,13 +1,106 @@
-//! Reading an attached image. Port of `readAttachment` in
-//! `apps/api/src/domain/attachments.ts`. The bytes live in a content-addressed
-//! store under `DATA_DIR/attachments`; storing them, linking them to a run and
-//! the backfill of legacy base64 rows stay in TypeScript with the commands
-//! that attach images.
+//! Attached images: validating and storing one a run publishes, and reading
+//! one back. Port of `prepareAttachments`, `insertAttachments` and
+//! `readAttachment` in `apps/api/src/domain/attachments.ts`. The bytes live
+//! in a content-addressed store under `DATA_DIR/attachments`. The TypeScript
+//! API keeps its copies for the commands that attach images there (tasks,
+//! messages, a reviewer's capture) and the backfill of legacy base64 rows.
 
 use std::path::{Path, PathBuf};
 
+use autopilot_contracts::attachments::MAX_ATTACHMENT_BYTES;
+use autopilot_contracts::js;
 use base64::Engine;
-use sqlx::{PgPool, Row};
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgPool, Row};
+
+use crate::domain::ids::{new_id, random_uuid};
+
+/// One validated image: its metadata and decoded bytes.
+pub struct PreparedAttachment {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size: usize,
+    pub bytes: Vec<u8>,
+}
+
+fn is_image_mime(mime_type: &str) -> bool {
+    mime_type
+        .strip_prefix("image/")
+        .is_some_and(|kind| ["png", "jpg", "jpeg", "gif", "webp", "avif"].contains(&kind.to_ascii_lowercase().as_str()))
+}
+
+fn is_base64(data: &str) -> bool {
+    let letters = data.trim_end_matches('=');
+    data.len() - letters.len() <= 2 && !letters.is_empty() && letters.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
+}
+
+/// Validate one image as `prepareAttachments` does the one at `index`: a
+/// supported type, base64 (a data URL is accepted) and within the size limit.
+pub fn prepare_attachment(name: &str, mime_type: &str, data: &str, index: usize) -> Result<PreparedAttachment, String> {
+    let name = Some(js::truncate(js::trim(name), 200)).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("image-{}", index + 1));
+    let mime_type = js::trim(mime_type).to_lowercase();
+    if !is_image_mime(&mime_type) {
+        return Err(format!("\"{name}\" is not a supported image type (use PNG, JPEG, GIF, WebP, or AVIF)"));
+    }
+    let data = match data.strip_prefix("data:") {
+        Some(rest) => rest.split_once(',').map(|(_, payload)| payload).unwrap_or(""),
+        None => data,
+    };
+    let data: String = data.chars().filter(|&ch| !js::is_whitespace(ch)).collect();
+    if !is_base64(&data) {
+        return Err(format!("\"{name}\" is not valid image data"));
+    }
+    let padding = if data.ends_with("==") { 2 } else { usize::from(data.ends_with('=')) };
+    let size = (data.len() * 3 / 4).saturating_sub(padding);
+    if size == 0 {
+        return Err(format!("\"{name}\" is empty"));
+    }
+    if size > MAX_ATTACHMENT_BYTES {
+        return Err(format!("\"{name}\" is larger than {} MB", MAX_ATTACHMENT_BYTES / (1024 * 1024)));
+    }
+    Ok(PreparedAttachment { id: new_id("att"), name, mime_type, size, bytes: decode_base64_leniently(&data) })
+}
+
+/// The content digest a blob is stored under.
+pub fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Where the app reads an attachment.
+pub fn attachment_url(id: &str) -> String {
+    format!("/api/attachments/{}", crate::auth::encode_uri_component(id))
+}
+
+/// Write the bytes to the store (once per content) and the row linking them
+/// to the run. Not linked to the task: a retry's lease reads the task's
+/// attachments as input, and an output image must not come back as one.
+pub async fn insert_attachment(tx: &mut PgConnection, data_dir: &Path, attachment: &PreparedAttachment, workstream_id: &str, run_id: &str) -> anyhow::Result<()> {
+    let sha256 = digest(&attachment.bytes);
+    let target = blob_path(data_dir, &sha256);
+    if tokio::fs::metadata(&target).await.is_err() {
+        if let Some(parent) = target.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let temporary = target.with_file_name(format!("{sha256}.{}.tmp", random_uuid()));
+        tokio::fs::write(&temporary, &attachment.bytes).await?;
+        tokio::fs::rename(&temporary, &target).await?;
+    }
+    sqlx::query(
+        "insert into attachments (id, workstream_id, task_id, run_id, name, mime_type, size, storage, sha256)
+         values ($1,$2,null,$3,$4,$5,$6,'file',$7)",
+    )
+    .bind(&attachment.id)
+    .bind(workstream_id)
+    .bind(run_id)
+    .bind(&attachment.name)
+    .bind(&attachment.mime_type)
+    .bind(attachment.bytes.len() as i32)
+    .bind(&sha256)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
 
 pub struct StoredAttachment {
     pub mime_type: String,

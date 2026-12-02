@@ -36,7 +36,6 @@ import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
-import { registerMemoryRoutes } from "./memory-routes";
 import { registerPlanningRoutes } from "./planning-routes";
 import { registerChatRoutes } from "./chat-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
@@ -240,7 +239,6 @@ async function main() {
   const ciWatch = new CiWatch(db, repositoryCi);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
-  registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));

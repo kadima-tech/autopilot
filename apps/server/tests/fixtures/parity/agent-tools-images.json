@@ -1,0 +1,254 @@
+[
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-live-run",
+    "request": {
+      "caption": "  The board after  ",
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAXElEQVR4nBXKMQEDQQgAsFPySlCCEpSgBCUYasOQLe+9/H0ESdEMy3ufQJAUzbDfhRAIkqIZNi6kQJAUzbB5oQSCpGiGrQstECRFM2xfGIEgKZph58IKBEnRDMsfqJeKwfY2fP4AAAAASUVORK5CYII=",
+      "name": "after.png",
+      "source": "capture"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "image": {
+          "caption": "The board after",
+          "id": "<generated>",
+          "mimeType": "image/png",
+          "name": "after.png",
+          "size": 149.0
+        },
+        "message": "Image published. It appears in the run activity and on the completed task.",
+        "url": "/api/attachments/<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/image as tok-live-run",
+    "request": {
+      "data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAXElEQVR4nBXKMQEDQQgAsFPySlCCEpSgBCUYasOQLe+9/H0ESdEMy3ufQJAUzbDfhRAIkqIZNi6kQJAUzbB5oQSCpGiGrQstECRFM2xfGIEgKZph58IKBEnRDMsfqJeKwfY2fP4AAAAASUVORK5CYII=",
+      "name": "again.png"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "duplicate": true,
+        "message": "This image was already published in this run; it was not attached again.",
+        "url": "/api/attachments/<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/screenshot as tok-live-run",
+    "request": {
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg=="
+    },
+    "status": 400,
+    "response": {
+      "error": "The image was not attached: the screenshot is blank (one flat colour, as a locked or asleep screen produces)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-live-run",
+    "request": {
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAXElEQVR4nBXKMQEDQQgAsFPySlCCEpSgBCUYasOQLe+9/H0ESdEMy3ufQJAUzbDfhRAIkqIZNi6kQJAUzbB5oQSCpGiGrQstECRFM2xfGIEgKZph58IKBEnRDMsfqJeKwfY2fP4AAAAASUVORK5CYII=",
+      "mimeType": "image/svg+xml",
+      "name": "vector.svg"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"vector.svg\" is not a supported image type (use PNG, JPEG, GIF, WebP, or AVIF)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-live-run",
+    "request": {
+      "data": "not base64!",
+      "mimeType": "IMAGE/JPEG",
+      "name": "  "
+    },
+    "status": 400,
+    "response": {
+      "error": "\"image-1\" is not valid image data",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-live-run",
+    "request": {
+      "data": "R0lGODlhAQABAAAAACw=",
+      "mimeType": "image/gif"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "image": {
+          "caption": "",
+          "id": "<generated>",
+          "mimeType": "image/gif",
+          "name": "screenshot.png",
+          "size": 14.0
+        },
+        "message": "Image published. It appears in the run activity and on the completed task.",
+        "url": "/api/attachments/<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "\"screenshot.png\" is not valid image data",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-live-run",
+    "request": {
+      "unavailable": "   "
+    },
+    "status": 400,
+    "response": {
+      "error": "Say why the screenshot could not be captured (--reason)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/image as tok-live-run",
+    "request": {
+      "unavailable": "  No display on this worker.  "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. The completion report will say the visual evidence is missing and why."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools as tok-live-run",
+    "request": {
+      "name": "screenshot",
+      "unavailable": "Locked screen."
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. The completion report will say the visual evidence is missing and why."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools as tok-live-run",
+    "request": {
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAXElEQVR4nBXKMQEDQQgAsFPySlCCEpSgBCUYasOQLe+9/H0ESdEMy3ufQJAUzbDfhRAIkqIZNi6kQJAUzbB5oQSCpGiGrQstECRFM2xfGIEgKZph58IKBEnRDMsfqJeKwfY2fP4AAAAASUVORK5CYII=",
+      "tool": "publish_image"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "duplicate": true,
+        "message": "This image was already published in this run; it was not attached again.",
+        "url": "/api/attachments/<generated>"
+      }
+    }
+  },
+  {
+    "step": "images",
+    "request": null,
+    "status": 200,
+    "response": {
+      "attachments": [
+        {
+          "mime_type": "image/png",
+          "name": "after.png",
+          "run_id": "run_live",
+          "sha256": "17a46d9f010bc2cf8ccde969f7e6e927fbb53e032343b98dba6ec28ca92cb63e",
+          "size": 149.0,
+          "storage": "file",
+          "task_id": null,
+          "workstream_id": "ws_tools"
+        },
+        {
+          "mime_type": "image/gif",
+          "name": "screenshot.png",
+          "run_id": "run_live",
+          "sha256": "2f41918f848b5fb01cd6731a4f8e50a6d5bb3b78fcc34d0a419052672fb72af3",
+          "size": 14.0,
+          "storage": "file",
+          "task_id": null,
+          "workstream_id": "ws_tools"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Switching repository from api to Web when this run ends. Reason: the ticket is about the web app",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "image": {
+              "caption": "The board after",
+              "id": "<generated>",
+              "mimeType": "image/png",
+              "name": "after.png",
+              "size": 149.0
+            },
+            "runId": "run_live",
+            "source": "capture"
+          },
+          "run_id": "run_live",
+          "type": "agent.image"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "image": {
+              "caption": "",
+              "id": "<generated>",
+              "mimeType": "image/gif",
+              "name": "screenshot.png",
+              "size": 14.0
+            },
+            "runId": "run_live",
+            "source": "agent"
+          },
+          "run_id": "run_live",
+          "type": "agent.image"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "reason": "No display on this worker.",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "agent.image.missing"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "reason": "Locked screen.",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "agent.image.missing"
+        }
+      ]
+    }
+  }
+]

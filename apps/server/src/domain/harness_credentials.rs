@@ -1,6 +1,6 @@
 //! Credential metadata for the harness views, and what an approved runtime is
 //! sent on connecting. Port of `credentialSummaries`, `credentialKeyForProfile`,
-//! `vaultEnvelopeForRuntime`, `credentialProbesForRuntime` and the vault
+//! `vaultEnvelopeForRuntime`, `runtimeVaultAccess`, `credentialProbesForRuntime` and the vault
 //! writes (`saveVault`, `rewrapVault`, `saveCredential`, `rotateVault`,
 //! `vaultAcceptsSecrets`) in `apps/api/src/domain/harness-credentials.ts`,
 //! which keeps its writers for its in-process callers. Sealing credentials
@@ -47,6 +47,30 @@ pub async fn credential_summaries(db: &PgPool) -> sqlx::Result<HashMap<String, V
         });
     }
     Ok(by_profile)
+}
+
+/// Why this runtime may not receive a credential from this vault, or `None` when it may.
+pub async fn runtime_vault_access(db: &PgPool, runtime_id: &str, vault_id: &str) -> sqlx::Result<Option<String>> {
+    let runtime: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("select approval_state, fingerprint from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+    let fingerprint = match runtime {
+        Some((Some(state), Some(fingerprint))) if state == "approved" && !fingerprint.is_empty() => fingerprint,
+        _ => return Ok(Some(format!("runtime {runtime_id} is not approved to receive credentials"))),
+    };
+    let wrapped: Option<i32> = sqlx::query_scalar(
+        "select 1 from credential_vault_recipients
+          where vault_id = $1 and recipient_kind = 'runtime' and recipient_id = $2
+            and recipient_fingerprint = $3
+          limit 1",
+    )
+    .bind(vault_id)
+    .bind(runtime_id)
+    .bind(&fingerprint)
+    .fetch_optional(db)
+    .await?;
+    Ok(wrapped.is_none().then(|| {
+        format!("the vault key is not wrapped for runtime {runtime_id}; approve it and rewrap the vault before it can run this credential")
+    }))
 }
 
 /// The vault key sealed to this runtime's current key, or null.

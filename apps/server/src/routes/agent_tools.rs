@@ -1,0 +1,174 @@
+//! The run-scoped agent tools (`/api/agent/tools/*`), called by a harness
+//! with the bearer token minted for its lease (or `token` in the body). Port
+//! of the routes in `apps/api/src/routes.ts`; the memory tool is in
+//! `routes/memory.rs`.
+//!
+//! Still the TypeScript API's, and forwarded: recording discovery, the
+//! pull-request tools (`open-change` and its aliases, and those names on
+//! `POST /api/agent/tools`), which ask the forge plugin for the provider,
+//! `desktop/:op` (the run's virtual desktop through the worker hub), every
+//! investigation operation but `status` (targets read the hub's live
+//! connections, the rest run on a worker or hold watches in memory), and
+//! `GET /api/agent/tools`.
+
+use axum::extract::{FromRequest, Path, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::Router;
+use autopilot_contracts::js;
+use serde_json::{json, Map, Value};
+
+use crate::domain::agent_tools::{self, tool_body, ImageInput, ToolAnswer};
+use crate::http::{json_response, ApiResult, JsonBody};
+use crate::proxy;
+use crate::state::AppState;
+
+/// The body as `(req.body ?? {})` reads it.
+fn object(body: Value) -> Map<String, Value> {
+    match body {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+/// The token of an `Authorization: Bearer …` header.
+pub(super) fn bearer(headers: &HeaderMap) -> Option<String> {
+    let header = headers.get("authorization").and_then(|value| value.to_str().ok())?;
+    header.strip_prefix("Bearer ").map(|token| js::trim(token).to_string())
+}
+
+/// The run token: a bearer header, or `token` in the body for simple clients.
+fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
+    bearer(headers).unwrap_or_else(|| body.get("token").and_then(Value::as_str).map(|token| js::trim(token).to_string()).unwrap_or_default())
+}
+
+/// `toolResultStatus`: a refusal naming the token is a 401, any other a 400.
+fn answer(result: anyhow::Result<ToolAnswer>) -> ApiResult {
+    let answer = result?;
+    let status = match &answer {
+        Ok(_) => StatusCode::OK,
+        Err(refusal) if refusal.error.to_lowercase().contains("token") => StatusCode::UNAUTHORIZED,
+        Err(_) => StatusCode::BAD_REQUEST,
+    };
+    Ok(json_response(status, &tool_body(&answer)))
+}
+
+async fn status(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(agent_tools::workstream_status(&state.db, &run_token(&headers, &body)).await)
+}
+
+async fn repo_switch(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(agent_tools::switch_repo(&state.db, &run_token(&headers, &body), &body).await)
+}
+
+async fn playbook(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(agent_tools::record_playbook(&state.db, &run_token(&headers, &body), &body).await)
+}
+
+async fn publish_image(state: &AppState, headers: &HeaderMap, body: &Map<String, Value>) -> ApiResult {
+    let token = run_token(headers, body);
+    let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_string);
+    if let Some(reason) = text("unavailable") {
+        return answer(agent_tools::report_image_unavailable(&state.db, &token, &reason).await);
+    }
+    let input = ImageInput { name: text("name"), mime_type: text("mimeType"), data: text("data"), caption: text("caption"), source: text("source") };
+    answer(agent_tools::attach_image(&state.db, &state.config.data_dir, &token, &input).await)
+}
+
+async fn image(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    publish_image(&state, &headers, &object(body)).await
+}
+
+async fn access(state: &AppState, headers: &HeaderMap, op: &str, mut body: Map<String, Value>, approval_id: Option<String>) -> ApiResult {
+    if let Some(id) = approval_id {
+        body.insert("approvalId".into(), json!(id));
+    }
+    answer(agent_tools::access_tool(&state.db, &run_token(headers, &body), op, &body).await)
+}
+
+async fn access_propose(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    access(&state, &headers, "propose", object(body), None).await
+}
+
+async fn access_read(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    access(&state, &headers, "read", object(body), None).await
+}
+
+async fn access_write(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    access(&state, &headers, "write", object(body), None).await
+}
+
+async fn access_write_status(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    access(&state, &headers, "write-status", object(body), Some(id)).await
+}
+
+async fn access_write_authorize(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    access(&state, &headers, "write-authorize", object(body), Some(id)).await
+}
+
+async fn access_write_complete(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    access(&state, &headers, "write-complete", object(body), Some(id)).await
+}
+
+async fn discovery_status(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(agent_tools::discovery_access_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await)
+}
+
+async fn investigate(State(state): State<AppState>, Path(op): Path<String>, request: Request) -> Response {
+    if op != "status" {
+        return proxy::forward(State(state), request).await;
+    }
+    let headers = request.headers().clone();
+    let body = match JsonBody::from_request(request, &state).await {
+        Ok(JsonBody(body)) => object(body),
+        Err(rejection) => return rejection,
+    };
+    answer(agent_tools::investigate_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await).unwrap_or_else(IntoResponse::into_response)
+}
+
+/// One dispatcher for clients that model tools as a name and arguments.
+async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let bytes = match axum::body::to_bytes(body, crate::http::BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(err) => return crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &format!("could not read the request: {err}")),
+    };
+    let reread = || Request::from_parts(parts.clone(), axum::body::Body::from(bytes.clone()));
+    let body = match JsonBody::from_request(reread(), &state).await {
+        Ok(JsonBody(body)) => object(body),
+        Err(rejection) => return rejection,
+    };
+    let name = autopilot_contracts::js::to_string(body.get("tool").filter(|tool| !tool.is_null()).or_else(|| body.get("name")))
+        .unwrap_or_else(|| "open_pull_request".into());
+    if ["publish_image", "attach_image", "add_image", "screenshot"].contains(&name.as_str()) {
+        return publish_image(&state, &parts.headers, &body).await.unwrap_or_else(IntoResponse::into_response);
+    }
+    if !["open_pull_request", "open_change", "open_pr", "create_pull_request"].contains(&name.as_str()) {
+        return json_response(StatusCode::BAD_REQUEST, &json!({ "ok": false, "error": format!("Unknown tool: {name}") }));
+    }
+    proxy::forward(State(state), reread()).await
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/agent/tools", post(dispatch))
+        .route("/api/agent/tools/status", post(status))
+        .route("/api/agent/tools/repo-switch", post(repo_switch))
+        .route("/api/agent/tools/playbook", post(playbook))
+        .route("/api/agent/tools/attach-image", post(image))
+        .route("/api/agent/tools/image", post(image))
+        .route("/api/agent/tools/screenshot", post(image))
+        .route("/api/agent/tools/access/propose", post(access_propose))
+        .route("/api/agent/tools/access/read", post(access_read))
+        .route("/api/agent/tools/access/write", post(access_write))
+        .route("/api/agent/tools/access/write/{id}/status", post(access_write_status))
+        .route("/api/agent/tools/access/write/{id}/authorize", post(access_write_authorize))
+        .route("/api/agent/tools/access/write/{id}/complete", post(access_write_complete))
+        .route("/api/agent/tools/discovery/status", post(discovery_status))
+        .route("/api/agent/tools/investigate/{op}", post(investigate))
+}

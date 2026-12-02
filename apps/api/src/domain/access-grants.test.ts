@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createVaultKey, encryptHarnessCredential, type AccessSetupStep } from "@autopilot/contracts";
+import { accessEnvironmentKey, createVaultKey, encryptHarnessCredential, type AccessSetupStep } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
 import { verifySetup, type AccessContext } from "./access-grants";
@@ -53,22 +53,12 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { a
   const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-access")), {} as AppUpdater);
   const vaultKey = await createVaultKey();
 
-  /** A run with its own token; a later run is a new row and token. */
+  /** A run on the workstream; a later run is a new row. */
   let n = 0;
   const startRun = async () => {
     n += 1;
-    await db.rows(
-      `insert into runs (id, task_id, workstream_id, status, adapter) values ($1,'task_1','ws_1','running','claude')`,
-      [`run_${n}`],
-    );
-    await db.rows(
-      `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token)
-       values ($1,$2,'rt_1',1, now() + interval '1 hour',$3)`,
-      [`lease_${n}`, `run_${n}`, `token-${n}`],
-    );
-    const token = `token-${n}`;
-    const tool = (op: string, body: Record<string, unknown> = {}) => commands.accessTool({ token, op, body });
-    return { token, tool, runId: `run_${n}` };
+    await db.rows(`insert into runs (id, task_id, workstream_id, status, adapter) values ($1,'task_1','ws_1','running','claude')`, [`run_${n}`]);
+    return { runId: `run_${n}` };
   };
   const decide = (approvalId: string, decision: "approved" | "denied", extra: Record<string, unknown> = {}) =>
     commands.execute({ type: "approval.resolve", payload: { approvalId, decision, ...extra } });
@@ -76,17 +66,58 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, options: { a
   const projection = async () => project(await store.forWorkstream("ws_1"));
   const pendingApprovals = async (action: string) =>
     db.rows<{ id: string; scope: any }>(`select id, scope from approvals where action = $1 and status = 'pending'`, [action]);
-  const propose = (tool: (op: string, body?: Record<string, unknown>) => ReturnType<CommandService["accessTool"]>, environment = PROD, identity = "autopilot-storefront-production-readiness") =>
-    tool("propose", {
+  /** An approval on the run, as the Rust server's access tools store it. */
+  const ask = async (run: { runId: string }, action: string, scope: Record<string, unknown>) => {
+    n += 1;
+    const approvalId = `apv_${action}_${n}`;
+    await db.rows(
+      `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,'ws_1','task_1',$2,$3,$4::jsonb,'pending')`,
+      [approvalId, run.runId, action, JSON.stringify(scope)],
+    );
+    const payload = { approvalId, runId: run.runId, action, title: action, detail: action, severity: "normal" as const, scope };
+    await store.append("ws_1", [{ type: "approval.requested", payload }], "worker");
+    return approvalId;
+  };
+  /** The agent's identity proposal (`autopilot access propose`), as the Rust server stores it. */
+  const propose = async (run: { runId: string }, environment = PROD, identity = "autopilot-storefront-production-readiness") => {
+    n += 1;
+    const id = `gnt_${n}`;
+    const setup: AccessSetupStep[] = [
+      { id: "step_1", owner: "Repository maintainer", text: "Review and merge the access configuration PR.", kind: "manual", done: false },
+      { id: "credential", owner: "Environment administrator", text: "Store the issued agent credential for this environment in the vault.", kind: "credential", done: false },
+    ];
+    await db.rows(
+      `insert into access_grants (id, project_id, environment, environment_key, kind, identity, state, setup_mode, setup)
+       values ($1,'proj_1',$2,$3,'cloud project',$4,'awaiting_identity','both',$5::jsonb)`,
+      [id, environment, accessEnvironmentKey(environment), identity, JSON.stringify(setup)],
+    );
+    const grant = mapGrant((await loadGrantRow(db, id))!);
+    const approvalId = await ask(run, "access_identity", {
+      grantId: id,
       environment,
-      kind: "cloud project",
       identity,
-      setupMode: "both",
-      steps: [{ owner: "Repository maintainer", text: "Review and merge the access configuration PR." }],
+      approveLabel: "Approve agent identity",
+      declineLabel: "Decline identity",
+      alwaysAsk: true,
+      explanation: "Set up this agent identity.",
+    });
+    return { grant, approvalId };
+  };
+  /** One write asked through a grant (`autopilot access write`). */
+  const askWrite = (run: { runId: string }, grantId: string, target: string, operation: string) =>
+    ask(run, "access_write", {
+      grantId,
+      environment: PROD,
+      identity: "autopilot-storefront-production-readiness",
+      target,
+      operation,
+      approveLabel: "Approve one write",
+      declineLabel: "Decline write",
+      alwaysAsk: true,
     });
   const issueCredential = async (grantId: string) =>
     finishSteps(ctx, grantId, (step) => step.kind === "credential", await encryptHarnessCredential(vaultKey, "issued-agent-credential"));
-  return { db, commands, ctx, startRun, decide, projection, pendingApprovals, propose, issueCredential, vaultKey };
+  return { db, commands, ctx, startRun, decide, projection, pendingApprovals, ask, propose, askWrite, issueCredential, vaultKey };
 }
 
 /**
@@ -106,9 +137,7 @@ async function finishSteps(ctx: AccessContext, grantId: string, done: (step: Acc
 /** Propose, approve and finish setup, leaving a retained grant. */
 async function readyGrant(f: Awaited<ReturnType<typeof fixture>>, environment = PROD, identity?: string) {
   const run = await f.startRun();
-  const proposed = await f.propose(run.tool, environment, identity);
-  assert.equal(proposed.ok, true, proposed.error);
-  const { grant, approvalId } = proposed.result as any;
+  const { grant, approvalId } = await f.propose(run, environment, identity);
   assert.equal((await f.decide(approvalId, "approved")).ok, true);
   await finishSteps(f.ctx, grant.id, (step) => step.id === "step_1");
   const stored = await f.issueCredential(grant.id);
@@ -117,22 +146,10 @@ async function readyGrant(f: Awaited<ReturnType<typeof fixture>>, environment = 
   return grant.id as string;
 }
 
-test("a proposal names the environment and identity, and waits for the user even with auto-approve on", async (t) => {
+test("a proposal waits for the user even with auto-approve on", async (t) => {
   const f = await fixture(t, { autoApprove: true });
   const run = await f.startRun();
-  const proposed = await f.propose(run.tool);
-  assert.equal(proposed.ok, true, proposed.error);
-  const { grant, approvalId } = proposed.result as any;
-  assert.equal(grant.state, "awaiting_identity");
-  assert.equal(grant.environment, PROD);
-  assert.equal(grant.identity, "autopilot-storefront-production-readiness");
-  assert.equal(grant.setupMode, "both");
-  assert.ok(grant.setup.some((s: any) => s.kind === "credential"));
-
-  const [approval] = await f.pendingApprovals("access_identity");
-  assert.equal(approval!.id, approvalId);
-  assert.equal(approval!.scope.environment, PROD);
-  assert.equal(approval!.scope.approveLabel, "Approve agent identity");
+  const { approvalId } = await f.propose(run);
   assert.equal((await f.projection()).attentions.length, 1);
 
   // Auto-approve cannot cover it, nor can "always allow" or switching auto-approve on from it.
@@ -142,10 +159,10 @@ test("a proposal names the environment and identity, and waits for the user even
   assert.equal((await f.db.rows(`select id from access_grants where state = 'awaiting_identity'`)).length, 1);
 });
 
-test("approving the identity records who approved it and leaves the exact remaining setup step", async (t) => {
+test("approving the identity records who approved it, and Verify setup waits for the exact remaining step", async (t) => {
   const f = await fixture(t);
   const run = await f.startRun();
-  const { grant, approvalId } = (await f.propose(run.tool)).result as any;
+  const { grant, approvalId } = await f.propose(run);
   assert.equal((await f.decide(approvalId, "approved")).ok, true);
 
   const [row] = await f.db.rows<any>(`select * from access_grants where id = $1`, [grant.id]);
@@ -157,81 +174,26 @@ test("approving the identity records who approved it and leaves the exact remain
   assert.equal(detail.environment, PROD);
   assert.equal(detail.identity, "autopilot-storefront-production-readiness");
 
-  // Not done yet: the run is blocked on a needs-you card naming the exact step.
-  const read = await run.tool("read", { environment: PROD });
-  assert.equal(read.ok, false);
-  assert.match(read.needsYou ?? "", /Repository maintainer: Review and merge the access configuration PR/);
+  // The approval left a needs-you card naming the exact step; clicking it cannot satisfy it.
   const [followup] = await f.pendingApprovals("access_followup");
   assert.equal(followup!.scope.next, "verify_setup");
   assert.equal(followup!.scope.declineLabel, null);
-  // "Verify setup" cannot be satisfied by clicking it.
   const early = await f.decide(followup!.id, "approved");
   assert.equal(early.ok, false);
   assert.match(early.error ?? "", /Remaining: Repository maintainer/);
   assert.equal((await f.decide(followup!.id, "denied")).ok, false);
 });
 
-test("a pending manual step blocks reads with no fallback to the user's credentials", async (t) => {
-  const f = await fixture(t);
-  const run = await f.startRun();
-  const { grant, approvalId } = (await f.propose(run.tool)).result as any;
-  await f.decide(approvalId, "approved");
-  await finishSteps(f.ctx, grant.id, (step) => step.id === "step_1");
-  // The merge is done, the credential is not in the vault.
-  const read = await run.tool("read", { grantId: grant.id });
-  assert.equal(read.ok, false);
-  assert.match(read.needsYou ?? "", /Store the issued agent credential/);
-  assert.equal(read.result, undefined);
-  assert.equal(JSON.stringify(read).includes("ciphertext"), false);
-  // An environment with no identity at all is also a stop, never a borrowed login.
-  const none = await run.tool("read", { environment: STAGING });
-  assert.equal(none.ok, false);
-  assert.match(none.error ?? "", /user's own login is never used/);
-});
-
-test("retained read: a later run reads through the vault without a new approval, and the transcript holds no credential", async (t) => {
-  const f = await fixture(t);
-  const grantId = await readyGrant(f);
-  const approvalsBefore = (await f.db.rows(`select id from approvals`)).length;
-
-  const later = await f.startRun();
-  const read = await later.tool("read", { environment: PROD });
-  assert.equal(read.ok, true, read.error);
-  const result = read.result as any;
-  assert.equal(result.grant.id, grantId);
-  assert.equal(result.grant.stateLabel, "Read access retained");
-  assert.equal(result.credential.ciphertext.alg.length > 0, true);
-  assert.equal((await f.db.rows(`select id from approvals`)).length, approvalsBefore);
-
-  const events = JSON.stringify(await f.db.rows(`select type, payload from events`));
-  assert.equal(events.includes(result.credential.ciphertext.ciphertext), false);
-  assert.equal(events.includes("issued-agent-credential"), false);
-  assert.match(events, /Read completed · Retained access/);
-  const [row] = await f.db.rows<any>(`select last_used_at from access_grants where id = $1`, [grantId]);
-  assert.ok(row.last_used_at);
-});
-
-test("a runtime the vault is not wrapped for gets no credential", async (t) => {
-  const f = await fixture(t);
-  await readyGrant(f);
-  await f.db.rows(`delete from credential_vault_recipients`);
-  const run = await f.startRun();
-  const read = await run.tool("read", { environment: PROD });
-  assert.equal(read.ok, false);
-  assert.match(read.error ?? "", /not wrapped/);
-});
-
 test("declining the identity leaves the run needing you, and a fresh review reopens the same grant", async (t) => {
   const f = await fixture(t);
   const run = await f.startRun();
-  const { grant, approvalId } = (await f.propose(run.tool)).result as any;
+  const { grant, approvalId } = await f.propose(run);
   assert.equal((await f.decide(approvalId, "denied")).ok, true);
   const [row] = await f.db.rows<any>(`select state from access_grants where id = $1`, [grant.id]);
   assert.equal(row.state, "declined");
   const [followup] = await f.pendingApprovals("access_followup");
   assert.equal(followup!.scope.next, "reconsider_identity");
   assert.equal((await f.projection()).attentions.length, 1);
-  assert.equal((await run.tool("read", { grantId: grant.id })).ok, false);
 
   assert.equal((await f.decide(followup!.id, "approved")).ok, true);
   const [reopened] = await f.pendingApprovals("access_identity");
@@ -240,55 +202,32 @@ test("declining the identity leaves the run needing you, and a fresh review reop
   assert.equal(again.state, "awaiting_identity");
 });
 
-test("each write is approved at the point of use; auto-approve never performs it and an approval is single use", async (t) => {
+test("a write is approved only by an explicit decision, never by auto-approve or always-allow", async (t) => {
   const f = await fixture(t, { autoApprove: true });
   const grantId = await readyGrant(f);
   const run = await f.startRun();
+  const approvalId = await f.askWrite(run, grantId, "readiness/access-proof", "Set the proof marker to verified");
 
-  const asked = await run.tool("write", { grantId, target: "readiness/access-proof", operation: "Set the proof marker to verified" });
-  assert.equal(asked.ok, true, asked.error);
-  const approvalId = (asked.result as any).approvalId as string;
-  assert.deepEqual((await run.tool("write-status", { approvalId })).result, { decision: "pending", note: undefined });
-
-  // Not performed while pending, even with tool auto-approve on.
-  const early = await run.tool("write-authorize", { approvalId });
-  assert.equal(early.ok, false);
-  assert.match(early.error ?? "", /not been approved/);
   assert.equal((await f.decide(approvalId, "approved", { autoApprove: true })).ok, false);
   assert.equal((await f.decide(approvalId, "approved", { remember: true })).ok, false);
-
   assert.equal((await f.decide(approvalId, "approved")).ok, true);
-  assert.equal((await run.tool("write-status", { approvalId })).result?.decision, "approved");
-  assert.equal((await run.tool("write-authorize", { approvalId })).ok, true);
-  assert.equal((await run.tool("write-authorize", { approvalId })).ok, false);
-  assert.equal((await run.tool("write-complete", { approvalId, result: "marker set to verified" })).ok, true);
-  assert.equal((await run.tool("write-status", { approvalId })).result?.decision, "performed");
-
-  // The next write needs a new approval; retained read stays.
-  const next = await run.tool("write", { grantId, target: "readiness/access-proof", operation: "Remove the marker" });
-  assert.notEqual((next.result as any).approvalId, approvalId);
-  assert.equal((await run.tool("read", { grantId })).ok, true);
-  const events = JSON.stringify(await f.db.rows(`select payload from events`));
-  assert.match(events, /Write completed · marker set to verified/);
-  assert.match(events, /Future writes each require explicit approval/);
+  const [row] = await f.db.rows<any>(`select status from approvals where id = $1`, [approvalId]);
+  assert.equal(row.status, "approved");
 });
 
 test("a declined write stays unperformed with the run needing you, and a fresh review asks again", async (t) => {
   const f = await fixture(t);
   const grantId = await readyGrant(f);
   const run = await f.startRun();
-  const asked = await run.tool("write", { grantId, target: "readiness/access-proof", operation: "Set marker" });
-  const approvalId = (asked.result as any).approvalId as string;
+  const approvalId = await f.askWrite(run, grantId, "readiness/access-proof", "Set marker");
   assert.equal((await f.decide(approvalId, "denied", { note: "not now" })).ok, true);
 
-  assert.equal((await run.tool("write-status", { approvalId })).result?.decision, "declined");
-  assert.equal((await run.tool("write-authorize", { approvalId })).ok, false);
-  assert.equal((await run.tool("write-complete", { approvalId })).ok, false);
   const [followup] = await f.pendingApprovals("access_followup");
   assert.equal(followup!.scope.next, "reconsider_write");
   assert.equal((await f.projection()).attentions.length, 1);
   // Declining a write never touches the retained read.
-  assert.equal((await run.tool("read", { grantId })).ok, true);
+  const [grant] = await f.db.rows<any>(`select state from access_grants where id = $1`, [grantId]);
+  assert.equal(grant.state, "ready");
 
   assert.equal((await f.decide(followup!.id, "approved")).ok, true);
   const [fresh] = await f.pendingApprovals("access_write");
@@ -296,52 +235,10 @@ test("a declined write stays unperformed with the run needing you, and a fresh r
   assert.equal(fresh!.scope.target, "readiness/access-proof");
 });
 
-test("a write needs a ready grant", async (t) => {
-  const f = await fixture(t);
-  const run = await f.startRun();
-  const { grant } = (await f.propose(run.tool)).result as any;
-  const asked = await run.tool("write", { grantId: grant.id, target: "x", operation: "y" });
-  assert.equal(asked.ok, false);
-  assert.equal((await f.pendingApprovals("access_write")).length, 0);
-});
-
-test("two environments of one kind are separate identities and grants", async (t) => {
-  const f = await fixture(t);
-  const prod = await readyGrant(f, PROD, "autopilot-storefront-production-readiness");
-  const run = await f.startRun();
-  const staging = (await f.propose(run.tool, STAGING, "autopilot-storefront-staging-readiness")).result as any;
-  assert.notEqual(staging.grant.id, prod);
-  assert.equal(staging.grant.state, "awaiting_identity");
-  assert.notEqual(staging.approvalId, null);
-
-  // Production stays readable; staging is not, and a re-proposal of production asks nothing.
-  assert.equal((await run.tool("read", { environment: PROD })).ok, true);
-  assert.equal((await run.tool("read", { environment: STAGING })).ok, false);
-  const again = (await f.propose(run.tool)).result as any;
-  assert.equal(again.grant.id, prod);
-  assert.equal(again.approvalId, null);
-  const grants = await f.db.rows<{ environment: string; identity: string }>(
-    `select environment, identity from access_grants where project_id = 'proj_1' order by created_at, id`,
-  );
-  assert.deepEqual(grants.map((g) => g.environment), [PROD, STAGING]);
-  assert.notEqual(grants[0]!.identity, grants[1]!.identity);
-});
-
-test("a revoked grant gives no later run a read", async (t) => {
-  const f = await fixture(t);
-  const grantId = await readyGrant(f);
-  await f.db.rows(
-    `update access_grants set state = 'revoked', ciphertext = null, revoked_at = now(), updated_at = now() where id = $1`,
-    [grantId],
-  );
-  const run = await f.startRun();
-  assert.equal((await run.tool("read", { environment: PROD })).ok, false);
-});
-
 test("setup is not verified before the identity is approved", async (t) => {
   const f = await fixture(t);
   const run = await f.startRun();
-  const { grant } = (await f.propose(run.tool)).result as any;
+  const { grant } = await f.propose(run);
   assert.equal((await verifySetup(f.ctx, grant.id)).ok, false);
 });
 
@@ -365,13 +262,11 @@ test("vault rotation must re-encrypt environment credentials too", async (t) => 
 test("the inventory lists every grant with its pending request and the writes approved through it", async (t) => {
   const f = await fixture(t);
   const pendingRun = await f.startRun();
-  const proposed = await f.propose(pendingRun.tool, STAGING, "autopilot-staging");
-  const pending = (proposed.result as any).approvalId as string;
+  const { approvalId: pending } = await f.propose(pendingRun, STAGING, "autopilot-staging");
   const grantId = await readyGrant(f);
   const run = await f.startRun();
-  const write = await run.tool("write", { grantId, target: "preview-worker", operation: "Restart preview worker" });
-  assert.equal(write.ok, true, write.error);
-  assert.equal((await f.decide((write.result as any).approvalId, "approved")).ok, true);
+  const write = await f.askWrite(run, grantId, "preview-worker", "Restart preview worker");
+  assert.equal((await f.decide(write, "approved")).ok, true);
 
   const entries = await projectAccessInventory(f.db, "proj_1");
   const ready = entries.find((entry) => entry.id === grantId)!;

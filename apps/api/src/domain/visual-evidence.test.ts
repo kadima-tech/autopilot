@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pmReportForEvent } from "@autopilot/contracts";
-import { configureAttachmentStore } from "./attachments";
+import { configureAttachmentStore, insertAttachments, prepareAttachments } from "./attachments";
 import { CommandService } from "./commands";
 import { listProjectTaskViews } from "./project-tasks";
 import { EventStore } from "./store";
@@ -18,8 +18,8 @@ const WIDE_PNG = "iVBORw0KGgoAAAANSUhEUgAAA4QAAASwCAYAAACjAoQOAAAcpElEQVR4nOzXoR
 
 /**
  * A run in a repository-backed workstream, with a fake repo manager whose diff
- * reports `changedPaths`. Completion is exercised end to end: images published
- * through the run tool, the `run.completed` record, the PM report built from
+ * reports `changedPaths`. Completion is exercised end to end: images the run
+ * published, the `run.completed` record, the PM report built from
  * it and the task view that reads it back.
  */
 async function fixture(
@@ -57,8 +57,15 @@ async function fixture(
   const store = new EventStore(db);
   const commands = new CommandService(db, store, repos as any, {} as any);
   if (options.hub) commands.attachHub(options.hub as any);
-  const publish = (data: string, caption: string) =>
-    commands.attachImage({ token: "token_1", name: `${caption}.png`, mimeType: "image/png", data, caption });
+  /** `autopilot image add` and `image unavailable`, as the Rust server stores them. */
+  const publish = async (data: string, caption: string) => {
+    const [attachment] = prepareAttachments([{ name: `${caption}.png`, mimeType: "image/png", data }]);
+    await insertAttachments(db, [attachment!], { workstreamId: "ws_1", runId: "run_1" });
+    const { data: _data, ...image } = attachment!;
+    await store.append("ws_1", [{ type: "agent.image", payload: { runId: "run_1", image: { ...image, caption }, source: "agent" } }], "worker");
+  };
+  const reportMissing = (reason: string) =>
+    store.append("ws_1", [{ type: "agent.image.missing", payload: { runId: "run_1", reason } }], "worker");
   const complete = async () => {
     await commands.completeRun("run_1", "completed", "Restyled the checkout.", undefined);
     const row = (await db.one<Row>(
@@ -72,12 +79,12 @@ async function fixture(
     const [task] = await listProjectTaskViews(db, ["p1"]);
     return { payload, report, workstream: task!.workstreams[0]! };
   };
-  return { db, commands, publish, complete };
+  return { db, commands, publish, reportMissing, complete };
 }
 
 test("a visual change ends with its screenshot on the report and the task", async (t) => {
   const f = await fixture(t, ["src/components/Checkout.tsx", "src/api/cart.ts"]);
-  assert.equal((await f.publish(PNG, "After")).ok, true);
+  await f.publish(PNG, "After");
 
   const { payload, report, workstream } = await f.complete();
   assert.equal(payload.images.length, 1);
@@ -92,25 +99,9 @@ test("a visual change ends with its screenshot on the report and the task", asyn
   assert.equal(workstream.resultVisualEvidence?.status, "attached");
 });
 
-test("the same image published twice in one run is attached once", async (t) => {
-  const f = await fixture(t, ["src/styles/app.css"]);
-  const first = await f.publish(PNG, "After");
-  const again = await f.publish(PNG, "After again");
-  const other = await f.publish(OTHER_PNG, "Mobile");
-  assert.equal(first.ok && again.ok && other.ok, true);
-  assert.equal((again as any).result.duplicate, true);
-  assert.equal((again as any).result.url, (first as any).result.url);
-
-  const { payload } = await f.complete();
-  assert.deepEqual(payload.images.map((image: Row) => image.caption), ["After", "Mobile"]);
-  const stored = await f.db.one<Row>(`select count(*)::int as n from attachments where run_id = 'run_1'`);
-  assert.equal(stored?.n, 2);
-});
-
 test("a visual change without a screenshot reports the evidence as missing, with the reason, and still completes", async (t) => {
   const f = await fixture(t, ["src/pages/checkout.vue"]);
-  const reported = await f.commands.reportImageUnavailable({ token: "token_1", reason: "The app needs a database that is not available here." });
-  assert.equal(reported.ok, true);
+  await f.reportMissing("The app needs a database that is not available here.");
 
   const { payload, report, workstream } = await f.complete();
   assert.deepEqual(payload.images, []);
@@ -122,12 +113,6 @@ test("a visual change without a screenshot reports the evidence as missing, with
   assert.equal(workstream.resultVisualEvidence?.status, "missing");
   const run = await f.db.one<Row>(`select status from runs where id = 'run_1'`);
   assert.equal(run?.status, "completed");
-});
-
-test("a missing-screenshot report needs a reason and a live run", async (t) => {
-  const f = await fixture(t, ["src/App.tsx"]);
-  assert.equal((await f.commands.reportImageUnavailable({ token: "token_1", reason: "  " })).ok, false);
-  assert.equal((await f.commands.reportImageUnavailable({ token: "wrong", reason: "x" })).ok, false);
 });
 
 test("a visual change whose agent said nothing is still reported as missing evidence", async (t) => {
@@ -151,7 +136,7 @@ test("a non-visual change attaches nothing and says it was not visual", async (t
 
 test("a run that changed nothing attaches nothing, even if it published an image", async (t) => {
   const f = await fixture(t, []);
-  assert.equal((await f.publish(PNG, "Stale")).ok, true);
+  await f.publish(PNG, "Stale");
   const { payload, report, workstream } = await f.complete();
   assert.deepEqual(payload.images, []);
   assert.equal(payload.visualEvidence.status, "no_changes");
@@ -267,16 +252,6 @@ test("a blank capture is refused and the real failure is recorded", async (t) =>
   assert.equal(capture.calls.length, 2);
 });
 
-test("a blank image is refused at the shipped publish path", async (t) => {
-  const f = await fixture(t, ["src/components/Checkout.tsx"]);
-  const blank = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAD0lEQVR4nGP4jwYYSBcAAHg8P8FY7imoAAAAAElFTkSuQmCC";
-  const published = await f.publish(blank, "Locked screen");
-  assert.equal(published.ok, false);
-  assert.match(published.error ?? "", /blank|flat colour/);
-  const stored = await f.db.one<Row>(`select count(*)::int as n from attachments where run_id = 'run_1'`);
-  assert.equal(stored?.n, 0);
-});
-
 test("a visual run with no capture command records why instead of claiming it is not visual", async (t) => {
   const capture = captureHub(() => ({ ok: true, detail: "" }));
   const f = await fixture(t, ["src/styles/app.css"], { hub: capture.hub });
@@ -330,7 +305,7 @@ test("a screenshot the agent already published is not captured twice", async (t)
     hub: capture.hub,
     configuration: { playbook: { capture: "capture {out}" } },
   });
-  assert.equal((await f.publish(PNG, "After")).ok, true);
+  await f.publish(PNG, "After");
   const { payload } = await f.complete();
   assert.equal(payload.images.length, 1);
   assert.equal(capture.calls.length, 0);
