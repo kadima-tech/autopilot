@@ -89,10 +89,13 @@ itself.
    and JSON. Strings are measured and cut in UTF-16 units (`js::truncate`,
    `js::trim`), and timestamps are written as `Date#toISOString` does
    (`db::iso`).
-3. Add the group's requests to `tests/parity.rs` as a group of its own
-   (`Check::new(server, "<group>")`, one request after another, using the ids
-   earlier answers returned). Record the TypeScript handler's answers with
-   `PARITY_RECORD=typescript cargo test -p autopilot-server --test parity`,
+3. Add the group's requests as a group of its own
+   (`Check::new(server, "<group>")`, from `tests/support/parity.rs`), in the
+   area's own test file (`tests/parity_<area>.rs`, one `#[tokio::test]` that
+   starts its own server; `tests/parity.rs` holds the groups moved so far).
+   Its requests run one after another, using the ids earlier answers
+   returned. Record the TypeScript handler's answers with
+   `PARITY_RECORD=typescript cargo test -p autopilot-server --test parity_<area>`,
    then run it without the variable: the Rust answers must equal the
    recording (`tests/fixtures/parity/<group>.json`; generated ids and
    timestamps are masked). Check it catches a difference by changing one
