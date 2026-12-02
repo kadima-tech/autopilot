@@ -1,0 +1,328 @@
+[
+  {
+    "step": "clone with the lease token",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": true,
+        "said": []
+      },
+      "mirror": [
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "refs the lease sees",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": [
+        "refs/heads/main",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/ws/feature"
+      ],
+      "mirror": [
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "fetch a hidden branch",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "fatal: couldn't find remote ref secret/other"
+        ]
+      },
+      "mirror": [
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "fetch a hidden commit by id",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "error: Server does not allow request for unadvertised object fe1c9dadcbb760c0ac10877e4bf278a138722cdb"
+        ]
+      },
+      "mirror": [
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "push the lease's ref",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": true,
+        "said": []
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "push the branch itself",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "remote: autopilot: this lease may push only refs/autopilot/push/run_ok, not refs/heads/ws/feature",
+          "! [remote rejected] HEAD -> ws/feature (pre-receive hook declined)",
+          "error: failed to push some refs to '<server>/api/git/repo_m.git'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "push another branch",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "remote: autopilot: this lease may push only refs/autopilot/push/run_ok, not refs/heads/evil",
+          "! [remote rejected] HEAD -> evil (deny updating a hidden ref)",
+          "error: failed to push some refs to '<server>/api/git/repo_m.git'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "delete the lease's ref",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "remote: autopilot: deleting refs/autopilot/push/run_ok is not allowed",
+          "! [remote rejected] refs/autopilot/push/run_ok (pre-receive hook declined)",
+          "error: failed to push some refs to '<server>/api/git/repo_m.git'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "clone with an unknown token",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "fatal: Authentication failed for '<server>/api/git/repo_m.git/'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "clone with an expired lease's token",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "fatal: Authentication failed for '<server>/api/git/repo_m.git/'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "clone with a completed lease's token",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "fatal: Authentication failed for '<server>/api/git/repo_m.git/'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "clone with another repository's lease token",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "fatal: Authentication failed for '<server>/api/git/repo_m.git/'"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "clone a repository with no mirror",
+    "request": null,
+    "status": 200,
+    "response": {
+      "git": {
+        "ok": false,
+        "said": [
+          "fatal: repository '<server>/api/git/repo_gone.git/' not found"
+        ]
+      },
+      "mirror": [
+        "refs/autopilot/push/run_ok 169d37a76efb0e5bda1001791e365e2891516f44",
+        "refs/heads/main 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/release fe1c9dadcbb760c0ac10877e4bf278a138722cdb",
+        "refs/heads/secret/other 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+        "refs/heads/ws/feature ac0dde009d8382c5bd2bbeab801cc700350972ae",
+        "refs/heads/ws/merged d4bc9674083fc704b27722012d8955d65b9976b1",
+        "refs/remotes/origin/tracked 87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8"
+      ]
+    }
+  },
+  {
+    "step": "GET /api/git/repo_m.git/info/refs?service=git-upload-pack with Some(\"tok-valid\")",
+    "request": null,
+    "status": 200,
+    "response": "001e# service=git-upload-pack"
+  },
+  {
+    "step": "GET /api/git/repo_m.git/info/refs?service=git-upload-pack with Some(\"tok-unknown\")",
+    "request": null,
+    "status": 401,
+    "response": "A current lease token for this repository is required.\n"
+  },
+  {
+    "step": "GET /api/git/repo_m.git/info/refs?service=git-upload-pack with None",
+    "request": null,
+    "status": 401,
+    "response": "A current lease token for this repository is required.\n"
+  },
+  {
+    "step": "GET /api/git/repo_m.git/HEAD with Some(\"tok-valid\")",
+    "request": null,
+    "status": 404,
+    "response": "Not a git smart-HTTP path.\n"
+  },
+  {
+    "step": "GET /api/git/repo_m.git/info/refs with Some(\"tok-valid\")",
+    "request": null,
+    "status": 404,
+    "response": "Not a git smart-HTTP path.\n"
+  },
+  {
+    "step": "GET /api/git/.hidden.git/info/refs?service=git-upload-pack with Some(\"tok-valid\")",
+    "request": null,
+    "status": 404,
+    "response": "Not a git smart-HTTP path.\n"
+  },
+  {
+    "step": "GET /api/git/repo_gone.git/info/refs?service=git-upload-pack with Some(\"tok-absent\")",
+    "request": null,
+    "status": 404,
+    "response": "No such repository.\n"
+  }
+]

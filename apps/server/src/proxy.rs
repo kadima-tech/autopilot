@@ -40,7 +40,11 @@ fn served_by(mut response: Response, side: &'static str) -> Response {
 
 /// Marks the responses of the routes this server owns.
 pub async fn served_by_rust(request: Request, next: Next) -> Response {
-    served_by(next.run(request).await, "rust")
+    let response = next.run(request).await;
+    if response.headers().contains_key(SERVED_BY) {
+        return response;
+    }
+    served_by(response, "rust")
 }
 
 /// Requests carrying this header are answered by the TypeScript API even on

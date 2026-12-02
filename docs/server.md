@@ -22,8 +22,8 @@ autopilot-server ── ported routes ──────────────
   child stops itself if the server disappears, even after a `kill -9`
   (`AUTOPILOT_SUPERVISOR_PID`).
 - **Unported requests are forwarded unchanged** (`src/proxy.rs`): bodies
-  stream both ways, so `/api/stream` and git's smart HTTP pass through as they
-  are produced, and the worker's WebSocket (`/api/worker`) is joined end to
+  stream both ways, so `/api/stream` and the git transfers this server leaves
+  to it pass through as they are produced, and the worker's WebSocket (`/api/worker`) is joined end to
   end. A path the server owns with a method it does not handle is forwarded
   too, so a group can move one handler at a time.
 - **Auth is the same configuration on both sides.** The server checks its own
@@ -373,7 +373,8 @@ decides every race between the two processes:
 | Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | This server |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it | This server |
 | Slots | count `active` rows per runtime | This server (dispatch) |
-| Holder, git token | read `active` rows | TypeScript |
+| Holder | read `active` rows | TypeScript |
+| Git token (`/api/git`) | read the `active` row whose `git->>'token'` it is | This server (`domain/git_http.rs`) |
 
 A completion and an expiry cannot both win: the fence wants an unexpired
 active row, the expiry an expired one. The TypeScript half is
@@ -455,6 +456,9 @@ against an expiry with `rust` and requires exactly one of them to win.
 | `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run` and the TypeScript hub (steering's `keepWork` is its in-memory state). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
 | Dispatch (free slots, fairness across sources, which queued workstream run) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/dispatch.rs`, "Dispatch" above), TypeScript with `typescript`; `tests/parity_runs.rs` holds both to the same frames and rows. The grant is still built by the TypeScript hub, which the dispatcher asks over the link |
 | Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, the agent tool routes, `…/verify-status`, `GET /api/step-runs/:id`, watches | Still TypeScript, behind the link. A grant is built from forge plugin code and a completion ends in `CommandService.completeRun` and the repository manager's fast-forward. A worker's events stay with the TypeScript turn source too: appending them here (`store::append_workstream`) would hand them to the TypeScript consumers through the stream bridge, after the TypeScript completion that follows them had already reached its bus in process, so the two could arrive out of order; and their bookkeeping (`observeCheckpointEvent`, the project MCP report, the session row) is TypeScript only. Archiving releases checkouts on disk and closes the change request through the forge plugin. `approval.resolve` and the agent tool routes check the lease in SQL already (`activeRunForToken`), but their bodies (discovery, access grants, investigations, the desktop, change requests, approvals' write decisions) are TypeScript modules of their own; they move with those. Verify status, step runs and watches are state of the TypeScript process (child processes, in-memory activity) |
+| Git's smart HTTP (`/api/git/<repoId>.git/info/refs`, `git-upload-pack`, `git-receive-pack`) | Rust for a workstream lease's token (`domain/git_http.rs`, `routes/git.rs`): the token must be the active, unexpired `leases` row's for that repository, as in `authorizeGit`, and `git http-backend` runs with the same environment, hidden refs and pre-receive hook (`GIT_PRE_RECEIVE_HOOK`, from the contracts), its input and output streamed. A push only moves the lease's ref; the completion reads it. Any other token is forwarded: a Verify step's checkout lease lives in the TypeScript hub's memory (`CheckoutLeases`), so the TypeScript endpoint serves it or answers 401; it also serves everything when this git has no `http-backend`. `tests/parity_git.rs` clones, fetches and pushes through both with a valid, unknown, expired, completed and other repository's token, and compares outcomes, refs and lease rows |
+| Diffs (`GET /api/workstreams/:id/diff`, `GET /api/runs/:id/diff`) | Rust when the mirror and the checkouts on this disk answer as they are (`domain/diffs.rs`, over the reads of `domain/repo_manager.rs`), held to recorded answers (`tests/parity_git.rs`). Forwarded to the TypeScript handler, which stays, when the answer needs the forge plugin (a `forge` workstream, a linked change request's own diff) or a mirror write (a clone, a config `ensureMirrorConfig` would rewrite, fetching a branch from a local source or a branch or base from the remote): the TypeScript `RepoManager` serialises mirror writes in its memory and fetches with the forge plugin's credentials (`forgeGitEnv`) |
+| A change request's state, CI (`GET /api/workstreams/:id/change`, `…/ci`, `…/ci/runs/:runId`, `PUT …/ci-source`, `GET /api/projects/:id/ci`) | Still TypeScript: each reads the forge or CI provider live through its plugin (a change read also records `change.observed` and the repository reading), and `ci-source` checks the provider reports CI in the plugin registry and answers with the live view |
 | Event store reads and rebuilds, `/api/stream`, the remaining commands, chat, planning, design | Last: everything else depends on them |
 
 Known gaps:

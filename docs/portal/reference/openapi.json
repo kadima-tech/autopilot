@@ -32572,8 +32572,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/git-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/git.rs"
       },
       "post": {
         "summary": "Fetch from or push to a mirror over git smart HTTP",
@@ -32657,8 +32657,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/git-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/git.rs"
       }
     },
     "/api/harnesses": {
@@ -40298,8 +40298,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/diffs.rs",
         "security": [
           {
             "operatorToken": []
@@ -44117,8 +44117,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/diffs.rs",
         "security": [
           {
             "operatorToken": []

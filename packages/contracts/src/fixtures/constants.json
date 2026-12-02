@@ -1909,6 +1909,7 @@
       ]
     }
   ],
+  "GIT_PRE_RECEIVE_HOOK": "#!/bin/sh\n# Installed by Autopilot for pushes through /api/git.\nif [ -z \"$AUTOPILOT_PUSH_REF\" ]; then\n  echo \"autopilot: this repository accepts pushes only through a lease\" >&2\n  exit 1\nfi\nstatus=0\nwhile read -r old new ref; do\n  if [ \"$ref\" != \"$AUTOPILOT_PUSH_REF\" ]; then\n    echo \"autopilot: this lease may push only $AUTOPILOT_PUSH_REF, not $ref\" >&2\n    status=1\n  fi\n  case \"$new\" in\n    *[!0]*) ;;\n    *) echo \"autopilot: deleting $ref is not allowed\" >&2; status=1 ;;\n  esac\ndone\nexit $status\n",
   "HARNESS_DEFAULT_MODEL": "default",
   "HARNESS_SETTING_KEYS": [
     "allowedHarnesses",

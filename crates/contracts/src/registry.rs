@@ -319,6 +319,7 @@ constants! {
     "DESIGN_INTENT_LABELS" => labels(design_review::DesignIntent::ALL, design_review::DesignIntent::as_str, |v| v.label().into()),
     "DESIGN_MAX_COUNT" => design_review::DESIGN_MAX_COUNT,
     "DESIGN_MOCK_RULE" => crate::constants::text("DESIGN_MOCK_RULE"),
+    "GIT_PRE_RECEIVE_HOOK" => git_access::git_pre_receive_hook(),
     "DESIGN_MAX_QUESTIONS" => design_review::DESIGN_MAX_QUESTIONS,
     "DESIGN_MIN_COUNT" => design_review::DESIGN_MIN_COUNT,
     "DESIGN_MODE_DEFINITIONS" => design_review::design_mode_definitions(),
