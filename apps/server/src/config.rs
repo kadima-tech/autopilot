@@ -24,6 +24,17 @@ pub struct Config {
     /// Answer through the TypeScript API even for routes this server owns,
     /// when a request carries `x-autopilot-legacy: 1`. Parity tests only.
     pub parity: bool,
+    /// Who holds the workers' sockets (`AUTOPILOT_WORKER_HUB`).
+    pub worker_hub: WorkerHubMode,
+}
+
+/// `rust` (the default): this server holds `/api/worker` and links to the
+/// TypeScript hub for the runs. `typescript`: the socket is forwarded to the
+/// TypeScript hub, as before; the fallback needs only a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerHubMode {
+    Rust,
+    TypeScript,
 }
 
 /// The TypeScript API, until every route has moved here.
@@ -77,6 +88,13 @@ impl Config {
                 }
             }
         };
+        let worker_hub = match var("AUTOPILOT_WORKER_HUB").as_deref() {
+            Some("rust") => WorkerHubMode::Rust,
+            None | Some("typescript") => WorkerHubMode::TypeScript,
+            Some(other) => anyhow::bail!("AUTOPILOT_WORKER_HUB={other} is neither rust nor typescript"),
+        };
+        // The link's secret reaches only a TypeScript API this server starts.
+        let worker_hub = if matches!(legacy, LegacyConfig::External { .. }) { WorkerHubMode::TypeScript } else { worker_hub };
         Ok(Config {
             data_dir,
             port,
@@ -87,6 +105,7 @@ impl Config {
             repo_root,
             legacy,
             parity: var("AUTOPILOT_PARITY").as_deref() == Some("1"),
+            worker_hub,
         })
     }
 }

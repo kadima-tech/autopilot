@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use base64::Engine;
 
-use autopilot_server::config::{self, Config};
+use autopilot_server::config::{self, Config, WorkerHubMode};
 use autopilot_server::db::Database;
+use autopilot_server::domain::worker_hub::WorkerHub;
 use autopilot_server::legacy::Legacy;
 use autopilot_server::state::AppState;
 use autopilot_server::{app, auth, env};
@@ -29,7 +31,12 @@ async fn run() -> Result<()> {
     let database = Database::open(&config).await?;
 
     println!("[server] starting: TypeScript API");
-    let legacy = match Legacy::start(&config, &database.url).await {
+    let hub_link = (config.worker_hub == WorkerHubMode::Rust).then(|| {
+        let mut secret = [0u8; 32];
+        getrandom::getrandom(&mut secret).expect("the OS random source is available");
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret)
+    });
+    let legacy = match Legacy::start(&config, &database.url, hub_link.as_deref()).await {
         Ok(legacy) => legacy,
         Err(err) => {
             database.close().await;
@@ -37,11 +44,17 @@ async fn run() -> Result<()> {
         }
     };
 
+    let hub = hub_link.map(|token| {
+        let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
+        tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
+        hub
+    });
     let state = AppState {
         config: config.clone(),
         db: database.pool.clone(),
         legacy: legacy.clone(),
         memory_rebuilds: Default::default(),
+        hub,
     };
     let address = format!("{}:{}", config.host, config.port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
@@ -58,6 +71,7 @@ async fn run() -> Result<()> {
         "[server] database {}",
         if database.is_embedded() { "embedded (PGlite)" } else { "DATABASE_URL" }
     );
+    println!("[server] worker hub {}", if config.worker_hub == WorkerHubMode::Rust { "rust" } else { "typescript" });
     println!(
         "[server] auth {}",
         if config.auth.api_token.is_some() { "required (operator token)" } else { "off (loopback only)" }

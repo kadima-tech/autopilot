@@ -418,6 +418,37 @@ paths:
               schema: { $ref: "#/components/schemas/FastifyError" }
               example: { message: "Route GET:/api/worker not found", error: Not Found, statusCode: 404 }
 
+  /api/internal/worker-hub:
+    get:
+      summary: Link the worker hub (internal)
+      description: |
+        Not served on the public port. With `AUTOPILOT_WORKER_HUB=rust` the
+        Rust server holds the workers' sockets and opens this WebSocket to
+        the TypeScript API it started, on that API's private loopback port,
+        authenticated by a secret only the two processes know
+        (`x-autopilot-hub-link`). The TypeScript hub keeps the runs and
+        reaches each worker over it. See "The worker hub" in
+        `docs/server.md`.
+
+        The public port answers it as a route that does not exist, after the
+        operator token check.
+      security: []
+      responses:
+        "401":
+          description: The operator token is required (`AUTOPILOT_API_TOKEN` is set) and the request carried neither it nor a session cookie.
+          headers:
+            x-autopilot-auth: { description: Always `required`., schema: { type: string, const: required } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: authentication required }
+        "404":
+          description: Always, on the public port.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FastifyError" }
+              example: { message: "Route GET:/api/internal/worker-hub not found", error: Not Found, statusCode: 404 }
+
   /api/workspace:
     get:
       summary: Get the workspace

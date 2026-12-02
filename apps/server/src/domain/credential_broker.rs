@@ -342,6 +342,18 @@ pub async fn revoke_account(db: &PgPool, id: &str) -> anyhow::Result<Option<Brok
     .await
 }
 
+/// The active accounts whose allowance an approved runtime reads (`brokerUsageProfiles`).
+pub async fn broker_usage_profiles(db: &PgPool) -> sqlx::Result<Vec<Value>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "select profile_id, harness_id from broker_accounts
+          where profile_id is not null and status = 'active' and ciphertext is not null
+          order by created_at",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(profile_id, harness_id)| json!({ "profileId": profile_id, "harnessId": harness_id })).collect())
+}
+
 /// Record that a live billing test passed. Only this explicit operator
 /// action moves a harness from credit-backed labelling to proven; a
 /// successful mint does not prove how the vendor billed it.
