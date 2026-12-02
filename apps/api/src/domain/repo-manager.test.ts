@@ -279,3 +279,50 @@ test("a clone or fetch that hangs is stopped with a clear error", async (t) => {
   const mirror = await new RepoManager(path.join(root, "data")).ensureMirror("repo_local", source);
   await assert.rejects(manager.fetchBase(mirror, remote, "main"), /git fetch did not finish within 300 ms/);
 });
+
+async function remoteWith(root: string, defaultBranch: string) {
+  const source = path.join(root, "source");
+  await git(root, "init", "-q", "-b", defaultBranch, source);
+  await writeFile(path.join(source, "README.md"), "# base\n");
+  await git(source, "add", "-A");
+  await git(source, "commit", "-qm", "base");
+  await git(source, "checkout", "-q", "-b", "feature");
+  await writeFile(path.join(source, "feature.txt"), "from the branch\n");
+  await git(source, "add", "-A");
+  await git(source, "commit", "-qm", "feature");
+  const remote = path.join(root, "remote.git");
+  await git(root, "clone", "-q", "--bare", source, remote);
+  return remote;
+}
+
+test("a main checkout is made when no mirror exists yet", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-main-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const remote = await remoteWith(root, "main");
+  const manager = new RepoManager(path.join(root, "data"));
+  const cwd = await manager.ensureMainCheckout("repo_a", manager.mirrorPath("repo_a"), remote, "main");
+  assert.ok(existsSync(path.join(cwd, "README.md")));
+});
+
+test("a default branch the mirror lacks falls back instead of failing", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-main-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const remote = await remoteWith(root, "trunk");
+  const manager = new RepoManager(path.join(root, "data"));
+  const cwd = await manager.ensureMainCheckout("repo_b", manager.mirrorPath("repo_b"), remote, "main");
+  assert.ok(existsSync(path.join(cwd, "README.md")));
+});
+
+test("a workstream checkout is made from the remote branch and keeps unmerged local work", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-home-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const remote = await remoteWith(root, "main");
+  const manager = new RepoManager(path.join(root, "data"));
+  const mirror = manager.mirrorPath("repo_c");
+  const home = await manager.ensureHomeCheckout("ws_1", "repo_c", mirror, remote, "feature", "main");
+  assert.ok(existsSync(path.join(home, "feature.txt")));
+  // An existing checkout, with uncommitted work, is returned untouched.
+  await writeFile(path.join(home, "wip.txt"), "unsaved\n");
+  assert.equal(await manager.ensureHomeCheckout("ws_1", "repo_c", mirror, remote, "feature", "main"), home);
+  assert.ok(existsSync(path.join(home, "wip.txt")));
+});

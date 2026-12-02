@@ -563,10 +563,12 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
   assert.match(missing.note, /could not read pull request #7/);
 
   const terminal = await app.inject({ method: "POST", url: `/api/workstreams/${created.workstreamId}/terminals`, payload: {} });
+  // A terminal is no longer refused: Autopilot prepares the checkout itself
+  // (here the fixture's repo manager refuses to run git, which proves it tried).
   assert.equal(terminal.statusCode, 400);
-  assert.equal(terminal.json().error, forgeTerminalMessage("Studio"));
+  assert.match(terminal.json().error, /ensureHomeCheckout/);
   assert.match(forgeTerminalMessage("Studio"), /lives on Studio, the computer that last ran it/);
-  assert.deepEqual(f.used, []);
+  assert.deepEqual(f.used, ["ensureHomeCheckout"]);
 });
 
 test("a merged forge workstream shows its pull request's diff when the branch comparison is empty or gone", async (t) => {

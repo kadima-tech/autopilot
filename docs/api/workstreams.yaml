@@ -591,9 +591,11 @@ paths:
         checkout on this machine (its `home` worktree), so what is typed acts
         on the branch under review. Follow it with
         `GET /api/terminals/{id}/output` and type with
-        `POST /api/terminals/{id}/input`. A forge workspace has no checkout on
-        the control plane, and neither has a workstream whose run has not been
-        leased, so both are refused.
+        `POST /api/terminals/{id}/input`. When the workstream has no checkout on
+        this machine (it ran elsewhere, is a forge workspace, or has not been
+        leased), Autopilot prepares one first: it clones the mirror if missing,
+        fetches the branch (fast-forward only, so unmerged work is kept) and
+        adds the `home` worktree.
       parameters:
         - $ref: "#/components/parameters/WorkstreamsId"
       requestBody:
@@ -632,11 +634,13 @@ paths:
                   createdAt: "2026-11-27T02:23:20.211Z"
                   updatedAt: "2026-11-27T02:23:20.211Z"
         "400":
-          description: The workstream has no checkout on this machine (a forge workspace, or no run leased yet), or the shell could not start.
+          description: Autopilot could not prepare the checkout (for example the remote is unreachable), or the shell could not start. The message says what failed.
+          x-unverified: true
+          x-unverified-reason: Preparing the checkout needs a remote that fails on demand, which the contract harness has none of.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example: { error: "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first." }
+              example: { error: "Could not fetch the branch from the remote." }
         "404":
           description: No workstream has that id.
           content:
