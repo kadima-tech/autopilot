@@ -80,10 +80,14 @@ test("a runtime decision goes to the worker hub, never to clients", async (t) =>
   assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"approved"}', hub), false);
   // A vault push is install-wide: it names no runtime.
   assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"push-vault"}', hub), true);
+  // A cancellation names the run; the hub finds the worker holding its lease.
+  assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"cancel-run","runId":"run_1"}', hub), true);
+  assert.equal(await publishBridged(store, '{"kind":"runtime-control","action":"cancel-run"}', hub), false);
   assert.deepEqual(handled, [
     { kind: "runtime-control", runtimeId: "rt_1", action: "disconnect", code: 4003, reason: "runtime rejected" },
     { kind: "runtime-control", runtimeId: "rt_1", action: "limit" },
     { kind: "runtime-control", action: "push-vault" },
+    { kind: "runtime-control", action: "cancel-run", runId: "run_1" },
   ]);
   assert.deepEqual(published, []);
 });

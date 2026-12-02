@@ -21,6 +21,7 @@ import { PlanningService } from "./planning";
 import type { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 import { DUPLICATE_RUNTIME_CLOSE, WorkerHub } from "./worker-hub";
+import { WORKER_HUB_LINK_HEADER, WORKER_HUB_LINK_PATH } from "./worker-hub-link";
 import { saveCredential, saveVault } from "./harness-credentials";
 import { until } from "../test-support";
 import { decideApproval } from "./testing";
@@ -262,9 +263,9 @@ async function eventTypes(db: Db, runId: string): Promise<string[]> {
   return rows.map((row) => row.type);
 }
 
-/** Leases live in the hub's memory; this ages one past its TTL without waiting a minute. */
-function expireInMemory(hub: WorkerHub, runId: string) {
-  hub.expireLeaseNow(runId);
+/** Ages one lease past its TTL without waiting a minute. */
+function expireLease(hub: WorkerHub, runId: string): Promise<void> {
+  return hub.expireLeaseNow(runId);
 }
 
 test("a write carrying a stale lease epoch is rejected and not recorded", async (t) => {
@@ -322,7 +323,7 @@ test("a re-leased run fences out the worker holding the previous epoch", async (
   const zombie = await f.connect("rt_a");
   const first = await zombie.next(isLease);
 
-  expireInMemory(f.hub, "run_1");
+  await expireLease(f.hub, "run_1");
   f.hub.wake();
   const second = await zombie.next(isLease);
   await until(async () => (await eventTypes(f.db, "run_1")).includes("run.interrupted"));
@@ -351,7 +352,7 @@ test("an expired lease is recorded, reclaimed by the same run, and resumed", asy
   const worker = await f.connect("rt_a");
   const lease = await worker.next(isLease);
 
-  expireInMemory(f.hub, "run_1");
+  await expireLease(f.hub, "run_1");
   f.hub.wake();
   const resumed = await worker.next(isLease);
   await until(async () => (await eventTypes(f.db, "run_1")).includes("run.resumed"));
@@ -591,7 +592,7 @@ test("recovery is bounded and parks the run with one explicit resume action", as
   const lease = await worker.next(isLease);
   await f.db.rows(`update run_checkpoints set recoveries = 3 where run_id = 'run_1'`);
 
-  expireInMemory(f.hub, "run_1");
+  await expireLease(f.hub, "run_1");
   f.hub.wake();
   await until(async () => (await runStatus(f.db, "run_1")) === "stalled");
 
@@ -635,7 +636,7 @@ async function queueTurn(f: Fixture, surface: Surface): Promise<Turn> {
     const runId = `run_mixed_${turnCount}`;
     await queueRun(f.db, runId);
     f.hub.wake();
-    return { runId, status: () => runStatus(f.db, runId), expire: async () => expireInMemory(f.hub, runId), expired: "stalled" };
+    return { runId, status: () => runStatus(f.db, runId), expire: () => expireLease(f.hub, runId), expired: "stalled" };
   }
   if (surface === "planning") {
     const conversation = await f.planning.create("proj_1");
@@ -1147,4 +1148,44 @@ test("a pending runtime never receives a vault copy", async (t) => {
   await f.hub.pushVault();
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(worker.received.some((msg) => msg.type === "vault.update"), false);
+});
+
+test("a linked worker that answers the workspace probe at once still takes leases", async (t) => {
+  const db = await seedAccounts(await openMemoryDb());
+  const store = new EventStore(db);
+  const commands = { completeRun: async () => undefined } as unknown as CommandService;
+  const planning = new PlanningService(db, store, new CommandService(db, store, {} as any, {} as any), "/tmp/autopilot-hub-tests", "http://127.0.0.1:0");
+  const design = new DesignAgentService(db, store, "/tmp/autopilot-hub-tests");
+  const hub = new WorkerHub(db, store, commands, {} as RepoManager, "http://127.0.0.1:0", planning, design);
+  hub.configureAccess({ apiToken: null, workerToken: null }, { path: "/tmp/autopilot-hub-tests/probe", id: "install_link" });
+  const server: Server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  hub.attach(server, "link-secret");
+  const port = (server.address() as AddressInfo).port;
+  const link = new WebSocket(`ws://127.0.0.1:${port}${WORKER_HUB_LINK_PATH}`, { headers: { [WORKER_HUB_LINK_HEADER]: "link-secret" } });
+  const frames: Array<{ type: string; conn?: number; text?: string }> = [];
+  link.on("message", (raw) => frames.push(JSON.parse(String(raw))));
+  t.after(async () => {
+    hub.stop();
+    link.terminate();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
+  });
+  await until(() => frames.some((frame) => frame.type === "config"));
+
+  await db.rows(`insert into projects (id, name, slug) values ('proj_1', 'One', 'one')`);
+  await db.rows(`insert into runtimes (id, name, token, approval_state) values ('rt_link', 'rt_link', 'secret', 'approved')`);
+  await queueRun(db, "run_link");
+  const hello = {
+    type: "hello",
+    runtimeId: "rt_link",
+    token: "secret",
+    capabilities: { adapters: ["scripted"], models: [], cwdWorktrees: true, maxConcurrent: 2, protocol: 2, workspaces: ["shared"] },
+  };
+  // hello.ok goes out before `connected`, so the probe answer can trail it immediately.
+  link.send(JSON.stringify({ type: "connected", conn: 1, runtimeId: "rt_link", approved: true, text: JSON.stringify(hello) }));
+  link.send(JSON.stringify({ type: "message", conn: 1, text: JSON.stringify({ type: "workspace.probe", installId: "install_link" }) }));
+
+  await until(() => frames.some((frame) => frame.type === "send" && frame.conn === 1 && JSON.parse(String(frame.text)).type === "lease"));
 });

@@ -10,7 +10,7 @@ export class DesignTurnSource implements TurnSource {
 
   constructor(private db: Db, private design: DesignAgentService) {}
 
-  get activeCount() { return this.design.activeCount; }
+  activeTotal() { return this.design.activeCount; }
   activeForRuntime(runtimeId: string) { return this.design.activeForRuntime(runtimeId); }
 
   claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {

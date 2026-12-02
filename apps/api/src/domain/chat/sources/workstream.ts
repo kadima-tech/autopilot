@@ -17,7 +17,17 @@ import { leaseCredentialFor, runtimeVaultAccess } from "../../harness-credential
 import { leaseProjectFiles, localSeedFor } from "../../project-vault";
 import { issueBrokerCapability, resolveBilling } from "../../credential-broker";
 import { newId } from "../../ids";
-import { StaleLeaseError } from "../../lease-fence";
+import {
+  activeLeaseCount,
+  expireLapsedLeases,
+  fenceLease,
+  lapseLease,
+  LEASE_TTL,
+  leaseForGitToken,
+  leaseHolder,
+  renewLease,
+  type Lease,
+} from "../../lease-fence";
 import {
   decideUnpushedClaim,
   decideWorkspaceClaim,
@@ -66,19 +76,6 @@ import {
 
 type Row = Record<string, any>;
 
-interface Lease {
-  leaseId: string;
-  runId: string;
-  runtimeId: string;
-  workstreamId: string;
-  epoch: number;
-  expiresAt: number;
-  /** Set for a `git` transport lease on a mirror workstream: what its token may read and write. */
-  git?: LeaseGitMirror;
-  /** The worker process that holds it; a restarted process must not adopt it. */
-  incarnation?: string;
-}
-
 export const WORKSTREAM_LEASE_TTL_MS = 60000;
 
 /** Why a queued run waits when its repository's vault files cannot be opened by the connected computers. */
@@ -105,15 +102,18 @@ export async function failUnleasedRun(
 }
 
 /**
- * Workstream turns are runs. Their lease lives in memory (mirrored in the
- * leases table) and is renewed by any traffic; the git, worktree and session
- * lifecycle stays here and in CommandService.
+ * Workstream turns are runs. Their lease is a `leases` row (`lease-fence.ts`),
+ * renewed by any traffic; the git, worktree and session lifecycle stays here
+ * and in CommandService. With `serverOwnsLeases` the Rust server renews,
+ * expires, adopts and rebuilds them, and this source only grants and ends them.
  */
 export class WorkstreamTurnSource implements TurnSource {
   readonly surface = "workstream" as const;
   readonly handles = ["workstream"] as const;
-  private leases = new Map<string, Lease>();
   private inFlight = new Set<string>();
+  /** Runs this process rebuilt at boot, so a second pass does not record them twice. */
+  private recovered = new Set<string>();
+  serverOwnsLeases = false;
 
   constructor(
     private db: Db,
@@ -124,12 +124,12 @@ export class WorkstreamTurnSource implements TurnSource {
     private memory?: MemoryService,
   ) {}
 
-  get activeCount() { return this.leases.size; }
-  activeForRuntime(runtimeId: string) { return [...this.leases.values()].filter((lease) => lease.runtimeId === runtimeId).length; }
+  activeTotal() { return activeLeaseCount(this.db); }
+  activeForRuntime(runtimeId: string) { return activeLeaseCount(this.db, runtimeId); }
 
-  /** The runtime holding a run's lease, if this process granted or adopted it. */
-  holder(runId: string): string | null {
-    return this.leases.get(runId)?.runtimeId ?? null;
+  /** The runtime holding a run's lease. */
+  holder(runId: string): Promise<string | null> {
+    return leaseHolder(this.db, runId);
   }
 
   private interruptedEvent(checkpoint: RunCheckpoint, reason: string, recoverable: boolean, leaseKept: boolean): EventInput {
@@ -206,7 +206,6 @@ export class WorkstreamTurnSource implements TurnSource {
   /** Make one run's lease unusable, then resume it or park it. */
   private async interruptLease(run: Row, reason: string): Promise<boolean> {
     await this.db.rows(`update leases set status = 'expired' where run_id = $1 and status = 'active'`, [run.id]);
-    this.leases.delete(String(run.id));
     const { checkpoint, recoverable } = await this.noteInterruption(run, reason);
     if (recoverable) await this.requeueRun(run);
     else await this.parkRun(run, checkpoint, reason);
@@ -227,26 +226,14 @@ export class WorkstreamTurnSource implements TurnSource {
     );
   }
 
-  private fence(runtimeId: string, msg: LeaseFence): Lease {
-    const lease = this.leases.get(msg.runId);
-    if (!lease || lease.leaseId !== msg.leaseId || lease.epoch !== msg.epoch || lease.runtimeId !== runtimeId) {
-      throw new StaleLeaseError(`stale lease epoch for run ${msg.runId}`);
-    }
-    // A streaming run is alive even if its heartbeat timer is late; renew on
-    // any traffic so a busy worker is not declared dead mid-run.
-    lease.expiresAt = Date.now() + WORKSTREAM_LEASE_TTL_MS;
-    return lease;
-  }
-
   async onHeartbeat(runtimeId: string, msg: LeaseFence) {
-    const lease = this.fence(runtimeId, msg);
+    const lease = await fenceLease(this.db, runtimeId, msg);
     await this.noteResumed(lease);
-    await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [lease.leaseId]);
     await this.db.rows(`update runtimes set last_seen = now() where id = $1`, [runtimeId]);
   }
 
   async onEvent(runtimeId: string, msg: LeaseEventMessage) {
-    const lease = this.fence(runtimeId, msg);
+    const lease = await fenceLease(this.db, runtimeId, msg);
     await this.noteResumed(lease);
     const reported = msg.event;
     const payload = { runId: msg.runId, ...(reported.payload as Record<string, unknown>) };
@@ -285,21 +272,19 @@ export class WorkstreamTurnSource implements TurnSource {
    * token works, so a lease that completed, expired or was re-granted (a new
    * epoch gets a new token) can no longer fetch or push.
    */
-  authorizeGit(token: string, repoId: string): GitGrant | null {
-    const now = Date.now();
-    for (const lease of this.leases.values()) {
-      if (!lease.git || !sameToken(lease.git.token, token)) continue;
-      if (lease.git.repoId !== repoId || lease.expiresAt <= now) return null;
-      const branchRef = `refs/heads/${lease.git.branch}`;
-      return {
-        repoId,
-        runId: lease.runId,
-        branchRef,
-        readRefs: [branchRef, ...(lease.git.baseRef ? [lease.git.baseRef] : []), lease.git.pushRef],
-        pushRef: lease.git.pushRef,
-      };
-    }
-    return null;
+  async authorizeGit(token: string, repoId: string): Promise<GitGrant | null> {
+    const found = await leaseForGitToken(this.db, token);
+    const git = found?.lease.git;
+    if (!found || !git || !sameToken(git.token, token)) return null;
+    if (git.repoId !== repoId || !found.live) return null;
+    const branchRef = `refs/heads/${git.branch}`;
+    return {
+      repoId,
+      runId: found.lease.runId,
+      branchRef,
+      readRefs: [branchRef, ...(git.baseRef ? [git.baseRef] : []), git.pushRef],
+      pushRef: git.pushRef,
+    };
   }
 
   /**
@@ -330,10 +315,9 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   async onComplete(runtimeId: string, msg: LeaseCompleteMessage): Promise<ChatRef> {
-    const lease = this.fence(runtimeId, msg);
+    // Ended first: the token stops working before the pushed ref is read.
+    const lease = await fenceLease(this.db, runtimeId, msg, true);
     await this.noteResumed(lease);
-    // Dropped first: the token stops working before the pushed ref is read.
-    this.leases.delete(msg.runId);
     let { status, error } = msg;
     // A forge workspace has no `lease.git`: its commits are already on the forge.
     if (lease.git) {
@@ -343,7 +327,6 @@ export class WorkstreamTurnSource implements TurnSource {
         error = error ? `${error}\n${refused}` : refused;
       }
     }
-    await this.db.rows(`update leases set status = 'completed' where id = $1`, [lease.leaseId]);
     await this.commands.completeRun(msg.runId, status, msg.summary ?? "", error, msg.usage ?? null, {
       headSha: msg.headSha,
       diffStat: msg.diffStat,
@@ -356,23 +339,15 @@ export class WorkstreamTurnSource implements TurnSource {
     return { surface: "workstream", id: lease.workstreamId };
   }
 
-  private leaseGit(value: unknown): LeaseGitMirror | undefined {
-    try {
-      const parsed = typeof value === "string" ? JSON.parse(value) : value;
-      return parsed && typeof parsed === "object" ? (parsed as LeaseGitMirror) : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   async adopt(runtimeId: string, incarnation?: string | null, activeRuns?: string[] | null): Promise<number> {
+    if (this.serverOwnsLeases) return 0;
     // A reconnect can arrive after the socket blipped while the adapters kept
     // working; without this, their next event would be rejected as a stale
     // lease and the work would be thrown away. A process is allowed to adopt
     // only work its own incarnation was granted: a restarted worker has no
     // running children, so adopting for it would strand the run until expiry.
     const inFlight = await this.db.rows<Row>(
-      `select l.id as lease_id, l.run_id, l.epoch, l.expires_at, l.git as lease_git,
+      `select l.id as lease_id, l.run_id, l.expires_at <= now() as lapsed,
               l.runtime_incarnation as lease_incarnation, r.*
          from leases l
          join runs r on r.id = l.run_id
@@ -393,21 +368,11 @@ export class WorkstreamTurnSource implements TurnSource {
         await this.interruptLease(row, "the worker no longer has this run in flight");
         continue;
       }
-      if (this.leases.has(String(row.run_id))) continue;
-      if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) {
+      if (row.lapsed) {
         await this.interruptLease(row, "the lease expired while the worker was away");
         continue;
       }
-      this.leases.set(String(row.run_id), {
-        leaseId: String(row.lease_id),
-        runId: String(row.run_id),
-        runtimeId,
-        workstreamId: String(row.workstream_id),
-        epoch: Number(row.epoch),
-        expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
-        ...(row.lease_git ? { git: this.leaseGit(row.lease_git) } : {}),
-        ...(leaseIncarnation ? { incarnation: leaseIncarnation } : {}),
-      });
+      await renewLease(this.db, String(row.lease_id));
       adopted += 1;
     }
     return adopted;
@@ -425,19 +390,19 @@ export class WorkstreamTurnSource implements TurnSource {
       return stopping;
     });
     if (!run) return null;
-    return { runtimeId: this.holder(turnId), released: false };
+    return { runtimeId: await this.holder(turnId), released: false };
   }
 
   /**
-   * A platform restart forgets the in-memory leases while the database still
-   * says "leased"/"running". Rebuild the leases so the same worker process can
-   * adopt them, and record the interruption in each run's log. A lease that
-   * has no live row cannot be adopted and is requeued (or parked) now.
+   * After a platform restart, give every in-flight run's lease a fresh TTL so
+   * the same worker process can adopt it, and record the interruption in each
+   * run's log. A run with no active lease cannot be adopted and is requeued
+   * (or parked) now.
    */
   async recover(reason = "the platform restarted while this run was in flight"): Promise<number> {
+    if (this.serverOwnsLeases) return 0;
     const active = await this.db.rows<Row>(
-      `select r.*, l.id as lease_id, l.epoch as lease_epoch, l.expires_at as lease_expires_at, l.git as lease_git,
-              l.runtime_incarnation as lease_incarnation
+      `select r.*, l.id as lease_id
          from runs r
          left join leases l on l.id = (
            select id from leases where run_id = r.id and status = 'active' order by created_at desc limit 1
@@ -446,26 +411,15 @@ export class WorkstreamTurnSource implements TurnSource {
     );
     let marked = 0;
     for (const run of active) {
-      // Idempotent within one process: an already rehydrated lease is this run.
-      if (this.leases.has(String(run.id))) continue;
+      if (this.recovered.has(String(run.id))) continue;
       if (!run.lease_id) {
         await this.interruptLease(run, reason);
         marked += 1;
         continue;
       }
       await this.noteInterruption(run, reason, true);
-      await this.db.rows(`update leases set expires_at = now() + interval '60 seconds' where id = $1`, [run.lease_id]);
-      const git = run.lease_git ? this.leaseGit(run.lease_git) : undefined;
-      this.leases.set(String(run.id), {
-        leaseId: String(run.lease_id),
-        runId: String(run.id),
-        runtimeId: String(run.runtime_id),
-        workstreamId: String(run.workstream_id),
-        epoch: Number(run.lease_epoch ?? 0),
-        expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
-        ...(git ? { git } : {}),
-        ...(run.lease_incarnation ? { incarnation: String(run.lease_incarnation) } : {}),
-      });
+      await renewLease(this.db, String(run.lease_id));
+      this.recovered.add(String(run.id));
       marked += 1;
     }
     if (marked > 0) this.store.bus.emit("message", { kind: "runtime" });
@@ -476,14 +430,14 @@ export class WorkstreamTurnSource implements TurnSource {
     const ended: EndedTurn[] = [];
     // A run paused on a usage limit continues here once the limit has reset, on the dispatcher's own tick.
     if (await this.commands.continuePausedRuns?.()) this.store.bus.emit("message", { kind: "runtime" });
-    if (this.leases.size === 0) return ended;
-    const now = Date.now();
-    for (const [runId, lease] of [...this.leases.entries()]) {
-      if (lease.expiresAt > now) continue;
-      this.leases.delete(runId);
-      const run = await this.db.one<Row>(`select * from runs where id = $1`, [runId]);
-      if (!run || run.status === "completed" || run.status === "failed" || run.status === "cancelled") continue;
-      await this.db.rows(`update leases set status = 'expired' where id = $1`, [lease.leaseId]);
+    if (this.serverOwnsLeases) return ended;
+    for (const lease of await expireLapsedLeases(this.db)) {
+      // A newer lease of the same run is its current one; an older row lapsing changes nothing.
+      const run = await this.db.one<Row>(
+        `select r.*, exists (select 1 from leases where run_id = r.id and status = 'active') as held from runs r where r.id = $1`,
+        [lease.runId],
+      );
+      if (!run || run.held || run.status === "completed" || run.status === "failed" || run.status === "cancelled") continue;
       await this.interruptLease(run, "lease expired — worker stopped heartbeating");
       ended.push({ runtimeId: lease.runtimeId, ref: { surface: "workstream", id: String(run.workstream_id) } });
       this.store.bus.emit("message", { kind: "runtime" });
@@ -491,15 +445,14 @@ export class WorkstreamTurnSource implements TurnSource {
     return ended;
   }
 
-  /** Let a run's in-memory lease lapse on the next pass; for tests that cannot wait a minute. */
-  expireNow(runId: string) {
-    const lease = this.leases.get(runId);
-    if (lease) lease.expiresAt = 0;
+  /** Let a run's lease lapse on the next pass; for tests that cannot wait a minute. */
+  expireNow(runId: string): Promise<void> {
+    return lapseLease(this.db, runId);
   }
 
-  /** Forget the in-memory leases, the way a fresh API process starts (tests). */
+  /** Forget which runs this process rebuilt, the way a fresh API process starts (tests). */
   forgetLeases() {
-    this.leases.clear();
+    this.recovered.clear();
   }
 
   async claimNext(runtimeId: string, adapters: string[], options: ClaimOptions = { transport: "shared" }): Promise<LeaseGrant | null> {
@@ -526,7 +479,7 @@ export class WorkstreamTurnSource implements TurnSource {
     );
     const forgeAccess = new Map<string, Promise<{ provider: boolean; credential: boolean }>>();
     for (const run of candidates) {
-      if (this.inFlight.has(run.id) || this.leases.has(run.id)) continue;
+      if (this.inFlight.has(run.id)) continue;
       if (busy.has(String(run.workstream_id))) continue;
       if (adapters.length > 0 && !adapters.includes(run.adapter)) continue;
       if (run.status === "recovering") {
@@ -588,7 +541,7 @@ export class WorkstreamTurnSource implements TurnSource {
         busy.add(String(run.workstream_id));
         return await this.grant(runtimeId, run, options, resolved.credential, claim.mode);
       } catch (err) {
-        this.leases.delete(run.id);
+        await this.db.rows(`update leases set status = 'expired' where run_id = $1 and status = 'active'`, [run.id]);
         const error = err instanceof Error ? err.message : String(err);
         // A design-gated run without its design is a named state, not a lease fault.
         if (err instanceof DesignMissingError) await failUnleasedRun(this.db, this.store, run, error, error, err.code);
@@ -1105,15 +1058,13 @@ export class WorkstreamTurnSource implements TurnSource {
       runtimeId,
       workstreamId: wsId,
       epoch,
-      expiresAt: Date.now() + WORKSTREAM_LEASE_TTL_MS,
       ...(gitLease && gitLease.mode !== "forge" ? { git: gitLease } : {}),
       ...(options.incarnation ? { incarnation: options.incarnation } : {}),
     };
-    this.leases.set(run.id, leaseState);
 
     await this.db.rows(
       `insert into leases (id, run_id, runtime_id, epoch, expires_at, tool_token, runtime_incarnation, git)
-       values ($1,$2,$3,$4, now() + interval '30 seconds', $5, $6, $7::jsonb)`,
+       values ($1,$2,$3,$4, now() + interval '${LEASE_TTL}', $5, $6, $7::jsonb)`,
       [
         leaseId,
         run.id,

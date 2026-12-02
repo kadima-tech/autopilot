@@ -10,7 +10,7 @@ export class PlanningTurnSource implements TurnSource {
 
   constructor(private db: Db, private planning: PlanningService) {}
 
-  get activeCount() { return this.planning.activeCount; }
+  activeTotal() { return this.planning.activeCount; }
   activeForRuntime(runtimeId: string) { return this.planning.activeForRuntime(runtimeId); }
 
   claimNext(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<LeaseGrant | null> {

@@ -47,16 +47,15 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
 }
 
 /// Every runtime, oldest first, with the runs it holds leases for now.
-pub async fn list(db: &PgPool) -> sqlx::Result<Vec<RuntimeView>> {
-    sqlx::query(
+pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
+    crate::plugins::refresh_harness_registry(db).await?;
+    let rows = sqlx::query(
         "select rt.*, (select count(*)::int from leases l where l.runtime_id = rt.id and l.status = 'active') as active_runs
            from runtimes rt order by rt.created_at asc",
     )
     .fetch_all(db)
-    .await?
-    .iter()
-    .map(view)
-    .collect()
+    .await?;
+    Ok(rows.iter().map(view).collect::<sqlx::Result<_>>()?)
 }
 
 /// Set how many agents a computer runs at once; `None` returns it to its

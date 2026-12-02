@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-104 command types, 31 of them served by Rust.
+104 command types, 44 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -64,7 +64,7 @@ Served by the TypeScript API.
 
 ### run.cancel
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ Served by the TypeScript API.
 
 ### run.message
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -281,7 +281,7 @@ Create or replace the install's credential vault.
 
 The native app creates the vault key, recovery key and every wrapped copy; the control plane stores only the recovery ciphertext and the sealed envelopes. Re-sending the same vault is idempotent for a reconnect.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -301,7 +301,7 @@ Served by the TypeScript API.
 
 Add wrapped copies after a fresh-device recovery or a newly approved runtime.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -317,7 +317,7 @@ Attach an encrypted credential to a harness profile.
 
 There is deliberately no plaintext field: the only accepted value is the AEAD envelope the native app produced.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -335,7 +335,7 @@ Rotate the vault key in one atomic write.
 
 The native app decrypts every credential under the old key, generates a new vault key, re-encrypts every credential, seals the new key to every remaining approved device and re-wraps it for recovery. Only envelopes travel here; neither key nor plaintext ever reaches the control plane.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -369,7 +369,7 @@ Served by the TypeScript API.
 
 Store one local configuration file in the project vault, or replace the one at that path. Ciphertext only: the native app encrypted it under the vault key with `projectVaultAad`.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -388,7 +388,7 @@ Served by the TypeScript API.
 
 ### project.vault.file.remove
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -399,7 +399,7 @@ Served by the TypeScript API.
 
 Record where a repository is checked out on one computer.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -473,7 +473,7 @@ Attach a repository that already exists in another project.
 
 Importing a multi-repository product can leave one project per checkout. Assigning the repository row (rather than cloning it again) lets the user group those checkouts after the fact; the workstreams follow the repository.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -484,7 +484,7 @@ Served by the TypeScript API.
 
 Detach a repository. A repository with workstreams is kept: deleting it would silently orphan branches and history.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -924,7 +924,7 @@ Served by the Rust server.
 
 ### projectNote.promote
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -995,7 +995,7 @@ Served by the Rust server.
 
 A person edits an initiative: rename it, change an owner, add or remove an item, complete or reopen with linked evidence, or sign it off. The same rules as the PM's `initiative` tool decide it; only a person signs off.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

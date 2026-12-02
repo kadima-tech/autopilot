@@ -1,7 +1,8 @@
 //! Installed plugins and the workspace layout. Port of `listPlugins`,
 //! `loadWorkspace`, `saveLayout` and `resetLayout` in
 //! `apps/api/src/domain/workspace.ts`. Installing and enabling plugins is
-//! still the TypeScript API's: it starts and stops their code.
+//! still the TypeScript API's: it starts and stops their code, and publishes
+//! how each one's server half is doing (`plugins_in_effect`).
 
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::workspace::{builtin_plugins, default_layout, resolve_layout, with_new_defaults, InstalledPlugin, Layout, PluginManifest, WorkspaceConfig};
@@ -62,6 +63,20 @@ pub async fn load_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
         .map_or_else(|| default_layout().clone(), |saved| with_new_defaults(&saved));
     let resolved = resolve_layout(&layout, &plugins);
     Ok(WorkspaceConfig { plugins, layout, resolved, revision: row.map_or(0, |(_, revision)| i64::from(revision)) })
+}
+
+/// The workspace a client loads (`GET /api/workspace`): each plugin with how
+/// its server half is doing and what it provides, as the last reload published.
+pub async fn served_workspace(db: &PgPool) -> sqlx::Result<WorkspaceConfig> {
+    let mut workspace = load_workspace(db).await?;
+    let mut published = crate::plugins::plugins_in_effect(db).await?.plugins;
+    for plugin in &mut workspace.plugins {
+        if let Some(state) = published.shift_remove(&plugin.manifest.id) {
+            plugin.server = state.server;
+            plugin.provides = state.provides;
+        }
+    }
+    Ok(workspace)
 }
 
 /// Bump the one revision clients compare against, storing `layout` when it

@@ -73,7 +73,7 @@ export class SupervisorAgent implements TurnSource {
   constructor(private db: Db, private store: EventStore, private overview: () => Promise<SupervisorOverview>, private dataDir: string, private threads?: AgentThreads) {}
   attachVoice(voice: VoiceTurns) { this.voice = voice; }
   get voiceTurns() { return this.voice; }
-  get activeCount() { return this.active.size; }
+  activeTotal() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
 
   /** `turnData` is what the voice chat's fast tiers recorded before handing the message to the agent. */

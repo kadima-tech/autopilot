@@ -24,7 +24,7 @@ function fakeSource(surface: TurnSource["surface"], queue: string[], fail = fals
   return {
     surface,
     handles: surface === "node" ? [] : [surface],
-    activeCount: 0,
+    activeTotal: () => 0,
     activeForRuntime: () => 0,
     async claimNext() {
       if (fail) throw new Error(`${surface} is broken`);
@@ -239,11 +239,11 @@ test("workstream source: one run per workstream, in-memory fence, cancel waits f
   assert.deepEqual(f.completed, ["r1"]);
 
   assert.deepEqual(await source.cancel("r3"), { runtimeId: "rt", released: false });
-  assert.equal(source.holder("r3"), "rt", "the lease stays until the worker reports the cancellation");
+  assert.equal(await source.holder("r3"), "rt", "the lease stays until the worker reports the cancellation");
 
   const third = (await source.claimNext("rt", ["scripted"]))!;
   assert.equal(third.runId, "r2");
-  source.expireNow("r2");
+  await source.expireNow("r2");
   assert.deepEqual(await source.expire(), [{ runtimeId: "rt", ref: { surface: "workstream", id: "ws1" } }]);
   assert.equal((await f.db.one(`select status from runs where id = 'r2'`))?.status, "recovering");
   assert.deepEqual(

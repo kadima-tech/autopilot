@@ -28,6 +28,7 @@ mod tools;
 mod usage;
 mod vault;
 mod worker;
+mod workspace;
 mod workstreams;
 
 use axum::Router;
@@ -62,6 +63,7 @@ pub fn router() -> Router<AppState> {
         .merge(tools::routes())
         .merge(usage::routes())
         .merge(vault::routes())
+        .merge(workspace::routes())
         .merge(workstreams::routes())
         .merge(worker::link_routes())
 }

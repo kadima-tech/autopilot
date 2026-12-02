@@ -692,7 +692,7 @@ async fn commands(server: &Server) -> Vec<String> {
     check.same("POST", "/api/commands", Some(json!({ "type": "app.settings.update" }))).await;
     check.same("GET", "/api/settings", None).await;
 
-    // Layouts, starting from the stored one (`GET /api/workspace` is still TypeScript's).
+    // Layouts, starting from the stored one.
     let workspace = server.call(Side::Rust, "GET", "/api/workspace", None).await;
     assert_eq!(workspace.0, 200, "{}", workspace.1);
     let layout = workspace.1["layout"].clone();

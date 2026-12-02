@@ -251,7 +251,7 @@ export class WorkerHub {
    * The hub used to poll the database every 400ms, even with nothing queued.
    * Dispatch is now event-driven: a queued run, a worker connecting, or a
    * lease finishing wakes it. The only recurring timer is a once-a-second
-   * in-memory lease-expiry check while a lease is actually held.
+   * lease-expiry check while a lease is actually held.
    */
   private readonly onStoreMessage = (msg: StreamMessage) => {
     if ((msg.kind === "event" && msg.event.type === "run.queued") || msg.kind === "planning" || msg.kind === "design" || msg.kind === "board") this.wake();
@@ -294,13 +294,29 @@ export class WorkerHub {
   }
 
   /** Let a workstream run's lease lapse on the next pass (tests). */
-  expireLeaseNow(runId: string) {
-    this.workstream.expireNow(runId);
+  expireLeaseNow(runId: string): Promise<void> {
+    return this.workstream.expireNow(runId);
   }
 
-  /** Forget in-memory leases, as a fresh API process starts (tests). */
+  /** Forget what this process rebuilt at boot, as a fresh API process starts (tests). */
   forgetLeases() {
     this.workstream.forgetLeases();
+  }
+
+  /**
+   * The Rust server holds the sockets and owns the workstream leases' renewal,
+   * expiry, adoption and rebuild at boot; this hub still grants and ends them.
+   * Set before `recover`.
+   */
+  useServerLeases() {
+    this.workstream.serverOwnsLeases = true;
+  }
+
+  /** Every turn one runtime holds, on every source. */
+  private async activeOn(runtimeId: string): Promise<number> {
+    let total = 0;
+    for (const source of this.sources) total += await source.activeForRuntime(runtimeId);
+    return total;
   }
 
   /**
@@ -321,8 +337,8 @@ export class WorkerHub {
   }
 
   /** Authorise a request to the git endpoint by its lease token. */
-  authorizeGit(token: string, repoId: string): GitGrant | null {
-    return this.workstream.authorizeGit(token, repoId) ?? this.checkoutLeases.authorizeGit(token, repoId);
+  async authorizeGit(token: string, repoId: string): Promise<GitGrant | null> {
+    return (await this.workstream.authorizeGit(token, repoId)) ?? this.checkoutLeases.authorizeGit(token, repoId);
   }
 
   /** The approved, connected runtimes a Verify step can run on. */
@@ -370,7 +386,9 @@ export class WorkerHub {
           this.link?.config({ workspaceProbe: this.workspaceProbe?.path ?? null, heartbeatMs: HEARTBEAT_MS });
           this.link?.plugins(this.workerPlugins());
         },
-        connected: (socket, approved, hello) => void this.onLinkedHello(socket, approved, hello),
+        connected: (socket, approved, hello) => {
+          socket.registered = this.onLinkedHello(socket, approved, hello);
+        },
         message: (socket, text) => {
           if (socket.runtimeId) void this.onWorkerFrame(socket, socket.runtimeId, text);
         },
@@ -383,6 +401,7 @@ export class WorkerHub {
         closed: (socket) => {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
         },
+        released: (runtimeId, workstreamId) => this.turnEnded({ runtimeId, ref: { surface: "workstream", id: workstreamId } }),
       });
     } else {
       this.wss = new WebSocketServer({ server, path: "/api/worker" });
@@ -451,8 +470,8 @@ export class WorkerHub {
     this.wake();
   }
 
-  cancelRun(runId: string) {
-    const runtimeId = this.workstream.holder(runId);
+  async cancelRun(runId: string): Promise<void> {
+    const runtimeId = await this.workstream.holder(runId);
     if (!runtimeId) return;
     const entry = this.sockets.get(runtimeId);
     if (entry && entry.ws.readyState === WebSocket.OPEN) {
@@ -471,7 +490,7 @@ export class WorkerHub {
     const ended = await source.cancel(turnId);
     if (!ended) return null;
     if (ended.released) this.releaseCancelled(turnId, ended.runtimeId);
-    else this.cancelRun(turnId);
+    else await this.cancelRun(turnId);
     return ended;
   }
 
@@ -918,6 +937,7 @@ export class WorkerHub {
     } catch {
       return;
     }
+    await socket.registered;
     try {
       await this.onWorkerMessage(socket, runtimeId, msg);
     } catch (err) {
@@ -944,7 +964,7 @@ export class WorkerHub {
     this.sockets.set(msg.runtimeId, {
       runtimeId: msg.runtimeId,
       ws,
-      active: existing?.active ?? this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0),
+      active: existing?.active ?? (await this.activeOn(msg.runtimeId)),
       max: agentsPerComputer(runtime?.max_concurrent, msg.capabilities, process.env.AUTOPILOT_MAX_CONCURRENT_RUNS),
       mode: existing?.ws === ws ? existing.mode : this.workspaceProbe === null ? "shared" : null,
       transports: advertisedTransports(msg.capabilities as Record<string, unknown>),
@@ -977,8 +997,9 @@ export class WorkerHub {
     // or a run the worker finished while disconnected). The slot count is
     // derived from the live leases, not carried over from the old socket,
     // or the replacement worker would look busy forever.
+    const active = await this.activeOn(msg.runtimeId);
     const live = this.sockets.get(msg.runtimeId);
-    if (live) live.active = this.sources.reduce((total, source) => total + source.activeForRuntime(msg.runtimeId), 0);
+    if (live) live.active = active;
     if (adopted > 0) {
       console.warn(`[api] worker ${msg.runtimeId} re-adopted ${adopted} in-flight run(s)`);
     }
@@ -1111,7 +1132,7 @@ export class WorkerHub {
     // worker is usually still running its adapters. Keep the leases and let the
     // TTL decide — a reconnect re-adopts them (see the hello handler), and only
     // a worker that stays away long enough loses its runs.
-    const owned = this.workstream.activeForRuntime(runtimeId);
+    const owned = await this.workstream.activeForRuntime(runtimeId);
     if (owned > 0) {
       console.warn(
         `[api] worker ${runtimeId} disconnected with ${owned} run(s) in flight; keeping leases for ${Math.round(WORKSTREAM_LEASE_TTL_MS / 1000)}s`,
@@ -1405,6 +1426,10 @@ export class WorkerHub {
    * only the limit, which this side keeps, is reread.
    */
   async onRuntimeControl(message: RuntimeControlMessage): Promise<void> {
+    if (message.action === "cancel-run") {
+      await this.cancelRun(message.runId);
+      return;
+    }
     if (message.action === "push-vault") {
       if (!this.link) await this.pushVault();
       return;
@@ -1464,12 +1489,7 @@ export class WorkerHub {
         } catch (err) {
           console.warn(`[api] expiring ${source.surface} turns failed: ${err instanceof Error ? err.message : String(err)}`);
         }
-        for (const turn of ended) {
-          const entry = this.sockets.get(turn.runtimeId);
-          if (entry) entry.active = Math.max(0, entry.active - 1);
-          if (turn.ref) this.chatChanged(turn.ref);
-          this.dispatchPending = true;
-        }
+        for (const turn of ended) this.turnEnded(turn, false);
       }
       if (this.dispatchPending) {
         this.dispatchPending = false;
@@ -1487,8 +1507,22 @@ export class WorkerHub {
       this.ticking = false;
     }
     if (this.stopped) return;
-    if (this.sources.some((source) => source.activeCount > 0)) this.schedule(1000);
+    if (await this.anyActive()) this.schedule(1000);
     else if (this.dispatchPending) this.schedule(0);
+  }
+
+  /** A turn's lease ran out: its slot is free and its chat changed. */
+  private turnEnded(turn: EndedTurn, wake = true) {
+    const entry = this.sockets.get(turn.runtimeId);
+    if (entry) entry.active = Math.max(0, entry.active - 1);
+    if (turn.ref) this.chatChanged(turn.ref);
+    this.dispatchPending = true;
+    if (wake) this.schedule(0);
+  }
+
+  private async anyActive(): Promise<boolean> {
+    for (const source of this.sources) if ((await source.activeTotal()) > 0) return true;
+    return false;
   }
 
   /** Close out workstream runs no live worker can still be executing (boot). */

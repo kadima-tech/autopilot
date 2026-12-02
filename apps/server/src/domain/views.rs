@@ -1,8 +1,9 @@
 //! Read models. Port of `listHarnessViews`, `listProjectViews`,
-//! `loadProjectView`, `loadWorkstreamView` and `listWorkstreamViews` in
-//! `apps/api/src/domain/views.ts`, which keeps its own copies for its
-//! in-process callers (commands answering with a project, planning, the MCP
-//! endpoint, the board, the stream and the snapshot).
+//! `loadProjectView`, `loadWorkstreamView`, `listWorkstreamViews` and
+//! `loadSnapshot` in `apps/api/src/domain/views.ts`, which keeps its own
+//! copies for its in-process callers (commands answering with a project,
+//! planning, the MCP endpoint, the board and the stream, which opens with a
+//! snapshot).
 
 use std::collections::{HashMap, HashSet};
 
@@ -369,7 +370,7 @@ fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
 }
 
 /// `parseStoredChange`: the cached provider reading, with `draft` defaulted.
-fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
+pub fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
     let mut record = stored_record(value)?;
     let well_formed = record.get("provider").is_some_and(Value::is_string)
         && record.get("number").is_some_and(Value::is_number)
@@ -640,4 +641,15 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String]) -> anyhow::
 /// One project with its repository collection.
 pub async fn load_project_view(db: &PgPool, id: &str) -> anyhow::Result<Option<ProjectView>> {
     Ok(list_project_views(db, &[id.to_string()]).await?.into_iter().next())
+}
+
+/// What a client opens with: the event cursor, the projects, the open
+/// workstreams and the computers.
+pub async fn load_snapshot(db: &PgPool) -> anyhow::Result<Value> {
+    crate::plugins::refresh_harness_registry(db).await?;
+    let cursor: i32 = sqlx::query_scalar("select coalesce(max(seq), 0)::int from events").fetch_one(db).await?;
+    let projects = list_project_views(db, &[]).await?;
+    let workstreams = list_workstream_views(db, false).await?;
+    let runtimes = crate::domain::runtimes::list(db).await?;
+    Ok(json!({ "cursor": cursor, "projects": projects, "workstreams": workstreams, "runtimes": runtimes, "now": iso(chrono::Utc::now()) }))
 }

@@ -346,7 +346,7 @@ function runIsLive(status: unknown): boolean {
 }
 
 interface RuntimeSink {
-  cancelRun(runId: string): void;
+  cancelRun(runId: string): void | Promise<void>;
   installSandbox(runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   refreshModels(harnessId?: string, runtimeId?: string): Promise<{ ok: boolean; detail: string }>;
   installHarness(runtimeId: string, harnessId: string): Promise<{ ok: boolean; detail: string }>;
@@ -3540,7 +3540,7 @@ export class CommandService {
       );
       if (cancelling) append([{ type: "run.cancelled", payload: { runId, reason } }]);
     });
-    this.hub?.cancelRun(runId);
+    await this.hub?.cancelRun(runId);
     return { ok: true };
   }
 
@@ -3552,7 +3552,7 @@ export class CommandService {
    */
   private async stopForSteering(workstreamId: string, runId: string, actorId: string): Promise<void> {
     this.interrupted.add(runId);
-    this.hub?.cancelRun(runId);
+    await this.hub?.cancelRun(runId);
     await this.store.transact(workstreamId, actorId, async (tx, append) => {
       const stopping = await tx.one<Row>(
         `update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id`,

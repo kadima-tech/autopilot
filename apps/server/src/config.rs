@@ -28,9 +28,9 @@ pub struct Config {
     pub worker_hub: WorkerHubMode,
 }
 
-/// `rust` (the default): this server holds `/api/worker` and links to the
-/// TypeScript hub for the runs. `typescript`: the socket is forwarded to the
-/// TypeScript hub, as before; the fallback needs only a restart.
+/// `typescript` (the default): the socket is forwarded to the TypeScript hub,
+/// as before. `rust`: this server holds `/api/worker` and links to the
+/// TypeScript hub for the runs; switching needs only a restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerHubMode {
     Rust,
