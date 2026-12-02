@@ -3,10 +3,11 @@
 //! under one runtime id), keeps the `runtimes` row online, sends `hello.ok`
 //! with the vault copy, acts on the operator's decisions and pushes the
 //! vault. It owns the workstream leases' fence, renewal, heartbeats, expiry,
-//! adoption and rebuild at boot (`domain/lease_fence.rs`). Granting a lease,
-//! dispatch, the turn sources, a run's events and completion and the requests
-//! that wait for an answer are still the TypeScript `WorkerHub`'s, which it
-//! reaches over the link; see "The worker hub" in `docs/server.md`.
+//! adoption and rebuild at boot (`domain/lease_fence.rs`), and dispatch
+//! (`domain/dispatch.rs`). Building a grant, the turn sources, a run's events
+//! and completion and the requests that wait for an answer are still the
+//! TypeScript `WorkerHub`'s, which it reaches over the link; see "The worker
+//! hub" in `docs/server.md`.
 //! With `AUTOPILOT_WORKER_HUB=typescript` none of this runs and
 //! `apps/api/src/domain/worker-hub.ts` answers hellos itself.
 
@@ -22,10 +23,11 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::broker_usage_profiles;
+use crate::domain::dispatch;
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
 use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
@@ -72,6 +74,8 @@ struct Live {
     conn: u64,
     approved: bool,
     incarnation: Option<String>,
+    /// The first connection under this id since it was last free: dispatch visits runtimes in this order, as the TypeScript hub visits its map.
+    since: u64,
 }
 
 struct LinkConfig {
@@ -88,6 +92,12 @@ struct State {
     config: Option<LinkConfig>,
     /// The worker halves of the installed plugins, as the TypeScript API last sent them.
     plugins: Value,
+    /// The TypeScript turn sources, in the order dispatch takes them round-robin.
+    sources: Vec<String>,
+    /// Where the next fair claim starts.
+    cursor: usize,
+    /// Link requests waiting for the TypeScript hub's answer.
+    requests: HashMap<u64, oneshot::Sender<Value>>,
 }
 
 pub struct WorkerHub {
@@ -95,8 +105,22 @@ pub struct WorkerHub {
     auth: AuthConfig,
     state: Mutex<State>,
     next_conn: AtomicU64,
+    next_request: AtomicU64,
     ready: watch::Sender<bool>,
+    dispatch_wanted: Notify,
 }
+
+/// The TypeScript hub answered a link request with an error, which it has logged.
+#[derive(Debug)]
+pub struct Answered(String);
+
+impl std::fmt::Display for Answered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Answered {}
 
 /// `preserveLastKnownCatalogs`: the incoming capabilities are authoritative,
 /// except that a harness whose model list failed keeps its last usable list,
@@ -164,7 +188,9 @@ impl WorkerHub {
             auth,
             state: Mutex::new(State { plugins: json!([]), ..State::default() }),
             next_conn: AtomicU64::new(1),
+            next_request: AtomicU64::new(1),
             ready: watch::channel(false).0,
+            dispatch_wanted: Notify::new(),
         })
     }
 
@@ -173,9 +199,7 @@ impl WorkerHub {
     }
 
     fn send(&self, conn: u64, message: &Value) {
-        if let Some(entry) = self.state().conns.get(&conn).filter(|entry| !entry.closing) {
-            let _ = entry.out.send(Out::Text(message.to_string()));
-        }
+        self.send_text(conn, message.to_string());
     }
 
     fn close(&self, conn: u64, code: u16, reason: &str) {
@@ -423,7 +447,8 @@ impl WorkerHub {
         let (heartbeat_ms, workspace_probe) = {
             let mut state = self.state();
             let kept = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
-            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept) });
+            let since = state.live.get(id).map_or(conn, |live| live.since);
+            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since });
             let config = state.config.as_ref();
             (config.map_or(Value::Null, |config| config.heartbeat_ms.clone()), config.and_then(|config| config.workspace_probe.clone()))
         };
@@ -574,6 +599,79 @@ impl WorkerHub {
         self.close(conn, code, reason);
     }
 
+    pub(crate) fn db(&self) -> &PgPool {
+        &self.db
+    }
+
+    pub(crate) fn sources(&self) -> Vec<String> {
+        self.state().sources.clone()
+    }
+
+    pub(crate) fn cursor(&self) -> usize {
+        self.state().cursor
+    }
+
+    pub(crate) fn set_cursor(&self, cursor: usize) {
+        self.state().cursor = cursor;
+    }
+
+    pub(crate) fn send_text(&self, conn: u64, text: String) {
+        if let Some(entry) = self.state().conns.get(&conn).filter(|entry| !entry.closing) {
+            let _ = entry.out.send(Out::Text(text));
+        }
+    }
+
+    /// The approved, open connections, as `(conn, runtime id, incarnation)` in the order dispatch visits them.
+    pub(crate) fn leasing_connections(&self) -> Vec<(u64, String, Option<String>)> {
+        let state = self.state();
+        let mut live: Vec<(&String, &Live)> = state
+            .live
+            .iter()
+            .filter(|(_, live)| live.approved && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+            .collect();
+        live.sort_by_key(|(_, live)| live.since);
+        live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone())).collect()
+    }
+
+    /// Send a request over the link and wait for the TypeScript hub's answer.
+    pub(crate) async fn ask(&self, mut request: Value) -> anyhow::Result<Value> {
+        let id = self.next_request.fetch_add(1, Ordering::SeqCst);
+        request["id"] = json!(id);
+        let (done, answer) = oneshot::channel();
+        {
+            let mut state = self.state();
+            let Some(link) = &state.link else { anyhow::bail!("the TypeScript API is not linked") };
+            if link.send(request.to_string()).is_err() {
+                anyhow::bail!("the TypeScript API is not linked");
+            }
+            state.requests.insert(id, done);
+        }
+        let answer = answer.await.map_err(|_| anyhow::anyhow!("the link to the TypeScript API closed"))?;
+        match answer.get("error").and_then(Value::as_str) {
+            Some(error) => Err(Answered(error.to_string()).into()),
+            None => Ok(answer),
+        }
+    }
+
+    /// Dispatch whenever the TypeScript hub asks for a pass (`wake`), for as long as the server runs.
+    pub async fn run_dispatch(self: Arc<Self>) {
+        loop {
+            self.dispatch_wanted.notified().await;
+            for _ in 0..dispatch::PASSES_PER_WAKE {
+                match dispatch::pass(&self).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => {
+                        // A failed pass must not lose the work it was about to grant.
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        self.dispatch_wanted.notify_one();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     /// Keep the link to the TypeScript API open, reconnecting whenever it drops.
     pub async fn run_link(self: Arc<Self>, authority: String, token: String) {
         let mut warned = false;
@@ -621,6 +719,7 @@ impl WorkerHub {
             let mut state = self.state();
             state.link = None;
             state.config = None;
+            state.requests.clear();
             state.conns.keys().copied().collect()
         };
         for conn in conns {
@@ -633,11 +732,23 @@ impl WorkerHub {
         let conn = frame.get("conn").and_then(Value::as_u64).unwrap_or(0);
         match frame.get("type").and_then(Value::as_str) {
             Some("config") => {
-                self.state().config = Some(LinkConfig {
-                    workspace_probe: frame.get("workspaceProbe").and_then(Value::as_str).map(str::to_string),
-                    heartbeat_ms: frame.get("heartbeatMs").cloned().unwrap_or(Value::Null),
-                });
+                {
+                    let mut state = self.state();
+                    state.config = Some(LinkConfig {
+                        workspace_probe: frame.get("workspaceProbe").and_then(Value::as_str).map(str::to_string),
+                        heartbeat_ms: frame.get("heartbeatMs").cloned().unwrap_or(Value::Null),
+                    });
+                    state.sources = frame.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                }
                 self.ready.send_replace(true);
+                self.dispatch_wanted.notify_one();
+            }
+            Some("wake") => self.dispatch_wanted.notify_one(),
+            Some("dispatch-state" | "grant") => {
+                let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
+                if let Some(waiter) = waiter {
+                    let _ = waiter.send(frame);
+                }
             }
             Some("plugins") => {
                 let approved: Vec<u64> = {
@@ -649,11 +760,7 @@ impl WorkerHub {
                     self.send_plugins(conn);
                 }
             }
-            Some("send") => {
-                if let Some(entry) = self.state().conns.get(&conn).filter(|entry| !entry.closing) {
-                    let _ = entry.out.send(Out::Text(text_or(frame.get("text"), "")));
-                }
-            }
+            Some("send") => self.send_text(conn, text_or(frame.get("text"), "")),
             Some("close") => {
                 let code = frame.get("code").and_then(Value::as_u64).and_then(|code| u16::try_from(code).ok()).unwrap_or(1000);
                 self.close(conn, code, frame.get("reason").and_then(Value::as_str).unwrap_or(""));

@@ -1150,7 +1150,7 @@ test("a pending runtime never receives a vault copy", async (t) => {
   assert.equal(worker.received.some((msg) => msg.type === "vault.update"), false);
 });
 
-test("a linked worker that answers the workspace probe at once still takes leases", async (t) => {
+test("a linked worker that answers the workspace probe at once is offered to the server's dispatcher, which is granted its run", async (t) => {
   const db = await seedAccounts(await openMemoryDb());
   const store = new EventStore(db);
   const commands = { completeRun: async () => undefined } as unknown as CommandService;
@@ -1163,7 +1163,7 @@ test("a linked worker that answers the workspace probe at once still takes lease
   hub.attach(server, "link-secret");
   const port = (server.address() as AddressInfo).port;
   const link = new WebSocket(`ws://127.0.0.1:${port}${WORKER_HUB_LINK_PATH}`, { headers: { [WORKER_HUB_LINK_HEADER]: "link-secret" } });
-  const frames: Array<{ type: string; conn?: number; text?: string }> = [];
+  const frames: Array<{ type: string; id?: number; conn?: number; text?: string; runtimes?: any[]; lease?: any; sources?: string[] }> = [];
   link.on("message", (raw) => frames.push(JSON.parse(String(raw))));
   t.after(async () => {
     hub.stop();
@@ -1187,5 +1187,26 @@ test("a linked worker that answers the workspace probe at once still takes lease
   link.send(JSON.stringify({ type: "connected", conn: 1, runtimeId: "rt_link", approved: true, text: JSON.stringify(hello) }));
   link.send(JSON.stringify({ type: "message", conn: 1, text: JSON.stringify({ type: "workspace.probe", installId: "install_link" }) }));
 
-  await until(() => frames.some((frame) => frame.type === "send" && frame.conn === 1 && JSON.parse(String(frame.text)).type === "lease"));
+  const answer = async (request: Record<string, unknown>) => {
+    link.send(JSON.stringify(request));
+    await until(() => frames.some((frame) => frame.type === request.type && frame.id === request.id));
+    return frames.find((frame) => frame.type === request.type && frame.id === request.id)!;
+  };
+  await until(async () => (await answer({ type: "dispatch-state", id: frames.length + 1 })).runtimes?.[0]?.mode === "shared");
+  assert.equal(frames.some((frame) => frame.type === "wake"), true);
+  assert.deepEqual(frames.find((frame) => frame.type === "config")?.sources, ["workstream", "node", "planning", "design"]);
+  assert.equal(frames.some((frame) => frame.type === "send" && JSON.parse(String(frame.text)).type === "lease"), false, "the hub no longer dispatches itself");
+
+  const granted = await answer({
+    type: "grant", id: 1000, conn: 1, runtimeId: "rt_link", source: "workstream", runId: "run_link",
+    adapters: ["scripted"], transport: "shared", forgeWorkspace: false, fleet: { forge: false, mirror: true },
+  });
+  assert.equal(granted.lease?.type, "lease");
+  assert.equal(granted.lease?.runId, "run_link");
+  const again = await answer({
+    type: "grant", id: 1001, conn: 1, runtimeId: "rt_link", source: "workstream", runId: "run_link",
+    adapters: ["scripted"], transport: "shared", forgeWorkspace: false, fleet: { forge: false, mirror: true },
+  });
+  assert.equal(again.lease, null, "a leased run is no longer a candidate");
+  assert.deepEqual((await answer({ type: "dispatch-state", id: 1002 })).runtimes, [{ runtimeId: "rt_link", conn: 1, mode: "shared", turns: 0 }]);
 });

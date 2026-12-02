@@ -49,6 +49,7 @@ async fn run() -> Result<()> {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
             hub.recover_leases().await;
             tokio::spawn(hub.clone().run_expiry());
+            tokio::spawn(hub.clone().run_dispatch());
             tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
             Some(hub)
         }

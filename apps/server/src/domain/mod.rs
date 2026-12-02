@@ -17,6 +17,7 @@ pub mod credential_broker;
 pub mod design_review;
 pub mod design_tickets;
 pub mod discovery;
+pub mod dispatch;
 pub mod harness_credentials;
 pub mod harness_instances;
 pub mod harness_profiles;

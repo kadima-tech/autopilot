@@ -1,6 +1,6 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import type { WorkerPluginPackage } from "@autopilot/contracts";
+import type { WorkerPluginPackage, WorkspaceTransport } from "@autopilot/contracts";
 import { safeEqual } from "./auth";
 
 /**
@@ -52,6 +52,30 @@ export interface HubLinkEvents {
   closed(socket: LinkSocket): void;
   /** The server expired a workstream lease this runtime held. */
   released(runtimeId: string, workstreamId: string): void;
+  /** What the server's dispatcher needs of this hub for each connection it holds. */
+  dispatchState(): Promise<DispatchState[]>;
+  /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
+  grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
+}
+
+export interface DispatchState {
+  runtimeId: string;
+  conn: number;
+  mode: WorkspaceTransport | "none" | null;
+  /** Planning, design, node and supervisor turns leased to it; workstream leases are rows the server counts itself. */
+  turns: number;
+}
+
+export interface GrantRequest {
+  conn: number;
+  runtimeId: string;
+  source: string;
+  runId?: string;
+  adapters: string[];
+  transport: WorkspaceTransport;
+  forgeWorkspace: boolean;
+  fleet: { forge: boolean; mirror: boolean };
+  incarnation?: string;
 }
 
 /** Accepts the Rust server's link on the API's own port and turns its frames into worker events. */
@@ -73,8 +97,20 @@ export class HubLink {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
   }
 
-  config(input: { workspaceProbe: string | null; heartbeatMs: number }) {
+  config(input: { workspaceProbe: string | null; heartbeatMs: number; sources: string[] }) {
     this.frame({ type: "config", ...input });
+  }
+
+  /** Ask the server's dispatcher for a pass. */
+  wake() {
+    this.frame({ type: "wake" });
+  }
+
+  private answer(type: string, id: unknown, work: () => Promise<Record<string, unknown>>) {
+    work().then(
+      (result) => this.frame({ type, id, ...result }),
+      (err) => this.frame({ type, id, error: err instanceof Error ? err.message : String(err) }),
+    );
   }
 
   plugins(plugins: WorkerPluginPackage[]) {
@@ -96,13 +132,21 @@ export class HubLink {
     this.dropSockets();
     this.ws = ws;
     ws.on("message", (raw: Buffer) => {
-      let frame: { type?: string; conn?: number; approved?: boolean; text?: string; runtimeId?: string; workstreamId?: string };
+      let frame: { type?: string; id?: unknown; conn?: number; approved?: boolean; text?: string; runtimeId?: string; workstreamId?: string };
       try {
         frame = JSON.parse(String(raw));
       } catch {
         return;
       }
       const conn = Number(frame.conn);
+      if (frame.type === "dispatch-state") {
+        this.answer(frame.type, frame.id, async () => ({ runtimes: await this.events.dispatchState() }));
+        return;
+      }
+      if (frame.type === "grant") {
+        this.answer(frame.type, frame.id, async () => ({ lease: await this.events.grant(frame as unknown as GrantRequest) }));
+        return;
+      }
       if (frame.type === "released") {
         this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
         return;

@@ -78,6 +78,16 @@ type Row = Record<string, any>;
 
 export const WORKSTREAM_LEASE_TTL_MS = 60000;
 
+/** Queued workstream runs with what a claim reads; `apps/server/src/domain/dispatch.rs` selects from the same rows. */
+const CLAIM_CANDIDATES = `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
+        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
+        w.project_task_id as ws_project_task_id, t.title as task_title,
+        t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
+   from runs r
+   join workstreams w on w.id = r.workstream_id
+   join tasks t on t.id = r.task_id
+  where r.status in ('queued','recovering')`;
+
 /** Why a queued run waits when its repository's vault files cannot be opened by the connected computers. */
 export const PROJECT_VAULT_WAIT =
   "This repository has project vault files, and no connected computer can open the vault yet. Approve the computer in Settings and rewrap the vault, and the run starts.";
@@ -456,22 +466,11 @@ export class WorkstreamTurnSource implements TurnSource {
   }
 
   async claimNext(runtimeId: string, adapters: string[], options: ClaimOptions = { transport: "shared" }): Promise<LeaseGrant | null> {
+    const candidates = await this.db.rows<Row>(`${CLAIM_CANDIDATES} order by r.created_at asc limit 50`);
+    if (candidates.length === 0) return null;
     // One run per workstream: two runs on the same branch would race the
     // fast-forward back into the workstream home, and the later one would review
     // a tree the other is still writing.
-    const candidates = await this.db.rows<Row>(
-      `select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-              w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
-              w.project_task_id as ws_project_task_id, t.title as task_title,
-              t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
-         from runs r
-         join workstreams w on w.id = r.workstream_id
-         join tasks t on t.id = r.task_id
-        where r.status in ('queued','recovering')
-        order by r.created_at asc
-        limit 50`,
-    );
-    if (candidates.length === 0) return null;
     const busy = new Set(
       (await this.db.rows<Row>(`select distinct workstream_id from runs where status in ('leased','running')`)).map(
         (row) => String(row.workstream_id),
@@ -482,75 +481,93 @@ export class WorkstreamTurnSource implements TurnSource {
       if (this.inFlight.has(run.id)) continue;
       if (busy.has(String(run.workstream_id))) continue;
       if (adapters.length > 0 && !adapters.includes(run.adapter)) continue;
-      if (run.status === "recovering") {
-        const checkpoint = await readRunCheckpoint(this.db, String(run.id));
-        if (checkpoint && checkpoint.recoveries >= MAX_RUN_RECOVERIES) {
-          if (checkpoint.parkedReason === null) await this.parkRun(run, checkpoint, "automatic recovery is exhausted");
-          continue;
-        }
-      }
-      // Reserve the run before the first await: two dispatch passes must never
-      // both validate and grant the same candidate.
-      this.inFlight.add(run.id);
-      try {
-        // A profile credential only travels to an approved runtime whose vault
-        // wrap matches its key. When this runtime cannot open it, leave the run
-        // queued for another runtime instead of failing it here.
-        const holder = run.unpushed_runtime_id ? String(run.unpushed_runtime_id) : null;
-        if (decideUnpushedClaim(holder, runtimeId) === "wait") {
-          const computer = await this.db.one<Row>(`select name, status from runtimes where id = $1`, [holder]);
-          await this.noteWaiting(run, unpushedWaitReason(String(computer?.name ?? holder), computer?.status === "online"));
-          continue;
-        }
-        if (holder && run.unpushed_refused) {
-          const computer = await this.db.one<Row>(`select name from runtimes where id = $1`, [holder]);
-          await this.noteWaiting(run, unpushedRefusedWaitReason(String(computer?.name ?? holder), run.unpushed_refused));
-          continue;
-        }
-        const profileId = run.profile_id ? String(run.profile_id) : null;
-        const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
-        if (!resolved.ok) continue;
-        const repoId = run.ws_repo_id ? String(run.ws_repo_id) : "";
-        if (repoId && options.transport === "git" && !(await this.canOpenProjectFiles(runtimeId, repoId))) {
-          await this.noteWaiting(run, PROJECT_VAULT_WAIT);
-          continue;
-        }
-        if (repoId && !forgeAccess.has(repoId)) forgeAccess.set(repoId, this.forgeAccess(runtimeId, repoId, options));
-        const forge = (await forgeAccess.get(repoId)) ?? { provider: false, credential: false };
-        const claim = decideWorkspaceClaim({
-          fixed: fixedWorkspaceMode(run),
-          transport: options.transport,
-          forgeWorkspace: options.forgeWorkspace === true,
-          forgeProvider: forge.provider,
-          forgeCredential: forge.credential,
-        });
-        if ("skip" in claim) {
-          await this.noteWaiting(run, options.fleet?.[claim.skip] ? null : workspaceWaitReason(claim.skip));
-          continue;
-        }
-        const workstreamId = String(run.workstream_id);
-        await this.store.appendIf(workstreamId, [{ type: "workstream.workspace.chosen", payload: { mode: claim.mode } }], "system", async (tx) => {
-          const current = await tx.one<Row>(`select workspace_mode from workstreams where id = $1`, [workstreamId]);
-          return current?.workspace_mode == null;
-        });
-        if (claim.mode === "mirror" && run.repo_ready !== true) {
-          // Cloning can take minutes: the run stays queued and the hub is woken when the mirror is ready.
-          void this.commands.prepareWorkstream?.(String(run.workstream_id));
-          continue;
-        }
-        busy.add(String(run.workstream_id));
-        return await this.grant(runtimeId, run, options, resolved.credential, claim.mode);
-      } catch (err) {
-        await this.db.rows(`update leases set status = 'expired' where run_id = $1 and status = 'active'`, [run.id]);
-        const error = err instanceof Error ? err.message : String(err);
-        // A design-gated run without its design is a named state, not a lease fault.
-        if (err instanceof DesignMissingError) await failUnleasedRun(this.db, this.store, run, error, error, err.code);
-        else await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
-      } finally {
-        this.inFlight.delete(run.id);
-      }
+      const lease = await this.claimCandidate(runtimeId, run, options, forgeAccess);
+      if (lease) return lease;
     }
     return null;
+  }
+
+  /** Lease the queued run the Rust dispatcher chose for this runtime (`AUTOPILOT_WORKER_HUB=rust`), or null. */
+  async claimRun(runtimeId: string, runId: string, options: ClaimOptions): Promise<LeaseGrant | null> {
+    const run = await this.db.one<Row>(`${CLAIM_CANDIDATES} and r.id = $1`, [runId]);
+    if (!run || this.inFlight.has(run.id)) return null;
+    return this.claimCandidate(runtimeId, run, options, new Map());
+  }
+
+  /** Grant one candidate run, or record why it waits; a run that cannot be leased at all fails. */
+  private async claimCandidate(
+    runtimeId: string,
+    run: Row,
+    options: ClaimOptions,
+    forgeAccess: Map<string, Promise<{ provider: boolean; credential: boolean }>>,
+  ): Promise<LeaseGrant | null> {
+    if (run.status === "recovering") {
+      const checkpoint = await readRunCheckpoint(this.db, String(run.id));
+      if (checkpoint && checkpoint.recoveries >= MAX_RUN_RECOVERIES) {
+        if (checkpoint.parkedReason === null) await this.parkRun(run, checkpoint, "automatic recovery is exhausted");
+        return null;
+      }
+    }
+    // Reserve the run before the first await: two dispatch passes must never
+    // both validate and grant the same candidate.
+    this.inFlight.add(run.id);
+    try {
+      // A profile credential only travels to an approved runtime whose vault
+      // wrap matches its key. When this runtime cannot open it, leave the run
+      // queued for another runtime instead of failing it here.
+      const holder = run.unpushed_runtime_id ? String(run.unpushed_runtime_id) : null;
+      if (decideUnpushedClaim(holder, runtimeId) === "wait") {
+        const computer = await this.db.one<Row>(`select name, status from runtimes where id = $1`, [holder]);
+        await this.noteWaiting(run, unpushedWaitReason(String(computer?.name ?? holder), computer?.status === "online"));
+        return null;
+      }
+      if (holder && run.unpushed_refused) {
+        const computer = await this.db.one<Row>(`select name from runtimes where id = $1`, [holder]);
+        await this.noteWaiting(run, unpushedRefusedWaitReason(String(computer?.name ?? holder), run.unpushed_refused));
+        return null;
+      }
+      const profileId = run.profile_id ? String(run.profile_id) : null;
+      const resolved = await leaseCredentialFor(this.db, runtimeId, profileId);
+      if (!resolved.ok) return null;
+      const repoId = run.ws_repo_id ? String(run.ws_repo_id) : "";
+      if (repoId && options.transport === "git" && !(await this.canOpenProjectFiles(runtimeId, repoId))) {
+        await this.noteWaiting(run, PROJECT_VAULT_WAIT);
+        return null;
+      }
+      if (repoId && !forgeAccess.has(repoId)) forgeAccess.set(repoId, this.forgeAccess(runtimeId, repoId, options));
+      const forge = (await forgeAccess.get(repoId)) ?? { provider: false, credential: false };
+      const claim = decideWorkspaceClaim({
+        fixed: fixedWorkspaceMode(run),
+        transport: options.transport,
+        forgeWorkspace: options.forgeWorkspace === true,
+        forgeProvider: forge.provider,
+        forgeCredential: forge.credential,
+      });
+      if ("skip" in claim) {
+        await this.noteWaiting(run, options.fleet?.[claim.skip] ? null : workspaceWaitReason(claim.skip));
+        return null;
+      }
+      const workstreamId = String(run.workstream_id);
+      await this.store.appendIf(workstreamId, [{ type: "workstream.workspace.chosen", payload: { mode: claim.mode } }], "system", async (tx) => {
+        const current = await tx.one<Row>(`select workspace_mode from workstreams where id = $1`, [workstreamId]);
+        return current?.workspace_mode == null;
+      });
+      if (claim.mode === "mirror" && run.repo_ready !== true) {
+        // Cloning can take minutes: the run stays queued and the hub is woken when the mirror is ready.
+        void this.commands.prepareWorkstream?.(String(run.workstream_id));
+        return null;
+      }
+      return await this.grant(runtimeId, run, options, resolved.credential, claim.mode);
+    } catch (err) {
+      await this.db.rows(`update leases set status = 'expired' where run_id = $1 and status = 'active'`, [run.id]);
+      const error = err instanceof Error ? err.message : String(err);
+      // A design-gated run without its design is a named state, not a lease fault.
+      if (err instanceof DesignMissingError) await failUnleasedRun(this.db, this.store, run, error, error, err.code);
+      else await failUnleasedRun(this.db, this.store, run, error, `lease failed: ${error}`);
+      return null;
+    } finally {
+      this.inFlight.delete(run.id);
+    }
   }
 
   /** Record why a queued run cannot be leased (null: it can again), and tell its chat when that is news. */

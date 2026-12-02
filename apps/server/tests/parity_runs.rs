@@ -45,6 +45,9 @@ fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
 }
 
 struct Worker {
+    runtime: &'static str,
+    key: &'static str,
+    capabilities: Value,
     /// Dropped once the server closed it, as a worker drops its connection.
     socket: Option<Socket>,
     /// What a step received, in order.
@@ -54,9 +57,13 @@ struct Worker {
 
 impl Worker {
     async fn connect(server: &Server) -> Worker {
+        Worker::connect_as(server, RUNTIME, KEY, json!({ "protocol": 2, "adapters": ["scripted"], "maxConcurrent": 2, "workspaces": ["shared"] })).await
+    }
+
+    async fn connect_as(server: &Server, runtime: &'static str, key: &'static str, capabilities: Value) -> Worker {
         let authority = server.base.trim_start_matches("http://");
         let socket = ws::connect(authority, "/api/worker", &[]).await.expect("connecting to /api/worker");
-        Worker { socket: Some(socket), received: Vec::new(), closed: None }
+        Worker { runtime, key, capabilities, socket: Some(socket), received: Vec::new(), closed: None }
     }
 
     async fn send(&mut self, message: Value) {
@@ -70,10 +77,10 @@ impl Worker {
     /// A hello that names the runs the worker is still executing.
     async fn hello_running(&mut self, incarnation: &str, active_runs: Option<&[&str]>) {
         let mut hello = json!({
-            "type": "hello", "runtimeId": RUNTIME, "token": TOKEN, "name": "Parity worker",
+            "type": "hello", "runtimeId": self.runtime, "token": TOKEN, "name": "Parity worker",
             "host": "parity-host", "os": "linux", "arch": "x64", "incarnation": incarnation,
-            "publicKey": KEY, "fingerprint": runtime_fingerprint(KEY).unwrap(), "machineId": "machine-parity",
-            "capabilities": { "protocol": 2, "adapters": ["scripted"], "maxConcurrent": 2, "workspaces": ["shared"] },
+            "publicKey": self.key, "fingerprint": runtime_fingerprint(self.key).unwrap(), "machineId": "machine-parity",
+            "capabilities": self.capabilities,
         });
         if let Some(runs) = active_runs {
             hello["activeRuns"] = json!(runs);
@@ -424,4 +431,170 @@ async fn a_completion_racing_an_expiry_ends_the_lease_once() {
     drop(server);
     db.close().await;
     database.close().await;
+}
+
+const RUNTIME_A: &str = "rt_dispatch_a";
+const RUNTIME_B: &str = "rt_dispatch_b";
+const KEY_B: &str = "x25519:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
+
+/// Enrol, approve and probe one worker, so it takes leases.
+async fn admit(server: &Server, worker: &mut Worker) {
+    worker.hello("inc_dispatch").await;
+    let ok = worker.until(Some("hello.ok")).await;
+    let (status, answer) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
+    assert_eq!(status, 200, "{answer}");
+    worker.until(Some("plugins.update")).await;
+    let install_id = std::fs::read_to_string(ok["workspaceProbe"].as_str().expect("a workspace probe path")).unwrap().trim().to_string();
+    worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
+    worker.listen(SETTLE).await;
+    worker.received.clear();
+}
+
+/// Queue runs in one transaction, oldest first: `(id, adapter, the runtime holding its unpushed commits)`.
+async fn queue_runs(db: &PgPool, runs: &[(&str, &str, Option<&str>)]) {
+    let mut tx = db.begin().await.unwrap();
+    for (index, (id, adapter, unpushed)) in runs.iter().enumerate() {
+        sqlx::query("insert into workstreams (id, project_id, title, branch, unpushed_runtime_id) values ($1, 'proj_parity', $2, $2, $3)")
+            .bind(format!("ws_{id}"))
+            .bind(id)
+            .bind(unpushed)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("insert into tasks (id, workstream_id, title) values ($1, $2, 'Task')")
+            .bind(format!("task_{id}"))
+            .bind(format!("ws_{id}"))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "insert into runs (id, task_id, workstream_id, adapter, status, created_at)
+             values ($1, $2, $3, $4, 'queued', now() + make_interval(secs => $5))",
+        )
+        .bind(id)
+        .bind(format!("task_{id}"))
+        .bind(format!("ws_{id}"))
+        .bind(adapter)
+        .bind(index as f64 / 1000.0)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Read until `count` leases arrived (and `SETTLE` after the last).
+async fn leases(worker: &mut Worker, count: usize) -> Vec<Value> {
+    while worker.received.iter().filter(|frame| frame["type"] == "lease").count() < count {
+        worker.until(Some("lease")).await;
+    }
+    worker.received.iter().filter(|frame| frame["type"] == "lease").cloned().collect()
+}
+
+async fn dispatch_rows(db: &PgPool) -> Value {
+    json!({
+        "runs": rows_json(db, "select id, status, runtime_id, waiting from runs order by id").await,
+        "leases": rows_json(db, "select run_id, runtime_id, epoch, status from leases order by run_id, epoch").await,
+        "turns": rows_json(db, "select id, surface, status, runtime_id, error from chat_turns order by id").await,
+    })
+}
+
+/// Two workers with different capacities against one hub: who gets which
+/// turn, in what order, what a full computer and a refused grant leave
+/// queued, and what a completion frees.
+async fn dispatch_transcript(hub: &str) -> Vec<Value> {
+    let database = Database::open().await.expect("pnpm install first");
+    let data_dir = database.data_dir();
+    let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+    let db = database.pool().await;
+    sqlx::query("insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')").execute(&db).await.unwrap();
+    let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
+
+    let capabilities = |max: u32, adapters: Value| json!({ "protocol": 2, "adapters": adapters, "maxConcurrent": max, "workspaces": ["shared"] });
+    let mut a = Worker::connect_as(&server, RUNTIME_A, KEY, capabilities(1, json!(["scripted"]))).await;
+    admit(&server, &mut a).await;
+    let mut b = Worker::connect_as(&server, RUNTIME_B, KEY_B, capabilities(2, json!(["scripted"]))).await;
+    admit(&server, &mut b).await;
+
+    sqlx::query(
+        "insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_parity', 'proj_parity', 'Checkout', 'Brief', 'annotated-spec')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into chat_turns (id, surface, chat_id, review_id, adapter, data)
+         values ('dturn_parity', 'design', 'dreview_parity', 'dreview_parity', 'scripted',
+                 jsonb_build_object('stage', 'brief', 'request', '{\"objective\":\"Design checkout\"}'::jsonb))",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"design\"}')").execute(&db).await.unwrap();
+    let design = a.until(Some("lease")).await;
+    b.listen(SETTLE).await;
+    let rows = dispatch_rows(&db).await;
+    t.step("a design turn takes the only slot of the first computer", &mut a, rows);
+    t.step("the other computer gets nothing", &mut b, Value::Null);
+
+    queue_runs(
+        &db,
+        &[
+            ("run_d0_elsewhere", "scripted", Some("rt_elsewhere")),
+            ("run_d1_unoffered", "unoffered", None),
+            ("run_d2", "scripted", None),
+            ("run_d3", "scripted", None),
+            ("run_d4", "scripted", None),
+        ],
+    )
+    .await;
+    let granted = leases(&mut b, 2).await;
+    assert_eq!(granted.iter().map(|lease| lease["runId"].clone()).collect::<Vec<_>>(), [json!("run_d2"), json!("run_d3")]);
+    a.listen(SETTLE).await;
+    let rows = dispatch_rows(&db).await;
+    t.step("the full computer is skipped", &mut a, Value::Null);
+    t.step("the other fills its slots oldest first, past a refused grant and an unoffered harness", &mut b, rows);
+
+    let complete = json!({ "type": "complete", "surface": "design", "status": "failed", "error": "stopped" });
+    a.send(with(&with(&fence(&design), json!({ "surface": "design" })), complete)).await;
+    let next = a.until(Some("lease")).await;
+    assert_eq!(next["runId"], "run_d4", "{next}");
+    b.listen(SETTLE).await;
+    let rows = dispatch_rows(&db).await;
+    t.step("finishing the design turn frees the slot for the next run", &mut a, rows);
+    t.step("the full computer gets nothing more", &mut b, Value::Null);
+
+    b.send(with(&fence(&granted[0]), json!({ "type": "complete", "status": "completed", "summary": "done" }))).await;
+    wait_for(&db, "select status = 'completed' from runs where id = 'run_d2'").await;
+    b.listen(Duration::from_secs(2)).await;
+    a.listen(SETTLE).await;
+    let rows = dispatch_rows(&db).await;
+    t.step("a completion frees a slot that nothing queued can use", &mut b, rows);
+    t.step("and nothing more is leased", &mut a, Value::Null);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+    t.steps
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dispatch_is_the_same_whichever_side_decides_it() {
+    if Database::open().await.is_none() {
+        return;
+    }
+    let typescript = dispatch_transcript("typescript").await;
+    let rust = dispatch_transcript("rust").await;
+    for (expected, actual) in typescript.iter().zip(&rust) {
+        assert_eq!(
+            expected,
+            actual,
+            "step {} differs\n typescript: {}\n rust:       {}",
+            expected["step"],
+            serde_json::to_string_pretty(expected).unwrap(),
+            serde_json::to_string_pretty(actual).unwrap()
+        );
+    }
+    assert_eq!(typescript.len(), rust.len());
 }
