@@ -12,6 +12,7 @@ import {
   withGithubAccount,
 } from "./github-account";
 import { missingGithubOAuthScopes, parseGithubOAuthSettings } from "./github-oauth-settings";
+import { bugReportStoreFromEnv, bugReportStoreImageRequest } from "./bug-report-store";
 import { newId } from "../../apps/api/src/domain/ids";
 import {
   mapProjectIntegrationView,
@@ -409,8 +410,8 @@ export function githubWebBase(apiBaseUrl: string): string {
 /**
  * How to download an image an issue links to, with the connection's token.
  *
- * A file in a repository (`…/blob/<ref>/<path>?raw=true`, which is how a bug
- * report links its screenshot, or `raw.githubusercontent.com`) goes through the
+ * A file in a repository (`…/blob/<ref>/<path>?raw=true`, or
+ * `raw.githubusercontent.com`) goes through the
  * contents API: the web URLs do not accept a token, and the repository is
  * often private. An issue upload (`/user-attachments/…`) is fetched with the
  * token directly. The token is never sent to a host outside GitHub; other
@@ -459,7 +460,11 @@ export function githubImageRequest(
   return null;
 }
 
-/** The images an issue's body embeds, downloaded with the project's GitHub credential. */
+/**
+ * The images an issue's body embeds: GitHub-hosted ones with the project's
+ * GitHub credential, a bug report's screenshot with the private store's read
+ * key. Without a GitHub credential only the store's images are downloaded.
+ */
 export async function githubTicketImages(
   db: Db,
   task: Row,
@@ -469,14 +474,19 @@ export async function githubTicketImages(
   if (!ticketImageReferences(markdown).length) return [];
   const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as TicketImageFetch | undefined);
   if (!fetchImpl) return [];
+  const store = bugReportStoreFromEnv(options.env);
   const integration = await githubIntegrationForProject(db, String(task.project_id));
-  let config: GithubConfig;
+  let config: GithubConfig | null = null;
   try {
     config = await resolveGithubCredential(db, integration, fetchImpl as unknown as GithubFetchLike, { env: options.env });
   } catch {
-    return [];
+    config = null;
   }
-  return downloadTicketImages(markdown, fetchImpl, (url) => githubImageRequest(url, config));
+  return downloadTicketImages(
+    markdown,
+    fetchImpl,
+    (url) => (config ? githubImageRequest(url, config) : null) ?? bugReportStoreImageRequest(url, store),
+  );
 }
 
 /* ------------------------------------------------------------------ */

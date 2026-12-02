@@ -29742,7 +29742,7 @@
     "/api/bug-reports": {
       "post": {
         "summary": "File a bug report",
-        "description": "Files the report as an issue with the `bug` label in the Autopilot\nrepository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control\nplane's GitHub credential. The body is built from `description` and the\napp's `context`; a screenshot is committed to the repository's\n`bug-report-assets` branch and linked, and `earlierIssues`, with earlier\nreports of the same failing call, are linked with their pull requests.\nWhatever could not be done (the screenshot, the label, reading earlier\nissues) is listed in `warnings` rather than failing the report. With\n`AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the\nanswer carries the body that would have been filed.\n",
+        "description": "Files the report as an issue with the `bug` label in the Autopilot\nrepository (`AUTOPILOT_BUG_REPORT_REPO` when set), with the control\nplane's GitHub credential. The body is built from `description` and the\napp's `context`; a screenshot is submitted to the private bug report\nstore (`AUTOPILOT_BUG_REPORT_STORE_URL`) and the issue links the stored\ncopy, which opens only with the store's read key. `earlierIssues`, with\nearlier reports of the same failing call, are linked with their pull\nrequests.\nWhatever could not be done (the screenshot, the label, reading earlier\nissues) is listed in `warnings` rather than failing the report. With\n`AUTOPILOT_BUG_REPORT_DRY_RUN` set, nothing is sent to GitHub and the\nanswer carries the body that would have been filed.\n",
         "requestBody": {
           "required": true,
           "content": {
