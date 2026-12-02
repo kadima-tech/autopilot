@@ -2557,6 +2557,9 @@ export const MIGRATIONS: string[] = [
      provides    jsonb not null,
      updated_at  timestamptz not null default now()
    )`,
+  // What the tracker in effect computes for a connection's view
+  // (PublishedIntegration), kept current by the plugin runtime for the Rust server.
+  `alter table project_integrations add column if not exists published jsonb`,
   // A design run asks for tool approvals like an engineering run; its
   // approval belongs to the design review instead of a workstream.
   `alter table approvals alter column workstream_id drop not null`,

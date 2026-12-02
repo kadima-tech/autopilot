@@ -3,7 +3,7 @@
 //! rotation. Saving and removing files, recording checkouts and handing files
 //! to a lease are still the TypeScript API's
 //! (`apps/api/src/domain/project-vault.ts`), which keeps its own
-//! `localSourcesByRepo` for the project views.
+//! `localSourcesByRepo` for its in-process project views.
 
 use std::collections::HashMap;
 
@@ -81,6 +81,29 @@ pub async fn project_vault(db: &PgPool, project_id: &str) -> sqlx::Result<Projec
             .map(|(repo_id, machine_id, path)| RepositoryLocalSource { repo_id, computer_name: names.get(&machine_id).cloned(), machine_id, path })
             .collect(),
     })
+}
+
+/// The computers each repository is checked out on, for the project views.
+pub async fn local_sources_by_repo(db: &PgPool, repo_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<RepositoryLocalSource>>> {
+    let mut out: HashMap<String, Vec<RepositoryLocalSource>> = HashMap::new();
+    if repo_ids.is_empty() {
+        return Ok(out);
+    }
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "select repo_id, machine_id, path from repo_local_sources where repo_id = any($1) order by created_at asc, machine_id asc",
+    )
+    .bind(repo_ids)
+    .fetch_all(db)
+    .await?;
+    if rows.is_empty() {
+        return Ok(out);
+    }
+    let names = computer_names(db).await?;
+    for (repo_id, machine_id, path) in rows {
+        let source = RepositoryLocalSource { repo_id: repo_id.clone(), computer_name: names.get(&machine_id).cloned(), machine_id, path };
+        out.entry(repo_id).or_default().push(source);
+    }
+    Ok(out)
 }
 
 /// Every vault file's ciphertext, for the one client action that re-encrypts the vault.

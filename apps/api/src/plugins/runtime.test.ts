@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import Fastify from "fastify";
-import { HARNESS_DEFINITIONS, PluginManifest, setHarnessDefinitions } from "@autopilot/contracts";
+import { HARNESS_DEFINITIONS, PluginManifest, setHarnessDefinitions, type PluginsInEffect, type PublishedIntegration } from "@autopilot/contracts";
 import type { AppUpdater } from "../domain/app-update";
 import { CommandService } from "../domain/commands";
 import type { RepoManager } from "../domain/repo-manager";
@@ -10,6 +10,7 @@ import { offeredCapabilities } from "../domain/runtime-capabilities";
 import { EventStore } from "../domain/store";
 import { openMemoryDb } from "../db/testing";
 import { syncProjectIntegrations } from "../domain/integration-sync";
+import { saveProjectIntegration } from "../domain/project-integrations";
 import { pluginTool, resolveLeaseToolGrants } from "../domain/tools";
 import { trackerDriver } from "../domain/trackers";
 import { installPlugin, setPluginEnabled, uninstallPlugin } from "../domain/workspace";
@@ -325,6 +326,39 @@ test("an installed plugin keeps running across reloads that restart its process"
     assert.deepEqual(runtime.serverStatus("example.hello"), { state: "running" }, `reload ${round + 1}`);
   }
   assert.deepEqual(await runtime.callTool("example.hello.recall", {}, caller), { notes: [] });
+  runtime.stop();
+  await db.close();
+});
+
+test("the record names the trackers and forges in effect, and each connection's view is published on its row", async () => {
+  const db = await openMemoryDb();
+  await db.rows(`insert into projects (id, name, slug) values ('proj_pub', 'Pub', 'pub')`);
+  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {} });
+  await runtime.reload();
+  const { provides } = (await db.one<{ provides: PluginsInEffect }>(`select provides from plugin_runtime where id = 'current'`))!;
+  assert.deepEqual(
+    provides.trackers.find((tracker) => tracker.provider === "linear"),
+    { provider: "linear", label: "Linear" },
+  );
+  assert.deepEqual(
+    provides.forges.find((forge) => forge.id === "github"),
+    { id: "github", label: "GitHub", remoteHostsContaining: ["github"] },
+  );
+
+  const expiresAt = new Date(Date.now() + 120_000).toISOString();
+  const saved = await saveProjectIntegration(db, {
+    projectId: "proj_pub",
+    provider: "github",
+    enabled: true,
+    config: { token: "ghp_secret_value", repository: "acme/web", oauthConnectedAt: "2026-01-01T00:00:00.000Z", oauthExpiresAt: expiresAt },
+  });
+  assert.ok(saved.ok);
+  const row = await db.one<{ published: PublishedIntegration }>(`select published from project_integrations where id = $1`, [saved.integration.id]);
+  assert.ok(!JSON.stringify(row!.published).includes("ghp_secret_value"), "never a secret");
+  assert.equal(row!.published.configured, true);
+  assert.equal(row!.published.auth.state, "connected");
+  assert.equal(row!.published.authFrom?.at, new Date(Date.parse(expiresAt) - 60_000).toISOString(), "the token stops working a minute early");
+  assert.equal(row!.published.authFrom?.auth.state, "needs_reauth");
   runtime.stop();
   await db.close();
 });

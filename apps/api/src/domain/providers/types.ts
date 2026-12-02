@@ -174,8 +174,12 @@ export interface RepoProvider {
   ciLabel?: string;
   /** Repository discovery and creation on this forge, when it offers them. */
   repositories?: RepositoryCatalog;
-  /** Whether a remote on `host` (lowercased) is this forge's. The first registered forge that says yes owns it. */
-  matchesRemote?(host: string): boolean;
+  /**
+   * A remote whose host (lowercased) contains one of these is this forge's;
+   * the first registered forge that matches owns it. Data rather than a
+   * function, so the Rust server resolves remotes the same way.
+   */
+  remoteHostsContaining?: readonly string[];
   /** What a change request is called there: "pull request", "merge request". */
   changeNoun?: string;
   /** The state a merged change request is recorded with ("merged" where the forge has that state, else "closed"). */

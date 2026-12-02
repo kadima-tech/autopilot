@@ -2,6 +2,13 @@
 
 ## Maintenance Log
 
+### 2026-12-02 — The forge and tracker registries are published for Rust; the project views moved to the Rust server
+
+- **Registries published, not ported:** the plugin runtime's `plugin_runtime` record (`PluginsInEffect`) now also carries the trackers in effect (provider, label) and the forges (id, label, `remoteHostsContaining`). A forge's `matchesRemote` function became that data (GitHub `["github"]`, GitLab `["gitlab"]`; the test fakes changed with it), so Rust resolves a remote exactly as `providerForRemote` does. What a tracker computes for one connection (public config, `configured`, auth, and when auth flips on its own, as an OAuth token expiring: `authChangesAt`) is stored on the row as `project_integrations.published` (`PublishedIntegration`, never a secret) by `publishIntegrationViews`, called on every reload and after every write to a connection or the shared GitHub account (save, status marks, Linear and GitHub sync writes, OAuth, account save/patch/adoption). New column via migration.
+- **Moved, recorded from TypeScript, then deleted there:** `GET /api/projects`, `GET /api/projects/:id`, `GET /api/projects/:id/integrations` (new `tests/parity_projects.rs`, groups `projects` and `project-reorder`). `project.reorder` runs in Rust and sends the `projects` hint through the stream bridge; its TypeScript case stays for in-process callers, as does `listProjectViews` (commands answering with a project, planning, MCP, the snapshot).
+- **Not moved:** the board (`GET /api/project-tasks*`) needs each tracker's `ticket()` rules for `delivery` (not yet published), the harness resolver and the design-review migration on read; `GET /api/providers` and `GET /api/forges/repository-owners` probe forges over the network.
+- **Verified:** parity groups recorded from TypeScript and equal in Rust; a changed 404 message fails at its step; `cargo test`/clippy for server and contracts; `apps/api` tests (one PGlite wasm crash in `ci-observation.test.ts` under load, passes alone); `tsc`; contracts tests; docs generate/check.
+
 ### 2026-12-02 — The capture tray and the design-gate skip moved to the Rust server
 
 - **Moved, recorded from TypeScript, then deleted there:** `GET /api/note-captures` and `…/:id` (with `NoteCaptureService.list` and `MAX_NOTE_CAPTURES`, which only that route used, and the routes' `noteCaptures` dependency). `note.capture.ack` and `projectTask.skipDesign` run in Rust; their TypeScript cases stay for in-process callers. Groups `note-captures` and `project-task-commands`; the stream check sees the skip's `board` and `projects` hints.

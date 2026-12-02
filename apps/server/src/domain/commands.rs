@@ -39,6 +39,7 @@ pub const PORTED: &[&str] = &[
     "harness.profile.delete",
     "project.application.save",
     "project.routing.save",
+    "project.reorder",
     "project.mcp.save",
     "project.mcp.remove",
     "project.mcp.credential",
@@ -141,6 +142,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         },
         CommandInput::ProjectApplicationSave(input) => answer(projects::save_application(db, input).await?),
         CommandInput::ProjectRoutingSave(input) => answer(jev_routing::save_project_routing(db, input).await?),
+        CommandInput::ProjectReorder(input) => answer(projects::reorder(db, &input.project_ids).await?),
         CommandInput::ProjectMcpSave(input) => {
             let mut tx = db.begin().await?;
             let saved = project_mcps::save_project_mcp(&mut tx, &input.project_id, input.mcp_id.as_deref(), &input.fields).await?;

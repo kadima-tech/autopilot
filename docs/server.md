@@ -123,10 +123,18 @@ way.
 
 State that lives only in the TypeScript API's memory is published for the
 server rather than worked out twice. The plugin runtime writes what the
-plugins in effect provide to `plugin_runtime` after every reload (so far the
-keys of their tools, which decide a tool's `executable`), and the server reads
-it (`plugins::plugin_tools_in_effect`). The same record can carry trackers,
-forges and plugin status when the routes that need them move. Tables a route
+plugins in effect provide to `plugin_runtime` after every reload
+(`PluginsInEffect`: the keys of their tools, which decide a tool's
+`executable`; the trackers with their labels; the forges with the hosts they
+own, as `remoteHostsContaining`), and the server reads it
+(`plugins::plugins_in_effect`). What a tracker computes for one connection
+from its config, credentials and last status (its public config,
+`configured`, its auth state, and when that auth state changes on its own, as
+an OAuth token expiring) is plugin code, so the TypeScript side stores the
+result on the row, `project_integrations.published` (`PublishedIntegration`,
+never a secret), on every reload and after every write to a connection or to
+a credential its tracker shares (`publishIntegrationViews`). A new writer to
+`project_integrations` must call it too. Tables a route
 needs, such as the core tool handlers and the secret names a tool may
 reference, move into the contracts instead, where both languages read one copy.
 
@@ -225,13 +233,14 @@ When the stream itself moves to Rust, the TypeScript publishers switch to
 | Harnesses (`GET /api/harnesses`; `harness.profile.create`, `update`, `delete`) | Rust, held to recorded answers. The TypeScript API keeps its own `listHarnessViews` and profile reader for planning, run pausing and choosing an account; importing a profile from a config folder (`harness.profile.import`) reads that machine's files and stays TypeScript |
 | Design capabilities (`GET /api/design/capabilities`) | Rust, held to recorded answers. The TypeScript API keeps `loadDesignCapabilities` for starting and running reviews. Still TypeScript: the reviews (`/api/design/reviews*`), whose reads first migrate legacy reviews into tickets |
 | Workstream events (`GET /api/workstreams/:id/events`) | Rust, held to recorded answers |
-| Project applications and routing (`project.application.save`, `project.routing.save`) | Rust, held to recorded answers; the `projects` hint reaches open clients through the stream bridge. `project.reorder` stays TypeScript: it answers with the project views, which need the tracker registry |
+| Project applications, routing and tab order (`project.application.save`, `project.routing.save`, `project.reorder`) | Rust, held to recorded answers; the `projects` hint reaches open clients through the stream bridge |
+| Projects (`GET /api/projects`, `GET /api/projects/:id`, `GET /api/projects/:id/integrations`) | Rust, held to recorded answers (`tests/parity_projects.rs`). Forges and trackers come from `plugin_runtime`, each connection's view from `project_integrations.published`. The TypeScript API keeps `listProjectViews` for the commands that answer with a project, planning, the MCP endpoint and the snapshot. Still TypeScript: `GET /api/providers` and `GET /api/forges/repository-owners`, which probe each forge's credentials over the network |
 | `GET /api/version`, `GET /api/chat/:surface/:id` | Still TypeScript: the version is the commit and start time the TypeScript process read when it started, and a chat page is the chat engine's projection |
 | Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke) | Rust, held to recorded answers with the revoke's audit entry. Still TypeScript: storing a credential and completing a setup step (finishing setup resolves the run's "Verify setup" approval, a workstream event), the agent's access tools, and the per-project inventory the run context snapshot reads |
 | Project MCPs and configuration values (`GET /api/projects/:id/mcps`; `project.mcp.save`, `remove`, `credential`, `oauth.disconnect`; `config.value.save`, `revoke`) | Rust, held to recorded answers with what each leaves in the credential store, the request ledger and the PM conversation. The `projects` hint and the `config.updated` chat row reach open clients through the stream bridge; a saved value also sends `ticket-access`, on which the planning service starts the tickets it unblocked. Still TypeScript: the OAuth sign-in (`project.mcp.oauth.start` and its callback), what a run is leased, and the PM's `save_mcp` proposal and configuration requests |
 | Announcing writes to `/api/stream` | The stream bridge (below). The stream itself is still TypeScript: it opens with the project and workstream snapshot |
 | Supervisor, run tools (memory candidates and the other agent tool endpoints) | With the chat engine and the lease checks |
-| Workspace and plugins, projects and snapshot views | Needs the forge and tracker registries, so the GitHub, GitLab and Linear plugins move with them |
+| Workspace and plugins, the board (`GET /api/project-tasks*`), snapshot views | The board needs each tracker's ticket rules for its delivery (`ticket()`, plugin code not yet published), the harness resolver and the legacy design-review migration it runs on read; the GitHub, GitLab and Linear plugins move with the rest |
 | Event store, `/api/stream`, commands, worker hub, chat, planning, design | Last: everything else depends on them |
 
 Known gaps:

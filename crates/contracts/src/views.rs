@@ -728,6 +728,51 @@ pub struct ProjectIntegrationView {
     pub updated_at: String,
 }
 
+/// What `auth` becomes at `at` without any write (an OAuth token expiring).
+#[view]
+pub struct PublishedAuthChange {
+    pub at: String,
+    pub auth: ProjectIntegrationAuth,
+}
+
+/// What the tracker in effect computes for one connection, stored on the row
+/// (`project_integrations.published`) by the plugin runtime. Never a secret.
+#[view]
+pub struct PublishedIntegration {
+    pub config: Map<String, Value>,
+    pub configured: bool,
+    pub auth: ProjectIntegrationAuth,
+    pub auth_from: Option<PublishedAuthChange>,
+}
+
+/// A tracker in effect, as `plugin_runtime` records it.
+#[view]
+pub struct TrackerInEffect {
+    pub provider: String,
+    pub label: String,
+}
+
+/// A forge in effect: it owns a remote whose lowercased host contains one of `remote_hosts_containing`.
+#[view]
+pub struct ForgeInEffect {
+    pub id: String,
+    pub label: String,
+    #[contract(default)]
+    pub remote_hosts_containing: Vec<String>,
+}
+
+/// What the plugins in effect provide, written to `plugin_runtime` after every reload.
+#[view]
+#[derive(Default)]
+pub struct PluginsInEffect {
+    #[contract(default)]
+    pub tools: Vec<String>,
+    #[contract(default)]
+    pub trackers: Vec<TrackerInEffect>,
+    #[contract(default)]
+    pub forges: Vec<ForgeInEffect>,
+}
+
 fn tracker_usable(integration: &ProjectIntegrationView) -> bool {
     integration.enabled
         && integration.configured
@@ -945,6 +990,8 @@ pub struct ProjectView {
     pub task_count: Option<i64>,
     #[contract(optional)]
     pub configuration: Option<Map<String, Value>>,
+    #[contract(optional)]
+    pub applications: Option<Vec<crate::applications::ProjectApplication>>,
     #[contract(optional)]
     pub effective_configuration: Option<Map<String, Value>>,
     #[contract(optional)]

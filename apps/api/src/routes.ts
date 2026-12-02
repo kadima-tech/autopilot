@@ -22,8 +22,6 @@ import type { WorkerHub } from "./domain/worker-hub";
 import { completeSetupStep, storeAccessCredential } from "./domain/access-grants";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import { mintBrokerToken } from "./domain/credential-broker";
-import { trackerDriver } from "./domain/trackers";
-import { listProjectIntegrationViews } from "./domain/project-integrations";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import type { TerminalManager } from "./domain/terminals";
@@ -32,9 +30,7 @@ import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import {
-  listProjectViews,
   listWorkstreamViews,
-  loadProjectView,
   loadSnapshot,
   loadWorkstreamView,
   parseStoredChange,
@@ -172,20 +168,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  app.get("/api/projects", async () => ({ projects: await listProjectViews(db) }));
-
-  /**
-   * One project with its repositories.
-   *
-   * The collection is part of the project aggregate, so a client can inspect
-   * the whole combination without a second round trip per repository.
-   */
-  app.get("/api/projects/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const project = await loadProjectView(db, req.params.id);
-    if (!project) return reply.code(404).send({ error: "not found" });
-    return { project };
-  });
-
   /**
    * Where the browser returns after signing in to an OAuth MCP server
    * (`project.mcp.oauth.start`). Public: the single-use `state` it carries is
@@ -210,24 +192,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/forges/repository-owners", async () => repositoryOwners());
-
-  /**
-   * Tracker connections for one project.
-   *
-   * The same collection is embedded in `GET /api/projects/:id`; this endpoint
-   * exists so an integration panel can refresh without re-reading every
-   * project or workstream.
-   */
-  app.get(
-    "/api/projects/:id/integrations",
-    async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-      const project = await db.one<Row>(`select id from projects where id = $1`, [req.params.id]);
-      if (!project) return reply.code(404).send({ error: "not found" });
-      return {
-        integrations: await listProjectIntegrationViews(db, req.params.id, trackerDriver),
-      };
-    },
-  );
 
   app.post(
     "/api/projects/:id/integrations/:integrationId/sync",

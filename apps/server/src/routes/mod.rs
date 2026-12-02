@@ -15,6 +15,7 @@ mod note_captures;
 mod project_mcps;
 mod project_notes;
 mod project_workflow;
+mod projects;
 mod references;
 mod routing;
 mod runtimes;
@@ -45,6 +46,7 @@ pub fn router() -> Router<AppState> {
         .merge(project_mcps::routes())
         .merge(project_notes::routes())
         .merge(project_workflow::routes())
+        .merge(projects::routes())
         .merge(references::routes())
         .merge(routing::routes())
         .merge(runtimes::routes())
