@@ -159,10 +159,10 @@ export class PendingMessages {
    * key makes the redelivery return the turn it may already have started.
    * Returns the chats that have messages waiting.
    */
-  async recover(): Promise<ChatRef[]> {
-    await this.db.rows(`update chat_pending_messages set status = 'pending', updated_at = now() where status = 'delivering'`);
+  async recover(skip: readonly string[] = []): Promise<ChatRef[]> {
+    await this.db.rows(`update chat_pending_messages set status = 'pending', updated_at = now() where status = 'delivering' and surface <> all($1::text[])`, [skip]);
     const rows = await this.db.rows<Row>(
-      `select distinct surface, chat_id from chat_pending_messages where status = 'pending'`,
+      `select distinct surface, chat_id from chat_pending_messages where status = 'pending' and surface <> all($1::text[])`, [skip],
     );
     return rows.map((row) => ({ surface: row.surface, id: String(row.chat_id) }) as ChatRef);
   }

@@ -24,13 +24,13 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
-import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
+import { forwardToStream, listenForBridgedMessages, setAgentWaker } from "./domain/stream-bridge";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
 import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
-import { PlanningService } from "./domain/planning";
+import { PLANNING_SURFACES, PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerPlanningRoutes } from "./planning-routes";
@@ -146,8 +146,14 @@ async function main() {
   stage("reconcile in-flight runs");
   const hubLinkToken = process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined;
   if (hubLinkToken) hub.useServerLeases();
-  if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") hub.useServerDesignTurns();
-  if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") hub.useServerNodeTurns();
+  // With the plugin host too, the Rust server runs design, node, PM, breakout and canvas turns and delivers the planning chats' pending messages.
+  if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") {
+    hub.useServerDesignTurns();
+    hub.useServerNodeTurns();
+    hub.useServerChatTurns();
+    chat.useServerSurfaces(PLANNING_SURFACES);
+    setAgentWaker((ref) => planning.threads.wake(ref));
+  }
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);

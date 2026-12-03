@@ -9,6 +9,7 @@ import {
   readBridgedMessage,
   wholeMessage,
   workstreamPointer,
+  type ChatRef,
   type RuntimeControlMessage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -27,6 +28,12 @@ import type { EventStore, StreamMessage } from "./store";
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
 
+/** Starts an asking agent's turn for its unread replies (`AgentThreads.wake`); set once the planning service exists. */
+let agentWaker: ((ref: ChatRef) => Promise<void>) | null = null;
+
+export function setAgentWaker(waker: (ref: ChatRef) => Promise<void>) {
+  agentWaker = waker;
+}
 /** A workstream run the Rust server finished: the chat engine delivers the chat's next pending message. */
 export type TurnEndedHandler = (ref: { surface: string; id: string }, status: string) => Promise<void>;
 
@@ -52,6 +59,10 @@ export async function publishBridged(
   if (message.kind === "runtime-control") {
     if (!runtimeControl) return false;
     await runtimeControl(message);
+    return true;
+  }
+  if (message.kind === "agent-wake") {
+    await agentWaker?.({ surface: message.surface, id: message.id } as ChatRef).catch(() => {});
     return true;
   }
   if (message.kind === "ticket-access") {

@@ -44,6 +44,9 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
         Err(err) => return Ok(json_response(StatusCode::BAD_REQUEST, &commands::refused(err.message()))),
     };
     let result = match &state.plugin_host {
+        _ if crate::domain::chat_engine::takes(state.hub.as_deref(), kind, payload) => {
+            crate::domain::chat_engine::execute(state.hub.as_deref().expect("taken only with a hub"), &command).await?
+        }
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
         Some(host) if owns_lifecycle(state) && workstream_lifecycle::COMMANDS.contains(&kind) => {
             let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
@@ -93,7 +96,8 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
                 || hosted_commands::runs_here(kind, payload, state.hub.as_deref())
                 || owns_lifecycle(&state) && workstream_lifecycle::COMMANDS.contains(&kind))
     };
-    match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind)) {
+    let engine = |kind: &str| crate::domain::chat_engine::takes(state.hub.as_deref(), kind, payload);
+    match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind) || engine(kind)) {
         Some(kind) => {
             let key = parts
                 .headers

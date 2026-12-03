@@ -1,6 +1,6 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import type { WorkerPluginPackage, WorkspaceTransport } from "@autopilot/contracts";
+import { ChatSurface, type WorkerPluginPackage, type WorkspaceTransport } from "@autopilot/contracts";
 import { safeEqual } from "./auth";
 import { forgeGitEnv } from "./providers";
 
@@ -51,15 +51,15 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server ended a lease this runtime held: a workstream run's or design turn's that expired (`surface`), or a node turn's (no id). */
-  released(runtimeId: string, workstreamId: string, surface: "workstream" | "design"): void;
+  /** A lease this runtime held ended on the server: an expired workstream lease, or a chat turn (`surface`) it ran. */
+  released(runtimeId: string, workstreamId: string, surface: ChatSurface): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
   /** The server granted a workstream run's or design turn's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
   leased(runtimeId: string, workstreamId: string): void;
-  /** The server ended a design turn this runtime held (`chat.stop`): free its slot. */
+  /** The server ended a chat turn this runtime held (`chat.stop`): free its slot. */
   freed(runtimeId: string): void;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
   prepareWorkstream(workstreamId: string): void;
@@ -151,8 +151,8 @@ export class HubLink {
         text?: string;
         runtimeId?: string;
         workstreamId?: string;
-        remoteUrl?: string | null;
         surface?: string;
+        remoteUrl?: string | null;
       };
       try {
         frame = JSON.parse(String(raw));
@@ -192,7 +192,8 @@ export class HubLink {
         return;
       }
       if (frame.type === "released") {
-        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), frame.surface === "design" ? "design" : "workstream");
+        const surface = ChatSurface.safeParse(frame.surface ?? "workstream");
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), surface.success ? surface.data : "workstream");
         return;
       }
       if (frame.type === "connected") {

@@ -1655,6 +1655,10 @@ export class PlanningService {
   async recover() {
     const turns = await runningTurns(this.db, PLANNING_SURFACES);
     for (const t of turns) await this.finish(t.id,"failed","","The runtime connection was interrupted by a platform restart. Send a follow-up to continue.");
+    await this.recoverActions();
+  }
+  /** An action this process was applying when it stopped failed with it; the turns may be the Rust server's to recover. */
+  async recoverActions() {
     await this.db.rows(`update planning_actions set status='failed',result=$1::jsonb where status='applying'`,[JSON.stringify({ok:false,error:"Application interrupted. Inspect the task before preparing another action."})]);
   }
   async expire() {

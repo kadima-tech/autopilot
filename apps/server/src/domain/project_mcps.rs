@@ -428,7 +428,7 @@ async fn mcp_access_token(tx: &mut PgConnection, project_id: &str, mcp_id: &str)
 /// `leaseProjectMcp`: the servers one run may start, credentials sealed to
 /// the runtime that claimed it. `None` when the project manages no servers,
 /// so the harness keeps its own configuration.
-pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agent: &str, public_key: Option<&str>) -> anyhow::Result<Option<Value>> {
+pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agents: &[&str], public_key: Option<&str>) -> anyhow::Result<Option<Value>> {
     let Some(project_id) = project_id.filter(|id| !id.is_empty()) else { return Ok(None) };
     let mut tx = db.acquire().await?;
     let manages: Option<i32> = sqlx::query_scalar("select 1 as one from project_mcp_servers where project_id = $1 limit 1")
@@ -442,7 +442,7 @@ pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agen
     let mut servers = Vec::new();
     let mut secrets = serde_json::Map::new();
     for (index, mcp) in listed.iter().enumerate() {
-        if !mcp.access.iter().any(|key| key == agent) || matches!(mcp.status, ProjectMcpStatus::MissingCredentials | ProjectMcpStatus::NeedsSignIn) {
+        if !agents.iter().any(|agent| mcp.access.iter().any(|key| key == agent)) || matches!(mcp.status, ProjectMcpStatus::MissingCredentials | ProjectMcpStatus::NeedsSignIn) {
             continue;
         }
         let oauth = mcp.auth == ProjectMcpAuth::Oauth;

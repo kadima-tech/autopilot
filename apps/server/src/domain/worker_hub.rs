@@ -37,7 +37,7 @@ use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::{run_completion, turn_store, workstream_turns};
+use crate::domain::{planning_turns, run_completion, turn_store, workstream_turns};
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
@@ -408,6 +408,10 @@ impl WorkerHub {
             return;
         }
         let lease = read_lease_message(message.get("type"), message.get("surface"));
+        if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref().is_some_and(|agent| planning_turns::SURFACES.contains(&agent))) {
+            self.planning_message(conn, &runtime_id, lease.kind, message).await;
+            return;
+        }
         if let Some(design) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(design_agent::DESIGN)) {
             if self.design_message(conn, &runtime_id, design.kind, &message).await {
                 self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
@@ -495,6 +499,7 @@ impl WorkerHub {
                 Err(err) => eprintln!("[server] could not end the interrupted node turns: {err:#}"),
             }
         }
+        self.recover_chat_turns().await;
     }
 
     /// A workstream run's event or completion, taken here (`workstream_turns`).
@@ -576,6 +581,64 @@ impl WorkerHub {
         self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
     }
 
+    /// A planning, breakout or canvas turn's heartbeat, event or completion
+    /// (`planning_turns::handle`). Events are stored before the next frame is
+    /// read; a completion runs in its own task, since it may deliver the
+    /// chat's next message.
+    async fn planning_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        let handled = async move {
+            match planning_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
+                Ok(planning_turns::Handled::Stale) => {
+                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                    hub.error(conn, &format!("stale lease epoch for run {run}"));
+                }
+                Ok(planning_turns::Handled::Completed(surface, chat)) => {
+                    hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
+                    hub.wake();
+                }
+                Ok(planning_turns::Handled::Continued) => {}
+                Err(err) => hub.error(conn, &format!("{err:#}")),
+            }
+        };
+        if kind == LeaseMessageKind::Complete {
+            tokio::spawn(handled);
+        } else {
+            handled.await;
+        }
+    }
+
+    /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
+    fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
+        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
+    }
+
+    /// A planning turn was granted here: the TypeScript hub counts the agent slot, and the chat's clients refetch.
+    pub(crate) async fn chat_turn_leased(&self, runtime_id: &str, surface: &str, chat_id: &str) {
+        self.leased(runtime_id, chat_id);
+        if let Err(err) = planning_turns::chat_changed(&self.db, surface, chat_id).await {
+            eprintln!("[server] announcing a {surface} lease failed: {err:#}");
+        }
+    }
+
+    /// At boot, before any worker is admitted: end the planning turns no worker can still run, and deliver what waited behind completed ones.
+    async fn recover_chat_turns(&self) {
+        if self.runs.get().is_none() {
+            return;
+        }
+        match planning_turns::recover(self).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} planning turn(s) a restart interrupted"),
+            Err(err) => eprintln!("[server] could not end the interrupted planning turns: {err:#}"),
+        }
+        match crate::domain::chat_engine::resume_pending(self).await {
+            Ok(0) => {}
+            Ok(resumed) => println!("[server] resumed pending messages in {resumed} chat(s)"),
+            Err(err) => eprintln!("[server] could not resume the pending messages: {err:#}"),
+        }
+    }
+
     /// `onComplete` after the fence: the pushed commit is integrated, the run
     /// finished (`run_completion`), then the TypeScript hub frees the slot it
     /// counts for board starts and wakes dispatch (`released`).
@@ -617,6 +680,17 @@ impl WorkerHub {
             }
             let mut next = lease_fence::next_expiry(&self.db).await.ok().flatten();
             if self.runs.get().is_some() {
+                match planning_turns::expire(&self).await {
+                    Ok(ended) => {
+                        for (runtime_id, surface, chat) in &ended {
+                            self.chat_turn_released(runtime_id, surface, chat);
+                        }
+                        if !ended.is_empty() {
+                            self.wake();
+                        }
+                    }
+                    Err(err) => eprintln!("[server] expiring planning turns failed: {err:#}"),
+                }
                 match design_agent::expire(&self.db).await {
                     Ok(ended) => {
                         for turn in &ended {
@@ -629,7 +703,8 @@ impl WorkerHub {
                     }
                     Err(err) => eprintln!("[server] expiring design turns failed: {err:#}"),
                 }
-                if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &[design_agent::DESIGN]).await {
+                let surfaces: Vec<&str> = std::iter::once(design_agent::DESIGN).chain(planning_turns::SURFACES.iter().copied()).collect();
+                if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &surfaces).await {
                     next = Some(next.map_or(turns, |leases| leases.min(turns)));
                 }
             }

@@ -27,11 +27,13 @@ use crate::domain::runtime_capabilities::offered_capabilities;
 use crate::domain::turn_store::running_per_runtime;
 use crate::domain::worker_hub::{Answered, WorkerHub};
 use crate::domain::workstream_grant::{self, ClaimOptions};
+use crate::domain::planning_turns;
 
 /// At most this many dispatch passes follow one wake, as `tick` drains.
 pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
 const NODE: &str = "node";
+const PLANNING: &str = "planning";
 
 /// The runs `WorkstreamTurnSource.claimNext` considers, oldest first.
 const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter
@@ -104,7 +106,8 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     .collect();
     let nodes: HashMap<String, i64> = if hub.run_context().is_some() { node_turns::running_on(db, &ids).await? } else { HashMap::new() };
     let turns_here: HashMap<String, i64> = if hub.run_context().is_some() {
-        running_per_runtime(db, &[DESIGN]).await?.into_iter().collect()
+        let surfaces: Vec<&str> = std::iter::once(DESIGN).chain(planning_turns::SURFACES.iter().copied()).collect();
+        running_per_runtime(db, &surfaces).await?.into_iter().collect()
     } else {
         HashMap::new()
     };
@@ -220,6 +223,7 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
             (WORKSTREAM, _) => claim_workstream(hub, slot, fleet).await,
             (DESIGN, Some(context)) => claim_design(hub, slot, context).await,
             (NODE, Some(_)) => claim_node(hub, slot, fleet).await,
+            (PLANNING, Some(_)) => claim_planning(hub, slot).await,
             _ => grant(hub, slot, fleet, source, None).await,
         };
         match claimed {
@@ -298,6 +302,20 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Optio
         }
     }
     Ok(None)
+}
+
+/// A planning, breakout or canvas turn leased here (`planning_turns::claim`),
+/// put the way this runtime reaches its workspace (`leaseFrame`).
+async fn claim_planning(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
+    let planning = planning_turns::Slot { runtime_id: &slot.runtime_id, adapters: &slot.adapters, git: slot.git, forge_workspace: slot.forge_workspace };
+    let Some(mut lease) = planning_turns::claim(hub, &planning).await? else { return Ok(None) };
+    if slot.git {
+        lease["workspace"]["transport"] = json!("git");
+    }
+    let surface = lease.pointer("/chat/surface").and_then(Value::as_str).unwrap_or("planning").to_string();
+    let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
+    hub.chat_turn_leased(&slot.runtime_id, &surface, &chat).await;
+    Ok(Some(lease))
 }
 
 /// A design turn granted here, put the way this connection reaches the workspace.

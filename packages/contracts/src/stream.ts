@@ -80,6 +80,18 @@ export interface TicketAccessMessage {
   projectId: string;
 }
 
+/**
+ * A reply reached an asking agent whose turns this API still runs (the Head
+ * of Product): start its turn for the replies it has not read
+ * (`AgentThreads.wake`). The Rust chat engine sends it when a PM turn it
+ * finished answered another agent's question.
+ */
+export interface AgentWakeMessage {
+  kind: "agent-wake";
+  surface: string;
+  id: string;
+}
+
 /** The Rust plugin host reloaded the plugins in effect: reload the API's copy of their registries. */
 export interface PluginsChangedMessage {
   kind: "plugins-changed";
@@ -100,6 +112,7 @@ export interface TurnEndedMessage {
 export type BridgedStreamMessage =
   | RuntimeControlMessage
   | TicketAccessMessage
+  | AgentWakeMessage
   | PluginsChangedMessage
   | TurnEndedMessage
   /** A stored chat row: read it back by `seq` and publish it. */
@@ -149,6 +162,11 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   }
   if (message.kind === "ticket-access") {
     return typeof message.projectId === "string" && message.projectId ? { kind: "ticket-access", projectId: message.projectId } : null;
+  }
+  if (message.kind === "agent-wake") {
+    return typeof message.surface === "string" && message.surface && typeof message.id === "string" && message.id
+      ? { kind: "agent-wake", surface: message.surface, id: message.id }
+      : null;
   }
   if (message.kind === "plugins-changed") return { kind: "plugins-changed" };
   if (message.kind === "turn-ended") {

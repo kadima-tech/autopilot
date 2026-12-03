@@ -155,6 +155,23 @@ pub async fn insert_attachment(
     task_id: Option<&str>,
     run_id: &str,
 ) -> anyhow::Result<()> {
+    insert_scoped(tx, data_dir, attachment, Some(workstream_id), task_id, Some(run_id)).await
+}
+
+/// An image sent with a chat message that has no workstream: the event log's
+/// `user.message` names it, and the turn's lease reads it from there.
+pub async fn insert_chat_attachment(tx: &mut PgConnection, data_dir: &Path, attachment: &PreparedAttachment) -> anyhow::Result<()> {
+    insert_scoped(tx, data_dir, attachment, None, None, None).await
+}
+
+async fn insert_scoped(
+    tx: &mut PgConnection,
+    data_dir: &Path,
+    attachment: &PreparedAttachment,
+    workstream_id: Option<&str>,
+    task_id: Option<&str>,
+    run_id: Option<&str>,
+) -> anyhow::Result<()> {
     let sha256 = digest(&attachment.bytes);
     let target = blob_path(data_dir, &sha256);
     if tokio::fs::metadata(&target).await.is_err() {
@@ -335,6 +352,16 @@ pub async fn attachment_refs_before_turn(db: &PgPool, surface: &str, chat_id: &s
         .filter_map(|value| attachment_ref(&value))
         .filter(|reference| seen.insert(reference["id"].as_str().unwrap_or_default().to_string()))
         .collect())
+}
+
+/// The images a chat turn's user message recorded, as base64 for its lease (`attachmentPayloadsForTurn`).
+pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let ids: Vec<String> = attachment_refs_for_turn(db, surface, chat_id, turn_id)
+        .await?
+        .iter()
+        .filter_map(|reference| reference["id"].as_str().map(str::to_string))
+        .collect();
+    attachment_payloads(db, data_dir, &ids).await
 }
 
 /// `attachmentPayloads`: what a lease hands its worker, as base64; an unreadable one is left out.

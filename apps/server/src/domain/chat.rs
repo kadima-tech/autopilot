@@ -37,6 +37,20 @@ pub struct ChatError {
     pub message: String,
 }
 
+impl ChatError {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> ChatError {
+        ChatError { status, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ChatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ChatError {}
+
 fn refusal<T>(message: &str) -> Result<T, ChatError> {
     Err(ChatError { status: StatusCode::BAD_REQUEST, message: message.to_string() })
 }
@@ -66,7 +80,7 @@ fn choosable(surface: ChatSurface) -> bool {
 }
 
 /// Each handler's `assertExists`.
-async fn assert_exists(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Result<(), ChatError>> {
+pub(crate) async fn assert_exists(db: &PgPool, surface: ChatSurface, id: &str) -> sqlx::Result<Result<(), ChatError>> {
     let exists = |sql: &'static str| async move { sqlx::query(sql).bind(id).fetch_optional(db).await.map(|row| row.is_some()) };
     Ok(match surface {
         ChatSurface::Workstream => match exists("select id from workstreams where id = $1").await? {

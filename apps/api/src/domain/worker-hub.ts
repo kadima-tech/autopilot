@@ -317,6 +317,15 @@ export class WorkerHub {
   }
 
   /**
+   * With the plugin host there too, the Rust server leases, expires and
+   * recovers PM, breakout and canvas turns (`planning_turns.rs`); this hub
+   * keeps the source only for its name in the dispatch order. Set before `recover`.
+   */
+  useServerChatTurns() {
+    for (const source of this.sources) if (source instanceof PlanningTurnSource) source.serverOwned = true;
+  }
+
+  /**
    * The Rust server also grants design turns, takes their events, counts
    * their slots and expires them (`AUTOPILOT_PLUGIN_HOST=rust`); a fenced
    * completion still reaches this hub. Set before `recover`.

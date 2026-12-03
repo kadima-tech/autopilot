@@ -600,7 +600,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let public_key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
     let public_key = public_key.flatten().filter(|key| !key.is_empty());
     let project_id = id(&project, "project_id");
-    let mcp = lease_project_mcp(db, project_id.as_deref(), &project_mcp_agent(Some("workstream"), &adapter), public_key.as_deref()).await?;
+    let mcp = lease_project_mcp(db, project_id.as_deref(), &[project_mcp_agent(Some("workstream"), &adapter).as_str()], public_key.as_deref()).await?;
 
     let tool_token = random_uuid();
     let mut open_change_url: Option<String> = None;
