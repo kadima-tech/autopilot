@@ -1,6 +1,6 @@
 //! One ticket's worker harness/account/model choice as the board shows it.
-//! Port of the read half of `apps/api/src/domain/task-worker.ts`; what a run
-//! routes to (`taskWorkerRequest`) stays there with the run start.
+//! Port of `apps/api/src/domain/task-worker.ts`: the board's view and what a
+//! run start routes to (`storedTaskWorker`, `taskWorkerRequest`).
 
 use autopilot_contracts::harnesses::harness_definition;
 use autopilot_contracts::js;
@@ -97,6 +97,37 @@ fn worker_choice_problem(adapter: &str, model: Option<&str>, profile_id: Option<
         return Some(account_required(adapter));
     }
     profile_id.filter(|profile| !configured.iter().any(|id| id == profile)).map(|_| account_not_configured(adapter))
+}
+
+/// Where a run's harness/account/model choice came from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WorkerChoiceSource {
+    Request,
+    Task,
+    Project,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkerChoice {
+    pub adapter: String,
+    pub model: Option<String>,
+    pub profile_id: Option<String>,
+    pub source: WorkerChoiceSource,
+}
+
+/// `storedTaskWorker`: the ticket's own choice, when it has one.
+pub fn stored_task_worker(row: &Map<String, Value>) -> Option<WorkerChoice> {
+    let adapter = trimmed(row, "worker_adapter")?;
+    Some(WorkerChoice { adapter, model: trimmed(row, "worker_model"), profile_id: trimmed(row, "worker_profile_id"), source: WorkerChoiceSource::Task })
+}
+
+/// `taskWorkerRequest` without a request: the ticket's choice, else the project worker default.
+pub fn task_worker_request(row: Option<&Map<String, Value>>, settings: &PlanningSettings) -> Option<WorkerChoice> {
+    if let Some(stored) = row.and_then(stored_task_worker) {
+        return Some(stored);
+    }
+    let project = project_worker_default(settings);
+    project.adapter.map(|adapter| WorkerChoice { adapter, model: project.model, profile_id: project.profile_id, source: WorkerChoiceSource::Project })
 }
 
 /// The ticket's choice as the board reads it; `row` is the ticket row.
