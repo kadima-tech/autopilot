@@ -36,9 +36,16 @@ pub struct Legacy {
     exited: Notify,
 }
 
-fn free_port() -> Result<u16> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").context("finding a free loopback port")?;
-    Ok(listener.local_addr()?.port())
+/// A free loopback port other than `taken`: the server's own port is chosen
+/// the same way by whoever started it, so the OS can hand the same one out.
+fn free_port(taken: u16) -> Result<u16> {
+    loop {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").context("finding a free loopback port")?;
+        let port = listener.local_addr()?.port();
+        if port != taken {
+            return Ok(port);
+        }
+    }
 }
 
 /// `node --import <tsx loader> apps/api/src/<file>`: how every TypeScript
@@ -103,7 +110,7 @@ impl Legacy {
                 legacy.wait_healthy(None).await?;
                 return Ok(legacy);
             }
-            LegacyConfig::Spawn { port, .. } => port.map_or_else(free_port, Ok)?,
+            LegacyConfig::Spawn { port, .. } => port.map_or_else(|| free_port(config.port), Ok)?,
         };
         let mut command = typescript_command(config, "server.ts").context("the TypeScript API needs its checkout")?;
         command.envs([
