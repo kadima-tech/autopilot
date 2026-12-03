@@ -2023,6 +2023,9 @@ export class CommandService {
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
       case "discovery.request":
         return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
+      case "workstream.ask":
+        return this.messageWorkstream(text("workstreamId"), text("text"), [], text("actorId") || "local-user", false, "work",
+          params.annotation && typeof params.annotation === "object" ? (params.annotation as Record<string, unknown>) : {});
       default:
         throw new Error(`Unknown call: ${method}`);
     }

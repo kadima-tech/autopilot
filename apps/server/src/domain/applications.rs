@@ -41,3 +41,21 @@ pub async fn ticket_application(db: &PgPool, task_id: &str) -> sqlx::Result<Opti
 pub async fn ticket_application_repo(db: &PgPool, task_id: &str) -> sqlx::Result<Option<String>> {
     Ok(ticket_application(db, task_id).await?.and_then(|resolved| resolved.repo).map(|(id, _)| id))
 }
+
+async fn configuration(db: &PgPool, project_id: &str) -> sqlx::Result<Value> {
+    let configuration: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
+    Ok(configuration.flatten().map(|configuration| crate::db::stored_json(&configuration)).unwrap_or(Value::Null))
+}
+
+/// A project's applications (`resolvedApplications`, without their repositories).
+pub async fn project_applications_of(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ProjectApplication>> {
+    Ok(autopilot_contracts::applications::project_applications(&configuration(db, project_id).await?))
+}
+
+/// One of a project's applications (`resolvedApplication`, without its repository).
+pub async fn project_application_of(db: &PgPool, project_id: &str, application_id: &str) -> sqlx::Result<Option<ProjectApplication>> {
+    if application_id.is_empty() {
+        return Ok(None);
+    }
+    Ok(project_application(&configuration(db, project_id).await?, Some(application_id)))
+}

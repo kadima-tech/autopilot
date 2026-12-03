@@ -848,3 +848,67 @@ mod tests {
         assert_eq!(brief["notes"]["inbox"], json!([{ "id": "n1", "status": "raw", "title": "Idea" }]));
     }
 }
+
+const WORKSTREAM_CONVERSATION_TYPES: [&str; 3] = ["user.message", "agent.message", "run.failed"];
+const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
+pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
+
+/// One workstream as the PM reads it: its state, the worker's latest reply
+/// and the conversation; archived ones too (`workstreamConversation`).
+pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) -> Result<std::result::Result<Value, String>> {
+    let row: Option<(String, bool)> = sqlx::query_as("select id,archived from workstreams where id=$1 and project_id=$2").bind(id).bind(project_id).fetch_optional(db).await?;
+    let Some((workstream_id, archived)) = row else { return Ok(Err(WORKSTREAM_NOT_IN_PROJECT.into())) };
+    let view = views::load_workstream_view(db, &workstream_id).await?.unwrap_or_else(|| json!({ "id": workstream_id }));
+    let stream_only: Vec<&str> = autopilot_contracts::chat::CHAT_AGENT_STREAM_TYPES.iter().copied().filter(|kind| *kind != "agent.message").collect();
+    let mut events = sqlx::query(
+        "select e.seq, e.turn_id, e.type, e.payload, e.actor_id, e.created_at from events e
+          where e.chat_surface='workstream' and e.chat_id=$1 and e.type <> all($2::text[]) and e.type = any($4::text[])
+            and (e.type <> 'agent.message' or e.turn_id is null or not exists (
+              select 1 from events x where x.chat_surface=e.chat_surface and x.chat_id=e.chat_id
+                 and x.seq>e.seq and x.turn_id=e.turn_id and x.type='agent.message'))
+          order by e.seq desc limit $3",
+    )
+    .bind(&workstream_id)
+    .bind(&stream_only)
+    .bind(WORKSTREAM_CONVERSATION_LIMIT)
+    .bind(&WORKSTREAM_CONVERSATION_TYPES[..])
+    .fetch_all(db)
+    .await?;
+    events.reverse();
+    let ids = vec![workstream_id.clone()];
+    let replies = latest_workstream_replies(db, &ids).await?;
+    let freshness = repository_freshness(db, &ids).await?;
+    let mut workstream = pm_workstream(&view, replies.get(&workstream_id), freshness.get(&workstream_id));
+    workstream["archived"] = json!(archived);
+    let newest_reply = events.iter().rposition(|event| event.try_get::<String, _>("type").is_ok_and(|kind| kind == "agent.message"));
+    let last = events.len().saturating_sub(1);
+    let mut conversation = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        let kind: String = event.try_get("type")?;
+        let payload = stored_json(&event.try_get::<Option<Value>, _>("payload")?.unwrap_or(Value::Null));
+        let actor: Option<String> = event.try_get("actor_id")?;
+        let from = match kind.as_str() {
+            "agent.message" => "worker",
+            "run.failed" => "platform",
+            _ if actor.as_deref().is_some_and(|actor| actor.starts_with("planning:")) => "pm",
+            _ => "user",
+        };
+        let text = if kind == "run.failed" {
+            format!("The run failed: {}", js::to_string(payload.get("error")).unwrap_or_else(|| "no error was recorded".into()))
+        } else {
+            js::to_string(payload.get("text")).unwrap_or_default()
+        };
+        let latest = index == last || Some(index) == newest_reply;
+        conversation.push(json!({
+            "from": from,
+            "runId": event.try_get::<Option<String>, _>("turn_id")?,
+            "at": iso_opt(event.try_get("created_at")?),
+            "text": js::truncate(&text, if latest { 30000 } else { 4000 }),
+        }));
+    }
+    Ok(Ok(json!({
+        "workstream": workstream,
+        "hasEarlier": events.len() as i64 == WORKSTREAM_CONVERSATION_LIMIT,
+        "conversation": conversation,
+    })))
+}

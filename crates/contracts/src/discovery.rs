@@ -472,6 +472,43 @@ pub fn user_constraints(objective: &str) -> Vec<String> {
         .collect()
 }
 
+/// `withUserConstraints`: the brief with the user's constraints as its own
+/// section, each quoted on one line, replacing an earlier section.
+pub fn with_user_constraints(objective: &str, constraints: &[String]) -> String {
+    let (start, heading) = if objective.starts_with(CONSTRAINTS_HEADING) {
+        (Some(0), 0)
+    } else {
+        (objective.find(&format!("\n\n{CONSTRAINTS_HEADING}")), 2)
+    };
+    let stripped = match start {
+        Some(start) => {
+            let body = start + heading + CONSTRAINTS_HEADING.len();
+            let end = objective[body..].find("\n\n## ").map_or(objective.len(), |at| body + at);
+            format!("{}{}", &objective[..start], &objective[end..])
+        }
+        None => objective.to_string(),
+    };
+    let base = js::trim(&stripped);
+    let quoted: Vec<String> =
+        constraints.iter().map(|constraint| constraint.split(js::is_whitespace).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")).filter(|c| !c.is_empty()).collect();
+    if quoted.is_empty() {
+        return base.to_string();
+    }
+    let mut lines = vec![
+        CONSTRAINTS_HEADING.trim_end_matches('\n').to_string(),
+        String::new(),
+        "The user stated these. They hold for every approach; an approach that breaks one is the user's call, never yours.".to_string(),
+        String::new(),
+    ];
+    lines.extend(quoted.iter().map(|constraint| format!("- \"{constraint}\"")));
+    let section = lines.join("\n");
+    if base.is_empty() {
+        section
+    } else {
+        format!("{base}\n\n{section}")
+    }
+}
+
 /// One approach, as the agent records it among the options.
 #[contract]
 pub struct DiscoveryOptionInput {

@@ -394,6 +394,7 @@ constants! {
     "MAX_RUN_IMAGES" => attachments::MAX_RUN_IMAGES,
     "MCP_DEFAULT_SCOPES" => mcp::MCP_DEFAULT_SCOPES,
     "MCP_SCOPES" => mcp::MCP_SCOPES,
+    "MCP_TOOLS" => mcp::mcp_tools(),
     "PROJECT_MCP_ACCESS_MAX" => project_mcps::PROJECT_MCP_ACCESS_MAX,
     "PROJECT_MCP_ARGS_MAX" => project_mcps::PROJECT_MCP_ARGS_MAX,
     "PROJECT_MCP_AUTHS" => project_mcps::PROJECT_MCP_AUTHS,

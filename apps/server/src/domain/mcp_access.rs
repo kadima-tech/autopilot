@@ -1,8 +1,8 @@
 //! MCP clients, their tokens and their per-project grants. Port of the
 //! settings half of `apps/api/src/domain/mcp-access.ts`.
 //!
-//! Authenticating a token, checking a scope and recording a call stay in the
-//! TypeScript API with the MCP protocol endpoint that uses them.
+//! Authenticating a token, checking a scope and recording a call serve the
+//! protocol endpoint (`domain/mcp.rs`) with both switches at `rust`.
 
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ use crate::domain::ids::new_id;
 
 const TOKEN_PREFIX: &str = "apmcp_";
 const TOKEN_BYTES: usize = 32;
-const ACTOR: &str = "local-user";
+pub const ACTOR: &str = "local-user";
 
 /// A request understood but not performed (a missing project, a revoked
 /// client). Reported as a 400 with its reason, unlike a failure.
@@ -50,7 +50,7 @@ fn token_hint(token: &str) -> String {
     token.chars().take(TOKEN_PREFIX.len() + 6).collect()
 }
 
-fn scopes_of(value: &Value) -> Vec<McpScope> {
+pub fn scopes_of(value: &Value) -> Vec<McpScope> {
     let parsed = match value {
         Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Array(Vec::new())),
         other => other.clone(),
@@ -205,7 +205,7 @@ pub async fn rotate_mcp_client_token(db: &PgPool, id: &str) -> sqlx::Result<Opti
 }
 
 /// Upsert a live grant. An empty scope list means "no access", not deletion.
-pub async fn set_mcp_grant(db: &PgPool, client_id: &str, project_id: &str, scopes: &[McpScope]) -> Result<McpGrantView> {
+pub async fn set_mcp_grant(db: &PgPool, client_id: &str, project_id: &str, scopes: &[McpScope], actor: &str) -> Result<McpGrantView> {
     let client: Option<String> = sqlx::query_scalar("select id from mcp_clients where id = $1 and revoked_at is null")
         .bind(client_id)
         .fetch_optional(db)
@@ -228,7 +228,7 @@ pub async fn set_mcp_grant(db: &PgPool, client_id: &str, project_id: &str, scope
     .bind(client_id)
     .bind(project_id)
     .bind(json!(normalized))
-    .bind(ACTOR)
+    .bind(actor)
     .fetch_one(db)
     .await?;
     Ok(grant_view(&row, Some(project_name)))
@@ -310,4 +310,54 @@ mod tests {
         assert_eq!(scopes_of(&json!("[\"ticket:read\"]")), vec![McpScope::TicketRead]);
         assert!(scopes_of(&json!("not json")).is_empty());
     }
+}
+
+/// A live client by its token (`authenticateMcpToken`); its last use is noted.
+pub struct McpClient {
+    pub id: String,
+    pub name: String,
+}
+
+pub async fn authenticate_mcp_token(db: &PgPool, token: &str) -> Result<Option<McpClient>> {
+    let raw = autopilot_contracts::js::trim(token);
+    if raw.is_empty() || raw.len() > 512 {
+        return Ok(None);
+    }
+    let row: Option<(String, String)> =
+        sqlx::query_as("select id, name from mcp_clients where token_hash = $1 and revoked_at is null").bind(hash_mcp_token(raw)).fetch_optional(db).await?;
+    let Some((id, name)) = row else { return Ok(None) };
+    let _ = sqlx::query("update mcp_clients set last_used_at = now() where id = $1").bind(&id).execute(db).await;
+    Ok(Some(McpClient { id, name }))
+}
+
+/// The client's live grant on a project must carry `scope` (`requireMcpScope`).
+pub async fn require_mcp_scope(db: &PgPool, client_id: &str, project_id: &str, scope: &str) -> Result<()> {
+    let scopes: Option<Value> = sqlx::query_scalar("select scopes from mcp_grants where client_id = $1 and project_id = $2 and revoked_at is null")
+        .bind(client_id)
+        .bind(project_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(scopes) = scopes else { bail!(McpRefusal("This MCP client has no access to that project.".into())) };
+    if !scopes_of(&scopes).iter().any(|granted| granted.as_str() == scope) {
+        bail!(McpRefusal(format!("This MCP client does not have the {scope} permission for that project.")));
+    }
+    Ok(())
+}
+
+
+/// One audit row per call, whatever its outcome; a failed write never fails the call (`recordMcpCall`).
+pub async fn record_mcp_call(db: &PgPool, client: &McpClient, project_id: Option<&str>, tool: &str, request_key: Option<&str>, outcome: &str, detail: Value) {
+    let _ = sqlx::query(
+        "insert into mcp_calls (id, client_id, client_name, project_id, tool, request_key, outcome, detail) values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)",
+    )
+    .bind(new_id("mcpcall"))
+    .bind(&client.id)
+    .bind(&client.name)
+    .bind(project_id)
+    .bind(tool)
+    .bind(request_key)
+    .bind(outcome)
+    .bind(detail)
+    .execute(db)
+    .await;
 }

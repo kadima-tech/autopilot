@@ -33996,8 +33996,8 @@
         "tags": [
           "MCP"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/mcp-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/mcp.rs"
       }
     },
     "/api/mcp-oauth/callback": {
@@ -34776,8 +34776,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35028,8 +35028,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35092,8 +35092,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35268,8 +35268,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35346,8 +35346,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35531,8 +35531,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35584,8 +35584,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35630,8 +35630,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs",
         "security": [
           {
             "operatorToken": []
@@ -35767,8 +35767,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/planning-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/planning.rs"
       }
     },
     "/api/project-tasks": {

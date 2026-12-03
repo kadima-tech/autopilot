@@ -23,6 +23,12 @@ pub enum McpScope {
 
 pub const MCP_SCOPES: &[&str] = McpScope::WIRE;
 
+/// The tools an external MCP client is offered (`MCP_TOOLS`): each one's
+/// name, description, input schema, annotations and required scopes.
+pub fn mcp_tools() -> &'static serde_json::Value {
+    crate::constants::value("MCP_TOOLS")
+}
+
 impl McpScope {
     pub fn label(self) -> &'static str {
         match self {

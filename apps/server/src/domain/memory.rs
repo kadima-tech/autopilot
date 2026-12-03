@@ -807,3 +807,189 @@ mod tests {
         assert!(age_days(&iso(Utc::now())) < 0.001);
     }
 }
+
+/// One PM session's assessment, as `MemoryService.assess` answers it.
+pub struct Assessed {
+    pub assessment_id: String,
+    pub memories: Vec<MemoryItem>,
+    pub duplicate: bool,
+}
+
+async fn session_memories(db: &PgPool, project_id: &str, session_id: &str) -> sqlx::Result<Vec<MemoryItem>> {
+    let rows = sqlx::query(&format!("select m.*, {SHARED_COLUMNS} from memories m where m.source_session_id=$2 and m.project_id=$1 order by m.created_at asc"))
+        .bind(project_id)
+        .bind(session_id)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.iter().map(|row| memory_item(row, project_id)).collect())
+}
+
+/// The only durable memory write: a PM session's learnings, once per session
+/// (the unique assessment row makes a retry idempotent). Port of `MemoryService.assess`.
+pub async fn assess(db: &PgPool, project_id: &str, session_id: &str, session_surface: &str, assessed_by: &str, input: &autopilot_contracts::memory::MemoryAssess) -> Result<Assessed> {
+    assert_project(db, project_id).await?;
+    let mut sanitized = Vec::new();
+    for (index, learning) in input.learnings.iter().enumerate() {
+        let clean = sanitize_memory_statement(Some(&json!(learning.statement)), Some(&json!(learning.title)), None, Some(&json!(learning.tags)))
+            .map_err(|err| anyhow::anyhow!("Learning {} was not stored: {}", index + 1, err.0))?;
+        sanitized.push((clean, learning));
+    }
+    let existing: Option<String> = sqlx::query_scalar("select id from memory_assessments where project_id=$1 and session_surface=$2 and session_id=$3")
+        .bind(project_id)
+        .bind(session_surface)
+        .bind(session_id)
+        .fetch_optional(db)
+        .await?;
+    if let Some(existing) = existing {
+        return Ok(Assessed { assessment_id: existing, memories: session_memories(db, project_id, session_id).await?, duplicate: true });
+    }
+    let assessment_id = new_id("memassess");
+    let mut decisions = Vec::new();
+    let mut accepted: Vec<String> = input.candidate_ids.clone();
+    let mut tx = db.begin().await?;
+    let inserted: Option<String> = sqlx::query_scalar(
+        "insert into memory_assessments(id,project_id,session_surface,session_id,assessed_by,summary,decisions) values($1,$2,$3,$4,$5,$6,'[]'::jsonb) on conflict do nothing returning id",
+    )
+    .bind(&assessment_id)
+    .bind(project_id)
+    .bind(session_surface)
+    .bind(session_id)
+    .bind(assessed_by)
+    .bind(&input.summary)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if inserted.is_some() {
+        for (clean, learning) in &sanitized {
+            let supersedes = learning.supersedes_id.as_deref();
+            if let Some(old) = supersedes {
+                let live: Option<String> = sqlx::query_scalar("select id from memories where id=$1 and project_id=$2 and status='active'")
+                    .bind(old)
+                    .bind(project_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                if live.is_none() {
+                    bail!("The memory to supersede ({old}) is not an active memory in this project.");
+                }
+            }
+            let id = new_id("mem");
+            sqlx::query(
+                "insert into memories(id,project_id,title,statement,tags,importance,status,revision,supersedes_id,source_session_surface,source_session_id,source_ref,author_kind,author_id,assessed_by,assessed_at,search_vector)
+                 values($1,$2,$3,$4,$5::jsonb,$6,'active',1,$7,$8,$9,$10,'pm','pm',$11,now(),to_tsvector('english',$3 || ' ' || $4 || ' ' || $5::text))",
+            )
+            .bind(&id)
+            .bind(project_id)
+            .bind(&clean.title)
+            .bind(&clean.statement)
+            .bind(json!(clean.tags))
+            .bind(learning.importance as i32)
+            .bind(supersedes)
+            .bind(session_surface)
+            .bind(session_id)
+            .bind(&learning.source_ref)
+            .bind(assessed_by)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "insert into memory_versions(id,memory_id,project_id,revision,title,statement,tags,importance,status,correction_reason,corrected_by)
+                 values($1,$2,$3,1,$4,$5,$6::jsonb,$7,'active','',$8)",
+            )
+            .bind(new_id("memver"))
+            .bind(&id)
+            .bind(project_id)
+            .bind(&clean.title)
+            .bind(&clean.statement)
+            .bind(json!(clean.tags))
+            .bind(learning.importance as i32)
+            .bind(assessed_by)
+            .execute(&mut *tx)
+            .await?;
+            if let Some(old) = supersedes {
+                sqlx::query("update memories set status='superseded', superseded_by_id=$2, revision=revision+1, updated_at=now() where id=$1")
+                    .bind(old)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "insert into memory_versions(id,memory_id,project_id,revision,title,statement,tags,importance,status,correction_reason,corrected_by)
+                     select $1, id, project_id, revision, title, statement, tags, importance, 'superseded', $2, $3 from memories where id=$4",
+                )
+                .bind(new_id("memver"))
+                .bind(format!("Superseded by {id}"))
+                .bind(assessed_by)
+                .bind(old)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if let Some(candidate) = &learning.candidate_id {
+                if !accepted.contains(candidate) {
+                    accepted.push(candidate.clone());
+                }
+            }
+            decisions.push(json!({ "memoryId": id, "supersedesId": supersedes, "candidateId": learning.candidate_id, "statement": clean.statement }));
+        }
+        for candidate in &accepted {
+            let pending: Option<String> = sqlx::query_scalar("select id from memory_candidates where id=$1 and project_id=$2 and status='pending'")
+                .bind(candidate)
+                .bind(project_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if pending.is_none() {
+                continue;
+            }
+            let linked = sanitized.iter().find(|(_, learning)| learning.candidate_id.as_ref() == Some(candidate)).map(|(clean, _)| clean.statement.clone());
+            let memory: Option<String> = match linked {
+                Some(statement) => sqlx::query_scalar("select id from memories where source_session_id=$1 and statement=$2 order by created_at desc limit 1")
+                    .bind(session_id)
+                    .bind(statement)
+                    .fetch_optional(&mut *tx)
+                    .await?,
+                None => None,
+            };
+            sqlx::query("update memory_candidates set status='accepted', memory_id=$2, assessed_by=$3, assessed_at=now() where id=$1")
+                .bind(candidate)
+                .bind(memory)
+                .bind(assessed_by)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for candidate in &input.rejected_candidate_ids {
+            sqlx::query("update memory_candidates set status='rejected', assessed_by=$2, assessed_at=now() where id=$1 and project_id=$3 and status='pending'")
+                .bind(candidate)
+                .bind(assessed_by)
+                .bind(project_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("update memory_assessments set decisions=$2::jsonb where id=$1").bind(&assessment_id).bind(Value::Array(decisions)).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let stored: Option<String> = sqlx::query_scalar("select id from memory_assessments where id=$1").bind(&assessment_id).fetch_optional(db).await?;
+    if stored.is_none() {
+        let raced: Option<String> = sqlx::query_scalar("select id from memory_assessments where project_id=$1 and session_surface=$2 and session_id=$3")
+            .bind(project_id)
+            .bind(session_surface)
+            .bind(session_id)
+            .fetch_optional(db)
+            .await?;
+        return Ok(Assessed { assessment_id: raced.unwrap_or_default(), memories: Vec::new(), duplicate: true });
+    }
+    let memories = session_memories(db, project_id, session_id).await?;
+    for memory in &memories {
+        announce_created(db, memory, session_id).await?;
+    }
+    Ok(Assessed { assessment_id, memories, duplicate: false })
+}
+
+/// `appendMemoryEvent(…, "memory.created")` for a memory a PM turn wrote.
+async fn announce_created(db: &PgPool, memory: &MemoryItem, session_id: &str) -> Result<()> {
+    let conversation: Option<Option<String>> = sqlx::query_scalar("select conversation_id from chat_turns where id=$1").bind(session_id).fetch_optional(db).await?;
+    let Some(conversation_id) = conversation.flatten().filter(|id| !id.is_empty()) else { return Ok(()) };
+    let kind: Option<String> = sqlx::query_scalar("select kind from planning_conversations where id=$1").bind(&conversation_id).fetch_optional(db).await?;
+    let mut payload = Map::new();
+    payload.insert("memory".into(), serde_json::to_value(memory)?);
+    let mut tx = db.begin().await?;
+    append_chat(&mut tx, planning_surface(kind.as_deref()), &conversation_id, Some(session_id), "memory.created", &payload, "local-user").await?;
+    stream::publish_planning(&mut tx, &memory.owner_project_id, &conversation_id).await?;
+    tx.commit().await?;
+    Ok(())
+}

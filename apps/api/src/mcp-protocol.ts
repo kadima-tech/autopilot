@@ -1,4 +1,5 @@
-import { MCP_TOOLS, redactMcpText, type McpService } from "./domain/mcp";
+import { MCP_TOOLS } from "@autopilot/contracts";
+import { redactMcpText, type McpService } from "./domain/mcp";
 import { McpRefusal } from "./domain/mcp-access";
 
 type Row = Record<string, any>;

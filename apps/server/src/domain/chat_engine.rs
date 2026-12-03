@@ -9,18 +9,24 @@
 //! by chat in its memory; here a delivery holds a Postgres advisory lock on
 //! the chat for its whole length, so the TypeScript engine's own sends to the
 //! same chat (the Head of Product's) cannot interleave with it either.
-//! `chat.decide` stays TypeScript: its widgets apply planning actions.
+//!
+//! `chat.decide` runs here for every surface with both switches: a planning
+//! widget applies or dismisses through `planning_actions`, and an approval,
+//! a design gate or a design pick runs its command wherever that command
+//! runs (`approval.resolve` and the design commands are still the TypeScript
+//! API's, reached over the hub's link).
 
 
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
-use autopilot_contracts::commands::{ChatPendingDeliver, ChatPendingUpdate, ChatSend, ChatStop, CommandInput};
+use autopilot_contracts::commands::{ChatDecide, ChatPendingDeliver, ChatPendingUpdate, ChatSend, ChatStop, CommandInput};
+use autopilot_contracts::js;
 use autopilot_contracts::domain::ChatDeliveryMode;
 use autopilot_contracts::workflow_events::chat_spec;
 use axum::http::StatusCode;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::iso;
@@ -30,6 +36,9 @@ use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::planning_turns::{self, MessageInput, SURFACES};
 use crate::domain::turn_store;
 use crate::domain::worker_hub::WorkerHub;
+use crate::domain::hosted_commands::Reach;
+use crate::domain::planning_actions::{self, Planning};
+use crate::domain::{board_start, planning_refinement};
 
 /// Recorded on a turn a steering message stopped.
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
@@ -54,7 +63,7 @@ pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bo
         "chat.pending.update" => crate::domain::chat::update_steers(payload),
         _ => false,
     };
-    engine && owns(hub, surface)
+    (engine && owns(hub, surface)) || (kind == "chat.decide" && hub.is_some_and(|hub| hub.run_context().is_some()))
 }
 
 fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
@@ -68,6 +77,7 @@ pub async fn execute(hub: &WorkerHub, command: &CommandInput) -> Result<Value> {
         CommandInput::ChatStop(ChatStop { r#ref }) => stop(hub, surface_of(r#ref.surface.as_str()), &r#ref.id).await,
         CommandInput::ChatPendingDeliver(ChatPendingDeliver { r#ref, id }) => deliver_pending(hub, surface_of(r#ref.surface.as_str()), &r#ref.id, id.as_deref()).await,
         CommandInput::ChatPendingUpdate(input) => update_pending(hub, input).await,
+        CommandInput::ChatDecide(input) => decide(hub, input).await,
         _ => anyhow::bail!("not a chat engine command"),
     };
     Ok(match outcome {
@@ -593,4 +603,142 @@ async fn finish_request(db: &PgPool, surface: ChatSurface, id: &str, key: &str, 
         .execute(db)
         .await?;
     Ok(())
+}
+
+/* Decisions */
+
+/// A command's result as a chat result; a refusal becomes the chat's error (`unwrap`).
+fn unwrap_command(result: Value) -> Result<Value> {
+    if result["ok"] != Value::Bool(true) {
+        return Err(chat_error(StatusCode::BAD_REQUEST, &js::to_string(result.get("error")).unwrap_or_else(|| "The command failed".into())));
+    }
+    Ok(result.get("result").filter(|result| !result.is_null()).cloned().unwrap_or_else(|| json!({})))
+}
+
+/// Approve or deny an approval card that belongs to this chat (`decideApproval`).
+/// `approval.resolve` is still the TypeScript `CommandService`'s, so it runs
+/// there over the hub's link (`board_start::execute_command`).
+async fn decide_approval(reach: &Reach<'_>, input: &ChatDecide, owner: &str) -> Result<Value> {
+    let column = if owner == "conversation" { "scope->'chat'->>'id'" } else { owner };
+    let found: Option<Option<String>> =
+        sqlx::query_scalar(&format!("select {column} as owner from approvals where id = $1")).bind(&input.target_id).fetch_optional(reach.db).await?;
+    let place = match owner {
+        "review_id" => "design",
+        "workstream_id" => "workstream",
+        _ => "conversation",
+    };
+    if found.flatten().as_deref() != Some(input.r#ref.id.as_str()) {
+        return Err(chat_error(StatusCode::NOT_FOUND, &format!("Approval not found in this {place}")));
+    }
+    if input.decision != "approved" && input.decision != "denied" {
+        return Err(chat_error(StatusCode::BAD_REQUEST, "An approval is approved or denied."));
+    }
+    let mut payload = Map::new();
+    payload.insert("approvalId".into(), json!(input.target_id));
+    payload.insert("decision".into(), json!(input.decision));
+    if let Some(note) = &input.note {
+        payload.insert("note".into(), json!(note));
+    }
+    unwrap_command(board_start::execute_command(reach, "approval.resolve", Value::Object(payload), DECIDING_ACTOR).await?)
+}
+
+const DECIDING_ACTOR: &str = "local-user";
+
+async fn decide_design(reach: &Reach<'_>, input: &ChatDecide, widget: &str) -> Result<Value> {
+    let review = &input.r#ref.id;
+    match widget {
+        "approval" => decide_approval(reach, input, "review_id").await,
+        "design.gate" => {
+            let stage: Option<String> =
+                sqlx::query_scalar("select stage from design_versions where id = $1 and review_id = $2").bind(&input.target_id).bind(review).fetch_optional(reach.db).await?;
+            let Some(stage) = stage else { return Err(chat_error(StatusCode::NOT_FOUND, "Design version not found in this review")) };
+            let gate = autopilot_contracts::design_review::design_gates()
+                .iter()
+                .find(|gate| serde_json::to_value(gate.stage).ok().and_then(|value| value.as_str().map(str::to_string)).as_deref() == Some(stage.as_str()))
+                .map(|gate| gate.id);
+            let Some(gate) = gate else { return Err(chat_error(StatusCode::BAD_REQUEST, "This design stage has no gate.")) };
+            if input.decision != "approved" && input.decision != "rejected" {
+                return Err(chat_error(StatusCode::BAD_REQUEST, "A design gate is approved or rejected."));
+            }
+            let mut payload = Map::new();
+            payload.insert("reviewId".into(), json!(review));
+            payload.insert("gate".into(), json!(gate));
+            payload.insert("decision".into(), json!(input.decision));
+            payload.insert("versionId".into(), json!(input.target_id));
+            if let Some(direction) = input.ids.as_ref().and_then(|ids| ids.first()).filter(|id| !id.is_empty()) {
+                payload.insert("directionId".into(), json!(direction));
+            }
+            payload.insert("note".into(), json!(input.note.clone().unwrap_or_default()));
+            unwrap_command(board_start::execute_command(reach, "design.gate.decide", Value::Object(payload), DECIDING_ACTOR).await?)
+        }
+        "design.options" => {
+            if input.decision != "pick" {
+                return Err(chat_error(StatusCode::BAD_REQUEST, "A design option is picked."));
+            }
+            let payload = json!({ "reviewId": review, "optionId": input.target_id, "note": input.note.clone().unwrap_or_default() });
+            unwrap_command(board_start::execute_command(reach, "design.design.pick", payload, DECIDING_ACTOR).await?)
+        }
+        other => Err(chat_error(StatusCode::BAD_REQUEST, &format!("A design chat has no {other} decisions."))),
+    }
+}
+
+async fn decide_planning(p: &Planning<'_>, input: &ChatDecide, surface: ChatSurface, widget: &str) -> Result<Value> {
+    if widget == "approval" {
+        return decide_approval(&p.reach, input, "conversation").await;
+    }
+    let apply = input.decision == "apply" || input.decision == "approve";
+    if !apply && input.decision != "dismiss" && input.decision != "reject" {
+        return Err(chat_error(StatusCode::BAD_REQUEST, "A PM decision is apply or dismiss."));
+    }
+    let chat = &input.r#ref.id;
+    match widget {
+        "planning.action" => {
+            let found: Option<String> =
+                sqlx::query_scalar("select id from planning_actions where id = $1 and conversation_id = $2").bind(&input.target_id).bind(chat).fetch_optional(p.db()).await?;
+            if found.is_none() {
+                return Err(chat_error(StatusCode::NOT_FOUND, "Action not found in this conversation"));
+            }
+            if apply {
+                planning_actions::apply_action(p, &input.target_id).await
+            } else {
+                planning_actions::dismiss(p, &input.target_id).await
+            }
+        }
+        "planning.refinement" => {
+            let found: Option<String> = sqlx::query_scalar("select id from note_refinement_sessions where id = $1 and conversation_id = $2")
+                .bind(&input.target_id)
+                .bind(chat)
+                .fetch_optional(p.db())
+                .await?;
+            if found.is_none() {
+                return Err(chat_error(StatusCode::NOT_FOUND, "Refinement session not found in this conversation"));
+            }
+            planning_refinement::decide_refinement(p, chat, &input.target_id, apply, input.ids.as_deref()).await
+        }
+        other => Err(chat_error(StatusCode::BAD_REQUEST, &format!("A {} chat has no {other} decisions.", surface.as_str()))),
+    }
+}
+
+/// `ChatEngine.decide`: a decision widget of any chat, with both switches at `rust`.
+async fn decide(hub: &WorkerHub, input: &ChatDecide) -> Result<Value> {
+    let db = hub.db();
+    let surface = surface_of(input.r#ref.surface.as_str());
+    let chat = &input.r#ref.id;
+    exists(db, surface, chat).await?;
+    let widget = serde_json::to_value(input.widget)?.as_str().unwrap_or_default().to_string();
+    let offered = chat_spec(surface).widgets.iter().any(|kind| serde_json::to_value(kind).ok().and_then(|kind| kind.as_str().map(str::to_string)).as_deref() == Some(widget.as_str()));
+    if !offered {
+        return Err(chat_error(StatusCode::BAD_REQUEST, &format!("A {} chat has no {widget} decisions.", surface.as_str())));
+    }
+    let p = Planning::new(hub)?;
+    let result = match surface {
+        ChatSurface::Workstream if widget == "approval" => decide_approval(&p.reach, input, "workstream_id").await?,
+        ChatSurface::Workstream => return Err(chat_error(StatusCode::BAD_REQUEST, &format!("A workstream has no {widget} decisions."))),
+        ChatSurface::Design => decide_design(&p.reach, input, &widget).await?,
+        ChatSurface::Supervisor => return Err(chat_error(StatusCode::BAD_REQUEST, "Use the originating project's existing approval controls.")),
+        _ => decide_planning(&p, input, surface, &widget).await?,
+    };
+    changed(db, surface, chat).await?;
+    hub.wake();
+    Ok(result)
 }

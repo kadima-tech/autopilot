@@ -369,7 +369,8 @@ pub async fn request_project_mcp_credential(
     project_id: &str,
     mcp_id: &str,
     env_var: &str,
-) -> sqlx::Result<Result<ConfigurationRequestView, String>> {
+    turn_id: Option<&str>,
+) -> sqlx::Result<Result<(ConfigurationRequestView, bool), String>> {
     let Some(mcp) = load_project_mcp(tx, project_id, mcp_id).await? else { return Ok(Err("Unknown MCP server".into())) };
     let Some(credential) = mcp.credentials.iter().find(|credential| credential.env_var == env_var) else {
         return Ok(Err(format!("{} does not read {env_var}.", mcp.name)));
@@ -378,7 +379,7 @@ pub async fn request_project_mcp_credential(
     let request = NewConfigurationRequest {
         project_id,
         conversation_id: &conversation_id,
-        turn_id: None,
+        turn_id,
         request_key: &project_mcp_credential_key(mcp_id, env_var),
         name: &format!("{} · {}", mcp.name, credential.label),
         purpose: &format!("The {} the {} MCP server reads as {env_var}.", credential.label.to_lowercase(), mcp.name),
@@ -387,7 +388,7 @@ pub async fn request_project_mcp_credential(
         required: true,
         scope: ConfigurationScope::Project,
     };
-    Ok(create_configuration_request(tx, &request).await?.map(|(request, _)| request))
+    create_configuration_request(tx, &request).await
 }
 
 const REPORT_MAX: usize = 300;

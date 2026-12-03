@@ -47,7 +47,7 @@ pub struct Decided {
 }
 
 /// `discoveryDecisionBlock`.
-fn decision_block(discovery: Option<&ProjectTaskDiscovery>, split: bool) -> Option<String> {
+pub(crate) fn decision_block(discovery: Option<&ProjectTaskDiscovery>, split: bool) -> Option<String> {
     let Some(discovery) = discovery else { return Some("This ticket has no discovery to decide.".into()) };
     match discovery.status.as_str() {
         "blocked" => Some("Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again.".into()),
