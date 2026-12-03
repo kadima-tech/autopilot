@@ -129,7 +129,7 @@ pub fn blank_png_reason(bytes: &[u8]) -> Option<String> {
     }
     // Quantized to 4 bits per channel: compression noise in a flat frame is not detail.
     let mut counts: HashMap<u16, usize> = HashMap::new();
-    for pixel in rgb.chunks_exact(3) {
+    for pixel in rgb.as_chunks::<3>().0 {
         let key = (u16::from(pixel[0] >> 4) << 8) | (u16::from(pixel[1] >> 4) << 4) | u16::from(pixel[2] >> 4);
         *counts.entry(key).or_default() += 1;
     }
