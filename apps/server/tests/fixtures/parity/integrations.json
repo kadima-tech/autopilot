@@ -1,0 +1,4744 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {},
+        "projectId": "proj_int",
+        "provider": "jira"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unsupported integration provider: jira",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {
+          "repository": "nope"
+        },
+        "projectId": "proj_int",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "GitHub repository must be written as \"owner/name\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {
+          "repository": "acme/web"
+        },
+        "projectId": "proj_gone",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {},
+        "integrationId": "int_missing",
+        "projectId": "proj_int",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown integration for this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "repository": "acme/web",
+          "token": "ghs-good"
+        },
+        "projectId": "proj_int",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "integration": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "GitHub Issues",
+          "projectId": "proj_int",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 1000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "GitHub Issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {
+          "maxIssues": 50.0,
+          "token": ""
+        },
+        "integrationId": "<generated>",
+        "name": "  Web issues  ",
+        "projectId": "proj_int",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "integration": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 50.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Web issues",
+          "projectId": "proj_int",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 50.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Web issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {
+          "repository": "acme/other"
+        },
+        "name": "Web issues",
+        "projectId": "proj_int",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 400,
+    "response": {
+      "error": "duplicate key value violates unique constraint \"project_integrations_project_provider_name_idx\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "connections after saving",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "maxIssues": 50.0,
+          "repository": "acme/web",
+          "token": "ghs-good"
+        },
+        "enabled": true,
+        "name": "Web issues",
+        "provider": "github",
+        "published": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "authFrom": null,
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 50.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true
+        },
+        "status": {},
+        "synced": false
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_int"
+      },
+      "type": "project.integration.sync"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "errors": [],
+        "integrations": [
+          {
+            "claimed": 0.0,
+            "conflicts": 0.0,
+            "createdInRemote": 0.0,
+            "errors": [],
+            "imported": 2.0,
+            "integrationId": "<generated>",
+            "projectId": "proj_int",
+            "provider": "github",
+            "pushedToRemote": 0.0,
+            "skipped": 0.0,
+            "started": 0.0,
+            "unchanged": 0.0,
+            "updatedFromRemote": 0.0
+          }
+        ],
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 50.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": "<generated>",
+              "name": "Web issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "ok",
+                "stats": {
+                  "conflicts": 0.0,
+                  "createdInRemote": 0.0,
+                  "errors": 0.0,
+                  "imported": 2.0,
+                  "pushedToRemote": 0.0,
+                  "skipped": 0.0,
+                  "unchanged": 0.0,
+                  "updatedFromRemote": 0.0
+                }
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 2.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_int"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/vnd.github+json",
+        "authorization": "Bearer ghs-good",
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/repos/acme/web/issues?state=all&per_page=100&page=1&sort=updated&direction=desc"
+      }
+    ]
+  },
+  {
+    "step": "connections after syncing",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "maxIssues": 50.0,
+          "repository": "acme/web",
+          "token": "ghs-good"
+        },
+        "enabled": true,
+        "name": "Web issues",
+        "provider": "github",
+        "published": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "authFrom": null,
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 50.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true
+        },
+        "status": {
+          "auth": "connected",
+          "authMessage": null,
+          "message": null,
+          "state": "ok",
+          "stats": {
+            "conflicts": 0.0,
+            "createdInRemote": 0.0,
+            "errors": 0.0,
+            "imported": 2.0,
+            "pushedToRemote": 0.0,
+            "skipped": 0.0,
+            "unchanged": 0.0,
+            "updatedFromRemote": 0.0
+          }
+        },
+        "synced": true
+      }
+    ]
+  },
+  {
+    "step": "tickets after syncing",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "external_id": "9001",
+        "external_identifier": "acme/web#1",
+        "external_source": "github",
+        "external_url": "https://github.example/acme/web/issues/1",
+        "objective": "Body of Crash on save",
+        "status": "planned",
+        "title": "Crash on save"
+      },
+      {
+        "external_id": "9002",
+        "external_identifier": "acme/web#2",
+        "external_source": "github",
+        "external_url": "https://github.example/acme/web/issues/2",
+        "objective": "Body of Old report",
+        "status": "done",
+        "title": "Old report"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/projects/proj_int/integrations/<generated>/sync",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "errors": [],
+        "integrations": [
+          {
+            "claimed": 0.0,
+            "conflicts": 0.0,
+            "createdInRemote": 0.0,
+            "errors": [],
+            "imported": 0.0,
+            "integrationId": "<generated>",
+            "projectId": "proj_int",
+            "provider": "github",
+            "pushedToRemote": 0.0,
+            "skipped": 0.0,
+            "started": 0.0,
+            "unchanged": 2.0,
+            "updatedFromRemote": 0.0
+          }
+        ],
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 50.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": "<generated>",
+              "name": "Web issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "ok",
+                "stats": {
+                  "conflicts": 0.0,
+                  "createdInRemote": 0.0,
+                  "errors": 0.0,
+                  "imported": 0.0,
+                  "pushedToRemote": 0.0,
+                  "skipped": 0.0,
+                  "unchanged": 2.0,
+                  "updatedFromRemote": 0.0
+                }
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 2.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_int"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/projects/proj_int/integrations/<generated>/sync",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/vnd.github+json",
+        "authorization": "Bearer ghs-good",
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/repos/acme/web/issues?state=all&per_page=100&page=1&sort=updated&direction=desc"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/projects/proj_int/integrations/int_missing/sync",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "No enabled integration is configured for this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/projects/proj_int/integrations/int_missing/sync",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_none"
+      },
+      "type": "project.integration.sync"
+    },
+    "status": 400,
+    "response": {
+      "error": "No enabled integration is configured for this project.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "repository": "acme/web",
+          "token": "ghs-revoked"
+        },
+        "name": "Revoked",
+        "projectId": "proj_int",
+        "provider": "github"
+      },
+      "type": "project.integration.save"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "integration": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Revoked",
+          "projectId": "proj_int",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "idle"
+          },
+          "updatedAt": "<generated>"
+        },
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 50.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": "<generated>",
+              "name": "Web issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "ok",
+                "stats": {
+                  "conflicts": 0.0,
+                  "createdInRemote": 0.0,
+                  "errors": 0.0,
+                  "imported": 0.0,
+                  "pushedToRemote": 0.0,
+                  "skipped": 0.0,
+                  "unchanged": 2.0,
+                  "updatedFromRemote": 0.0
+                }
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 1000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Revoked",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "idle"
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 2.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "integrationId": "<generated>",
+        "projectId": "proj_int"
+      },
+      "type": "project.integration.sync"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "errors": [
+          "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again."
+        ],
+        "integrations": [],
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 50.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": "<generated>",
+              "name": "Web issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "ok",
+                "stats": {
+                  "conflicts": 0.0,
+                  "createdInRemote": 0.0,
+                  "errors": 0.0,
+                  "imported": 0.0,
+                  "pushedToRemote": 0.0,
+                  "skipped": 0.0,
+                  "unchanged": 2.0,
+                  "updatedFromRemote": 0.0
+                }
+              },
+              "updatedAt": "<generated>"
+            },
+            {
+              "auth": {
+                "message": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+                "reconnectable": false,
+                "state": "needs_reauth"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 1000.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": null,
+              "name": "Revoked",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+                "state": "error"
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 2.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_int"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/vnd.github+json",
+        "authorization": "Bearer ghs-revoked",
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/repos/acme/web/issues?state=all&per_page=100&page=1&sort=updated&direction=desc"
+      }
+    ]
+  },
+  {
+    "step": "connections after a refused credential",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "maxIssues": 50.0,
+          "repository": "acme/web",
+          "token": "ghs-good"
+        },
+        "enabled": true,
+        "name": "Web issues",
+        "provider": "github",
+        "published": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "authFrom": null,
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 50.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true
+        },
+        "status": {
+          "auth": "connected",
+          "authMessage": null,
+          "message": null,
+          "state": "ok",
+          "stats": {
+            "conflicts": 0.0,
+            "createdInRemote": 0.0,
+            "errors": 0.0,
+            "imported": 0.0,
+            "pushedToRemote": 0.0,
+            "skipped": 0.0,
+            "unchanged": 2.0,
+            "updatedFromRemote": 0.0
+          }
+        },
+        "synced": true
+      },
+      {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "repository": "acme/web",
+          "token": "ghs-revoked"
+        },
+        "enabled": true,
+        "name": "Revoked",
+        "provider": "github",
+        "published": {
+          "auth": {
+            "message": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+            "reconnectable": false,
+            "state": "needs_reauth"
+          },
+          "authFrom": null,
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true
+        },
+        "status": {
+          "auth": "needs_reauth",
+          "authMessage": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+          "message": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+          "state": "error"
+        },
+        "synced": false
+      }
+    ]
+  },
+  {
+    "step": "GET /api/projects/proj_int/integrations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "integrations": [
+        {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 50.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": "<generated>",
+          "name": "Web issues",
+          "projectId": "proj_int",
+          "provider": "github",
+          "status": {
+            "message": null,
+            "state": "ok",
+            "stats": {
+              "conflicts": 0.0,
+              "createdInRemote": 0.0,
+              "errors": 0.0,
+              "imported": 0.0,
+              "pushedToRemote": 0.0,
+              "skipped": 0.0,
+              "unchanged": 2.0,
+              "updatedFromRemote": 0.0
+            }
+          },
+          "updatedAt": "<generated>"
+        },
+        {
+          "auth": {
+            "message": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+            "reconnectable": false,
+            "state": "needs_reauth"
+          },
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 1000.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true,
+          "createdAt": "<generated>",
+          "enabled": true,
+          "id": "<generated>",
+          "lastSyncedAt": null,
+          "name": "Revoked",
+          "projectId": "proj_int",
+          "provider": "github",
+          "status": {
+            "message": "GitHub rejected the saved credential (Bad credentials). Reconnect GitHub to authorize this project again.",
+            "state": "error"
+          },
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "stub requests after /api/projects/proj_int/integrations",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "integrationId": "int_missing",
+        "projectId": "proj_int"
+      },
+      "type": "project.integration.delete"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown integration for this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "integrationId": "<generated>",
+        "projectId": "proj_none"
+      },
+      "type": "project.integration.delete"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown integration for this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "integrationId": "<generated>",
+        "projectId": "proj_int"
+      },
+      "type": "project.integration.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 4.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "proj_int",
+          "integrations": [
+            {
+              "auth": {
+                "message": null,
+                "reconnectable": false,
+                "state": "connected"
+              },
+              "config": {
+                "assigneeLogin": null,
+                "autoStart": true,
+                "conflictPolicy": "local",
+                "excludeLabels": [],
+                "exportTasks": true,
+                "hasRefreshToken": false,
+                "hasToken": true,
+                "importIssues": true,
+                "maxIssues": 50.0,
+                "oauthAvailable": false,
+                "oauthConnectedAt": null,
+                "oauthExpiresAt": null,
+                "oauthLogin": null,
+                "oauthMissingScopes": [],
+                "oauthScopes": [],
+                "owner": "acme",
+                "repo": "web",
+                "repository": "acme/web",
+                "sharedCredential": false,
+                "tokenSource": "token"
+              },
+              "configured": true,
+              "createdAt": "<generated>",
+              "enabled": true,
+              "id": "<generated>",
+              "lastSyncedAt": "<generated>",
+              "name": "Web issues",
+              "projectId": "proj_int",
+              "provider": "github",
+              "status": {
+                "message": null,
+                "state": "ok",
+                "stats": {
+                  "conflicts": 0.0,
+                  "createdInRemote": 0.0,
+                  "errors": 0.0,
+                  "imported": 0.0,
+                  "pushedToRemote": 0.0,
+                  "skipped": 0.0,
+                  "unchanged": 2.0,
+                  "updatedFromRemote": 0.0
+                }
+              },
+              "updatedAt": "<generated>"
+            }
+          ],
+          "lastActiveAt": null,
+          "name": "Integrations",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "lab",
+          "repositories": [
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_lab",
+              "localSources": [],
+              "name": "lab",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.example.com/acme/lab.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_hub",
+              "localSources": [],
+              "name": "hub",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/hub.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "repo_mine",
+              "localSources": [],
+              "name": "mine",
+              "organization": "mine",
+              "provider": "local",
+              "remoteUrl": "https://example.test/mine.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 1.0
+            },
+            {
+              "activeWorkstreams": 1.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "repo_bare",
+              "localSources": [],
+              "name": "bare",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 1.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "integrations",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 2.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "connections after deleting",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "config": {
+          "apiBaseUrl": "http://<stub>",
+          "maxIssues": 50.0,
+          "repository": "acme/web",
+          "token": "ghs-good"
+        },
+        "enabled": true,
+        "name": "Web issues",
+        "provider": "github",
+        "published": {
+          "auth": {
+            "message": null,
+            "reconnectable": false,
+            "state": "connected"
+          },
+          "authFrom": null,
+          "config": {
+            "assigneeLogin": null,
+            "autoStart": true,
+            "conflictPolicy": "local",
+            "excludeLabels": [],
+            "exportTasks": true,
+            "hasRefreshToken": false,
+            "hasToken": true,
+            "importIssues": true,
+            "maxIssues": 50.0,
+            "oauthAvailable": false,
+            "oauthConnectedAt": null,
+            "oauthExpiresAt": null,
+            "oauthLogin": null,
+            "oauthMissingScopes": [],
+            "oauthScopes": [],
+            "owner": "acme",
+            "repo": "web",
+            "repository": "acme/web",
+            "sharedCredential": false,
+            "tokenSource": "token"
+          },
+          "configured": true
+        },
+        "status": {
+          "auth": "connected",
+          "authMessage": null,
+          "message": null,
+          "state": "ok",
+          "stats": {
+            "conflicts": 0.0,
+            "createdInRemote": 0.0,
+            "errors": 0.0,
+            "imported": 0.0,
+            "pushedToRemote": 0.0,
+            "skipped": 0.0,
+            "unchanged": 2.0,
+            "updatedFromRemote": 0.0
+          }
+        },
+        "synced": true
+      }
+    ]
+  },
+  {
+    "step": "GET /api/integrations/github/oauth/status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "account": null,
+      "available": false,
+      "scope": null
+    }
+  },
+  {
+    "step": "stub requests after /api/integrations/github/oauth/status",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "GET /api/canvas/proj_gone",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/canvas/proj_gone",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/hooks/ci",
+    "request": {
+      "event": "unsigned"
+    },
+    "status": 503,
+    "response": {
+      "error": "The CI hook is not configured.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/hooks/ci",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "pluginId": "autopilot.github"
+      },
+      "type": "plugin.disable"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "workspace": {
+          "layout": {
+            "defaultView": "engineering",
+            "intents": {
+              "board.open": "planning",
+              "design.task.open": "design",
+              "notes.open": "planning",
+              "pm.open": "planning",
+              "project.close": "projects",
+              "project.import": "projects",
+              "project.open": "projects",
+              "project.settings.open": "planning",
+              "supervisor.open": "projects",
+              "task.open": "planning",
+              "workstream.open": "engineering"
+            },
+            "slots": {
+              "autopilot.design/tabs": [
+                "autopilot.design/conversation",
+                "autopilot.design/history",
+                "autopilot.design/options",
+                "autopilot.design/brief",
+                "autopilot.design/current",
+                "autopilot.design/spec"
+              ],
+              "autopilot.engineering/detail": [
+                "autopilot.engineering/activity",
+                "autopilot.engineering/task",
+                "autopilot.engineering/stages",
+                "autopilot.engineering/changes",
+                "autopilot.engineering/memory",
+                "autopilot.engineering/ci",
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
+              ],
+              "autopilot.planning/tabs": [
+                "autopilot.planning/conversation",
+                "autopilot.planning/breakouts",
+                "autopilot.planning/board",
+                "autopilot.planning/notes",
+                "autopilot.planning/memory",
+                "autopilot.planning/mcps",
+                "autopilot.planning/terminal",
+                "autopilot.projects/settings"
+              ],
+              "autopilot.projects/detail": [
+                "autopilot.projects/overview",
+                "autopilot.projects/environments",
+                "autopilot.projects/design",
+                "autopilot.projects/routing",
+                "autopilot.projects/repositories",
+                "autopilot.projects/vault",
+                "autopilot.projects/harnesses",
+                "autopilot.projects/integrations",
+                "autopilot.projects/agents",
+                "autopilot.projects/rules",
+                "autopilot.projects/skills"
+              ],
+              "autopilot.settings/sections": [
+                "autopilot.settings/accounts",
+                "autopilot.settings/computers",
+                "autopilot.settings/harness-defaults",
+                "autopilot.settings/security",
+                "autopilot.settings/external-access",
+                "autopilot.settings/activity",
+                "autopilot.settings/voice",
+                "autopilot.workspace/layout",
+                "autopilot.workspace/plugins"
+              ],
+              "autopilot/palette": [
+                "autopilot.engineering/all-work",
+                "autopilot.projects/portfolio"
+              ]
+            },
+            "version": 1.0,
+            "views": [
+              {
+                "contribution": "autopilot.engineering/view",
+                "id": "engineering",
+                "placement": "main",
+                "shortcut": "cmd-1"
+              },
+              {
+                "contribution": "autopilot.design/view",
+                "id": "design",
+                "placement": "main"
+              },
+              {
+                "contribution": "autopilot.planning/view",
+                "id": "planning",
+                "placement": "main",
+                "shortcut": "cmd-2"
+              },
+              {
+                "contribution": "autopilot.projects/view",
+                "id": "projects",
+                "placement": "main",
+                "shortcut": "cmd-3"
+              },
+              {
+                "contribution": "autopilot.settings/view",
+                "id": "settings",
+                "placement": "preferences"
+              }
+            ]
+          },
+          "plugins": [
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "workstream.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Engineering"
+                  },
+                  {
+                    "handles": [
+                      "workstream.open"
+                    ],
+                    "id": "agent",
+                    "kind": "node",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "handles": [],
+                    "id": "activity",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Activity"
+                  },
+                  {
+                    "handles": [],
+                    "id": "task",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Run"
+                  },
+                  {
+                    "handles": [],
+                    "id": "stages",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Stages"
+                  },
+                  {
+                    "handles": [],
+                    "id": "changes",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Changes"
+                  },
+                  {
+                    "handles": [],
+                    "id": "memory",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "verify",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Check"
+                  },
+                  {
+                    "handles": [],
+                    "id": "ci",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "CI"
+                  },
+                  {
+                    "handles": [],
+                    "id": "terminal",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Terminal"
+                  },
+                  {
+                    "handles": [],
+                    "id": "desktop",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Try it"
+                  },
+                  {
+                    "group": "Project",
+                    "handles": [],
+                    "id": "all-work",
+                    "kind": "command",
+                    "slot": "autopilot/palette",
+                    "title": "All Work"
+                  }
+                ],
+                "description": "Workstreams, their activity, changes and memory.",
+                "id": "autopilot.engineering",
+                "manifestVersion": 1.0,
+                "name": "Engineering",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "design.task.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Design"
+                  },
+                  {
+                    "handles": [
+                      "design.task.open"
+                    ],
+                    "id": "agent",
+                    "kind": "node",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "handles": [],
+                    "id": "conversation",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Conversation"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "History"
+                  },
+                  {
+                    "handles": [],
+                    "id": "options",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Options"
+                  },
+                  {
+                    "handles": [],
+                    "id": "brief",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Brief"
+                  },
+                  {
+                    "handles": [],
+                    "id": "current",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Current state"
+                  },
+                  {
+                    "handles": [],
+                    "id": "spec",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Spec"
+                  }
+                ],
+                "description": "Design tasks, previews and reviews.",
+                "id": "autopilot.design",
+                "manifestVersion": 1.0,
+                "name": "Design",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "task.open",
+                      "notes.open",
+                      "pm.open",
+                      "board.open",
+                      "project.settings.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Planning"
+                  },
+                  {
+                    "handles": [
+                      "task.open",
+                      "notes.open",
+                      "pm.open",
+                      "board.open",
+                      "project.settings.open"
+                    ],
+                    "id": "pm",
+                    "kind": "node",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "handles": [],
+                    "id": "breakout",
+                    "kind": "node",
+                    "title": "Breakout"
+                  },
+                  {
+                    "handles": [],
+                    "id": "conversation",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Conversation"
+                  },
+                  {
+                    "handles": [],
+                    "id": "breakouts",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Breakouts"
+                  },
+                  {
+                    "handles": [],
+                    "id": "board",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Board"
+                  },
+                  {
+                    "handles": [],
+                    "id": "notes",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Notes"
+                  },
+                  {
+                    "handles": [],
+                    "id": "memory",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "mcps",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "MCPs"
+                  },
+                  {
+                    "handles": [],
+                    "id": "terminal",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Terminal"
+                  }
+                ],
+                "description": "The PM, the board, notes and memory.",
+                "id": "autopilot.planning",
+                "manifestVersion": 1.0,
+                "name": "Planning",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "project.open",
+                      "project.close",
+                      "project.import",
+                      "supervisor.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Projects"
+                  },
+                  {
+                    "handles": [
+                      "supervisor.open"
+                    ],
+                    "id": "supervisor",
+                    "kind": "node",
+                    "title": "Head of Product"
+                  },
+                  {
+                    "handles": [],
+                    "id": "overview",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Overview"
+                  },
+                  {
+                    "handles": [],
+                    "id": "environments",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Environments"
+                  },
+                  {
+                    "handles": [],
+                    "id": "design",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Design"
+                  },
+                  {
+                    "handles": [],
+                    "id": "routing",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Model routing"
+                  },
+                  {
+                    "handles": [],
+                    "id": "repositories",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Repositories"
+                  },
+                  {
+                    "handles": [],
+                    "id": "vault",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Vault"
+                  },
+                  {
+                    "handles": [],
+                    "id": "harnesses",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Harnesses"
+                  },
+                  {
+                    "handles": [],
+                    "id": "integrations",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Integrations"
+                  },
+                  {
+                    "handles": [],
+                    "id": "agents",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Agents & tools"
+                  },
+                  {
+                    "handles": [],
+                    "id": "rules",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Rules"
+                  },
+                  {
+                    "handles": [],
+                    "id": "skills",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Skills"
+                  },
+                  {
+                    "handles": [],
+                    "id": "settings",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Project settings"
+                  },
+                  {
+                    "group": "View",
+                    "handles": [],
+                    "id": "portfolio",
+                    "kind": "command",
+                    "slot": "autopilot/palette",
+                    "title": "Projects overview"
+                  }
+                ],
+                "description": "The Head of Product, the project portfolio and each project's setup.",
+                "id": "autopilot.projects",
+                "manifestVersion": 1.0,
+                "name": "Projects",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Settings"
+                  },
+                  {
+                    "handles": [],
+                    "id": "accounts",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Accounts"
+                  },
+                  {
+                    "handles": [],
+                    "id": "computers",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Computers"
+                  },
+                  {
+                    "handles": [],
+                    "id": "harness-defaults",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Harness defaults"
+                  },
+                  {
+                    "handles": [],
+                    "id": "security",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Security"
+                  },
+                  {
+                    "handles": [],
+                    "id": "external-access",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "External access"
+                  },
+                  {
+                    "handles": [],
+                    "id": "activity",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Activity"
+                  },
+                  {
+                    "handles": [],
+                    "id": "voice",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Voice"
+                  }
+                ],
+                "description": "Accounts, computers, harness defaults and security.",
+                "id": "autopilot.settings",
+                "manifestVersion": 1.0,
+                "name": "Settings",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "layout",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Layout"
+                  },
+                  {
+                    "handles": [],
+                    "id": "plugins",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Plugins"
+                  }
+                ],
+                "description": "The Layout and Plugins settings: how the app is put together.",
+                "id": "autopilot.workspace",
+                "manifestVersion": 1.0,
+                "name": "Workspace",
+                "permissions": [],
+                "requires": [
+                  "autopilot.settings"
+                ],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "canvas.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Canvas"
+                  },
+                  {
+                    "handles": [
+                      "canvas.open"
+                    ],
+                    "id": "agent",
+                    "kind": "node",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  }
+                ],
+                "description": "A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features.",
+                "id": "autopilot.canvas",
+                "manifestVersion": 1.0,
+                "name": "Design canvas",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "ci.main",
+                    "emits": [
+                      "ci.status_changed"
+                    ],
+                    "handles": [],
+                    "id": "main",
+                    "kind": "node",
+                    "options": [
+                      {
+                        "choices": [
+                          {
+                            "title": "A merge that broke it",
+                            "value": "merge"
+                          },
+                          {
+                            "title": "Any red default branch",
+                            "value": "any"
+                          }
+                        ],
+                        "default": "merge",
+                        "help": "A red default branch is sent to Engineering only when a merged pull request made it red; anything else is reported to you.",
+                        "id": "attribution",
+                        "kind": "choice",
+                        "title": "Start a fix for"
+                      }
+                    ],
+                    "subscribes": [],
+                    "title": "Main branch CI"
+                  }
+                ],
+                "description": "CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own.",
+                "id": "autopilot.ci-responder",
+                "manifestVersion": 1.0,
+                "name": "CI",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.2.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "activity": "intent-only",
+                    "capability": "discovery",
+                    "emits": [
+                      "ticket.ready",
+                      "work.state_changed"
+                    ],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "agent",
+                    "kind": "node",
+                    "output": {
+                      "file": "discovery.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [
+                      "role.discovery"
+                    ],
+                    "subscribes": [
+                      "ticket.ready",
+                      "design.approved"
+                    ],
+                    "title": "Discovery",
+                    "view": "autopilot.planning/view",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
+                "id": "autopilot.discovery",
+                "manifestVersion": 1.0,
+                "name": "Discovery",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": false,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "connection",
+                    "kind": "panel",
+                    "slot": "autopilot.projects/integrations",
+                    "title": "GitHub Issues"
+                  }
+                ],
+                "description": "GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues.",
+                "id": "autopilot.github",
+                "manifestVersion": 1.0,
+                "name": "GitHub",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "GitLab as a forge for merge requests.",
+                "id": "autopilot.gitlab",
+                "manifestVersion": 1.0,
+                "name": "GitLab",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Antigravity as a harness.",
+                "id": "autopilot.harness-antigravity",
+                "manifestVersion": 1.0,
+                "name": "Antigravity",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Claude Code as a harness.",
+                "id": "autopilot.harness-claude",
+                "manifestVersion": 1.0,
+                "name": "Claude Code",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Codex as a harness.",
+                "id": "autopilot.harness-codex",
+                "manifestVersion": 1.0,
+                "name": "Codex",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Lists other coding agents found on a computer (Gemini CLI, Cursor Agent, Crush, Amp, Aider, Goose, Qwen Code, Droid). Autopilot recognises them but does not run them. The accounts found for the harnesses it does run are not part of this plugin.",
+                "id": "autopilot.harness-detect",
+                "manifestVersion": 1.0,
+                "name": "Other coding agents",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs the DeepSeek harness.",
+                "id": "autopilot.harness-dsh",
+                "manifestVersion": 1.0,
+                "name": "DeepSeek Harness",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Grok Build as a harness.",
+                "id": "autopilot.harness-grok",
+                "manifestVersion": 1.0,
+                "name": "Grok",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs OpenCode as a harness.",
+                "id": "autopilot.harness-opencode",
+                "manifestVersion": 1.0,
+                "name": "OpenCode",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "connection",
+                    "kind": "panel",
+                    "slot": "autopilot.projects/integrations",
+                    "title": "Linear"
+                  }
+                ],
+                "description": "Keeps a project's board in step with a Linear team.",
+                "id": "autopilot.linear",
+                "manifestVersion": 1.0,
+                "name": "Linear",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "review",
+                    "emits": [
+                      "work.state_changed",
+                      "ticket.ready"
+                    ],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "agent",
+                    "kind": "node",
+                    "leaseSession": true,
+                    "output": {
+                      "file": "verdict.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [
+                      "role.review"
+                    ],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated",
+                      "ci.status_changed"
+                    ],
+                    "title": "Review",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "id": "autopilot.review",
+                "manifestVersion": 1.0,
+                "name": "Review",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.post_merge",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "post-merge",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.merged"
+                    ],
+                    "title": "Technical debt after merge",
+                    "workspace": "scratch"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "debt.scan_requested"
+                    ],
+                    "title": "Technical debt scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+                "id": "autopilot.tech-debt",
+                "manifestVersion": 1.0,
+                "name": "Technical debt",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            }
+          ],
+          "resolved": {
+            "defaultView": "engineering",
+            "intents": {
+              "board.open": "planning",
+              "design.task.open": "design",
+              "notes.open": "planning",
+              "pm.open": "planning",
+              "project.close": "projects",
+              "project.import": "projects",
+              "project.open": "projects",
+              "project.settings.open": "planning",
+              "supervisor.open": "projects",
+              "task.open": "planning",
+              "workstream.open": "engineering"
+            },
+            "slots": {
+              "autopilot.design/tabs": [
+                "autopilot.design/conversation",
+                "autopilot.design/history",
+                "autopilot.design/options",
+                "autopilot.design/brief",
+                "autopilot.design/current",
+                "autopilot.design/spec"
+              ],
+              "autopilot.engineering/detail": [
+                "autopilot.engineering/activity",
+                "autopilot.engineering/task",
+                "autopilot.engineering/stages",
+                "autopilot.engineering/changes",
+                "autopilot.engineering/memory",
+                "autopilot.engineering/ci",
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
+              ],
+              "autopilot.planning/tabs": [
+                "autopilot.planning/conversation",
+                "autopilot.planning/breakouts",
+                "autopilot.planning/board",
+                "autopilot.planning/notes",
+                "autopilot.planning/memory",
+                "autopilot.planning/mcps",
+                "autopilot.planning/terminal",
+                "autopilot.projects/settings"
+              ],
+              "autopilot.projects/detail": [
+                "autopilot.projects/overview",
+                "autopilot.projects/environments",
+                "autopilot.projects/design",
+                "autopilot.projects/routing",
+                "autopilot.projects/repositories",
+                "autopilot.projects/vault",
+                "autopilot.projects/harnesses",
+                "autopilot.projects/integrations",
+                "autopilot.projects/agents",
+                "autopilot.projects/rules",
+                "autopilot.projects/skills"
+              ],
+              "autopilot.settings/sections": [
+                "autopilot.settings/accounts",
+                "autopilot.settings/computers",
+                "autopilot.settings/harness-defaults",
+                "autopilot.settings/security",
+                "autopilot.settings/external-access",
+                "autopilot.settings/activity",
+                "autopilot.settings/voice",
+                "autopilot.workspace/layout",
+                "autopilot.workspace/plugins"
+              ],
+              "autopilot/palette": [
+                "autopilot.engineering/all-work",
+                "autopilot.projects/portfolio"
+              ]
+            },
+            "version": 1.0,
+            "views": [
+              {
+                "contribution": "autopilot.engineering/view",
+                "id": "engineering",
+                "placement": "main",
+                "shortcut": "cmd-1"
+              },
+              {
+                "contribution": "autopilot.design/view",
+                "id": "design",
+                "placement": "main"
+              },
+              {
+                "contribution": "autopilot.planning/view",
+                "id": "planning",
+                "placement": "main",
+                "shortcut": "cmd-2"
+              },
+              {
+                "contribution": "autopilot.projects/view",
+                "id": "projects",
+                "placement": "main",
+                "shortcut": "cmd-3"
+              },
+              {
+                "contribution": "autopilot.settings/view",
+                "id": "settings",
+                "placement": "preferences"
+              }
+            ]
+          },
+          "revision": 1.0
+        }
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "GET /api/integrations/github/oauth/status",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "The plugin that serves this is turned off.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/integrations/github/oauth/status",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "pluginId": "autopilot.github"
+      },
+      "type": "plugin.enable"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "workspace": {
+          "layout": {
+            "defaultView": "engineering",
+            "intents": {
+              "board.open": "planning",
+              "design.task.open": "design",
+              "notes.open": "planning",
+              "pm.open": "planning",
+              "project.close": "projects",
+              "project.import": "projects",
+              "project.open": "projects",
+              "project.settings.open": "planning",
+              "supervisor.open": "projects",
+              "task.open": "planning",
+              "workstream.open": "engineering"
+            },
+            "slots": {
+              "autopilot.design/tabs": [
+                "autopilot.design/conversation",
+                "autopilot.design/history",
+                "autopilot.design/options",
+                "autopilot.design/brief",
+                "autopilot.design/current",
+                "autopilot.design/spec"
+              ],
+              "autopilot.engineering/detail": [
+                "autopilot.engineering/activity",
+                "autopilot.engineering/task",
+                "autopilot.engineering/stages",
+                "autopilot.engineering/changes",
+                "autopilot.engineering/memory",
+                "autopilot.engineering/ci",
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
+              ],
+              "autopilot.planning/tabs": [
+                "autopilot.planning/conversation",
+                "autopilot.planning/breakouts",
+                "autopilot.planning/board",
+                "autopilot.planning/notes",
+                "autopilot.planning/memory",
+                "autopilot.planning/mcps",
+                "autopilot.planning/terminal",
+                "autopilot.projects/settings"
+              ],
+              "autopilot.projects/detail": [
+                "autopilot.projects/overview",
+                "autopilot.projects/environments",
+                "autopilot.projects/design",
+                "autopilot.projects/routing",
+                "autopilot.projects/repositories",
+                "autopilot.projects/vault",
+                "autopilot.projects/harnesses",
+                "autopilot.projects/integrations",
+                "autopilot.projects/agents",
+                "autopilot.projects/rules",
+                "autopilot.projects/skills"
+              ],
+              "autopilot.settings/sections": [
+                "autopilot.settings/accounts",
+                "autopilot.settings/computers",
+                "autopilot.settings/harness-defaults",
+                "autopilot.settings/security",
+                "autopilot.settings/external-access",
+                "autopilot.settings/activity",
+                "autopilot.settings/voice",
+                "autopilot.workspace/layout",
+                "autopilot.workspace/plugins"
+              ],
+              "autopilot/palette": [
+                "autopilot.engineering/all-work",
+                "autopilot.projects/portfolio"
+              ]
+            },
+            "version": 1.0,
+            "views": [
+              {
+                "contribution": "autopilot.engineering/view",
+                "id": "engineering",
+                "placement": "main",
+                "shortcut": "cmd-1"
+              },
+              {
+                "contribution": "autopilot.design/view",
+                "id": "design",
+                "placement": "main"
+              },
+              {
+                "contribution": "autopilot.planning/view",
+                "id": "planning",
+                "placement": "main",
+                "shortcut": "cmd-2"
+              },
+              {
+                "contribution": "autopilot.projects/view",
+                "id": "projects",
+                "placement": "main",
+                "shortcut": "cmd-3"
+              },
+              {
+                "contribution": "autopilot.settings/view",
+                "id": "settings",
+                "placement": "preferences"
+              }
+            ]
+          },
+          "plugins": [
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "workstream.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Engineering"
+                  },
+                  {
+                    "handles": [
+                      "workstream.open"
+                    ],
+                    "id": "agent",
+                    "kind": "node",
+                    "title": "Engineering",
+                    "view": "autopilot.engineering/view"
+                  },
+                  {
+                    "handles": [],
+                    "id": "activity",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Activity"
+                  },
+                  {
+                    "handles": [],
+                    "id": "task",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Run"
+                  },
+                  {
+                    "handles": [],
+                    "id": "stages",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Stages"
+                  },
+                  {
+                    "handles": [],
+                    "id": "changes",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Changes"
+                  },
+                  {
+                    "handles": [],
+                    "id": "memory",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "verify",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Check"
+                  },
+                  {
+                    "handles": [],
+                    "id": "ci",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "CI"
+                  },
+                  {
+                    "handles": [],
+                    "id": "terminal",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Terminal"
+                  },
+                  {
+                    "handles": [],
+                    "id": "desktop",
+                    "kind": "tab",
+                    "slot": "autopilot.engineering/detail",
+                    "title": "Try it"
+                  },
+                  {
+                    "group": "Project",
+                    "handles": [],
+                    "id": "all-work",
+                    "kind": "command",
+                    "slot": "autopilot/palette",
+                    "title": "All Work"
+                  }
+                ],
+                "description": "Workstreams, their activity, changes and memory.",
+                "id": "autopilot.engineering",
+                "manifestVersion": 1.0,
+                "name": "Engineering",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "design.task.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Design"
+                  },
+                  {
+                    "handles": [
+                      "design.task.open"
+                    ],
+                    "id": "agent",
+                    "kind": "node",
+                    "title": "Design",
+                    "view": "autopilot.design/view"
+                  },
+                  {
+                    "handles": [],
+                    "id": "conversation",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Conversation"
+                  },
+                  {
+                    "handles": [],
+                    "id": "history",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "History"
+                  },
+                  {
+                    "handles": [],
+                    "id": "options",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Options"
+                  },
+                  {
+                    "handles": [],
+                    "id": "brief",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Brief"
+                  },
+                  {
+                    "handles": [],
+                    "id": "current",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Current state"
+                  },
+                  {
+                    "handles": [],
+                    "id": "spec",
+                    "kind": "tab",
+                    "slot": "autopilot.design/tabs",
+                    "title": "Spec"
+                  }
+                ],
+                "description": "Design tasks, previews and reviews.",
+                "id": "autopilot.design",
+                "manifestVersion": 1.0,
+                "name": "Design",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "task.open",
+                      "notes.open",
+                      "pm.open",
+                      "board.open",
+                      "project.settings.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Planning"
+                  },
+                  {
+                    "handles": [
+                      "task.open",
+                      "notes.open",
+                      "pm.open",
+                      "board.open",
+                      "project.settings.open"
+                    ],
+                    "id": "pm",
+                    "kind": "node",
+                    "title": "Planning",
+                    "view": "autopilot.planning/view"
+                  },
+                  {
+                    "handles": [],
+                    "id": "breakout",
+                    "kind": "node",
+                    "title": "Breakout"
+                  },
+                  {
+                    "handles": [],
+                    "id": "conversation",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Conversation"
+                  },
+                  {
+                    "handles": [],
+                    "id": "breakouts",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Breakouts"
+                  },
+                  {
+                    "handles": [],
+                    "id": "board",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Board"
+                  },
+                  {
+                    "handles": [],
+                    "id": "notes",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Notes"
+                  },
+                  {
+                    "handles": [],
+                    "id": "memory",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Memory"
+                  },
+                  {
+                    "handles": [],
+                    "id": "mcps",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "MCPs"
+                  },
+                  {
+                    "handles": [],
+                    "id": "terminal",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Terminal"
+                  }
+                ],
+                "description": "The PM, the board, notes and memory.",
+                "id": "autopilot.planning",
+                "manifestVersion": 1.0,
+                "name": "Planning",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "project.open",
+                      "project.close",
+                      "project.import",
+                      "supervisor.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Projects"
+                  },
+                  {
+                    "handles": [
+                      "supervisor.open"
+                    ],
+                    "id": "supervisor",
+                    "kind": "node",
+                    "title": "Head of Product"
+                  },
+                  {
+                    "handles": [],
+                    "id": "overview",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Overview"
+                  },
+                  {
+                    "handles": [],
+                    "id": "environments",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Environments"
+                  },
+                  {
+                    "handles": [],
+                    "id": "design",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Design"
+                  },
+                  {
+                    "handles": [],
+                    "id": "routing",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Model routing"
+                  },
+                  {
+                    "handles": [],
+                    "id": "repositories",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Repositories"
+                  },
+                  {
+                    "handles": [],
+                    "id": "vault",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Vault"
+                  },
+                  {
+                    "handles": [],
+                    "id": "harnesses",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Harnesses"
+                  },
+                  {
+                    "handles": [],
+                    "id": "integrations",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Integrations"
+                  },
+                  {
+                    "handles": [],
+                    "id": "agents",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Agents & tools"
+                  },
+                  {
+                    "handles": [],
+                    "id": "rules",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Rules"
+                  },
+                  {
+                    "handles": [],
+                    "id": "skills",
+                    "kind": "tab",
+                    "slot": "autopilot.projects/detail",
+                    "title": "Skills"
+                  },
+                  {
+                    "handles": [],
+                    "id": "settings",
+                    "kind": "tab",
+                    "slot": "autopilot.planning/tabs",
+                    "title": "Project settings"
+                  },
+                  {
+                    "group": "View",
+                    "handles": [],
+                    "id": "portfolio",
+                    "kind": "command",
+                    "slot": "autopilot/palette",
+                    "title": "Projects overview"
+                  }
+                ],
+                "description": "The Head of Product, the project portfolio and each project's setup.",
+                "id": "autopilot.projects",
+                "manifestVersion": 1.0,
+                "name": "Projects",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Settings"
+                  },
+                  {
+                    "handles": [],
+                    "id": "accounts",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Accounts"
+                  },
+                  {
+                    "handles": [],
+                    "id": "computers",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Computers"
+                  },
+                  {
+                    "handles": [],
+                    "id": "harness-defaults",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Harness defaults"
+                  },
+                  {
+                    "handles": [],
+                    "id": "security",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Security"
+                  },
+                  {
+                    "handles": [],
+                    "id": "external-access",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "External access"
+                  },
+                  {
+                    "handles": [],
+                    "id": "activity",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Activity"
+                  },
+                  {
+                    "handles": [],
+                    "id": "voice",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Voice"
+                  }
+                ],
+                "description": "Accounts, computers, harness defaults and security.",
+                "id": "autopilot.settings",
+                "manifestVersion": 1.0,
+                "name": "Settings",
+                "permissions": [],
+                "requires": [],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "layout",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Layout"
+                  },
+                  {
+                    "handles": [],
+                    "id": "plugins",
+                    "kind": "tab",
+                    "slot": "autopilot.settings/sections",
+                    "title": "Plugins"
+                  }
+                ],
+                "description": "The Layout and Plugins settings: how the app is put together.",
+                "id": "autopilot.workspace",
+                "manifestVersion": 1.0,
+                "name": "Workspace",
+                "permissions": [],
+                "requires": [
+                  "autopilot.settings"
+                ],
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [
+                      "canvas.open"
+                    ],
+                    "id": "view",
+                    "kind": "view",
+                    "title": "Canvas"
+                  },
+                  {
+                    "handles": [
+                      "canvas.open"
+                    ],
+                    "id": "agent",
+                    "kind": "node",
+                    "title": "Canvas",
+                    "view": "autopilot.canvas/view"
+                  }
+                ],
+                "description": "A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features.",
+                "id": "autopilot.canvas",
+                "manifestVersion": 1.0,
+                "name": "Design canvas",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "ci.main",
+                    "emits": [
+                      "ci.status_changed"
+                    ],
+                    "handles": [],
+                    "id": "main",
+                    "kind": "node",
+                    "options": [
+                      {
+                        "choices": [
+                          {
+                            "title": "A merge that broke it",
+                            "value": "merge"
+                          },
+                          {
+                            "title": "Any red default branch",
+                            "value": "any"
+                          }
+                        ],
+                        "default": "merge",
+                        "help": "A red default branch is sent to Engineering only when a merged pull request made it red; anything else is reported to you.",
+                        "id": "attribution",
+                        "kind": "choice",
+                        "title": "Start a fix for"
+                      }
+                    ],
+                    "subscribes": [],
+                    "title": "Main branch CI"
+                  }
+                ],
+                "description": "CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own.",
+                "id": "autopilot.ci-responder",
+                "manifestVersion": 1.0,
+                "name": "CI",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.2.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "activity": "intent-only",
+                    "capability": "discovery",
+                    "emits": [
+                      "ticket.ready",
+                      "work.state_changed"
+                    ],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "agent",
+                    "kind": "node",
+                    "output": {
+                      "file": "discovery.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [
+                      "role.discovery"
+                    ],
+                    "subscribes": [
+                      "ticket.ready",
+                      "design.approved"
+                    ],
+                    "title": "Discovery",
+                    "view": "autopilot.planning/view",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
+                "id": "autopilot.discovery",
+                "manifestVersion": 1.0,
+                "name": "Discovery",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "connection",
+                    "kind": "panel",
+                    "slot": "autopilot.projects/integrations",
+                    "title": "GitHub Issues"
+                  }
+                ],
+                "description": "GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues.",
+                "id": "autopilot.github",
+                "manifestVersion": 1.0,
+                "name": "GitHub",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "GitLab as a forge for merge requests.",
+                "id": "autopilot.gitlab",
+                "manifestVersion": 1.0,
+                "name": "GitLab",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Antigravity as a harness.",
+                "id": "autopilot.harness-antigravity",
+                "manifestVersion": 1.0,
+                "name": "Antigravity",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Claude Code as a harness.",
+                "id": "autopilot.harness-claude",
+                "manifestVersion": 1.0,
+                "name": "Claude Code",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Codex as a harness.",
+                "id": "autopilot.harness-codex",
+                "manifestVersion": 1.0,
+                "name": "Codex",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Lists other coding agents found on a computer (Gemini CLI, Cursor Agent, Crush, Amp, Aider, Goose, Qwen Code, Droid). Autopilot recognises them but does not run them. The accounts found for the harnesses it does run are not part of this plugin.",
+                "id": "autopilot.harness-detect",
+                "manifestVersion": 1.0,
+                "name": "Other coding agents",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs the DeepSeek harness.",
+                "id": "autopilot.harness-dsh",
+                "manifestVersion": 1.0,
+                "name": "DeepSeek Harness",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs Grok Build as a harness.",
+                "id": "autopilot.harness-grok",
+                "manifestVersion": 1.0,
+                "name": "Grok",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [],
+                "description": "Runs OpenCode as a harness.",
+                "id": "autopilot.harness-opencode",
+                "manifestVersion": 1.0,
+                "name": "OpenCode",
+                "permissions": [
+                  "worker:execute"
+                ],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "handles": [],
+                    "id": "connection",
+                    "kind": "panel",
+                    "slot": "autopilot.projects/integrations",
+                    "title": "Linear"
+                  }
+                ],
+                "description": "Keeps a project's board in step with a Linear team.",
+                "id": "autopilot.linear",
+                "manifestVersion": 1.0,
+                "name": "Linear",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "capability": "review",
+                    "emits": [
+                      "work.state_changed",
+                      "ticket.ready"
+                    ],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "agent",
+                    "kind": "node",
+                    "leaseSession": true,
+                    "output": {
+                      "file": "verdict.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [
+                      "role.review"
+                    ],
+                    "subscribes": [
+                      "pr.opened",
+                      "pr.updated",
+                      "ci.status_changed"
+                    ],
+                    "title": "Review",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+                "id": "autopilot.review",
+                "manifestVersion": 1.0,
+                "name": "Review",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            },
+            {
+              "builtin": true,
+              "enabled": true,
+              "manifest": {
+                "contributes": [
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.post_merge",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "post-merge",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "pr.merged"
+                    ],
+                    "title": "Technical debt after merge",
+                    "workspace": "scratch"
+                  },
+                  {
+                    "activity": "intent-only",
+                    "capability": "debt.scan",
+                    "emits": [],
+                    "handles": [],
+                    "harnessChoice": true,
+                    "id": "scanner",
+                    "kind": "node",
+                    "output": {
+                      "file": "debt.json",
+                      "kind": "json-file",
+                      "maxBytes": 65536.0
+                    },
+                    "prompt": [],
+                    "subscribes": [
+                      "debt.scan_requested"
+                    ],
+                    "title": "Technical debt scan",
+                    "workspace": "scratch"
+                  }
+                ],
+                "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+                "id": "autopilot.tech-debt",
+                "manifestVersion": 1.0,
+                "name": "Technical debt",
+                "permissions": [],
+                "requires": [],
+                "server": {
+                  "api": 1.0,
+                  "entry": "server.ts"
+                },
+                "source": {
+                  "kind": "builtin"
+                },
+                "version": "1.0.0"
+              }
+            }
+          ],
+          "resolved": {
+            "defaultView": "engineering",
+            "intents": {
+              "board.open": "planning",
+              "design.task.open": "design",
+              "notes.open": "planning",
+              "pm.open": "planning",
+              "project.close": "projects",
+              "project.import": "projects",
+              "project.open": "projects",
+              "project.settings.open": "planning",
+              "supervisor.open": "projects",
+              "task.open": "planning",
+              "workstream.open": "engineering"
+            },
+            "slots": {
+              "autopilot.design/tabs": [
+                "autopilot.design/conversation",
+                "autopilot.design/history",
+                "autopilot.design/options",
+                "autopilot.design/brief",
+                "autopilot.design/current",
+                "autopilot.design/spec"
+              ],
+              "autopilot.engineering/detail": [
+                "autopilot.engineering/activity",
+                "autopilot.engineering/task",
+                "autopilot.engineering/stages",
+                "autopilot.engineering/changes",
+                "autopilot.engineering/memory",
+                "autopilot.engineering/ci",
+                "autopilot.engineering/terminal",
+                "autopilot.engineering/desktop"
+              ],
+              "autopilot.planning/tabs": [
+                "autopilot.planning/conversation",
+                "autopilot.planning/breakouts",
+                "autopilot.planning/board",
+                "autopilot.planning/notes",
+                "autopilot.planning/memory",
+                "autopilot.planning/mcps",
+                "autopilot.planning/terminal",
+                "autopilot.projects/settings"
+              ],
+              "autopilot.projects/detail": [
+                "autopilot.projects/overview",
+                "autopilot.projects/environments",
+                "autopilot.projects/design",
+                "autopilot.projects/routing",
+                "autopilot.projects/repositories",
+                "autopilot.projects/vault",
+                "autopilot.projects/harnesses",
+                "autopilot.projects/integrations",
+                "autopilot.projects/agents",
+                "autopilot.projects/rules",
+                "autopilot.projects/skills"
+              ],
+              "autopilot.settings/sections": [
+                "autopilot.settings/accounts",
+                "autopilot.settings/computers",
+                "autopilot.settings/harness-defaults",
+                "autopilot.settings/security",
+                "autopilot.settings/external-access",
+                "autopilot.settings/activity",
+                "autopilot.settings/voice",
+                "autopilot.workspace/layout",
+                "autopilot.workspace/plugins"
+              ],
+              "autopilot/palette": [
+                "autopilot.engineering/all-work",
+                "autopilot.projects/portfolio"
+              ]
+            },
+            "version": 1.0,
+            "views": [
+              {
+                "contribution": "autopilot.engineering/view",
+                "id": "engineering",
+                "placement": "main",
+                "shortcut": "cmd-1"
+              },
+              {
+                "contribution": "autopilot.design/view",
+                "id": "design",
+                "placement": "main"
+              },
+              {
+                "contribution": "autopilot.planning/view",
+                "id": "planning",
+                "placement": "main",
+                "shortcut": "cmd-2"
+              },
+              {
+                "contribution": "autopilot.projects/view",
+                "id": "projects",
+                "placement": "main",
+                "shortcut": "cmd-3"
+              },
+              {
+                "contribution": "autopilot.settings/view",
+                "id": "settings",
+                "placement": "preferences"
+              }
+            ]
+          },
+          "revision": 2.0
+        }
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "GET /api/integrations/github/oauth/status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "account": null,
+      "available": false,
+      "scope": null
+    }
+  },
+  {
+    "step": "stub requests after /api/integrations/github/oauth/status",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as body token",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as tok-unknown",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as tok-done",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "This run already finished; its token no longer renews a forge credential",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as tok-bare",
+    "request": {},
+    "status": 409,
+    "response": {
+      "error": "This run's workstream has no repository on a forge",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as tok-mine",
+    "request": {},
+    "status": 409,
+    "response": {
+      "error": "The control plane has no Local mirror credential it can hand this computer. Reconnect Local mirror, then retry.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as tok-lab",
+    "request": {},
+    "status": 409,
+    "response": {
+      "error": "The control plane has no GitLab credential it can hand this computer. Reconnect GitLab, then retry.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/forge-access as body token",
+    "request": {
+      "token": " tok-hub "
+    },
+    "status": 409,
+    "response": {
+      "error": "The control plane has no GitHub credential it can hand this computer. Reconnect GitHub, then retry.",
+      "ok": false
+    }
+  }
+]

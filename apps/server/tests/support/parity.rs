@@ -87,6 +87,17 @@ pub fn mode(group: &str) -> Mode {
     }
 }
 
+/// For a group run once under each value of a switch (`AUTOPILOT_PLUGIN_HOST`):
+/// whether the run under `value` writes the recording. A recording is made
+/// from the side `PARITY_RECORD` names, by the one run of that value.
+pub fn records_here(group: &str, value: &str) -> bool {
+    match mode(group) {
+        Mode::Verify => true,
+        Mode::Record(Side::TypeScript) => value == "typescript",
+        Mode::Record(Side::Rust) => value == "rust",
+    }
+}
+
 pub fn fixture(group: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/parity/{group}.json"))
 }

@@ -88,13 +88,23 @@ fn unavailable(err: impl std::fmt::Display) -> Response {
     error(StatusCode::BAD_GATEWAY, "the control plane is starting or restarting; try again in a moment")
 }
 
+/// A request this server has no route for: a built-in plugin's route goes to
+/// the plugin host when this server hosts the plugins, anything else to the
+/// TypeScript API.
 pub async fn forward(State(state): State<AppState>, request: Request) -> Response {
-    if is_upgrade(request.headers()) {
-        return forward_upgrade(state, request).await;
+    if let Some(host) = state.plugin_host.clone() {
+        if let Some(base) = host.route_base(request.method().as_str(), request.uri().path()).await {
+            return forward_to_plugins(&state, &base, request).await;
+        }
     }
+    forward_legacy(state, request).await
+}
+
+/// Send a request on to `base`, as it came, and stream the answer back.
+async fn relay(state: &AppState, base: &str, request: Request, side: &'static str) -> Response {
     let (mut parts, body) = request.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |pq| pq.as_str());
-    parts.uri = match format!("{}{path}", state.legacy.base_url).parse() {
+    parts.uri = match format!("{base}{path}").parse() {
         Ok(uri) => uri,
         Err(err) => return error(StatusCode::BAD_REQUEST, &format!("bad request target: {err}")),
     };
@@ -104,10 +114,29 @@ pub async fn forward(State(state): State<AppState>, request: Request) -> Respons
         Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_by_hop(&mut parts.headers, false);
-            served_by(Response::from_parts(parts, Body::new(body)), "typescript")
+            served_by(Response::from_parts(parts, Body::new(body)), side)
         }
         Err(err) => unavailable(err),
     }
+}
+
+async fn forward_legacy(state: AppState, request: Request) -> Response {
+    if is_upgrade(request.headers()) {
+        return forward_upgrade(state, request).await;
+    }
+    let base = state.legacy.base_url.clone();
+    relay(&state, &base, request, "typescript").await
+}
+
+/// The plugin host checks no credentials, so the caller is checked here as
+/// for this server's own routes, with the same CORS headers.
+async fn forward_to_plugins(state: &AppState, base: &str, request: Request) -> Response {
+    if let Some(refusal) = crate::auth::operator_refusal(&request, &state.config.auth) {
+        return refusal;
+    }
+    let origin = request.headers().get(header::ORIGIN).cloned();
+    let response = relay(state, base, request, "plugins").await;
+    allow_origin(response, origin, state)
 }
 
 /// A request of this server's own to the TypeScript API, carrying the caller's
@@ -185,7 +214,7 @@ async fn forward_upgrade(state: AppState, mut request: Request) -> Response {
 /// server's routes.
 pub async fn parity(State(state): State<AppState>, request: Request, next: Next) -> Response {
     if state.config.parity && request.headers().contains_key(PARITY_HEADER) {
-        return forward(State(state), request).await;
+        return forward_legacy(state, request).await;
     }
     next.run(request).await
 }
@@ -196,7 +225,11 @@ pub async fn parity(State(state): State<AppState>, request: Request, next: Next)
 /// handler for.
 pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let origin = request.headers().get(header::ORIGIN).cloned();
-    let mut response = next.run(request).await.into_response();
+    let response = next.run(request).await.into_response();
+    allow_origin(response, origin, &state)
+}
+
+fn allow_origin(mut response: Response, origin: Option<http::HeaderValue>, state: &AppState) -> Response {
     if let (Some(origin), None) = (origin, &state.config.auth.api_token) {
         let headers = response.headers_mut();
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);

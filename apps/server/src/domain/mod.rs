@@ -33,6 +33,7 @@ pub mod harness_profiles;
 pub mod harness_resolver;
 pub mod ids;
 pub mod initiatives;
+pub mod integration_sync;
 pub mod investigations;
 pub mod jev_routing;
 pub mod lease_fence;

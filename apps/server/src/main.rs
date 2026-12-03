@@ -9,6 +9,7 @@ use base64::Engine;
 
 use autopilot_server::config::{self, Config, PluginHostMode, StreamMode, WorkerHubMode};
 use autopilot_server::db::Database;
+use autopilot_server::domain::integration_sync;
 use autopilot_server::domain::terminals::TerminalManager;
 use autopilot_server::domain::step_runs::StepRuns;
 use autopilot_server::domain::worker_hub::WorkerHub;
@@ -84,6 +85,9 @@ async fn run() -> Result<()> {
                 // Before listening: a client would otherwise see every plugin as not running.
                 if let Err(err) = host.reload().await {
                     eprintln!("[server] the plugins did not start: {err:#}");
+                }
+                if let Some(every) = integration_sync::poll_interval(|name| std::env::var(name).ok()) {
+                    integration_sync::start_polling(database.pool.clone(), host, every);
                 }
             }
             host

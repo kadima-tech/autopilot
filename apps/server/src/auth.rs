@@ -262,22 +262,30 @@ pub fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// The check every route this server owns runs before its handler.
-pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
+/// The answer to a request the operator check refuses, or `None` when it may go on.
+pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Response> {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
-    match authorize(request.method(), &uri, request.headers(), &state.config.auth) {
+    match authorize(request.method(), &uri, request.headers(), config) {
         AuthDecision::Denied => {
             let mut response =
                 json_response(StatusCode::UNAUTHORIZED, &json!({ "ok": false, "error": "authentication required" }));
             let headers = response.headers_mut();
             headers.insert(AUTH_REQUIRED_HEADER, "required".parse().expect("static header"));
             headers.insert(header::CACHE_CONTROL, "no-store".parse().expect("static header"));
-            response
+            Some(response)
         }
         AuthDecision::Forbidden => {
-            json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" }))
+            Some(json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" })))
         }
-        _ => next.run(request).await,
+        _ => None,
+    }
+}
+
+/// The check every route this server owns runs before its handler.
+pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match operator_refusal(&request, &state.config.auth) {
+        Some(refusal) => refusal,
+        None => next.run(request).await,
     }
 }
 
