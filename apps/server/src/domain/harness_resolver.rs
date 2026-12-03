@@ -269,9 +269,60 @@ pub struct HarnessAccount {
     pub sandbox_requested: bool,
 }
 
+/// What a surface says when its account check refuses (the account half of `HarnessMessages`).
+pub struct AccessMessages {
+    pub not_allowed: fn(&str) -> String,
+    pub account_missing: fn(&str, bool) -> String,
+    pub account_mismatch: fn(&str, &str, bool) -> String,
+    /// Refuses an account that asks for an OpenShell sandbox; `None` allows it.
+    pub open_shell_refused: Option<&'static str>,
+}
+
+pub const WORKSTREAM_ACCESS: AccessMessages = AccessMessages {
+    not_allowed: |adapter| {
+        format!("\"{adapter}\" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness.")
+    },
+    account_missing: |adapter, explicit| {
+        if explicit {
+            "Unknown harness profile".into()
+        } else {
+            format!("The account this project assigns to \"{adapter}\" no longer exists. Choose another account in the project's Harnesses tab.")
+        }
+    },
+    account_mismatch: |adapter, harness, explicit| {
+        if explicit {
+            format!("Profile belongs to \"{harness}\" but this task routes to \"{adapter}\"")
+        } else {
+            format!("The account this project assigns to \"{adapter}\" belongs to \"{harness}\". Update the project's Harnesses tab.")
+        }
+    },
+    open_shell_refused: None,
+};
+
+const DESIGN_ACCOUNT_ERROR: &str = "The project's design harness account is missing or belongs to another harness.";
+
+pub const DESIGN_ACCESS: AccessMessages = AccessMessages {
+    not_allowed: |_| "This design harness is no longer allowed by the project.".into(),
+    account_missing: |_, _| DESIGN_ACCOUNT_ERROR.into(),
+    account_mismatch: |_, _, _| DESIGN_ACCOUNT_ERROR.into(),
+    open_shell_refused: Some("Design stages require a native harness account. Choose a native account in project Harnesses settings."),
+};
+
 /// `resolveHarnessAccount` for the workstream surface: an explicit profile,
 /// then the project's account for the harness, then its first configured one.
 pub async fn resolve_harness_account(
+    db: &PgPool,
+    adapter: &str,
+    explicit_profile_id: Option<&str>,
+    project_profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<HarnessAccount, String>> {
+    resolve_harness_account_for(&WORKSTREAM_ACCESS, db, adapter, explicit_profile_id, project_profile_id, accounts).await
+}
+
+/// `resolveHarnessAccount` with a surface's messages.
+pub async fn resolve_harness_account_for(
+    messages: &AccessMessages,
     db: &PgPool,
     adapter: &str,
     explicit_profile_id: Option<&str>,
@@ -290,25 +341,19 @@ pub async fn resolve_harness_account(
         return Ok(Err(account_required(adapter)));
     };
     let Some(profile) = load_profile(db, &profile_id).await? else {
-        return Ok(Err(if explicit {
-            "Unknown harness profile".into()
-        } else {
-            format!("The account this project assigns to \"{adapter}\" no longer exists. Choose another account in the project's Harnesses tab.")
-        }));
+        return Ok(Err((messages.account_missing)(adapter, explicit)));
     };
     if profile.harness_id != adapter {
-        let harness = &profile.harness_id;
-        return Ok(Err(if explicit {
-            format!("Profile belongs to \"{harness}\" but this task routes to \"{adapter}\"")
-        } else {
-            format!("The account this project assigns to \"{adapter}\" belongs to \"{harness}\". Update the project's Harnesses tab.")
-        }));
+        return Ok(Err((messages.account_mismatch)(adapter, &profile.harness_id, explicit)));
     }
     if adapter != "scripted" && !configured.contains(&profile_id) {
         return Ok(Err(account_not_configured(adapter)));
     }
     let openshell = profile.settings.get("openshell");
     let sandbox_requested = openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true");
+    if let (true, Some(refused)) = (sandbox_requested, messages.open_shell_refused) {
+        return Ok(Err(refused.into()));
+    }
     Ok(Ok(HarnessAccount { profile_id: Some(profile_id), sandbox_requested }))
 }
 
@@ -321,17 +366,120 @@ pub async fn check_harness_access(
     profile_id: Option<&str>,
     accounts: &HarnessAccounts,
 ) -> sqlx::Result<Result<HarnessAccount, String>> {
+    check_harness_access_for(&WORKSTREAM_ACCESS, db, policy, adapter, profile_id, accounts).await
+}
+
+/// `checkHarnessAccess` with a surface's messages.
+pub async fn check_harness_access_for(
+    messages: &AccessMessages,
+    db: &PgPool,
+    policy: &ProjectHarnessPolicy,
+    adapter: &str,
+    profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<HarnessAccount, String>> {
     if !project_allows_harness(policy, adapter) {
-        return Ok(Err(format!(
-            "\"{adapter}\" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness."
-        )));
+        return Ok(Err((messages.not_allowed)(adapter)));
     }
     let explicit = profile_id.is_some() && profile_id != project_harness_account(policy, adapter);
     if explicit {
-        resolve_harness_account(db, adapter, profile_id, None, accounts).await
+        resolve_harness_account_for(messages, db, adapter, profile_id, None, accounts).await
     } else {
-        resolve_harness_account(db, adapter, None, profile_id, accounts).await
+        resolve_harness_account_for(messages, db, adapter, None, profile_id, accounts).await
     }
+}
+
+/* The planning surface (`HARNESS_SPECS.planning`): PM, breakout and canvas turns. */
+
+const PLANNING_ACCOUNT_ERROR: &str = "The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.";
+
+pub const PLANNING_ACCESS: AccessMessages = AccessMessages {
+    not_allowed: |_| "The queued PM harness is no longer allowed by this project.".into(),
+    account_missing: |_, _| PLANNING_ACCOUNT_ERROR.into(),
+    account_mismatch: |_, _, _| PLANNING_ACCOUNT_ERROR.into(),
+    open_shell_refused: Some(
+        "PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.",
+    ),
+};
+
+/// What a planning turn asks for: a per-turn harness and model, and the PM settings' own pin.
+pub struct PlanningHarnessRequest<'a> {
+    pub adapter: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub surface_adapter: Option<&'a str>,
+    pub surface_model: Option<&'a str>,
+}
+
+/// `resolveHarness` with the planning spec: the per-turn harness, else the
+/// PM settings' pin (a hard requirement), else the project default, else the
+/// fallback order; never the scripted double. `Ok` is the adapter and model.
+pub fn resolve_planning_harness(
+    policy: &ProjectHarnessPolicy,
+    request: &PlanningHarnessRequest<'_>,
+    availability: &HarnessAvailability,
+    fallback_order: &[String],
+) -> Result<(String, String), String> {
+    let candidates: Vec<&String> = availability.ready.keys().filter(|adapter| project_allows_harness(policy, adapter)).collect();
+    let find = |adapter: &str| candidates.iter().find(|candidate| candidate.as_str() == adapter).map(|adapter| adapter.to_string());
+    let requested = request.model.filter(|model| !js::trim(model).is_empty());
+    let pick = |adapter: String| -> Result<(String, String), String> {
+        let catalog = catalog_for_adapter(&availability.catalogs, &adapter);
+        let saved = match requested {
+            Some(_) => None,
+            None => match request.surface_model.filter(|model| !model.is_empty()) {
+                Some(model) if request.surface_adapter.is_none_or(|pinned| pinned.is_empty() || pinned == adapter) => Some(model.to_string()),
+                _ => project_harness_model(policy, &adapter),
+            },
+        };
+        let chosen = validate_model_choice(&adapter, Some(requested.or(saved.as_deref()).unwrap_or_default()), &catalog).map_err(|error| match requested {
+            Some(_) => format!("The chosen PM model cannot be used: {error}"),
+            None => format!("The model saved for this project's PM harness is no longer supported: {error}. Update it in Project manager settings."),
+        })?;
+        let model = chosen.unwrap_or_else(|| default_model_for(&adapter, &catalog));
+        Ok((adapter, model))
+    };
+    if let Some(adapter) = request.adapter.filter(|adapter| !adapter.is_empty()) {
+        return match find(adapter) {
+            Some(candidate) => pick(candidate),
+            None if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) => Err(account_required(adapter)),
+            None => Err(format!("The chosen PM harness ({adapter}) is not available on an online runtime or is not allowed by this project.")),
+        };
+    }
+    if let Some(pinned) = request.surface_adapter.filter(|adapter| !adapter.is_empty()) {
+        return match find(pinned) {
+            Some(candidate) => pick(candidate),
+            None if availability.without_account.contains(pinned) => Err(account_required(pinned)),
+            None => Err(format!("The configured PM harness ({pinned}) is not available on an online runtime.")),
+        };
+    }
+    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
+    if let Some(candidate) = preferred.and_then(find) {
+        return pick(candidate);
+    }
+    if let Some(candidate) = fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first().map(|adapter| adapter.to_string())) {
+        return pick(candidate);
+    }
+    Err("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.".into())
+}
+
+/// `checkHarnessAccess` with the planning spec: the account a planning turn
+/// runs on (`None` only for the scripted double) and its `profilePayload`.
+pub async fn check_planning_access(
+    db: &PgPool,
+    policy: &ProjectHarnessPolicy,
+    adapter: &str,
+    profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<(Option<String>, Option<Value>), String>> {
+    let account = match check_harness_access_for(&PLANNING_ACCESS, db, policy, adapter, profile_id, accounts).await? {
+        Ok(account) => account,
+        Err(error) => return Ok(Err(error)),
+    };
+    let profile = match &account.profile_id {
+        Some(id) => crate::domain::harness_profiles::profile_payload(db, id).await?,
+        None => None,
+    };
+    Ok(Ok((account.profile_id, profile)))
 }
 
 /// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.

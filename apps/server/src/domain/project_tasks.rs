@@ -752,3 +752,49 @@ pub async fn delete_ticket(db: &PgPool, task_id: &str) -> anyhow::Result<Result<
     tx.commit().await?;
     Ok(Ok(result))
 }
+
+/// A column's order after a move (`mergeColumnOrder`): the order the client
+/// sent for the cards it knew about, with the column as it is now merged in.
+/// A submitted card that left the column is dropped; one that entered it
+/// since keeps its place right after the card it followed.
+pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str) -> Vec<String> {
+    let in_column = |id: &str| id == moving || current.iter().any(|known| known == id);
+    let mut merged: Vec<String> = Vec::new();
+    for id in submitted {
+        if in_column(id) && !merged.contains(id) {
+            merged.push(id.clone());
+        }
+    }
+    if !merged.iter().any(|id| id == moving) {
+        merged.push(moving.to_string());
+    }
+    let mut anchor: isize = -1;
+    for id in current {
+        if id == moving {
+            continue;
+        }
+        if let Some(at) = merged.iter().position(|known| known == id) {
+            anchor = at as isize;
+            continue;
+        }
+        anchor += 1;
+        merged.insert(anchor as usize, id.clone());
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_column_order;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_stale_column_merges_instead_of_refusing() {
+        assert_eq!(merge_column_order(&ids(&["a", "b"]), &ids(&["b", "m", "a"]), "m"), ids(&["b", "m", "a"]));
+        assert_eq!(merge_column_order(&ids(&["a", "n", "b"]), &ids(&["a", "b", "m", "gone"]), "m"), ids(&["a", "n", "b", "m"]));
+        assert_eq!(merge_column_order(&ids(&["n", "a"]), &ids(&["m", "a", "m"]), "m"), ids(&["n", "m", "a"]));
+    }
+}

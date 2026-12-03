@@ -1,5 +1,5 @@
 //! Creating a feature's design ticket through the workflow: `ensureDesignTicket`,
-//! `requestDesignTicket` and `reenableDesignGate` of `design-tickets.ts`.
+//! `requestDesignTicket`, `reenableDesignGate` and `clearDesignTicket` of `design-tickets.ts`.
 
 use autopilot_contracts::design_review::{design_skill_pack, normalize_design_count, DEFAULT_DESIGN_PACK_ID, DESIGN_DEFAULT_COUNT};
 use autopilot_contracts::js;
@@ -102,7 +102,7 @@ async fn review_for_design_ticket(conn: &mut PgConnection, design_id: &str) -> s
 }
 
 /// `designWorkStarted`: a review past its brief, or one with versions, gate decisions or turns.
-async fn design_work_started(conn: &mut PgConnection, design_id: &str) -> sqlx::Result<bool> {
+pub async fn design_work_started(conn: &mut PgConnection, design_id: &str) -> sqlx::Result<bool> {
     let Some(review) = review_for_design_ticket(conn, design_id).await? else { return Ok(false) };
     if js_text(review.get("status")) != "in_progress" || js_text(review.get("stage")) != "brief" {
         return Ok(true);
@@ -343,4 +343,29 @@ pub async fn reenable_design_gate(reach: &Reach<'_>, task_id: &str) -> anyhow::R
     stream::publish_hint(&mut conn, StreamHintKind::Board).await?;
     stream::publish_hint(&mut conn, StreamHintKind::Projects).await?;
     Ok(Ok(json!({ "taskId": task_id })))
+}
+
+/// `clearDesignTicket`: a feature no longer needs design, so its design ticket
+/// and review go, unless design work has started on them.
+pub async fn clear_design_ticket(conn: &mut PgConnection, feature_id: &str) -> anyhow::Result<Result<(), String>> {
+    const CLEAR: &str = "update project_tasks set needs_design = false, design_skipped_at = null, design_skipped_by = null, design_skip_reason = null, updated_at = now() where id = $1";
+    if row_of(conn, "select * from project_tasks where id = $1", feature_id).await?.is_none() {
+        return Ok(Err("Unknown feature ticket".into()));
+    }
+    let Some(design) =
+        row_of(conn, "select * from project_tasks where kind = 'design' and design_for_task_id = $1 order by created_at asc limit 1", feature_id).await?
+    else {
+        sqlx::query(CLEAR).bind(feature_id).execute(&mut *conn).await?;
+        return Ok(Ok(()));
+    };
+    let design_id = js_text(design.get("id"));
+    if design_work_started(conn, &design_id).await? {
+        return Ok(Err("Design work has already started for this feature. Cancel the design ticket instead of clearing Needs design.".into()));
+    }
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    sqlx::query("delete from design_reviews where project_task_id = $1 or design_for_task_id = $2").bind(&design_id).bind(feature_id).execute(&mut *tx).await?;
+    sqlx::query("delete from project_tasks where id = $1").bind(&design_id).execute(&mut *tx).await?;
+    sqlx::query(CLEAR).bind(feature_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Ok(()))
 }

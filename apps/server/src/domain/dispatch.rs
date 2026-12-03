@@ -3,12 +3,15 @@
 //! queued run. Port of `WorkerHub.dispatch`, `claimFairly` and the candidate
 //! selection of `WorkstreamTurnSource.claimNext`.
 //!
-//! The grant itself is still built by the TypeScript hub, which this asks
-//! over the link (`grant`): a lease is built from some thirty TypeScript
-//! modules, including forge plugin code. A slot counts the connection's
-//! active `leases` rows plus the planning, design, node and supervisor turns
-//! the TypeScript sources hold in memory, which the TypeScript hub reports at
-//! the start of every pass (`dispatch-state`). See "Dispatch" in `docs/server.md`.
+//! With `AUTOPILOT_PLUGIN_HOST=rust` workstream runs and design turns are
+//! granted here (`workstream_grant.rs`, `design_agent.rs`); the other
+//! sources' grants are built by the TypeScript hub, which this asks over the
+//! link (`grant`). A slot counts the connection's active `leases` rows, its
+//! running design turns when they are granted here, and the turns the
+//! TypeScript sources hold in memory, which the TypeScript hub reports at the
+//! start of every pass (`dispatch-state`). See "Dispatch" in `docs/server.md`.
+//! With the plugin host Rust too, node turns are counted from `node_turns`
+//! and chosen here, and the TypeScript hub only builds the chosen turn's grant.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,13 +20,20 @@ use autopilot_contracts::computers::agents_per_computer;
 use serde_json::{json, Value};
 use sqlx::Row;
 
+use crate::domain::node_turns;
+use crate::domain::project_task_start::{agent_capacity_refusal, Computer};
+use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
 use crate::domain::runtime_capabilities::offered_capabilities;
+use crate::domain::turn_store::running_per_runtime;
 use crate::domain::worker_hub::{Answered, WorkerHub};
 use crate::domain::workstream_grant::{self, ClaimOptions};
+use crate::domain::planning_turns;
 
 /// At most this many dispatch passes follow one wake, as `tick` drains.
 pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
+const NODE: &str = "node";
+const PLANNING: &str = "planning";
 
 /// The runs `WorkstreamTurnSource.claimNext` considers, oldest first.
 const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter
@@ -53,8 +63,8 @@ struct Fleet {
     mirror: bool,
 }
 
-/// One pass over every connection with a free slot; true when it granted anything.
-pub async fn pass(hub: &WorkerHub) -> Result<bool> {
+/// Every connection that takes leases, with what it holds, and the fleet's workspace modes.
+async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     let reported = hub.ask(json!({ "type": "dispatch-state" })).await?;
     let held: HashMap<String, (u64, String, i64)> = reported["runtimes"]
         .as_array()
@@ -75,7 +85,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
         })
         .collect();
     if connections.is_empty() {
-        return Ok(false);
+        return Ok((Vec::new(), Fleet { forge: false, mirror: false }));
     }
 
     let db = hub.db();
@@ -94,9 +104,16 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     .await?
     .into_iter()
     .collect();
+    let nodes: HashMap<String, i64> = if hub.run_context().is_some() { node_turns::running_on(db, &ids).await? } else { HashMap::new() };
+    let turns_here: HashMap<String, i64> = if hub.run_context().is_some() {
+        let surfaces: Vec<&str> = std::iter::once(DESIGN).chain(planning_turns::SURFACES.iter().copied()).collect();
+        running_per_runtime(db, &surfaces).await?.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
     let deployment_default = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
 
-    let mut slots: Vec<Slot> = connections
+    let slots: Vec<Slot> = connections
         .into_iter()
         .map(|(conn, runtime_id, incarnation, mode, turns)| {
             let (setting, reported) = runtimes.get(&runtime_id).cloned().unwrap_or((None, Value::Null));
@@ -104,7 +121,10 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
             let offered = offered_capabilities(&capabilities);
             Slot {
                 max: agents_per_computer(setting.map(Value::from).as_ref(), Some(&capabilities), deployment_default.as_ref()),
-                active: leases.get(&runtime_id).copied().unwrap_or(0) + turns,
+                active: leases.get(&runtime_id).copied().unwrap_or(0)
+                    + turns
+                    + turns_here.get(&runtime_id).copied().unwrap_or(0)
+                    + nodes.get(&runtime_id).copied().unwrap_or(0),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
                 git: mode == "git",
@@ -117,6 +137,48 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
         .collect();
     let pushes_to_forge = |slot: &Slot| slot.git && slot.forge_workspace;
     let fleet = Fleet { forge: slots.iter().any(pushes_to_forge), mirror: slots.iter().any(|slot| !pushes_to_forge(slot)) };
+    Ok((slots, fleet))
+}
+
+/// The connected computers' agent slots and the work queued for them, as
+/// `capacityRefusal` reads them (`agentSlots`, `agentCapacity`): the answer
+/// to whether a board start may add another worker now.
+pub async fn capacity_refusal(hub: &WorkerHub) -> Result<Option<String>> {
+    let (slots, _) = leasing_slots(hub).await?;
+    if slots.is_empty() {
+        return Ok(None);
+    }
+    let db = hub.db();
+    let ids: Vec<&str> = slots.iter().map(|slot| slot.runtime_id.as_str()).collect();
+    let names: HashMap<String, Option<String>> =
+        sqlx::query_as("select id, name from runtimes where id = any($1)").bind(&ids).fetch_all(db).await?.into_iter().collect();
+    let mut adapters: Vec<&str> = Vec::new();
+    for adapter in slots.iter().flat_map(|slot| slot.adapters.iter().filter_map(Value::as_str)) {
+        if !adapters.contains(&adapter) {
+            adapters.push(adapter);
+        }
+    }
+    let queued: i64 = sqlx::query_scalar(
+        "select (select count(*) from runs where status in ('queued','recovering') and waiting is null and adapter = any($1::text[]))::bigint
+              + (select count(*) from chat_turns where status = 'queued' and waiting is null and adapter = any($1::text[]))::bigint",
+    )
+    .bind(&adapters)
+    .fetch_one(db)
+    .await?;
+    let computers: Vec<Computer> = slots
+        .iter()
+        .map(|slot| Computer {
+            name: names.get(&slot.runtime_id).cloned().flatten().filter(|name| !name.is_empty()).unwrap_or_else(|| slot.runtime_id.clone()),
+            max: slot.max,
+            active: slot.active,
+        })
+        .collect();
+    Ok(agent_capacity_refusal(&computers, queued))
+}
+
+/// One pass over every connection with a free slot; true when it granted anything.
+pub async fn pass(hub: &WorkerHub) -> Result<bool> {
+    let (mut slots, fleet) = leasing_slots(hub).await?;
     slots.retain(|slot| slot.active < slot.max);
     if slots.is_empty() {
         return Ok(false);
@@ -133,6 +195,10 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
             match claim_fairly(hub, slot, &fleet).await {
                 Some(lease) => {
                     hub.send_text(slot.conn, lease.to_string());
+                    if lease["purpose"] == DESIGN && hub.run_context().is_some() {
+                        hub.leased(&slot.runtime_id, lease["workstreamId"].as_str().unwrap_or_default());
+                        design_agent::announce_lease(hub.db(), &lease).await?;
+                    }
                     slot.active += 1;
                     granted = true;
                     progress = true;
@@ -153,7 +219,13 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
     for offset in 0..sources.len() {
         let index = (cursor + offset) % sources.len();
         let source = &sources[index];
-        let claimed = if source == WORKSTREAM { claim_workstream(hub, slot, fleet).await } else { grant(hub, slot, fleet, source, None).await };
+        let claimed = match (source.as_str(), hub.run_context()) {
+            (WORKSTREAM, _) => claim_workstream(hub, slot, fleet).await,
+            (DESIGN, Some(context)) => claim_design(hub, slot, context).await,
+            (NODE, Some(_)) => claim_node(hub, slot, fleet).await,
+            (PLANNING, Some(_)) => claim_planning(hub, slot).await,
+            _ => grant(hub, slot, fleet, source, None).await,
+        };
         match claimed {
             Ok(Some(lease)) => {
                 hub.set_cursor((index + 1) % sources.len());
@@ -205,8 +277,60 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
     Ok(None)
 }
 
-/// Ask the TypeScript hub to lease one turn to this connection: the frame to send, or none.
-async fn grant(hub: &WorkerHub, slot: &Slot, fleet: &Fleet, source: &str, run_id: Option<&str>) -> Result<Option<Value>> {
+/// The node half of `claimNext`: the oldest queued turn this runtime's
+/// adapters run, whose container a plugin in effect handles and whose
+/// workstream has no turn in flight, granted by the TypeScript hub.
+async fn claim_node(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
+    let Some(context) = hub.run_context() else { return Ok(None) };
+    let (candidates, mut busy) = node_turns::candidates(hub.db()).await?;
+    for turn in candidates {
+        if !slot.adapters.contains(&Value::String(turn.adapter.clone())) || !context.plugin_host.handles_turns(&turn.agent) {
+            continue;
+        }
+        if turn.workstream_id.as_ref().is_some_and(|id| busy.contains(id)) {
+            continue;
+        }
+        let lease = grant(hub, slot, fleet, NODE, Some(&turn.id)).await?;
+        if lease.is_some() {
+            return Ok(lease);
+        }
+        // A turn claimed and then failed still holds its workstream for this pass, as in `claimNext`.
+        if let Some(id) = turn.workstream_id {
+            if node_turns::was_claimed(hub.db(), &turn.id).await? {
+                busy.insert(id);
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A planning, breakout or canvas turn leased here (`planning_turns::claim`),
+/// put the way this runtime reaches its workspace (`leaseFrame`).
+async fn claim_planning(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
+    let planning = planning_turns::Slot { runtime_id: &slot.runtime_id, adapters: &slot.adapters, git: slot.git, forge_workspace: slot.forge_workspace };
+    let Some(mut lease) = planning_turns::claim(hub, &planning).await? else { return Ok(None) };
+    if slot.git {
+        lease["workspace"]["transport"] = json!("git");
+    }
+    let surface = lease.pointer("/chat/surface").and_then(Value::as_str).unwrap_or("planning").to_string();
+    let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
+    hub.chat_turn_leased(&slot.runtime_id, &surface, &chat).await;
+    Ok(Some(lease))
+}
+
+/// A design turn granted here, put the way this connection reaches the workspace.
+async fn claim_design(hub: &WorkerHub, slot: &Slot, context: &crate::domain::worker_hub::RunContext) -> Result<Option<Value>> {
+    let lease_context = DesignLeaseContext { data_dir: &context.data_dir, public_url: &context.public_url };
+    let mut lease = design_agent::lease(hub.db(), &lease_context, &slot.runtime_id, &slot.adapters).await?;
+    if let (Some(lease), true) = (&mut lease, slot.git) {
+        lease["workspace"]["transport"] = json!("git");
+    }
+    Ok(lease)
+}
+
+/// Ask the TypeScript hub to lease one turn to this connection (a workstream
+/// run or a node turn by its id): the frame to send, or none.
+async fn grant(hub: &WorkerHub, slot: &Slot, fleet: &Fleet, source: &str, id: Option<&str>) -> Result<Option<Value>> {
     let mut request = json!({
         "type": "grant",
         "conn": slot.conn,
@@ -217,8 +341,8 @@ async fn grant(hub: &WorkerHub, slot: &Slot, fleet: &Fleet, source: &str, run_id
         "forgeWorkspace": slot.forge_workspace,
         "fleet": { "forge": fleet.forge, "mirror": fleet.mirror },
     });
-    if let Some(run_id) = run_id {
-        request["runId"] = json!(run_id);
+    if let Some(id) = id {
+        request[if source == NODE { "turnId" } else { "runId" }] = json!(id);
     }
     if let Some(incarnation) = &slot.incarnation {
         request["incarnation"] = json!(incarnation);

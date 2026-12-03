@@ -3,17 +3,24 @@ import type { Db } from "../../../db";
 import type { PlanningService } from "../../planning";
 import type { ClaimOptions, EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, LeaseGrant, TurnSource } from "../turn-source";
 
-/** PM, breakout and canvas agent turns: chat_turns rows driven by PlanningService. */
+/**
+ * PM, breakout and canvas turns: chat_turns rows driven by PlanningService.
+ * With `serverOwned` the Rust server leases, expires and recovers them
+ * (`AUTOPILOT_WORKER_HUB=rust` with `AUTOPILOT_PLUGIN_HOST=rust`), so this
+ * source grants and expires nothing.
+ */
 export class PlanningTurnSource implements TurnSource {
   readonly surface = "planning" as const;
   readonly handles = ["planning", "breakout", "canvas"] as const;
+  serverOwned = false;
 
   constructor(private db: Db, private planning: PlanningService) {}
 
   activeTotal() { return this.planning.activeCount; }
   activeForRuntime(runtimeId: string) { return this.planning.activeForRuntime(runtimeId); }
 
-  claimNext(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<LeaseGrant | null> {
+  async claimNext(runtimeId: string, adapters: string[], options?: ClaimOptions): Promise<LeaseGrant | null> {
+    if (this.serverOwned) return null;
     return this.planning.lease(runtimeId, adapters, options);
   }
 
@@ -32,11 +39,15 @@ export class PlanningTurnSource implements TurnSource {
     return turn ? { surface: turn.surface, id: turn.chat_id } : null;
   }
 
-  expire(): Promise<EndedTurn[]> {
-    return this.planning.expireTurns();
+  async expire(): Promise<EndedTurn[]> {
+    return this.serverOwned ? [] : this.planning.expireTurns();
   }
 
   async recover() {
+    if (this.serverOwned) {
+      await this.planning.recoverActions();
+      return 0;
+    }
     const running = await this.db.one<{ n: number }>(
       `select count(*)::int as n from chat_turns where status = 'running' and surface in ('planning','breakout','canvas')`,
     );

@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod git;
+pub mod http_stub;
 pub mod parity;
 pub mod worker;
 
@@ -96,7 +97,8 @@ pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(
         .spawn()
         .expect("starting autopilot-server");
     let server = Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() };
-    let deadline = Instant::now() + Duration::from_secs(240);
+    // Booting with the plugin host compiles its process; parallel tests on a loaded machine need the room.
+    let deadline = Instant::now() + Duration::from_secs(600);
     loop {
         if let Ok(response) = server.http.get(format!("{}/api/health", server.base)).send().await {
             if response.status().is_success() {

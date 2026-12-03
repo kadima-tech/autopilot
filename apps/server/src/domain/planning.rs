@@ -270,6 +270,11 @@ fn breakout_view(row: &PgRow) -> anyhow::Result<PlanningBreakout> {
     })
 }
 
+/// The breakout a conversation is, if it is one (`breakoutForConversation`).
+pub async fn breakout_for_conversation(db: &PgPool, conversation_id: &str) -> anyhow::Result<Option<PlanningBreakout>> {
+    Ok(breakouts(db, "conversation_id", conversation_id).await?.into_iter().next())
+}
+
 /// The breakouts whose `column` is `value`, newest activity first.
 async fn breakouts(db: &PgPool, column: &'static str, value: &str) -> anyhow::Result<Vec<PlanningBreakout>> {
     sqlx::query(&format!(

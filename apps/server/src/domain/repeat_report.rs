@@ -38,6 +38,9 @@ pub fn investigation_from_row(row: &Map<String, Value>) -> Value {
 const CLAIMED_FIXED: &[&str] = &["in_review", "done"];
 const EARLIER_MAX: usize = 10;
 pub const INVESTIGATION_NOTE_COMMAND: &str = "autopilot investigate note";
+/// What a start says when the ticket's first run is an investigation.
+pub const INVESTIGATION_START_NOTE: &str =
+    "This ticket repeats a failure an earlier ticket claimed to fix, so its first run investigates why the earlier fixes didn't hold before any code changes.";
 /// Discovery states that mean engineering work on the ticket is already under way.
 const ENGINEERING_UNDER_WAY: &[&str] = &["proceed", "risk_accepted", "split_recorded"];
 

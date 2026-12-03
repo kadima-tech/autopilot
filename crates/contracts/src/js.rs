@@ -208,6 +208,32 @@ pub fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
 }
 
+/// JavaScript has one number type: a whole float prints without its `.0`.
+fn as_javascript(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(float) if !number.is_i64() && !number.is_u64() && float.fract() == 0.0 && float.abs() < 9_007_199_254_740_992.0 => {
+                Value::from(float as i64)
+            }
+            _ => value.clone(),
+        },
+        Value::Array(items) => Value::Array(items.iter().map(as_javascript).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(key, value)| (key.clone(), as_javascript(value))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `JSON.stringify(value)`.
+pub fn stringify(value: &serde_json::Value) -> String {
+    serde_json::to_string(&as_javascript(value)).unwrap_or_default()
+}
+
+/// `JSON.stringify(value, null, 2)`.
+pub fn stringify_pretty(value: &serde_json::Value) -> String {
+    serde_json::to_string_pretty(&as_javascript(value)).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

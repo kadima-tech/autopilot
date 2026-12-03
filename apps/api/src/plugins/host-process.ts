@@ -20,13 +20,15 @@ import {
 import Fastify from "fastify";
 import { connectPg } from "../db";
 import { notifyBranchCiFailed } from "../domain/ci-observation";
+import { setCiResponderCommands } from "../domain/ci-responder";
+import type { CommandResult } from "../domain/commands";
 import { setNodeTurnHandlers } from "../domain/chat/node-turns";
 import { publishIntegrationViews } from "../domain/project-integrations";
 import { setForges, type RepoProvider } from "../domain/providers";
 import { EventStore } from "../domain/store";
 import { forwardToStream } from "../domain/stream-bridge";
 import { setAgentExtensions, setPluginTools } from "../domain/tools";
-import { setTrackers, type TrackerDriver } from "../domain/trackers";
+import { setTrackers, trackerForTask, type TrackerDriver } from "../domain/trackers";
 import { setWorkflowDelivery, type WorkflowPublishResult } from "../domain/workflow-dispatch";
 import { setPluginWorkflowHandlers } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
@@ -68,7 +70,7 @@ function log(pluginId: string, message: string): void {
   send({ kind: "log", pluginId, message: String(message).slice(0, 2000) });
 }
 
-/** Ask the server something: today only the tickets of an installed plugin's tracker. */
+/** Ask the server something: an installed plugin's tickets, a workflow delivery, a command or a board start. */
 function request(method: string, params: unknown): Promise<unknown> {
   const id = nextId++;
   return new Promise((resolve, reject) => {
@@ -78,6 +80,13 @@ function request(method: string, params: unknown): Promise<unknown> {
 }
 
 setWorkflowDelivery(async (event) => (await request("workflow.deliver", event)) as WorkflowPublishResult);
+// The CI responder opens and steers its fixes through the server's commands and board start.
+setCiResponderCommands({
+  execute: async (input, actorId) =>
+    (await request("commands.execute", { type: input.type, payload: input.payload, actorId: actorId ?? "local-user" })) as CommandResult,
+  startProjectTask: async (taskId, actorId, trigger, overrides) =>
+    (await request("tasks.start", { taskId, actorId, trigger, overrides: overrides ?? {} })) as CommandResult,
+});
 
 function manifestOf(pluginId: string) {
   const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === pluginId);
@@ -97,6 +106,7 @@ function forgeDescriptor(forge: RepoProvider) {
     ciDefaultTarget: typeof forge.ci?.defaultTarget === "function",
     owners: typeof forge.repositories?.owners === "function",
     repositories: Boolean(forge.repositories),
+    deployments: Boolean(forge.deployments),
   };
 }
 
@@ -229,12 +239,19 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case "forge.call": {
       const forge = forges.find((entry) => entry.id === params.forge);
       if (!forge) throw new Error(`No forge "${String(params.forge)}" is in effect`);
-      return callPath(forge, String(params.method ?? ""), Array.isArray(params.args) ? params.args : []);
+      const args: unknown[] = Array.isArray(params.args) ? [...params.args] : [];
+      // `db: true`: the database goes on the first argument, an options object (`gitAuthFailure`).
+      if (params.db === true) args[0] = { ...(args[0] && typeof args[0] === "object" ? args[0] : {}), db };
+      return callPath(forge, String(params.method ?? ""), args);
     }
     case "tracker.call": {
       const tracker = trackers.find((entry) => entry.provider === params.provider);
       if (!tracker) throw new Error(`No tracker "${String(params.provider)}" is in effect`);
       return callTracker(tracker, params);
+    }
+    case "tracker.forTask": {
+      const tracker = trackerForTask({ external_source: params.externalSource ?? null });
+      return tracker ? { provider: tracker.provider, label: tracker.label, ticketNoun: tracker.ticketNoun } : null;
     }
     case "tool.available": {
       const available = tools.get(String(params.key ?? ""))?.entry.available;

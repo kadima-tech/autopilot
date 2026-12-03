@@ -30,12 +30,15 @@ use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::broker_usage_profiles;
-use crate::domain::dispatch;
+use crate::domain::design_agent;
+use crate::domain::{dispatch, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
 use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
-use crate::domain::workstream_turns;
+use crate::domain::hosted_commands::Reach;
+use crate::domain::{planning_turns, run_completion, turn_store, workstream_turns};
+use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
 /// Where the TypeScript API accepts the link, and the header carrying its secret.
@@ -292,6 +295,15 @@ impl WorkerHub {
         self.to_link(json!({ "type": "leased", "runtimeId": runtime_id, "workstreamId": workstream_id }));
     }
 
+    /// Tell the worker holding a turn ended here to stop it, and the TypeScript hub, which counts agent slots for board starts, that its slot is free.
+    pub(crate) fn cancel_turn(&self, runtime_id: &str, turn_id: &str) {
+        let conn = self.state().live.get(runtime_id).map(|live| live.conn);
+        if let Some(conn) = conn {
+            self.send(conn, &json!({ "type": "cancel", "runId": turn_id }));
+        }
+        self.to_link(json!({ "type": "freed", "runtimeId": runtime_id }));
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -395,7 +407,25 @@ impl WorkerHub {
         if message.get("type").and_then(Value::as_str) == Some("workspace.exec.result") && self.answered(&runtime_id, &message) {
             return;
         }
-        let lease = read_lease_message(message.get("type"), message.get("surface")).filter(|lease| lease.agent.as_deref() == Some("workstream"));
+        let lease = read_lease_message(message.get("type"), message.get("surface"));
+        if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref().is_some_and(|agent| planning_turns::SURFACES.contains(&agent))) {
+            self.planning_message(conn, &runtime_id, lease.kind, message).await;
+            return;
+        }
+        if let Some(design) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(design_agent::DESIGN)) {
+            if self.design_message(conn, &runtime_id, design.kind, &message).await {
+                self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
+            }
+            return;
+        }
+        if let (Some(lease), Some(context)) = (&lease, self.runs.get()) {
+            if let (None, Some(agent)) = (&lease.surface, &lease.agent) {
+                let host = context.plugin_host.clone();
+                self.node_message(conn, &runtime_id, &host, agent, lease.kind, message).await;
+                return;
+            }
+        }
+        let lease = lease.filter(|lease| lease.agent.as_deref() == Some("workstream"));
         if let Some(lease) = lease {
             if self.runs.get().is_some() && lease.kind != LeaseMessageKind::Heartbeat {
                 self.run_message(conn, &runtime_id, lease.kind, message).await;
@@ -431,6 +461,45 @@ impl WorkerHub {
                 false
             }
         }
+    }
+
+    /// A design turn's lease message (`design_agent`): heartbeats and events
+    /// are fenced and stored here; a completion is fenced here and true when
+    /// the TypeScript hub should record what it means for the review.
+    async fn design_message(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) -> bool {
+        let fenced = match kind {
+            LeaseMessageKind::Complete => design_agent::fence_completion(&self.db, runtime_id, message).await,
+            _ => design_agent::on_message(&self.db, runtime_id, message).await,
+        };
+        match fenced {
+            Ok(true) => kind == LeaseMessageKind::Complete,
+            Ok(false) => {
+                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                self.error(conn, &format!("stale lease epoch for run {run}"));
+                false
+            }
+            Err(err) => {
+                self.error(conn, &format!("{err:#}"));
+                false
+            }
+        }
+    }
+
+    /// End the design turns no worker can still be running after a restart; once this server grants them.
+    pub async fn recover_turns(&self) {
+        match design_agent::recover(&self.db).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} design turn(s) interrupted by a restart"),
+            Err(err) => eprintln!("[server] could not end the interrupted design turns: {err:#}"),
+        }
+        if let Some(context) = self.runs.get() {
+            match node_turns::recover(&self.db, &context.plugin_host).await {
+                Ok(0) => {}
+                Ok(ended) => println!("[server] ended {ended} node turn(s) a restart interrupted"),
+                Err(err) => eprintln!("[server] could not end the interrupted node turns: {err:#}"),
+            }
+        }
+        self.recover_chat_turns().await;
     }
 
     /// A workstream run's event or completion, taken here (`workstream_turns`).
@@ -471,17 +540,121 @@ impl WorkerHub {
         });
     }
 
-    /// `onComplete` after the fence: the pushed commit is integrated here, then `completeRun` runs in the TypeScript API.
+    /// A plugin node turn's heartbeat, event or completion (`NodeTurnSource`).
+    /// A completion hands the result to the node's plugin in a task of its
+    /// own, then frees the slot the TypeScript hub counted for the grant.
+    async fn node_message(self: &Arc<Self>, conn: u64, runtime_id: &str, host: &Arc<PluginHost>, agent: &str, kind: LeaseMessageKind, message: Value) {
+        let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+        if !host.handles_turns(agent) {
+            let surface = js::to_string(message.get("surface")).unwrap_or_else(|| "undefined".into());
+            self.error(conn, &format!("unknown chat surface {surface} for run {run}"));
+            return;
+        }
+        let turn = match node_turns::fence(&self.db, runtime_id, &Fence::of(&message)).await {
+            Ok(Some(turn)) => turn,
+            Ok(None) => return self.error(conn, &format!("stale lease epoch for run {run}")),
+            Err(err) => return self.error(conn, &format!("{err:#}")),
+        };
+        let done = match kind {
+            LeaseMessageKind::Heartbeat => node_turns::heartbeat(&self.db, &turn).await,
+            LeaseMessageKind::Event => node_turns::on_event(&self.db, &turn, &message).await,
+            LeaseMessageKind::Complete => {
+                let (hub, host, runtime_id) = (self.clone(), host.clone(), runtime_id.to_string());
+                tokio::spawn(async move {
+                    let (status, error, summary, output) = node_turns::completion(&message);
+                    match node_turns::finish(&hub.db, &host, &turn, status, error.as_deref(), summary.as_deref(), &output).await {
+                        Ok(_) => hub.node_released(&runtime_id),
+                        Err(err) => hub.error(conn, &format!("{err:#}")),
+                    }
+                    hub.wake();
+                });
+                Ok(())
+            }
+        };
+        if let Err(err) = done {
+            self.error(conn, &format!("{err:#}"));
+        }
+    }
+
+    /// Tell the TypeScript hub, which counted a node turn's grant against its runtime, that the slot is free.
+    fn node_released(&self, runtime_id: &str) {
+        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
+    }
+
+    /// A planning, breakout or canvas turn's heartbeat, event or completion
+    /// (`planning_turns::handle`). Events are stored before the next frame is
+    /// read; a completion runs in its own task, since it may deliver the
+    /// chat's next message.
+    async fn planning_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        let handled = async move {
+            match planning_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
+                Ok(planning_turns::Handled::Stale) => {
+                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                    hub.error(conn, &format!("stale lease epoch for run {run}"));
+                }
+                Ok(planning_turns::Handled::Completed(surface, chat)) => {
+                    hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
+                    hub.wake();
+                }
+                Ok(planning_turns::Handled::Continued) => {}
+                Err(err) => hub.error(conn, &format!("{err:#}")),
+            }
+        };
+        if kind == LeaseMessageKind::Complete {
+            tokio::spawn(handled);
+        } else {
+            handled.await;
+        }
+    }
+
+    /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
+    fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
+        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
+    }
+
+    /// A planning turn was granted here: the TypeScript hub counts the agent slot, and the chat's clients refetch.
+    pub(crate) async fn chat_turn_leased(&self, runtime_id: &str, surface: &str, chat_id: &str) {
+        self.leased(runtime_id, chat_id);
+        if let Err(err) = planning_turns::chat_changed(&self.db, surface, chat_id).await {
+            eprintln!("[server] announcing a {surface} lease failed: {err:#}");
+        }
+    }
+
+    /// At boot, before any worker is admitted: end the planning turns no worker can still run, and deliver what waited behind completed ones.
+    async fn recover_chat_turns(&self) {
+        if self.runs.get().is_none() {
+            return;
+        }
+        match planning_turns::recover(self).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} planning turn(s) a restart interrupted"),
+            Err(err) => eprintln!("[server] could not end the interrupted planning turns: {err:#}"),
+        }
+        match crate::domain::chat_engine::resume_pending(self).await {
+            Ok(0) => {}
+            Ok(resumed) => println!("[server] resumed pending messages in {resumed} chat(s)"),
+            Err(err) => eprintln!("[server] could not resume the pending messages: {err:#}"),
+        }
+    }
+
+    /// `onComplete` after the fence: the pushed commit is integrated, the run
+    /// finished (`run_completion`), then the TypeScript hub frees the slot it
+    /// counts for board starts and wakes dispatch (`released`).
     async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value) -> anyhow::Result<()> {
         lease_fence::note_resumed(&self.db, lease).await?;
-        let refused = match (&lease.git, self.runs.get()) {
-            (Some(git), Some(context)) => {
-                workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await
-            }
-            _ => None,
+        let Some(context) = self.runs.get() else { return Ok(()) };
+        let refused = match &lease.git {
+            Some(git) => workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await,
+            None => None,
         };
-        self.ask(workstream_turns::completion_request(runtime_id, lease, message, refused)).await?;
-        Ok(())
+        let reach = Reach { db: &self.db, data_dir: &context.data_dir, host: &context.plugin_host, hub: Some(self) };
+        let finished = run_completion::complete_run(self, &reach, lease, run_completion::Finished::of(message, refused)).await;
+        let mut conn = self.db.acquire().await?;
+        crate::stream::publish_hint(&mut conn, autopilot_contracts::stream::StreamHintKind::Runtime).await?;
+        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": lease.workstream_id }));
+        finished
     }
 
     /// Rebuild the workstream leases after a restart; before any worker is admitted.
@@ -505,9 +678,51 @@ impl WorkerHub {
                 }
                 Err(err) => eprintln!("[server] expiring workstream leases failed: {err:#}"),
             }
-            let wait = match lease_fence::next_expiry(&self.db).await {
-                Ok(Some(seconds)) => Duration::from_secs_f64(seconds.clamp(0.05, EXPIRY_TICK.as_secs_f64())),
-                _ => EXPIRY_IDLE,
+            let mut next = lease_fence::next_expiry(&self.db).await.ok().flatten();
+            if self.runs.get().is_some() {
+                match planning_turns::expire(&self).await {
+                    Ok(ended) => {
+                        for (runtime_id, surface, chat) in &ended {
+                            self.chat_turn_released(runtime_id, surface, chat);
+                        }
+                        if !ended.is_empty() {
+                            self.wake();
+                        }
+                    }
+                    Err(err) => eprintln!("[server] expiring planning turns failed: {err:#}"),
+                }
+                match design_agent::expire(&self.db).await {
+                    Ok(ended) => {
+                        for turn in &ended {
+                            let runtime_id = turn.runtime_id.as_deref().unwrap_or_default();
+                            self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
+                        }
+                        if !ended.is_empty() {
+                            self.wake();
+                        }
+                    }
+                    Err(err) => eprintln!("[server] expiring design turns failed: {err:#}"),
+                }
+                let surfaces: Vec<&str> = std::iter::once(design_agent::DESIGN).chain(planning_turns::SURFACES.iter().copied()).collect();
+                if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &surfaces).await {
+                    next = Some(next.map_or(turns, |leases| leases.min(turns)));
+                }
+            }
+            if let Some(context) = self.runs.get() {
+                match node_turns::expire(&self.db, &context.plugin_host).await {
+                    Ok(freed) if !freed.is_empty() => {
+                        for runtime_id in freed {
+                            self.node_released(&runtime_id);
+                        }
+                        self.wake();
+                    }
+                    Ok(_) => {}
+                    Err(err) => eprintln!("[server] expiring node turns failed: {err:#}"),
+                }
+            }
+            let wait = match next {
+                Some(seconds) => Duration::from_secs_f64(seconds.clamp(0.05, EXPIRY_TICK.as_secs_f64())),
+                None => EXPIRY_IDLE,
             };
             tokio::time::sleep(wait).await;
         }
@@ -793,6 +1008,53 @@ impl WorkerHub {
         self.request_runtime(conn, request.runtime_id, &format!("running desktop {}", request.op), wait, timeout_detail, message).await
     }
 
+    /// `execInWorkspace` with `action: "capture"`: run the project's capture
+    /// command in a run's checkout, on the run's computer while it is
+    /// connected, else on `rt_local` or the first connected one. `checkout`
+    /// is sent only to a computer that shares this server's disk.
+    pub async fn capture_in_workspace(&self, runtime_id: Option<&str>, workstream_id: &str, command: &str, checkout: Option<&str>, route: &str, timeout_ms: u64) -> ExecAnswer {
+        let target = {
+            let state = self.state();
+            let open = |id: &str| state.live.get(id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| (id.to_string(), live.conn));
+            let first = || state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn));
+            match runtime_id.and_then(open) {
+                Some(found) => Some((found, true)),
+                None => open("rt_local").or_else(first).map(|found| (found, false)),
+            }
+        };
+        let Some(((target_id, conn), own)) = target else {
+            return ExecAnswer::failed("No runtime is online, so there is no checkout to run this in.".into());
+        };
+        let shared = if own { !self.holds_git_lease(&target_id, workstream_id).await } else { true };
+        let minutes = ((timeout_ms as f64 / 60_000.0).round() as u64).max(1);
+        let timeout_detail = format!("The runtime did not finish the command within {minutes} minute{}.", if minutes == 1 { "" } else { "s" });
+        let message = |request_id: &str| {
+            let mut message = json!({ "type": "workspace.exec", "requestId": request_id, "workstreamId": workstream_id, "action": "capture", "command": command, "detached": false });
+            if let Some(checkout) = checkout.filter(|_| shared) {
+                message["workspace"] = json!(checkout);
+            }
+            if !route.is_empty() {
+                message["route"] = json!(route);
+            }
+            message
+        };
+        self.request_runtime(conn, &target_id, "running the capture command", Duration::from_millis(timeout_ms), timeout_detail, message).await
+    }
+
+    /// Whether the run this runtime holds for a workstream reaches the workspace over git, not this server's disk.
+    async fn holds_git_lease(&self, runtime_id: &str, workstream_id: &str) -> bool {
+        let found: Option<bool> = sqlx::query_scalar(
+            "select l.git is not null from leases l join runs r on r.id = l.run_id where l.runtime_id = $1 and r.workstream_id = $2 order by l.created_at desc limit 1",
+        )
+        .bind(runtime_id)
+        .bind(workstream_id)
+        .fetch_optional(&self.db)
+        .await
+        .ok()
+        .flatten();
+        found.unwrap_or(false)
+    }
+
     /// `requestRuntime`: send one request to a worker and wait for its result.
     async fn request_runtime(&self, conn: u64, runtime_id: &str, doing: &str, wait: Duration, timeout_detail: String, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
         let request_id = crate::domain::ids::random_uuid();
@@ -891,6 +1153,12 @@ impl WorkerHub {
         }
     }
 
+    /// Ask a service the TypeScript API still runs (`CommandService.serverCall`) and wait for what it answered.
+    pub(crate) async fn call_typescript(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let answer = self.ask(json!({ "type": "call", "method": method, "params": params })).await?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
     /// Dispatch whenever the TypeScript hub asks for a pass (`wake`), for as long as the server runs.
     pub async fn run_dispatch(self: Arc<Self>) {
         loop {
@@ -982,7 +1250,7 @@ impl WorkerHub {
                 self.dispatch_wanted.notify_one();
             }
             Some("wake") => self.dispatch_wanted.notify_one(),
-            Some("dispatch-state" | "grant" | "git-env" | "complete-run" | "prepare-workstream") => {
+            Some("dispatch-state" | "grant" | "git-env" | "prepare-workstream" | "call") => {
                 let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(frame);

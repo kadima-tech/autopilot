@@ -1,6 +1,6 @@
 import type { IncomingMessage, Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import type { WorkerPluginPackage, WorkspaceTransport } from "@autopilot/contracts";
+import { ChatSurface, type WorkerPluginPackage, type WorkspaceTransport } from "@autopilot/contracts";
 import { safeEqual } from "./auth";
 import { forgeGitEnv } from "./providers";
 
@@ -51,29 +51,20 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server expired a workstream lease this runtime held. */
-  released(runtimeId: string, workstreamId: string): void;
+  /** A lease this runtime held ended on the server: an expired workstream lease, or a chat turn (`surface`) it ran. */
+  released(runtimeId: string, workstreamId: string, surface: ChatSurface): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
-  /** The server granted a workstream run's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
+  /** The server granted a workstream run's or design turn's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
   leased(runtimeId: string, workstreamId: string): void;
-  /** The server took a workstream run's events and fenced its completion: finish it here (`completeRun`). */
-  completeRun(request: LinkedCompletion): Promise<void>;
+  /** The server ended a chat turn this runtime held (`chat.stop`): free its slot. */
+  freed(runtimeId: string): void;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
   prepareWorkstream(workstreamId: string): void;
-}
-
-export interface LinkedCompletion {
-  runtimeId: string;
-  workstreamId: string;
-  runId: string;
-  status: "completed" | "failed" | "cancelled";
-  summary: string;
-  error?: string | null;
-  usage?: Record<string, unknown> | null;
-  report: Record<string, unknown>;
+  /** Work the server's board start asks of a service still here (`LinkedCall`). */
+  call(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
 
 export interface DispatchState {
@@ -89,6 +80,8 @@ export interface GrantRequest {
   runtimeId: string;
   source: string;
   runId?: string;
+  /** The queued node turn the server chose (`node_turns`), with the plugin host and the hub both Rust. */
+  turnId?: string;
   adapters: string[];
   transport: WorkspaceTransport;
   forgeWorkspace: boolean;
@@ -158,6 +151,7 @@ export class HubLink {
         text?: string;
         runtimeId?: string;
         workstreamId?: string;
+        surface?: string;
         remoteUrl?: string | null;
       };
       try {
@@ -178,15 +172,19 @@ export class HubLink {
         this.answer(frame.type, frame.id, async () => ({ env: await forgeGitEnv(frame.remoteUrl ?? null) }));
         return;
       }
-      if (frame.type === "complete-run") {
-        this.answer(frame.type, frame.id, async () => {
-          await this.events.completeRun(frame as unknown as LinkedCompletion);
-          return {};
-        });
+      if (frame.type === "call") {
+        const call = frame as { method?: unknown; params?: unknown };
+        this.answer(frame.type, frame.id, async () => ({
+          result: (await this.events.call(String(call.method ?? ""), (call.params ?? {}) as Record<string, unknown>)) ?? null,
+        }));
         return;
       }
       if (frame.type === "leased") {
         this.events.leased(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        return;
+      }
+      if (frame.type === "freed") {
+        this.events.freed(String(frame.runtimeId ?? ""));
         return;
       }
       if (frame.type === "prepare-workstream") {
@@ -194,7 +192,8 @@ export class HubLink {
         return;
       }
       if (frame.type === "released") {
-        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        const surface = ChatSurface.safeParse(frame.surface ?? "workstream");
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), surface.success ? surface.data : "workstream");
         return;
       }
       if (frame.type === "connected") {

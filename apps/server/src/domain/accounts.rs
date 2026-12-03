@@ -151,3 +151,22 @@ pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String
     }
     Ok(accounts)
 }
+
+/// `isCredentialRejection`: a worker's failure that says the harness refused the lease's credential.
+fn is_credential_rejection(error: Option<&str>) -> bool {
+    error.is_some_and(|error| error.to_lowercase().contains("credential rejected:"))
+}
+
+/// `noteCredentialOutcome`: a refused credential marks its account, a completed turn clears the mark.
+pub async fn note_credential_outcome(conn: &mut sqlx::PgConnection, profile_id: Option<&str>, status: &str, error: Option<&str>) -> sqlx::Result<()> {
+    let Some(profile_id) = profile_id else { return Ok(()) };
+    if status == "failed" && is_credential_rejection(error) {
+        sqlx::query("update harness_profiles set credential_rejected_at = now() where id = $1").bind(profile_id).execute(conn).await?;
+    } else if status == "completed" {
+        sqlx::query("update harness_profiles set credential_rejected_at = null where id = $1 and credential_rejected_at is not null")
+            .bind(profile_id)
+            .execute(conn)
+            .await?;
+    }
+    Ok(())
+}

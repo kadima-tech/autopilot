@@ -7,12 +7,8 @@
 //! source's bookkeeping: the run's fetched base, the project MCP report, the
 //! checkpoint fold and the harness session row. A completion is fenced here
 //! (the lease ends before the pushed ref is read) and the pushed commit is
-//! fast-forwarded into the workstream's home; `completeRun` itself is still
-//! the TypeScript `CommandService`'s, which this server asks over the link
-//! (`complete-run`). The TypeScript side first waits for its stream bridge to
-//! deliver every announcement committed before the request (a `barrier`
-//! notification), so its in-process consumers see each event before the
-//! completion that follows it. See "Runs" in `docs/server.md`.
+//! fast-forwarded into the workstream's home; `run_completion.rs` finishes it.
+//! See "A workstream run's lifecycle with the plugin host" in `docs/server.md`.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -123,34 +119,4 @@ pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_
 
 fn short(sha: &str) -> String {
     sha.chars().take(12).collect()
-}
-
-/// The `complete-run` request for the TypeScript `completeRun`, from the worker's `complete` and the integration outcome.
-pub fn completion_request(runtime_id: &str, lease: &Lease, message: &Value, refused: Option<String>) -> Value {
-    let mut status = message.get("status").cloned().unwrap_or(Value::Null);
-    let mut error = message.get("error").and_then(Value::as_str).map(str::to_string);
-    if let Some(refused) = refused {
-        status = json!("failed");
-        error = Some(match error.filter(|error| !error.is_empty()) {
-            Some(error) => format!("{error}\n{refused}"),
-            None => refused,
-        });
-    }
-    let mut report = Map::new();
-    for key in ["headSha", "diffStat", "changedPaths", "mergesCleanly", "unpushedHead", "pushRefused"] {
-        if let Some(value) = message.get(key) {
-            report.insert(key.into(), value.clone());
-        }
-    }
-    json!({
-        "type": "complete-run",
-        "runtimeId": runtime_id,
-        "workstreamId": lease.workstream_id,
-        "runId": lease.run_id,
-        "status": status,
-        "summary": message.get("summary").and_then(Value::as_str).unwrap_or_default(),
-        "error": error,
-        "usage": message.get("usage").cloned().unwrap_or(Value::Null),
-        "report": report,
-    })
 }

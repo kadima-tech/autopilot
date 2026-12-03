@@ -13,50 +13,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, normalize, rows_json};
-use support::worker::{admit, wait_for, Worker, KEY, RUNTIME, SETTLE};
+use support::parity::{command, rows_json};
+use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Side};
-
-/// Values that differ between two runs by design: lease ids and tokens, and
-/// whatever names the server's port or data directory.
-fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| {
-                    let lower = key.to_ascii_lowercase();
-                    let generated = key == "leaseId" || key == "id" && value.as_str().is_some_and(|id| id.starts_with("lease_"))
-                        || lower.ends_with("token") && value.is_string();
-                    (key.clone(), if generated { json!("<generated>") } else { mask(value, base, data_dir) })
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(|item| mask(item, base, data_dir)).collect()),
-        Value::String(text) => json!(wall_clock(&text.replace(base, "<server>").replace(data_dir, "<data>"))),
-        other => other.clone(),
-    }
-}
-
-/// A pause's wording names the minute it continues at, which moves with the clock.
-fn wall_clock(text: &str) -> String {
-    static MINUTE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC").unwrap());
-    MINUTE.replace_all(text, "<minute> UTC").into_owned()
-}
-
-struct Transcript {
-    base: String,
-    data_dir: String,
-    steps: Vec<Value>,
-}
-
-impl Transcript {
-    fn step(&mut self, name: &str, worker: &mut Worker, rows: Value) {
-        let received: Vec<Value> = worker.received.drain(..).map(|frame| normalize(&mask(&frame, &self.base, &self.data_dir), true)).collect();
-        let rows = normalize(&mask(&rows, &self.base, &self.data_dir), true);
-        self.steps.push(json!({ "step": name, "received": received, "rows": rows }));
-    }
-}
 
 async fn runtime_row(db: &PgPool) -> Value {
     rows_json(
@@ -92,16 +51,6 @@ async fn queue_run(db: &PgPool, id: &str) {
         sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
     sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
-}
-
-fn fence(lease: &Value) -> Value {
-    json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": "workstream" })
-}
-
-fn with(base: &Value, extra: Value) -> Value {
-    let mut merged = base.clone();
-    merged.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    merged
 }
 
 /// One worker's whole life against one hub.
@@ -248,6 +197,29 @@ async fn a_worker_sees_the_same_hub_whichever_side_holds_its_socket() {
     assert_eq!(typescript.len(), rust.len());
 }
 
+/// Where the full run's repository lives as far as the control plane knows: a
+/// GitLab project, whose API is a local stub and whose git remote is the
+/// test's own source repository (`url.<source>.insteadOf`).
+const FORGE_REMOTE: &str = "https://gitlab.example.test/acme/app.git";
+
+/// GitLab's API for the full run: the account, opening merge request 12 and its (empty) diff.
+fn gitlab_answer(method: &str, target: &str, _body: &str) -> (u16, String) {
+    let path = target.split('?').next().unwrap_or(target);
+    match (method, path) {
+        ("GET", "/api/v4/user") => (200, json!({ "id": 7, "username": "stub-user" }).to_string()),
+        ("POST", "/api/v4/projects/acme%2Fapp/merge_requests") => {
+            (201, json!({ "iid": 12, "web_url": "https://gitlab.example.test/acme/app/-/merge_requests/12", "state": "opened" }).to_string())
+        }
+        ("GET", "/api/v4/projects/acme%2Fapp/merge_requests/12/diffs") => (200, "[]".into()),
+        _ => (404, json!({ "message": "404 Not found" }).to_string()),
+    }
+}
+
+/// What the control plane asked of the forge about merge requests, in order.
+fn merge_request_calls(stub: &support::http_stub::Stub) -> Value {
+    json!(stub.received().into_iter().filter(|call| call["target"].as_str().is_some_and(|target| target.contains("/merge_requests"))).collect::<Vec<_>>())
+}
+
 /// The rows a full workstream run leaves, without generated ids or clocks.
 async fn full_run_rows(db: &PgPool) -> Value {
     json!({
@@ -259,13 +231,14 @@ async fn full_run_rows(db: &PgPool) -> Value {
         "checkpoints": rows_json(db, "select c.branch, c.worktree_path, c.base_sha, c.head_sha, c.safe_point, c.resume_session_id from run_checkpoints c join runs r on r.id = c.run_id where r.workstream_id = 'ws_full' order by r.created_at").await,
         "snapshots": rows_json(db, "select task_snapshot, context_snapshot from runs where workstream_id = 'ws_full' order by created_at").await,
         "events": rows_json(db, "select type, actor_id, payload from events where workstream_id = 'ws_full' order by seq").await,
-        "workstream": rows_json(db, "select status, head_sha, workspace_mode from workstreams where id = 'ws_full'").await,
+        "workstream": rows_json(db, "select status, head_sha, workspace_mode, pr_provider, pr_number, pr_url from workstreams where id = 'ws_full'").await,
     })
 }
 
-/// A run on a real repository from lease to completion, a message queued
-/// while it worked becoming the next run, and that run pausing on a usage
-/// limit, against one control plane.
+/// A run on a real repository from lease to completion with its merge
+/// request opened on a stubbed GitLab, a message queued while it worked
+/// becoming the next run, and that run pausing on a usage limit, against one
+/// control plane.
 async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
     use support::git::{commit, git};
     let database = Database::open().await.expect("pnpm install first");
@@ -278,14 +251,34 @@ async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
     let mirror = data_dir.join("repos/repo_full.git");
     git(&data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
 
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let stub = support::http_stub::serve(gitlab_answer).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = support::failing_clis(scratch.path());
+    let gitlab = stub.url();
+    let instead_of = format!("url.{}.insteadOf", source.display());
+    let mut envs = envs.to_vec();
+    envs.extend([
+        ("PATH", path.as_str()),
+        ("GITLAB_HOST", gitlab.as_str()),
+        ("GITLAB_TOKEN", "stub-token"),
+        ("GL_TOKEN", ""),
+        ("GITHUB_TOKEN", ""),
+        ("GH_TOKEN", ""),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", instead_of.as_str()),
+        ("GIT_CONFIG_VALUE_0", FORGE_REMOTE),
+        // No poller may read the forge between the steps.
+        ("AUTOPILOT_CHANGE_SYNC_MS", "0"),
+        ("CI_RESPONDER_POLL_MS", "0"),
+    ]);
+    let server = start_with(&data_dir, &database.url, &envs).await;
     let db = database.pool().await;
     for statement in [
         "insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')".to_string(),
         format!(
             "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_full', 'proj_parity', 'full', '{}', '{}')",
             mirror.display(),
-            source.display()
+            FORGE_REMOTE
         ),
         "insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready) values ('ws_full', 'proj_parity', 'repo_full', 'Full run', 'feature/full', 'main', true)".into(),
         "insert into tasks (id, workstream_id, title, objective) values ('task_full', 'ws_full', 'Make it full', 'Write the full file')".into(),
@@ -323,7 +316,10 @@ async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
     commit(&home, "full.txt", "full\n", "Write the full file");
     worker.send(with(&fenced, json!({ "type": "complete", "status": "completed", "summary": "Wrote it" }))).await;
     let next = worker.until(Some("lease")).await;
-    t.step("completed, fast-forwarded, and the queued message leased", &mut worker, full_run_rows(&db).await);
+    wait_for(&db, "select exists (select 1 from events where workstream_id = 'ws_full' and type = 'change.opened')").await;
+    let mut rows = full_run_rows(&db).await;
+    rows["merge requests"] = merge_request_calls(&stub);
+    t.step("completed, fast-forwarded, its merge request opened, and the queued message leased", &mut worker, rows);
 
     let fenced = fence(&next);
     worker
@@ -605,4 +601,106 @@ async fn dispatch_is_the_same_whichever_side_decides_it() {
         );
     }
     assert_eq!(typescript.len(), rust.len());
+}
+
+const NODE_AGENT: &str = "autopilot.discovery/agent";
+
+async fn node_rows(db: &PgPool) -> Value {
+    json!({
+        "turns": rows_json(db, "select id, status, runtime_id, epoch, error, summary, output, waiting, lease_id is not null as leased, finished_at is not null as finished from node_turns order by id").await,
+        "sessions": rows_json(db, "select node_turn_id, workstream_id, harness_session_id, resumable from sessions where node_turn_id is not null order by node_turn_id").await,
+        "discovery": rows_json(db, "select id, discovery->>'status' as status, discovery->>'summary' as summary, discovery->>'failed' as failed from project_tasks order by id").await,
+    })
+}
+
+async fn queue_node_turn(db: &PgPool, id: &str, workstream: Option<&str>) {
+    let objective = "Ticket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it";
+    sqlx::query(
+        "insert into node_turns (id, project_id, agent, workstream_id, project_task_id, adapter, title, objective)
+         values ($1, 'proj_parity', $2, $3, 'ptask_node', 'scripted', 'Discovery: Inspect it', $4)",
+    )
+    .bind(id)
+    .bind(NODE_AGENT)
+    .bind(workstream)
+    .bind(objective)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
+}
+
+/// A plugin node's turn on one control plane: leased, renewed, its session
+/// kept, a stale fence refused, completed with a failure its plugin records on
+/// the ticket, and a second turn whose lease runs out.
+async fn node_turn_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+    let database = Database::open().await.expect("pnpm install first");
+    let data_dir = database.data_dir();
+    let server = start_with(&data_dir, &database.url, envs).await;
+    let db = database.pool().await;
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')",
+        "insert into workstreams (id, project_id, title, branch) values ('ws_node', 'proj_parity', 'Node', 'node')",
+        "insert into project_tasks (id, project_id, title, objective, status, sort_order, kind) values ('ptask_node', 'proj_parity', 'Inspect it', 'Look.', 'backlog', 0, 'feature')",
+    ] {
+        sqlx::query(statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    queue_node_turn(&db, "nturn_a", Some("ws_node")).await;
+    let lease = worker.until(Some("lease")).await;
+    t.step("the node turn is leased", &mut worker, node_rows(&db).await);
+
+    let fenced = json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": NODE_AGENT });
+    worker.send(with(&fenced, json!({ "type": "heartbeat" }))).await;
+    let session = json!({ "type": "event", "event": { "type": "session.started", "payload": { "sessionId": "node-session", "resumable": false } } });
+    worker.send(with(&fenced, session)).await;
+    wait_for(&db, "select exists (select 1 from sessions where node_turn_id = 'nturn_a')").await;
+    worker.send(with(&fenced, json!({ "type": "heartbeat", "epoch": 99 }))).await;
+    worker.until(Some("error")).await;
+    t.step("renewed, its session kept and a stale fence refused", &mut worker, node_rows(&db).await);
+
+    worker.send(with(&fenced, json!({ "type": "complete", "status": "failed", "error": "The harness crashed." }))).await;
+    wait_for(&db, "select exists (select 1 from project_tasks where id = 'ptask_node' and discovery is not null)").await;
+    worker.listen(SETTLE).await;
+    t.step("its failure reaches the plugin, which records it on the ticket", &mut worker, node_rows(&db).await);
+
+    queue_node_turn(&db, "nturn_b", None).await;
+    worker.until(Some("lease")).await;
+    sqlx::query("update node_turns set lease_expires_at = now() - interval '1 second' where id = 'nturn_b'").execute(&db).await.unwrap();
+    wait_for(&db, "select exists (select 1 from node_turns where id = 'nturn_b' and status = 'failed')").await;
+    worker.listen(SETTLE).await;
+    t.step("a lapsed lease fails the turn", &mut worker, node_rows(&db).await);
+
+    let steps = t.steps;
+    drop(server);
+    db.close().await;
+    database.close().await;
+    steps
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_turn_is_the_same_whichever_side_runs_it() {
+    if Database::open().await.is_none() {
+        return;
+    }
+    let typescript = node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await;
+    let sides = [
+        ("all typescript", node_turn_transcript(&[]).await),
+        ("all rust", node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await),
+    ];
+    for (name, steps) in &sides {
+        for (expected, actual) in typescript.iter().zip(steps) {
+            assert_eq!(
+                expected,
+                actual,
+                "{name}: step {} differs\n typescript hub: {}\n {name}: {}",
+                expected["step"],
+                serde_json::to_string_pretty(expected).unwrap(),
+                serde_json::to_string_pretty(actual).unwrap()
+            );
+        }
+        assert_eq!(typescript.len(), steps.len(), "{name}");
+    }
 }

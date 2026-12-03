@@ -47,7 +47,7 @@ use crate::domain::project_vault::{lease_project_files, local_seed_for};
 use crate::domain::projector::lock_workstream;
 use crate::domain::providers::remote_host;
 use crate::domain::repeat_report::prepare_investigation_run;
-use crate::domain::repo_manager::{base_ref_for, delete_ref, has_ref, home_path, mirror_path, rev_parse, Mirrors, WriteError, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::repo_manager::{base_ref_for, delete_ref, has_ref, home_path, mirror_path, rev_parse, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::repo_switch::{project_repos, repo_switch_offered, repo_switch_prompt};
 use crate::domain::run_checkpoint::{read_run_checkpoint, record_run_recovery, safe_point_of, save_run_checkpoint, CheckpointIdentity, RunIdentity, MAX_RUN_RECOVERIES};
 use crate::domain::run_context_snapshot::{capture_run_context_snapshot, RunContextInput, RunContextRepository};
@@ -386,13 +386,6 @@ async fn assert_still_runnable(db: &PgPool, run: &Row) -> Result<(), GrantError>
     Ok(())
 }
 
-fn write_message(error: WriteError) -> String {
-    match error {
-        WriteError::Failed(message) => message,
-        WriteError::Unlinked => "the control plane could not reach the forge's credential".into(),
-    }
-}
-
 /// `err.message.split("\n").slice(-3).join(" ")`.
 fn last_lines(message: &str) -> String {
     let lines: Vec<&str> = message.split('\n').collect();
@@ -538,7 +531,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                     match mirrors(hub, context).fetch_base(&repo_path, remote_url, &base_branch).await {
                         Ok((sha, _)) => base_sha = Some(sha),
                         Err(err) => {
-                            let detail = last_lines(&write_message(err));
+                            let detail = last_lines(&err.message());
                             if !options.git {
                                 return Err(fail(format!(
                                     "Could not fetch the latest {base_branch} for {}: {detail}. The run did not start from a stale base.",
@@ -555,7 +548,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 }
                 run_base_sha = if recovered { id(run, "base_sha").or_else(|| base_sha.clone()) } else { base_sha.clone() };
                 let home = home_path(&context.data_dir, &ws_id);
-                mirrors(hub, context).reset_to(&repo_path, &home, &branch, keep.as_deref()).await.map_err(|err| fail(write_message(err)))?;
+                mirrors(hub, context).reset_to(&repo_path, &home, &branch, keep.as_deref()).await.map_err(|err| fail(err.message()))?;
                 head_sha = rev_parse(&repo_path, &branch).await.ok().or_else(|| base_sha.clone());
                 let home_text = home.display().to_string();
                 let existing: Option<String> =
@@ -607,7 +600,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let public_key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
     let public_key = public_key.flatten().filter(|key| !key.is_empty());
     let project_id = id(&project, "project_id");
-    let mcp = lease_project_mcp(db, project_id.as_deref(), &project_mcp_agent(Some("workstream"), &adapter), public_key.as_deref()).await?;
+    let mcp = lease_project_mcp(db, project_id.as_deref(), &[project_mcp_agent(Some("workstream"), &adapter).as_str()], public_key.as_deref()).await?;
 
     let tool_token = random_uuid();
     let mut open_change_url: Option<String> = None;

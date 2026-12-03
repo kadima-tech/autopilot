@@ -22,7 +22,7 @@ use crate::stream;
 
 #[path = "design_requests.rs"]
 mod requests;
-pub use requests::{ensure_design_ticket, reenable_design_gate, request_design_ticket};
+pub use requests::{clear_design_ticket, design_work_started, ensure_design_ticket, reenable_design_gate, request_design_ticket};
 
 pub fn normalize_design_intent(value: Option<&Value>) -> &'static str {
     if value.and_then(Value::as_str) == Some("iteration") {

@@ -14,7 +14,6 @@ import { CiWatch, ciObserver } from "./domain/ci-observation";
 import { RepositoryCi } from "./domain/repository-ci";
 import { MACHINE_HEADER, recordUserMachine } from "./domain/user-computer";
 import { CommandService } from "./domain/commands";
-import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
 import { NoteCaptureService } from "./domain/note-capture";
@@ -24,17 +23,18 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
-import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
+import { forwardToStream, listenForBridgedMessages, setAgentWaker } from "./domain/stream-bridge";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
 import { ensureSeed } from "./seed";
 import { DesignAgentService } from "./domain/design-agent";
-import { PlanningService } from "./domain/planning";
+import { PLANNING_SURFACES, PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerPlanningRoutes } from "./planning-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
+import type { ChatRef } from "@autopilot/contracts";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerPluginRoutes } from "./plugins/routes";
@@ -130,13 +130,14 @@ async function main() {
     (message) => hub.onRuntimeControl(message),
     () => hub.onBridgeReconnected(),
   );
-  if (bridge) hub.setStreamBarrier(() => bridge.barrier());
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
   hub.configureNodeWorkspace(DATA_DIR);
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
   commands.attachHub(hub);
   const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub, supervisor });
+  // A workstream run the Rust server finished hands its chat to the next pending message here.
+  bridge?.onTurnEnded((ref, status) => chat.turnEnded(ref as ChatRef, status));
 
   // A restart forgets the in-memory leases. Rebuild them so the same worker
   // process can adopt its runs, and record the interruption on each run before
@@ -144,6 +145,14 @@ async function main() {
   stage("reconcile in-flight runs");
   const hubLinkToken = process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined;
   if (hubLinkToken) hub.useServerLeases();
+  // With the plugin host too, the Rust server runs design, node, PM, breakout and canvas turns and delivers the planning chats' pending messages.
+  if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") {
+    hub.useServerDesignTurns();
+    hub.useServerNodeTurns();
+    hub.useServerChatTurns();
+    chat.useServerSurfaces(PLANNING_SURFACES);
+    setAgentWaker((ref) => planning.threads.wake(ref));
+  }
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
@@ -198,26 +207,6 @@ async function main() {
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
   const caughtUp = await pmReports.catchUp();
   if (caughtUp > 0) console.log(`[api] reported ${caughtUp} worker event(s) to PM conversations`);
-
-  // Imported Conductor projects were previously stored with workspace counts
-  // only. Reconcile their open workspaces into workstreams on every boot so an
-  // upgrade fixes projects that were imported before this projection existed.
-  // The same pass repairs rows written by the first importer, which had no
-  // history and a placeholder "queued" state.
-  try {
-    const synced = await syncConductorWorkspaces(db, async (workstreamId, events) => {
-      await store.append(workstreamId, events, "system:conductor");
-    });
-    if (synced.workstreams > 0 || synced.repaired > 0) {
-      console.log(
-        `[api] reconciled ${synced.workstreams} new and ${synced.repaired} existing Conductor workspace(s)`,
-      );
-    }
-  } catch (err) {
-    console.warn(
-      `[api] could not sync Conductor workspaces: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
 
   // Attachment bytes live outside the database; the store has to know where
   // before the first command writes one.

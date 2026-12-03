@@ -115,14 +115,23 @@ export class NodeTurnSource implements TurnSource {
   }
 
   activeTotal() {
-    return this.active.size;
+    return this.serverOwnsTurns ? 0 : this.active.size;
   }
 
   activeForRuntime(runtimeId: string) {
+    if (this.serverOwnsTurns) return 0;
     return [...this.active.values()].filter((owner) => owner === runtimeId).length;
   }
 
+  /**
+   * The Rust server selects, counts, fences and finishes node turns (the
+   * plugin host and the worker hub both Rust); this source only builds the
+   * grant for the turn it chose (`claimTurn`).
+   */
+  serverOwnsTurns = false;
+
   async claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
+    if (this.serverOwnsTurns) return null;
     const queued = await this.db.rows<Row>(
       `select * from node_turns where status = 'queued' order by created_at asc limit 20`,
     );
@@ -139,94 +148,108 @@ export class NodeTurnSource implements TurnSource {
       if (!adapters.includes(String(turn.adapter))) continue;
       if (!handlerFor(String(turn.agent))) continue;
       if (turn.workstream_id && busy.has(String(turn.workstream_id))) continue;
-      const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [turn.project_id]);
-      const configuration = await effectiveConfiguration(this.db, project?.configuration);
-      const policy = projectHarnessPolicy(configuration);
-      const account = await checkHarnessAccess(
-        HARNESS_SPECS.workstream,
-        policy,
-        {
-          adapter: String(turn.adapter),
-          profileId: turn.profile_id ? String(turn.profile_id) : projectHarnessAccount(policy, String(turn.adapter)),
-        },
-        (id) => profilePayload(this.db, id),
-        await configuredAccounts(this.db),
-      );
-      if ("error" in account) {
-        await this.finish(turn, "failed", account.error, null, null);
-        continue;
-      }
-      const delivered = await leaseCredentialFor(this.db, runtimeId, account.profileId);
-      if (!delivered.ok) {
-        await this.db.rows(`update node_turns set waiting = $2 where id = $1 and status = 'queued'`, [
-          turn.id,
-          credentialUnavailableReason(delivered.error),
-        ]);
-        continue;
-      }
-      const leaseId = newId("nlease");
-      const claimed = await this.db.one<Row>(
-        `update node_turns
-            set status = 'running', runtime_id = $2, lease_id = $3, epoch = epoch + 1,
-                lease_expires_at = now() + interval '60 seconds', started_at = coalesce(started_at, now()), waiting = null
-          where id = $1 and status = 'queued'
-          returning epoch`,
-        [turn.id, runtimeId, leaseId],
-      );
-      if (!claimed) continue;
-      this.active.set(String(turn.id), runtimeId);
-      if (turn.workstream_id) busy.add(String(turn.workstream_id));
-      try {
-        const billed = await billChatTurn(this.db, {
-          turnId: String(turn.id),
-          turnTable: "node_turns",
-          leaseId,
-          adapter: String(turn.adapter),
-          profileId: account.profileId,
-          profileSettings: account.profile?.settings,
-          projectConfiguration: configuration,
-        });
-        if (!billed.ok) {
-          await this.finish(turn, "failed", billed.error, null, null);
-          continue;
-        }
-        const chat = leaseChat(String(turn.agent), { instructions: instructionsOf(turn.instructions) });
-        const resume = turn.workstream_id
-          ? await resumeSessionId(this.db, String(turn.workstream_id), String(turn.adapter), runtimeId)
-          : null;
-        const workspace = turn.workstream_id && chat.session === "harness-resume"
-          ? path.join(this.dataDir, "node-turns", String(turn.workstream_id), "session")
-          : path.join(this.dataDir, "node-turns", String(turn.id));
-        const runtimeKey = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
-        const mcp = await leaseProjectMcp(
-          this.db,
-          turn.project_id ? String(turn.project_id) : null,
-          projectMcpAgent("workstream", String(turn.adapter)),
-          runtimeKey?.public_key ? String(runtimeKey.public_key) : null,
-        );
-        return {
-          type: "lease",
-          ...(mcp ? { mcp } : {}),
-          chat,
-          leaseId,
-          epoch: Number(claimed.epoch),
-          runId: String(turn.id),
-          workstreamId: turn.workstream_id ? String(turn.workstream_id) : String(turn.id),
-          adapter: String(turn.adapter),
-          model: String(turn.model ?? ""),
-          profile: account.profile,
-          credential: billed.billing.mode === "subscription" ? null : delivered.credential,
-          billing: billed.billing,
-          ...(billed.broker ? { broker: billed.broker } : {}),
-          resumeSessionId: resume,
-          task: { title: String(turn.title), objective: String(turn.objective), risk: "low" },
-          workspace: { path: workspace, branch: "", baseBranch: "", baseRef: "", repoPath: "" },
-        };
-      } catch (error) {
-        await this.finish(turn, "failed", error instanceof Error ? error.message : String(error), null, null);
-      }
+      const lease = await this.claim(turn, runtimeId, () => {
+        if (turn.workstream_id) busy.add(String(turn.workstream_id));
+      });
+      if (lease) return lease;
     }
     return null;
+  }
+
+  /** Lease the queued turn the Rust dispatcher chose for this runtime, or null. */
+  async claimTurn(runtimeId: string, turnId: string): Promise<LeaseGrant | null> {
+    const turn = await this.db.one<Row>(`select * from node_turns where id = $1 and status = 'queued'`, [turnId]);
+    return turn ? this.claim(turn, runtimeId) : null;
+  }
+
+  private async claim(turn: Row, runtimeId: string, onClaimed?: () => void): Promise<LeaseGrant | null> {
+    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [turn.project_id]);
+    const configuration = await effectiveConfiguration(this.db, project?.configuration);
+    const policy = projectHarnessPolicy(configuration);
+    const account = await checkHarnessAccess(
+      HARNESS_SPECS.workstream,
+      policy,
+      {
+        adapter: String(turn.adapter),
+        profileId: turn.profile_id ? String(turn.profile_id) : projectHarnessAccount(policy, String(turn.adapter)),
+      },
+      (id) => profilePayload(this.db, id),
+      await configuredAccounts(this.db),
+    );
+    if ("error" in account) {
+      await this.finish(turn, "failed", account.error, null, null);
+      return null;
+    }
+    const delivered = await leaseCredentialFor(this.db, runtimeId, account.profileId);
+    if (!delivered.ok) {
+      await this.db.rows(`update node_turns set waiting = $2 where id = $1 and status = 'queued'`, [
+        turn.id,
+        credentialUnavailableReason(delivered.error),
+      ]);
+      return null;
+    }
+    const leaseId = newId("nlease");
+    const claimed = await this.db.one<Row>(
+      `update node_turns
+          set status = 'running', runtime_id = $2, lease_id = $3, epoch = epoch + 1,
+              lease_expires_at = now() + interval '60 seconds', started_at = coalesce(started_at, now()), waiting = null
+        where id = $1 and status = 'queued'
+        returning epoch`,
+      [turn.id, runtimeId, leaseId],
+    );
+    if (!claimed) return null;
+    if (!this.serverOwnsTurns) this.active.set(String(turn.id), runtimeId);
+    onClaimed?.();
+    try {
+      const billed = await billChatTurn(this.db, {
+        turnId: String(turn.id),
+        turnTable: "node_turns",
+        leaseId,
+        adapter: String(turn.adapter),
+        profileId: account.profileId,
+        profileSettings: account.profile?.settings,
+        projectConfiguration: configuration,
+      });
+      if (!billed.ok) {
+        await this.finish(turn, "failed", billed.error, null, null);
+        return null;
+      }
+      const chat = leaseChat(String(turn.agent), { instructions: instructionsOf(turn.instructions) });
+      const resume = turn.workstream_id
+        ? await resumeSessionId(this.db, String(turn.workstream_id), String(turn.adapter), runtimeId)
+        : null;
+      const workspace = turn.workstream_id && chat.session === "harness-resume"
+        ? path.join(this.dataDir, "node-turns", String(turn.workstream_id), "session")
+        : path.join(this.dataDir, "node-turns", String(turn.id));
+      const runtimeKey = await this.db.one<Row>(`select public_key from runtimes where id = $1`, [runtimeId]);
+      const mcp = await leaseProjectMcp(
+        this.db,
+        turn.project_id ? String(turn.project_id) : null,
+        projectMcpAgent("workstream", String(turn.adapter)),
+        runtimeKey?.public_key ? String(runtimeKey.public_key) : null,
+      );
+      return {
+        type: "lease",
+        ...(mcp ? { mcp } : {}),
+        chat,
+        leaseId,
+        epoch: Number(claimed.epoch),
+        runId: String(turn.id),
+        workstreamId: turn.workstream_id ? String(turn.workstream_id) : String(turn.id),
+        adapter: String(turn.adapter),
+        model: String(turn.model ?? ""),
+        profile: account.profile,
+        credential: billed.billing.mode === "subscription" ? null : delivered.credential,
+        billing: billed.billing,
+        ...(billed.broker ? { broker: billed.broker } : {}),
+        resumeSessionId: resume,
+        task: { title: String(turn.title), objective: String(turn.objective), risk: "low" },
+        workspace: { path: workspace, branch: "", baseBranch: "", baseRef: "", repoPath: "" },
+      };
+    } catch (error) {
+      await this.finish(turn, "failed", error instanceof Error ? error.message : String(error), null, null);
+      return null;
+    }
   }
 
   async onHeartbeat(runtimeId: string, msg: LeaseFence) {
@@ -254,6 +277,7 @@ export class NodeTurnSource implements TurnSource {
   }
 
   async expire(): Promise<EndedTurn[]> {
+    if (this.serverOwnsTurns) return [];
     const rows = await this.db.rows<Row>(
       `select * from node_turns where status = 'running' and lease_expires_at < now()`,
     );
@@ -267,6 +291,7 @@ export class NodeTurnSource implements TurnSource {
   }
 
   async recover() {
+    if (this.serverOwnsTurns) return 0;
     const rows = await this.db.rows<Row>(`select * from node_turns where status in ('leased','running')`);
     for (const turn of rows) {
       await this.finish(turn, "failed", "The platform restarted while this turn was in flight.", null, null);

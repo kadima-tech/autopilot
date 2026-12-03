@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import pg from "pg";
 import {
   STREAM_API_NOTIFY_CHANNEL,
@@ -10,6 +9,7 @@ import {
   readBridgedMessage,
   wholeMessage,
   workstreamPointer,
+  type ChatRef,
   type RuntimeControlMessage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -28,18 +28,28 @@ import type { EventStore, StreamMessage } from "./store";
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
 
+/** Starts an asking agent's turn for its unread replies (`AgentThreads.wake`); set once the planning service exists. */
+let agentWaker: ((ref: ChatRef) => Promise<void>) | null = null;
+
+export function setAgentWaker(waker: (ref: ChatRef) => Promise<void>) {
+  agentWaker = waker;
+}
+/** A workstream run the Rust server finished: the chat engine delivers the chat's next pending message. */
+export type TurnEndedHandler = (ref: { surface: string; id: string }, status: string) => Promise<void>;
+
 export async function publishBridged(
   store: EventStore,
   payload: string,
   runtimeControl?: RuntimeControlHandler,
   pluginsChanged?: () => Promise<void>,
-  barrierReached?: (id: string) => void,
+  turnEnded?: TurnEndedHandler,
 ): Promise<boolean> {
   const message = readBridgedMessage(payload);
   if (!message) return false;
-  if (message.kind === "barrier") {
-    barrierReached?.(message.id);
-    return Boolean(barrierReached);
+  if (message.kind === "turn-ended") {
+    if (!turnEnded) return false;
+    await turnEnded({ surface: message.surface, id: message.id }, message.status).catch(() => undefined);
+    return true;
   }
   if (message.kind === "plugins-changed") {
     if (!pluginsChanged) return false;
@@ -49,6 +59,10 @@ export async function publishBridged(
   if (message.kind === "runtime-control") {
     if (!runtimeControl) return false;
     await runtimeControl(message);
+    return true;
+  }
+  if (message.kind === "agent-wake") {
+    await agentWaker?.({ surface: message.surface, id: message.id } as ChatRef).catch(() => {});
     return true;
   }
   if (message.kind === "ticket-access") {
@@ -77,22 +91,14 @@ export function listenForBridgedMessages(
   stop(): void;
   onRuntimeControl(handler: RuntimeControlHandler, reconcile: () => Promise<void>): void;
   onPluginsChanged(handler: () => Promise<void>): void;
-  /**
-   * Resolves once every announcement committed before the call has been
-   * published here (or after `timeoutMs` when the listener cannot hear it).
-   */
-  barrier(timeoutMs?: number): Promise<void>;
+  onTurnEnded(handler: TurnEndedHandler): void;
 } {
-  const barriers = new Map<string, () => void>();
-  const barrierReached = (id: string) => {
-    barriers.get(id)?.();
-    barriers.delete(id);
-  };
   let stopped = false;
   // Set once the worker hub exists; a runtime decision before then has no live connection to act on.
   let runtimeControl: RuntimeControlHandler | undefined;
   let reconcileRuntimes: (() => Promise<void>) | undefined;
   let pluginsChanged: (() => Promise<void>) | undefined;
+  let turnEnded: TurnEndedHandler | undefined;
   let client: pg.Client | null = null;
   let retry: NodeJS.Timeout | null = null;
   let delay = 500;
@@ -128,7 +134,7 @@ export function listenForBridgedMessages(
     next.on("notification", (notification) => {
       const payload = notification.payload;
       if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
-      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged, barrierReached));
+      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged, turnEnded));
     });
     next.on("error", (error) => reconnect(error.message));
     next.on("end", () => reconnect("the connection closed"));
@@ -160,24 +166,8 @@ export function listenForBridgedMessages(
     onPluginsChanged(handler) {
       pluginsChanged = handler;
     },
-    async barrier(timeoutMs = 10_000) {
-      const listening = client;
-      if (!listening) return;
-      const id = randomUUID();
-      const reached = new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          barriers.delete(id);
-          resolve();
-        }, timeoutMs);
-        timer.unref?.();
-        barriers.set(id, () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-      // Sent on the listening connection itself, which hears its own notifications after those committed before it.
-      await listening.query(`select pg_notify($1, $2)`, [STREAM_NOTIFY_CHANNEL, JSON.stringify({ kind: "barrier", id })]).catch(() => barrierReached(id));
-      await reached;
+    onTurnEnded(handler) {
+      turnEnded = handler;
     },
     stop() {
       stopped = true;

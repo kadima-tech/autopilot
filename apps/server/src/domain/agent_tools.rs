@@ -89,7 +89,7 @@ pub struct AgentRun {
 }
 
 /// A harness is attached to the run and can still call run-scoped tools.
-fn run_is_live(status: Option<&str>) -> bool {
+pub(crate) fn run_is_live(status: Option<&str>) -> bool {
     matches!(status, Some("leased" | "running"))
 }
 
@@ -229,7 +229,12 @@ pub struct ImageInput {
 /// referenced from one `agent.image` event.
 pub async fn attach_image(db: &PgPool, data_dir: &Path, token: &str, input: &ImageInput) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot publish an image", Some("image.add")));
-    let published: i64 = sqlx::query_scalar("select count(*) from events where run_id = $1 and type = 'agent.image'").bind(&run.run_id).fetch_one(db).await?;
+    publish_run_image(db, data_dir, &run.run_id, &run.workstream_id, input).await
+}
+
+/// `publishRunImage`: a screenshot of a run, from its agent or the platform's capture step.
+pub async fn publish_run_image(db: &PgPool, data_dir: &Path, run_id: &str, workstream_id: &str, input: &ImageInput) -> Result<ToolAnswer> {
+    let published: i64 = sqlx::query_scalar("select count(*) from events where run_id = $1 and type = 'agent.image'").bind(run_id).fetch_one(db).await?;
     if published >= MAX_RUN_IMAGES as i64 {
         return Ok(Err(Refusal::new(format!("A run can publish at most {MAX_RUN_IMAGES} images"))));
     }
@@ -243,7 +248,7 @@ pub async fn attach_image(db: &PgPool, data_dir: &Path, token: &str, input: &Ima
         return Ok(Err(Refusal::new(format!("The image was not attached: {blank}"))));
     }
     let duplicate: Option<String> = sqlx::query_scalar("select id from attachments where run_id = $1 and sha256 = $2 order by created_at asc limit 1")
-        .bind(&run.run_id)
+        .bind(run_id)
         .bind(attachments::digest(&attachment.bytes))
         .fetch_optional(db)
         .await?;
@@ -262,9 +267,9 @@ pub async fn attach_image(db: &PgPool, data_dir: &Path, token: &str, input: &Ima
         "caption": js::truncate(js::trim(input.caption.as_deref().unwrap_or("")), 300),
     });
     let mut tx = db.begin().await?;
-    attachments::insert_attachment(&mut tx, data_dir, &attachment, &run.workstream_id, None, &run.run_id).await?;
+    attachments::insert_attachment(&mut tx, data_dir, &attachment, workstream_id, None, Some(run_id)).await?;
     let source = js::truncate(input.source.as_deref().unwrap_or("agent"), 40);
-    append_workstream(&mut tx, &run.workstream_id, &[("agent.image", json!({ "runId": run.run_id, "image": image, "source": source }))], "worker").await?;
+    append_workstream(&mut tx, workstream_id, &[("agent.image", json!({ "runId": run_id, "image": image, "source": source }))], "worker").await?;
     tx.commit().await?;
     Ok(Ok(json!({
         "image": image,

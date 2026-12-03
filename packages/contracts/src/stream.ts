@@ -55,7 +55,7 @@ export const STREAM_HINT_KINDS = [
 export type StreamHintKind = (typeof STREAM_HINT_KINDS)[number];
 
 /** What the worker hub does about one runtime after another process decided about it. */
-export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect", "push-vault", "cancel-run"] as const;
+export const RUNTIME_CONTROL_ACTIONS = ["approved", "limit", "disconnect", "push-vault", "cancel-run", "release-workspaces"] as const;
 export type RuntimeControlAction = (typeof RUNTIME_CONTROL_ACTIONS)[number];
 
 export type RuntimeControlMessage =
@@ -63,19 +63,33 @@ export type RuntimeControlMessage =
       kind: "runtime-control";
       runtimeId: string;
       /** `approved`: trust the open connection; `limit`: reread its agent limit; `disconnect`: close it with `code` and `reason`. */
-      action: Exclude<RuntimeControlAction, "push-vault" | "cancel-run">;
+      action: Exclude<RuntimeControlAction, "push-vault" | "cancel-run" | "release-workspaces">;
       code?: number;
       reason?: string;
     }
   /** The vault or a subscription account changed: send every approved connection a fresh vault copy. */
   | { kind: "runtime-control"; action: "push-vault" }
   /** A run was cancelled: tell the worker holding its lease to stop. */
-  | { kind: "runtime-control"; action: "cancel-run"; runId: string };
+  | { kind: "runtime-control"; action: "cancel-run"; runId: string }
+  /** Finished workstreams: the workers that keep their own checkouts or desktops remove theirs. */
+  | { kind: "runtime-control"; action: "release-workspaces"; workstreamIds: string[] };
 
 /** A project was granted a value: start the tickets it unblocked (`ticketAccessChanged`). */
 export interface TicketAccessMessage {
   kind: "ticket-access";
   projectId: string;
+}
+
+/**
+ * A reply reached an asking agent whose turns this API still runs (the Head
+ * of Product): start its turn for the replies it has not read
+ * (`AgentThreads.wake`). The Rust chat engine sends it when a PM turn it
+ * finished answered another agent's question.
+ */
+export interface AgentWakeMessage {
+  kind: "agent-wake";
+  surface: string;
+  id: string;
 }
 
 /** The Rust plugin host reloaded the plugins in effect: reload the API's copy of their registries. */
@@ -84,19 +98,23 @@ export interface PluginsChangedMessage {
 }
 
 /**
- * Sent by the TypeScript API to itself: once its listener reaches it, every
- * announcement committed before it has been published on its bus.
+ * A workstream run ended and the Rust server finished its completion: the chat
+ * engine delivers the chat's next pending message (`turnEnded`). It follows the
+ * completion's rows on the channel, so every event of the run is published first.
  */
-export interface BarrierMessage {
-  kind: "barrier";
+export interface TurnEndedMessage {
+  kind: "turn-ended";
+  surface: string;
   id: string;
+  status: string;
 }
 
 export type BridgedStreamMessage =
   | RuntimeControlMessage
   | TicketAccessMessage
+  | AgentWakeMessage
   | PluginsChangedMessage
-  | BarrierMessage
+  | TurnEndedMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
   /** A stored workstream row: read it back by `seq` and publish it as `kind: "event"`. */
@@ -128,12 +146,16 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
     if (message.action === "cancel-run") {
       return typeof message.runId === "string" && message.runId ? { kind: "runtime-control", action: "cancel-run", runId: message.runId } : null;
     }
+    if (message.action === "release-workspaces") {
+      const ids = Array.isArray(message.workstreamIds) ? message.workstreamIds.filter((id): id is string => typeof id === "string" && id !== "") : [];
+      return ids.length ? { kind: "runtime-control", action: "release-workspaces", workstreamIds: ids } : null;
+    }
     if (typeof message.runtimeId !== "string" || !message.runtimeId) return null;
     if (!(RUNTIME_CONTROL_ACTIONS as readonly unknown[]).includes(message.action)) return null;
     return {
       kind: "runtime-control",
       runtimeId: message.runtimeId,
-      action: message.action as Exclude<RuntimeControlAction, "push-vault" | "cancel-run">,
+      action: message.action as Exclude<RuntimeControlAction, "push-vault" | "cancel-run" | "release-workspaces">,
       ...(typeof message.code === "number" ? { code: message.code } : {}),
       ...(typeof message.reason === "string" ? { reason: message.reason } : {}),
     };
@@ -141,8 +163,17 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   if (message.kind === "ticket-access") {
     return typeof message.projectId === "string" && message.projectId ? { kind: "ticket-access", projectId: message.projectId } : null;
   }
+  if (message.kind === "agent-wake") {
+    return typeof message.surface === "string" && message.surface && typeof message.id === "string" && message.id
+      ? { kind: "agent-wake", surface: message.surface, id: message.id }
+      : null;
+  }
   if (message.kind === "plugins-changed") return { kind: "plugins-changed" };
-  if (message.kind === "barrier") return typeof message.id === "string" && message.id ? { kind: "barrier", id: message.id } : null;
+  if (message.kind === "turn-ended") {
+    const field = (key: string) => (typeof message[key] === "string" && message[key] ? (message[key] as string) : null);
+    const [surface, id, status] = [field("surface"), field("id"), field("status")];
+    return surface && id && status ? { kind: "turn-ended", surface, id, status } : null;
+  }
   if (message.kind === "event") return isSeq(message.seq) ? { kind: "event-row", seq: message.seq } : null;
   if (message.kind === "workstream") {
     return typeof message.workstreamId === "string" && message.workstreamId

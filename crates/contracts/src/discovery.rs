@@ -209,6 +209,26 @@ pub fn discovery_choice_brief(options: &[DiscoveryOption], constraints: &[String
     lines.join("\n\n")
 }
 
+/// Why a choice among `options` cannot be taken (`discoveryChoiceProblem`), or `None`.
+pub fn discovery_choice_problem(options: &[DiscoveryOption], option: Option<i64>, text: Option<&str>) -> Option<String> {
+    let Some(option) = option else {
+        return text.map(crate::js::trim).filter(|text| !text.is_empty()).is_none().then(|| "Choose one of the approaches, or write your own.".to_string());
+    };
+    (option < 1 || option > options.len() as i64).then(|| format!("There is no option {option}; choose 1 to {}.", options.len()))
+}
+
+/// The choice the user made, as the ticket keeps it (`discoveryChoice`).
+pub fn discovery_choice(options: &[DiscoveryOption], option: Option<i64>, text: Option<&str>, decided_by: &str, decided_at: &str) -> ProjectTaskDiscoveryChoice {
+    let chosen = option.filter(|option| *option >= 1).and_then(|option| options.get(option as usize - 1).map(|chosen| (option, chosen)));
+    ProjectTaskDiscoveryChoice {
+        option: chosen.map(|(option, _)| option),
+        title: chosen.map_or_else(|| "Your own approach".to_string(), |(_, chosen)| chosen.title.clone()),
+        text: text.map(crate::js::trim).unwrap_or_default().to_string(),
+        decided_by: decided_by.to_string(),
+        decided_at: decided_at.to_string(),
+    }
+}
+
 /// The choice in one line: a numbered option, or the user's own approach.
 /// `option` is the chosen number as JavaScript writes it.
 pub fn discovery_choice_line(option: Option<&str>, title: &str, text: &str) -> String {

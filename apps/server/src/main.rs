@@ -46,6 +46,9 @@ async fn run() -> Result<()> {
         }
     };
 
+    // After the TypeScript API applied the schema, before any request is served, as its boot did.
+    autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
+
     let hub = match hub_link {
         Some(token) => {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
@@ -94,6 +97,7 @@ async fn run() -> Result<()> {
     if let Some(hub) = &hub {
         if let Some(host) = &plugin_host {
             hub.own_runs(RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: host.clone() });
+            hub.recover_turns().await;
         }
         tokio::spawn(hub.clone().run_dispatch());
     }

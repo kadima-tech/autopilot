@@ -385,7 +385,7 @@ pub fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
     Some(record)
 }
 
-fn parse_imported_session(value: Option<Value>) -> Value {
+pub fn parse_imported_session(value: Option<Value>) -> Value {
     let Some(record) = stored_record(value) else { return Value::Null };
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
     if text("id").is_none() || text("harness").is_none() {

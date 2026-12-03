@@ -9,8 +9,8 @@ import {
   type RepoTag,
   type RepoWorkflowFile,
 } from "../../apps/api/src/domain/providers/deployments";
+import { GITHUB_REST_API as API } from "./github-account";
 
-const API = "https://api.github.com";
 /** Tags whose commit date is looked up; GitHub lists tags unordered by date. */
 const TAGS_READ = 20;
 const WORKFLOWS_READ = 12;
