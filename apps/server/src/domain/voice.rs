@@ -11,10 +11,12 @@
 //! proposal), which keeps its own copies of these for them.
 
 use anyhow::Result;
-use autopilot_contracts::constants;
 use autopilot_contracts::harnesses::harness_short_name;
 use autopilot_contracts::js;
-use autopilot_contracts::voice::{voice_screen_problem, voice_screens, voice_sentence, VoiceScreen, VoiceTarget, VoiceTargetKind};
+use autopilot_contracts::voice::{
+    supervisor_chat_tools, supervisor_tool_usage, voice_likely_note, voice_objective, voice_screen_problem, voice_screens, voice_sentence, voice_system_notice, VoiceScreen,
+    VoiceTarget, VoiceTargetKind,
+};
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
@@ -266,16 +268,10 @@ pub fn spoken_turn_failure(adapter: &str, error: Option<&str>) -> Option<String>
 
 /// `VoiceService.grants`: the tools one chat on the supervisor surface holds, served by the voice tool route.
 pub fn grants(public_url: &str, chat_id: &str) -> Vec<Value> {
-    let chats = constants::value("SUPERVISOR_CHAT_TOOLS");
-    let usage = constants::value("SUPERVISOR_TOOL_USAGE");
-    let Some(chat) = chats.get(chat_id) else { return Vec::new() };
-    let prefix = chat["prefix"].as_str().unwrap_or_default();
-    chat["tools"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|tool| json!({ "id": format!("{prefix}.{tool}"), "url": format!("{public_url}/api/voice/tools/{tool}"), "usage": usage[tool] }))
+    let Some((prefix, tools)) = supervisor_chat_tools(chat_id) else { return Vec::new() };
+    tools
+        .iter()
+        .map(|tool| json!({ "id": format!("{prefix}.{tool}"), "url": format!("{public_url}/api/voice/tools/{tool}"), "usage": supervisor_tool_usage(tool) }))
         .collect()
 }
 
@@ -297,7 +293,7 @@ pub async fn objective(db: &PgPool, data: &Value, transcript: &[Said], overview:
     context.insert("now".into(), json!(js::now_iso()));
     context.insert("message".into(), json!({ "text": latest.and_then(|said| said.text.clone()).unwrap_or_default(), "origin": origin }));
     if origin == "system" {
-        context.insert("notice".into(), json!(constants::text("VOICE_SYSTEM_NOTICE")));
+        context.insert("notice".into(), json!(voice_system_notice()));
     }
     if let Some(about) = voice.get("about").filter(|about| js::truthy(Some(about))) {
         context.insert("about".into(), json!({ "target": about, "description": describe_voice_target(db, about).await? }));
@@ -312,7 +308,7 @@ pub async fn objective(db: &PgPool, data: &Value, transcript: &[Said], overview:
         .collect();
     context.insert("views".into(), Value::Array(views));
     if let Some(likely) = data.get("hint").and_then(Value::as_array).filter(|likely| !likely.is_empty()) {
-        context.insert("likely".into(), json!({ "note": constants::text("VOICE_LIKELY_NOTE"), "candidates": likely }));
+        context.insert("likely".into(), json!({ "note": voice_likely_note(), "candidates": likely }));
     }
     let said: Vec<Value> = transcript
         .iter()
@@ -330,7 +326,7 @@ pub async fn objective(db: &PgPool, data: &Value, transcript: &[Said], overview:
         .collect();
     context.insert("transcript".into(), Value::Array(said));
     context.insert("portfolio".into(), overview.clone());
-    Ok(format!("{}\n\n{}", constants::text("VOICE_OBJECTIVE"), js::stringify(&Value::Object(context))))
+    Ok(format!("{}\n\n{}", voice_objective(), js::stringify(&Value::Object(context))))
 }
 
 #[cfg(test)]
