@@ -203,7 +203,7 @@ mod tests {
 
     use super::*;
     use crate::auth::AuthConfig;
-    use crate::config::WorkerHubMode;
+    use crate::config::{StreamMode, WorkerHubMode};
 
     #[test]
     fn the_typescript_api_runs_in_one_node_process() {
@@ -223,6 +223,7 @@ mod tests {
             },
             parity: false,
             worker_hub: WorkerHubMode::TypeScript,
+            stream: StreamMode::TypeScript,
         };
         let command = typescript_command(&config, "maintenance.ts").unwrap();
         let args: Vec<String> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
