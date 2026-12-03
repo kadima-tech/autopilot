@@ -110,7 +110,7 @@ async fn resolve(db: &PgPool, payload: &str) -> Option<Outgoing> {
         | BridgedMessage::TicketAccess { .. }
         | BridgedMessage::AgentWake { .. }
         | BridgedMessage::PluginsChanged
-        | BridgedMessage::Barrier(_) => return None,
+        | BridgedMessage::TurnEnded { .. } => return None,
         BridgedMessage::ChatRow(seq) => store::chat_message_at(db, seq).await.map_err(Into::into),
         BridgedMessage::EventRow(seq) => store::event_message_at(db, seq).await.map_err(Into::into),
         BridgedMessage::WorkstreamView(id) => views::load_workstream_view(db, &id).await.map(|view| view.map(workstream_message)).map_err(Into::into),

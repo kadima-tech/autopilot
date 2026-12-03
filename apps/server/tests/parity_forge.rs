@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::parity::{command, mode, rows_json, Check, Mode};
 use support::{start_with, Database, Server, Side};
@@ -81,48 +80,6 @@ fn gitlab_answer(target: &str) -> (u16, String) {
     }
 }
 
-async fn gitlab_stub() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut buffer = Vec::new();
-                let mut chunk = [0u8; 4096];
-                while !buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-                    match socket.read(&mut chunk).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(read) => buffer.extend_from_slice(&chunk[..read]),
-                    }
-                }
-                let request = String::from_utf8_lossy(&buffer);
-                let target = request.split_whitespace().nth(1).unwrap_or("/").to_string();
-                let (status, body) = gitlab_answer(&target);
-                let kind = if body.starts_with('{') || body.starts_with('[') { "application/json" } else { "text/plain" };
-                let reply = format!(
-                    "HTTP/1.1 {status} Stub\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = socket.write_all(reply.as_bytes()).await;
-                let _ = socket.shutdown().await;
-            });
-        }
-    });
-    port
-}
-
-/// `gh` and `glab` that know no account, first on the `PATH`.
-fn failing_clis(dir: &Path) -> String {
-    for name in ["gh", "glab"] {
-        let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
-    }
-    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
-}
-
 /// The example Hello plugin, copied where only this run installs it from, so its processes can be counted.
 fn hello_copy(dir: &Path) -> PathBuf {
     let from = support::repo_root().join("examples/plugins/hello");
@@ -168,9 +125,9 @@ async fn forge_answers_as_recorded(host: &str) {
         return;
     }
     let Some(database) = Database::open().await else { return };
-    let port = gitlab_stub().await;
+    let port = support::http_stub::serve(|_, target, _| gitlab_answer(target)).await.port;
     let scratch = tempfile::tempdir().unwrap();
-    let path = failing_clis(scratch.path());
+    let path = support::failing_clis(scratch.path());
     let hello = hello_copy(scratch.path());
     let gitlab = format!("http://127.0.0.1:{port}");
     let server = start_with(

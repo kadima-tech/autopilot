@@ -289,7 +289,10 @@ async fn steer(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<()> {
 /// The planning handler's `stop`: cancel the turn and tell the worker holding it.
 async fn stop_turn(hub: &WorkerHub, id: &str, reason: &str) -> Result<()> {
     if let Some((turn, runtime)) = planning_turns::cancel(hub, id, reason).await? {
-        hub.cancel_chat_turn(&turn, runtime.as_deref());
+        if let Some(runtime) = &runtime {
+            hub.cancel_turn(runtime, &turn);
+        }
+        hub.wake();
     }
     Ok(())
 }

@@ -35,6 +35,7 @@ import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerPlanningRoutes } from "./planning-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
+import type { ChatRef } from "@autopilot/contracts";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerPluginRoutes } from "./plugins/routes";
@@ -130,13 +131,14 @@ async function main() {
     (message) => hub.onRuntimeControl(message),
     () => hub.onBridgeReconnected(),
   );
-  if (bridge) hub.setStreamBarrier(() => bridge.barrier());
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
   hub.configureNodeWorkspace(DATA_DIR);
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
   commands.attachHub(hub);
   const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub, supervisor });
+  // A workstream run the Rust server finished hands its chat to the next pending message here.
+  bridge?.onTurnEnded((ref, status) => chat.turnEnded(ref as ChatRef, status));
 
   // A restart forgets the in-memory leases. Rebuild them so the same worker
   // process can adopt its runs, and record the interruption on each run before

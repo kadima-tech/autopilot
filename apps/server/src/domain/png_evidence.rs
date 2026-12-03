@@ -109,6 +109,26 @@ fn pixels(bytes: &[u8], info: &PngInfo) -> Option<(Vec<u8>, bool)> {
     Some((rgb, opaque))
 }
 
+/// `pngProblem`: why bytes are not a usable PNG at all, or `None`.
+pub fn png_problem(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 8 {
+        return Some("the screenshot was empty");
+    }
+    if !is_png(bytes) {
+        return Some("the capture was not a PNG");
+    }
+    match png_info(bytes) {
+        None => Some("the PNG header is incomplete"),
+        Some(info) if info.width < 1 || info.height < 1 => Some("the screenshot has no pixels"),
+        Some(_) => None,
+    }
+}
+
+/// A PNG's width and height.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    png_info(bytes).map(|info| (info.width, info.height))
+}
+
 /// Why a capture is blank or unusable as evidence, or `None` when it holds a
 /// real surface. A mostly white product screen passes: only a frame with no
 /// visible detail is refused.
