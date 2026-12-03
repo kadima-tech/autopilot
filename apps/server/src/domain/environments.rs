@@ -43,6 +43,8 @@ use crate::domain::providers::parse_repo_slug;
 use crate::plugin_host::{Forge, PluginHost, Provider};
 
 type Row = Map<String, Value>;
+/// When an environment was read, and what it said.
+type Reading = (Instant, Option<Row>);
 
 pub const COMMANDS: &[&str] = &["environment.declare", "environment.detect", "environment.release"];
 
@@ -60,7 +62,7 @@ const UNCONFIGURED_EXECUTOR: &str = "No release provider is connected for this p
 /// When each repository was last read for environments.
 static DETECTED_AT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// Each environment's last reading, by environment and flow.
-static READINGS: LazyLock<Mutex<HashMap<String, (Instant, Option<Row>)>>> = LazyLock::new(Default::default);
+static READINGS: LazyLock<Mutex<HashMap<String, Reading>>> = LazyLock::new(Default::default);
 
 fn lock<T>(mutex: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())

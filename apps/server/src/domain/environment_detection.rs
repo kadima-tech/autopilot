@@ -451,7 +451,7 @@ pub fn detect_environments(signals: &DeploymentSignals) -> Vec<DetectedEnvironme
     let mut found = Vec::new();
     for (kind, name) in [(EnvironmentKind::Production, "Production"), (EnvironmentKind::Staging, "Staging"), (EnvironmentKind::Preview, "Preview")] {
         let mut of: Vec<&Candidate> = candidates.iter().filter(|candidate| candidate.kind == kind).collect();
-        of.sort_by(|a, b| b.priority.cmp(&a.priority));
+        of.sort_by_key(|candidate| std::cmp::Reverse(candidate.priority));
         let Some(primary) = of.first() else { continue };
         let evidence: IndexSet<String> = of.iter().map(|candidate| candidate.evidence.clone()).collect();
         let sources: IndexSet<String> = of

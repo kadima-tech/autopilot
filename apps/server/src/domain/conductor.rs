@@ -39,6 +39,8 @@ use crate::domain::slug::{project_slug, slugify};
 use crate::domain::store::append_workstream_at;
 
 type Row = Map<String, Value>;
+/// A stored `user.message`: its seq and payload.
+type StoredMessage = (i64, Map<String, Value>);
 
 pub const COMMANDS: &[&str] = &["project.importConductor", "project.syncConductor"];
 const ACTOR: &str = "system:conductor";
@@ -1129,7 +1131,7 @@ async fn backfill_chat_images(
     .bind(workstream_id)
     .fetch_all(&mut *tx)
     .await?;
-    let mut by_text: HashMap<String, Vec<(i64, Map<String, Value>)>> = HashMap::new();
+    let mut by_text: HashMap<String, Vec<StoredMessage>> = HashMap::new();
     for row in &rows {
         let payload = stored_object(row.try_get::<Option<Value>, _>("payload")?.as_ref()).unwrap_or_default();
         let text = payload.get("text").filter(|value| !value.is_null()).map(|value| string_of(Some(value))).unwrap_or_default();
