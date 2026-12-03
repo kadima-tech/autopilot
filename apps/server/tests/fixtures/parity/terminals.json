@@ -1,0 +1,694 @@
+[
+  {
+    "step": "GET /api/workstreams/ws_none/terminals",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_none/terminals",
+    "request": {},
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "GET /api/repositories/repo_none/terminals",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/repositories/repo_none/terminals",
+    "request": {},
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_norepo/terminals",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first."
+    }
+  },
+  {
+    "step": "POST /api/repositories/repo_absent/terminals",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Autopilot has no copy of this repository yet and no remote to clone it from. Add the repository's remote URL in the project settings and try again."
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": []
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_term/terminals",
+    "request": {
+      "cols": 90.7,
+      "rows": 20.0
+    },
+    "status": 200,
+    "response": {
+      "terminal": {
+        "cols": 90.0,
+        "createdAt": "<generated>",
+        "cwd": "<data>/worktrees/ws_term/home",
+        "exitCode": null,
+        "id": "<term-1>",
+        "name": "Terminal 1",
+        "repositoryId": null,
+        "rows": 20.0,
+        "shell": "<shell>",
+        "status": "running",
+        "updatedAt": "<generated>",
+        "workstreamId": "ws_term"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_term/terminals",
+    "request": {
+      "cols": 5.0,
+      "name": "  Build  ",
+      "rows": 1000.0
+    },
+    "status": 200,
+    "response": {
+      "terminal": {
+        "cols": 20.0,
+        "createdAt": "<generated>",
+        "cwd": "<data>/worktrees/ws_term/home",
+        "exitCode": null,
+        "id": "<term-2>",
+        "name": "Build",
+        "repositoryId": null,
+        "rows": 200.0,
+        "shell": "<shell>",
+        "status": "running",
+        "updatedAt": "<generated>",
+        "workstreamId": "ws_term"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_term/terminals",
+    "request": {
+      "cols": "wide",
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    "status": 200,
+    "response": {
+      "terminal": {
+        "cols": 100.0,
+        "createdAt": "<generated>",
+        "cwd": "<data>/worktrees/ws_term/home",
+        "exitCode": null,
+        "id": "<term-3>",
+        "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+        "repositoryId": null,
+        "rows": 30.0,
+        "shell": "<shell>",
+        "status": "running",
+        "updatedAt": "<generated>",
+        "workstreamId": "ws_term"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": [
+        {
+          "cols": 90.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-1>",
+          "name": "Terminal 1",
+          "repositoryId": null,
+          "rows": 20.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        {
+          "cols": 20.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-2>",
+          "name": "Build",
+          "repositoryId": null,
+          "rows": 200.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        {
+          "cols": 100.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-3>",
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "repositoryId": null,
+          "rows": 30.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        }
+      ]
+    }
+  },
+  {
+    "step": "shell ready",
+    "request": "$((6*7))",
+    "status": 200,
+    "response": "42"
+  },
+  {
+    "step": "shell size",
+    "request": "$(stty size)",
+    "status": 200,
+    "response": "20 90"
+  },
+  {
+    "step": "shell cwd",
+    "request": "$(pwd -P)",
+    "status": 200,
+    "response": "<data>/worktrees/ws_term/home"
+  },
+  {
+    "step": "shell env",
+    "request": "$TERM,$COLORTERM,$COLUMNS,$LINES",
+    "status": 200,
+    "response": "xterm-256color,truecolor,90,20"
+  },
+  {
+    "step": "shell tty",
+    "request": "$([ -t 0 ] && echo yes || echo no)",
+    "status": 200,
+    "response": "yes"
+  },
+  {
+    "step": "shell unicode",
+    "request": "$(printf '\\303\\251\\360\\237\\230\\200')",
+    "status": 200,
+    "response": "é😀"
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/resize",
+    "request": {
+      "cols": "120",
+      "rows": 33.9
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "shell resized",
+    "request": "$(stty size)",
+    "status": 200,
+    "response": "33 120"
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/resize",
+    "request": {
+      "cols": null
+    },
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "shell narrowed",
+    "request": "$(stty size)",
+    "status": 200,
+    "response": "33 20"
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/resize",
+    "request": [],
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/terminals/term_nope/resize",
+    "request": {
+      "cols": 80.0,
+      "rows": 24.0
+    },
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/input",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "data is required"
+    }
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/input",
+    "request": {
+      "data": ""
+    },
+    "status": 400,
+    "response": {
+      "error": "data is required"
+    }
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/input",
+    "request": {
+      "data": 5.0
+    },
+    "status": 400,
+    "response": {
+      "error": "data is required"
+    }
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/input",
+    "request": {
+      "data": "<64001 characters>"
+    },
+    "status": 400,
+    "response": {
+      "error": "input is too large"
+    }
+  },
+  {
+    "step": "POST /api/terminals/term_nope/input",
+    "request": {
+      "data": "ls\n"
+    },
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "GET /api/terminals/<first>/output",
+    "request": null,
+    "status": 200,
+    "response": {
+      "contentType": "text/event-stream; charset=utf-8",
+      "replayed": true,
+      "terminal": {
+        "cols": 20.0,
+        "createdAt": "<generated>",
+        "cwd": "<data>/worktrees/ws_term/home",
+        "exitCode": null,
+        "id": "<term-1>",
+        "name": "Terminal 1",
+        "repositoryId": null,
+        "rows": 33.0,
+        "shell": "<shell>",
+        "status": "running",
+        "updatedAt": "<generated>",
+        "workstreamId": "ws_term"
+      },
+      "type": "snapshot"
+    }
+  },
+  {
+    "step": "live output",
+    "request": null,
+    "status": 200,
+    "response": true
+  },
+  {
+    "step": "GET /api/terminals/term_nope/output",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "replay length",
+    "request": null,
+    "status": 200,
+    "response": 200000.0
+  },
+  {
+    "step": "GET /api/workstreams/ws_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": [
+        {
+          "cols": 20.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-1>",
+          "name": "Terminal 1",
+          "repositoryId": null,
+          "rows": 33.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        {
+          "cols": 20.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-2>",
+          "name": "Build",
+          "repositoryId": null,
+          "rows": 200.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        {
+          "cols": 100.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": 3.0,
+          "id": "<term-3>",
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "repositoryId": null,
+          "rows": 30.0,
+          "shell": "<shell>",
+          "status": "exited",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/terminals/<third>/output after exit",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "terminal": {
+          "cols": 100.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": 3.0,
+          "id": "<term-3>",
+          "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+          "repositoryId": null,
+          "rows": 30.0,
+          "shell": "<shell>",
+          "status": "exited",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        "type": "snapshot"
+      },
+      {
+        "code": 3.0,
+        "type": "exit"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/terminals/<term-3>/input",
+    "request": {
+      "data": "ls\n"
+    },
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/terminals/<term-3>/resize",
+    "request": {
+      "cols": 80.0,
+      "rows": 24.0
+    },
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "DELETE /api/terminals/<term-3>",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "DELETE /api/terminals/<term-3>",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "DELETE /api/terminals/<term-1>",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "stream after close",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "code": null,
+        "type": "exit"
+      }
+    ]
+  },
+  {
+    "step": "shell after close",
+    "request": null,
+    "status": 200,
+    "response": {
+      "gone": true
+    }
+  },
+  {
+    "step": "DELETE /api/terminals/<term-1>",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/terminals/<term-1>/input",
+    "request": {
+      "data": "ls\n"
+    },
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_term/terminals",
+    "request": {},
+    "status": 200,
+    "response": {
+      "terminal": {
+        "cols": 100.0,
+        "createdAt": "<generated>",
+        "cwd": "<data>/worktrees/ws_term/home",
+        "exitCode": null,
+        "id": "<term-4>",
+        "name": "Terminal 2",
+        "repositoryId": null,
+        "rows": 30.0,
+        "shell": "<shell>",
+        "status": "running",
+        "updatedAt": "<generated>",
+        "workstreamId": "ws_term"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": [
+        {
+          "cols": 20.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-2>",
+          "name": "Build",
+          "repositoryId": null,
+          "rows": 200.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        {
+          "cols": 100.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-4>",
+          "name": "Terminal 2",
+          "repositoryId": null,
+          "rows": 30.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/repositories/repo_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": []
+    }
+  },
+  {
+    "step": "POST /api/repositories/repo_term/terminals",
+    "request": {
+      "cols": 80.0,
+      "name": "Main",
+      "rows": 24.0
+    },
+    "status": 200,
+    "response": {
+      "terminal": {
+        "cols": 80.0,
+        "createdAt": "<generated>",
+        "cwd": "<data>/main/repo_term",
+        "exitCode": null,
+        "id": "<term-5>",
+        "name": "Main",
+        "repositoryId": "repo_term",
+        "rows": 24.0,
+        "shell": "<shell>",
+        "status": "running",
+        "updatedAt": "<generated>",
+        "workstreamId": ""
+      }
+    }
+  },
+  {
+    "step": "shell maincwd",
+    "request": "$(pwd -P)",
+    "status": 200,
+    "response": "<data>/main/repo_term"
+  },
+  {
+    "step": "shell head",
+    "request": "$(git rev-parse --abbrev-ref HEAD)",
+    "status": 200,
+    "response": "HEAD"
+  },
+  {
+    "step": "GET /api/repositories/repo_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": [
+        {
+          "cols": 80.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/main/repo_term",
+          "exitCode": null,
+          "id": "<term-5>",
+          "name": "Main",
+          "repositoryId": "repo_term",
+          "rows": 24.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": ""
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_term/terminals",
+    "request": null,
+    "status": 200,
+    "response": {
+      "terminals": [
+        {
+          "cols": 20.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-2>",
+          "name": "Build",
+          "repositoryId": null,
+          "rows": 200.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        },
+        {
+          "cols": 100.0,
+          "createdAt": "<generated>",
+          "cwd": "<data>/worktrees/ws_term/home",
+          "exitCode": null,
+          "id": "<term-4>",
+          "name": "Terminal 2",
+          "repositoryId": null,
+          "rows": 30.0,
+          "shell": "<shell>",
+          "status": "running",
+          "updatedAt": "<generated>",
+          "workstreamId": "ws_term"
+        }
+      ]
+    }
+  },
+  {
+    "step": "shell after shutdown",
+    "request": null,
+    "status": 200,
+    "response": {
+      "gone": true
+    }
+  }
+]

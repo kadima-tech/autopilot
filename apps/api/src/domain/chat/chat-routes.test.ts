@@ -30,7 +30,6 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     repos: {} as any,
     updates: {} as any,
     changes: {} as any,
-    terminals: {} as any,
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });
   const engine = createChatEngine({ db, store, commands, planning });

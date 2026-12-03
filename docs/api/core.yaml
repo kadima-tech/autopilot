@@ -449,6 +449,49 @@ paths:
               schema: { $ref: "#/components/schemas/FastifyError" }
               example: { message: "Route GET:/api/internal/worker-hub not found", error: Not Found, statusCode: 404 }
 
+  /api/internal/checkouts/workstreams/{id}:
+    post:
+      summary: Prepare a workstream terminal's checkout (internal)
+      description: |
+        Not served on the public port. The Rust server owns the terminals
+        and, before it opens one on a workstream, asks the TypeScript API it
+        started (on that API's private loopback port, with the caller's own
+        credentials) to make the workstream's `home` checkout: that writes
+        the mirror, which the TypeScript repository manager still owns. See
+        `docs/server.md`.
+
+        The public port answers it as a route that does not exist, after the
+        operator token check.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "404":
+          description: Always, on the public port.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FastifyError" }
+              example: { message: "Route POST:/api/internal/checkouts/workstreams/ws_1 not found", error: Not Found, statusCode: 404 }
+
+  /api/internal/checkouts/repositories/{id}:
+    post:
+      summary: Prepare a repository terminal's checkout (internal)
+      description: |
+        Not served on the public port. As the workstream one, for a
+        planning-view terminal: the TypeScript API makes the repository's
+        main-branch checkout and answers its directory.
+
+        The public port answers it as a route that does not exist, after the
+        operator token check.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "404":
+          description: Always, on the public port.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FastifyError" }
+              example: { message: "Route POST:/api/internal/checkouts/repositories/repo_1 not found", error: Not Found, statusCode: 404 }
+
   /api/workspace:
     get:
       summary: Get the workspace

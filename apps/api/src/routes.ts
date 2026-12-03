@@ -15,7 +15,6 @@ import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/
 import { mintBrokerToken } from "./domain/credential-broker";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
-import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, FORGE_ACCESS_PATH } from "./domain/forge-workspace";
 import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
@@ -34,7 +33,6 @@ interface Deps {
   repos: RepoManager;
   updates: AppUpdater;
   changes: ChangeRequestSync;
-  terminals: TerminalManager;
   hub: WorkerHub;
   environments?: EnvironmentService;
   /** Live CI; the server builds it with the observer that records each reading. */
@@ -54,7 +52,7 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, hub, environments } = deps;
+  const { db, store, commands, repos, updates, changes, hub, environments } = deps;
   const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
@@ -218,184 +216,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * Terminals are live shells in the workstream's checkout, not domain events.
-   * They are listed and created here; output streams over SSE and input is
-   * POSTed (see `/api/terminals/:id/output` and `/api/terminals/:id/input`).
+   * The checkout a terminal opens in, prepared for the Rust server, which owns
+   * the terminals (`apps/server/src/routes/terminals.rs`). Reachable only on
+   * this API's loopback port: the server never forwards `/api/internal/…`.
    */
-  const workstreamExists = async (id: string) =>
-    Boolean(await db.one(`select id from workstreams where id = $1`, [id]));
-
-  app.get("/api/workstreams/:id/terminals", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!(await workstreamExists(req.params.id))) return reply.code(404).send({ error: "not found" });
-    return { terminals: terminals.list(req.params.id) };
-  });
-
-  app.post(
-    "/api/workstreams/:id/terminals",
-    async (
-      req: FastifyRequest<{
-        Params: { id: string };
-        Body: { name?: string; cols?: number; rows?: number };
-      }>,
-      reply,
-    ) => {
-      const ws = await db.one<Row>(
-        `select w.id, w.repo_id, w.branch, w.base_branch,
-                r.mirror_path, r.remote_url, r.default_branch
-           from workstreams w left join repos r on r.id = w.repo_id where w.id = $1`,
-        [req.params.id],
-      );
-      if (!ws) return reply.code(404).send({ error: "not found" });
-      const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
-      const name = body && typeof body.name === "string" ? body.name : undefined;
-      const cols = body && typeof body.cols === "number" && Number.isFinite(body.cols) ? body.cols : undefined;
-      const rows = body && typeof body.rows === "number" && Number.isFinite(body.rows) ? body.rows : undefined;
-      try {
-        // A workstream that ran on another computer, or whose checkout was
-        // released, has no checkout here: Autopilot makes one from its branch.
-        if (ws.repo_id && ws.mirror_path) {
-          await repos.ensureHomeCheckout(
-            req.params.id,
-            String(ws.repo_id),
-            String(ws.mirror_path),
-            ws.remote_url ? String(ws.remote_url) : null,
-            String(ws.branch),
-            String(ws.base_branch || ws.default_branch || "main"),
-          );
-        }
-        const terminal = await terminals.create(req.params.id, { name, cols, rows });
-        return { terminal };
-      } catch (err) {
-        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-      }
-    },
-  );
-
-  /**
-   * Output is a resumable SSE stream so it can share HTTP with the rest of the
-   * app. Input is POSTed in small batches by the pane; keeping it out of the
-   * output connection means a dropped stream never eats a keystroke.
-   */
-  app.get("/api/terminals/:id/output", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    reply.hijack();
-    const res = reply.raw;
-    const opened = terminals.subscribe(req.params.id, (message) => {
-      if (res.writableEnded || res.destroyed) return;
-      res.write(`data: ${JSON.stringify(message)}\n\n`);
-      if (message.type === "exit") {
-        // Let the event flush before closing; EventSource would otherwise
-        // reconnect to a terminal that no longer exists.
-        setTimeout(() => {
-          try {
-            res.end();
-          } catch {
-            /* already closed */
-          }
-        }, 0);
-      }
-    });
-
-    if (!opened) {
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "not found" }));
-      return;
-    }
-
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-    res.write(
-      `data: ${JSON.stringify({ type: "snapshot", terminal: opened.terminal, data: opened.data })}\n\n`,
+  app.post("/api/internal/checkouts/workstreams/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ws = await db.one<Row>(
+      `select w.id, w.repo_id, w.branch, w.base_branch,
+              r.mirror_path, r.remote_url, r.default_branch
+         from workstreams w left join repos r on r.id = w.repo_id where w.id = $1`,
+      [req.params.id],
     );
-
-    // The shell may have exited before this client attached; there will be no
-    // further message, so replay the terminal state and close immediately.
-    if (opened.terminal.status === "exited") {
-      res.write(`data: ${JSON.stringify({ type: "exit", code: opened.terminal.exitCode })}\n\n`);
-      res.end();
-      opened.unsubscribe();
-      return;
-    }
-
-    const ping = setInterval(() => {
-      if (!res.writableEnded && !res.destroyed) res.write(": ping\n\n");
-    }, 20_000);
-
-    req.raw.on("close", () => {
-      clearInterval(ping);
-      opened.unsubscribe();
-    });
-  });
-
-  app.post(
-    "/api/terminals/:id/input",
-    async (
-      req: FastifyRequest<{ Params: { id: string }; Body: { data?: string } }>,
-      reply,
-    ) => {
-      const body = req.body as { data?: string } | undefined;
-      const data = body && typeof body.data === "string" ? body.data : "";
-      if (!data) return reply.code(400).send({ error: "data is required" });
-      if (data.length > 64_000) return reply.code(400).send({ error: "input is too large" });
-      if (!terminals.write(req.params.id, data)) return reply.code(404).send({ error: "not found" });
-      return { ok: true };
-    },
-  );
-
-  app.delete("/api/terminals/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!terminals.close(req.params.id)) return reply.code(404).send({ error: "not found" });
-    return { ok: true };
-  });
-
-  app.post(
-    "/api/terminals/:id/resize",
-    async (req: FastifyRequest<{ Params: { id: string }; Body: { cols?: number; rows?: number } }>, reply) => {
-      const body = req.body as { cols?: number; rows?: number } | undefined;
-      if (!terminals.resize(req.params.id, body?.cols, body?.rows)) return reply.code(404).send({ error: "not found" });
-      return { ok: true };
-    },
-  );
-
-  /**
-   * Planning-view shells: one or more per repository (application), working in
-   * that repository's main-branch checkout rather than any workstream's.
-   */
-  app.get("/api/repositories/:id/terminals", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!(await db.one(`select id from repos where id = $1`, [req.params.id]))) return reply.code(404).send({ error: "not found" });
-    return { terminals: terminals.listForRepository(req.params.id) };
-  });
-
-  app.post(
-    "/api/repositories/:id/terminals",
-    async (
-      req: FastifyRequest<{ Params: { id: string }; Body: { name?: string; cols?: number; rows?: number } }>,
-      reply,
-    ) => {
-      const repo = await db.one<Row>(`select id, mirror_path, remote_url, default_branch from repos where id = $1`, [req.params.id]);
-      if (!repo) return reply.code(404).send({ error: "not found" });
-      const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
-      try {
-        const cwd = await repos.ensureMainCheckout(
-          String(repo.id),
-          String(repo.mirror_path),
-          repo.remote_url ? String(repo.remote_url) : null,
-          String(repo.default_branch || "main"),
+    if (!ws) return reply.code(404).send({ error: "not found" });
+    try {
+      // A workstream that ran on another computer, or whose checkout was
+      // released, has no checkout here: Autopilot makes one from its branch.
+      if (ws.repo_id && ws.mirror_path) {
+        await repos.ensureHomeCheckout(
+          req.params.id,
+          String(ws.repo_id),
+          String(ws.mirror_path),
+          ws.remote_url ? String(ws.remote_url) : null,
+          String(ws.branch),
+          String(ws.base_branch || ws.default_branch || "main"),
         );
-        const terminal = await terminals.createForRepository(String(repo.id), cwd, {
-          name: typeof body?.name === "string" ? body.name : undefined,
-          cols: typeof body?.cols === "number" ? body.cols : undefined,
-          rows: typeof body?.rows === "number" ? body.rows : undefined,
-        });
-        return { terminal };
-      } catch (err) {
-        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
-    },
-  );
+      return { cwd: repos.homePath(req.params.id) };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
+  app.post("/api/internal/checkouts/repositories/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const repo = await db.one<Row>(`select id, mirror_path, remote_url, default_branch from repos where id = $1`, [req.params.id]);
+    if (!repo) return reply.code(404).send({ error: "not found" });
+    try {
+      const cwd = await repos.ensureMainCheckout(
+        String(repo.id),
+        String(repo.mirror_path),
+        repo.remote_url ? String(repo.remote_url) : null,
+        String(repo.default_branch || "main"),
+      );
+      return { cwd };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   /**
    * Live CI for the repository a workstream works in, read through whichever

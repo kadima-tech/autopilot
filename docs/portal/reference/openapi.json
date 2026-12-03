@@ -33048,6 +33048,106 @@
         ]
       }
     },
+    "/api/internal/checkouts/repositories/{id}": {
+      "post": {
+        "summary": "Prepare a repository terminal's checkout (internal)",
+        "description": "Not served on the public port. As the workstream one, for a\nplanning-view terminal: the TypeScript API makes the repository's\nmain-branch checkout and answers its directory.\n\nThe public port answers it as a route that does not exist, after the\noperator token check.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "Always, on the public port.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastifyError"
+                },
+                "example": {
+                  "message": "Route POST:/api/internal/checkouts/repositories/repo_1 not found",
+                  "error": "Not Found",
+                  "statusCode": 404
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
+    "/api/internal/checkouts/workstreams/{id}": {
+      "post": {
+        "summary": "Prepare a workstream terminal's checkout (internal)",
+        "description": "Not served on the public port. The Rust server owns the terminals\nand, before it opens one on a workstream, asks the TypeScript API it\nstarted (on that API's private loopback port, with the caller's own\ncredentials) to make the workstream's `home` checkout: that writes\nthe mirror, which the TypeScript repository manager still owns. See\n`docs/server.md`.\n\nThe public port answers it as a route that does not exist, after the\noperator token check.\n",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthorized",
+            "x-from-code": true
+          },
+          "404": {
+            "description": "Always, on the public port.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FastifyError"
+                },
+                "example": {
+                  "message": "Route POST:/api/internal/checkouts/workstreams/ws_1 not found",
+                  "error": "Not Found",
+                  "statusCode": 404
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "typescript",
+        "x-source": "apps/api/src/routes.ts",
+        "security": [
+          {
+            "operatorToken": []
+          },
+          {
+            "operatorSession": []
+          }
+        ]
+      }
+    },
     "/api/internal/worker-hub": {
       "get": {
         "summary": "Link the worker hub (internal)",
@@ -39085,8 +39185,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -39212,8 +39312,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41179,8 +41279,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41269,8 +41369,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41324,8 +41424,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -41403,8 +41503,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -44573,8 +44673,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []
@@ -44695,8 +44795,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/terminals.rs",
         "security": [
           {
             "operatorToken": []

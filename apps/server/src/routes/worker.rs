@@ -3,8 +3,9 @@
 //! to end to the TypeScript hub, as every other upgrade is. Outside operator
 //! auth: a worker proves itself in its `hello`.
 //!
-//! The hub's link to the TypeScript API is reachable only on that API's
-//! loopback port, never forwarded from this one.
+//! The TypeScript API's internal routes (`/api/internal/…`: the hub's link,
+//! preparing a terminal's checkout) are reachable only on that API's loopback
+//! port, never forwarded from this one.
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -13,7 +14,6 @@ use axum::routing::{any, get};
 use axum::Router;
 use serde_json::json;
 
-use crate::domain::worker_hub::LINK_PATH;
 use crate::http::json_response;
 use crate::proxy;
 use crate::state::AppState;
@@ -45,5 +45,5 @@ async fn link(request: Request) -> Response {
 
 /// Under operator auth, like any route.
 pub fn link_routes() -> Router<AppState> {
-    Router::new().route(LINK_PATH, any(link))
+    Router::new().route("/api/internal/{*rest}", any(link))
 }

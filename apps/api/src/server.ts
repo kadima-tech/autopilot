@@ -25,7 +25,6 @@ import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
 import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
-import { TerminalManager } from "./domain/terminals";
 import { StepRunManager } from "./domain/step-runs";
 import { registerVerifyRoutes } from "./verify-routes";
 import { WorkerHub } from "./domain/worker-hub";
@@ -224,7 +223,6 @@ async function main() {
 
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
-  const terminals = new TerminalManager(repos);
   const stepRuns = new StepRunManager();
   // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
@@ -239,7 +237,7 @@ async function main() {
   registerAuth(app, auth);
   const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
   const ciWatch = new CiWatch(db, repositoryCi);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
+  registerRoutes(app, { db, store, commands, repos, updates, changes, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
@@ -326,7 +324,6 @@ async function main() {
     ciWatch.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     clearInterval(mcpOAuthTimer);
-    terminals.closeAll();
     stepRuns.closeAll();
     hub.stop();
     plugins.stop();

@@ -28,6 +28,7 @@ mod runtimes;
 mod settings;
 mod stages;
 mod stream;
+mod terminals;
 mod tools;
 mod usage;
 mod vault;
@@ -68,6 +69,7 @@ pub fn router() -> Router<AppState> {
         .merge(runtimes::routes())
         .merge(settings::routes())
         .merge(stages::routes())
+        .merge(terminals::routes())
         .merge(tools::routes())
         .merge(usage::routes())
         .merge(vault::routes())

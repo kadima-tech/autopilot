@@ -520,7 +520,6 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
     repos: f.repos,
     updates: stub,
     changes: stub,
-    terminals: { create: async () => assert.fail("a terminal was opened on the control plane") } as any,
     hub: stub,
   });
   const get = async (url: string) => (await app.inject({ method: "GET", url })).json();
@@ -562,7 +561,7 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
   assert.match(missing.note, /Could not read the changes from Fake forge: .*Not Found/);
   assert.match(missing.note, /could not read pull request #7/);
 
-  const terminal = await app.inject({ method: "POST", url: `/api/workstreams/${created.workstreamId}/terminals`, payload: {} });
+  const terminal = await app.inject({ method: "POST", url: `/api/internal/checkouts/workstreams/${created.workstreamId}` });
   // A terminal is no longer refused: Autopilot prepares the checkout itself
   // (here the fixture's repo manager refuses to run git, which proves it tried).
   assert.equal(terminal.statusCode, 400);
@@ -586,7 +585,6 @@ test("a merged forge workstream shows its pull request's diff when the branch co
     repos: f.repos,
     updates: stub,
     changes: stub,
-    terminals: stub,
     hub: stub,
   });
   const get = async () => (await app.inject({ method: "GET", url: `/api/workstreams/${created.workstreamId}/diff` })).json();
@@ -806,7 +804,7 @@ test("a live lease renews the forge credential of its own repository, sealed to 
   const app = Fastify({ logger: false });
   t.after(() => app.close());
   const stub = {} as any;
-  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, updates: stub, changes: stub, terminals: stub, hub: stub });
+  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, updates: stub, changes: stub, hub: stub });
   const renew = (token: string | null, payload: Record<string, unknown> = {}) =>
     app.inject({ method: "POST", url: FORGE_ACCESS_PATH, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
 

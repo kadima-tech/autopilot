@@ -61,6 +61,7 @@ pub mod settings_audit;
 pub mod stages;
 pub mod store;
 pub mod task_worker;
+pub mod terminals;
 pub mod tools;
 pub mod usage;
 pub mod vault;

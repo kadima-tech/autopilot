@@ -541,7 +541,6 @@ test("the owners route needs the operator", async (t) => {
     repos: f.repos,
     updates: stub,
     changes: stub,
-    terminals: stub,
     hub: stub,
   });
   const get = (url: string, authorized = true) =>
