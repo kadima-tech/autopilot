@@ -20,7 +20,7 @@ use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
 use crate::domain::{
-    app_settings, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, note_capture, project_mcps,
+    app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, note_capture, project_mcps,
     project_vault, projects, workspace,
 };
 use crate::stream;
@@ -28,6 +28,7 @@ use crate::stream;
 /// The command types this server runs.
 pub const PORTED: &[&str] = &[
     "app.settings.update",
+    "app.update",
     "device.register",
     "layout.save",
     "layout.reset",
@@ -189,6 +190,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Ok(settings) => done(json!({ "settings": settings })),
             Err(error) => refused(error),
         },
+        CommandInput::AppUpdate(_) => answer(app_update::apply_app_update(db).await?),
         CommandInput::DeviceRegister(input) => answer(client_devices::register(db, input).await?.map(|device| json!({ "device": device }))),
         CommandInput::LayoutSave(input) => match workspace::save_layout(db, &input.layout, input.revision).await? {
             Ok(config) => done(json!({ "workspace": config })),

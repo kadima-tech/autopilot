@@ -1,0 +1,755 @@
+[
+  {
+    "step": "POST /api/broker/mint as nobody",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-unknown",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as nobody",
+    "request": {
+      "token": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-expired",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-pending",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-done",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-released",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-missing",
+    "request": {},
+    "status": 400,
+    "response": {
+      "code": "account_missing",
+      "error": "No subscription account is connected to the credential broker for this harness.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-revoked",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_revoked",
+      "error": "The subscription account was revoked. Sign in again and reconnect it in Settings; runs on this account will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-reconnect",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "The refresh token was already used (a second refresher spent it). Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-gen",
+    "request": {},
+    "status": 401,
+    "response": {
+      "code": "capability_invalid",
+      "error": "This run's broker capability is invalid or expired. Start a new run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as nobody",
+    "request": {
+      "token": "  cap-ok  "
+    },
+    "status": 400,
+    "response": {
+      "code": "vault_unavailable",
+      "error": "The broker has no sealed vault key. Seal it from the native app before minting.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-ok",
+    "request": {},
+    "status": 400,
+    "response": {
+      "code": "vault_unavailable",
+      "error": "The broker could not open the sealed vault key; the broker key changed or the vault was rotated. Seal it again.",
+      "ok": false
+    }
+  },
+  {
+    "step": "no vendor call yet",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/broker/mint as cap-ok",
+    "request": {},
+    "status": 200,
+    "response": {
+      "accessToken": "at-fresh",
+      "accountId": "user-brk_ok",
+      "billing": "subscription",
+      "billingLabel": "Subscription usage (unverified)",
+      "expiresAt": "<generated>",
+      "harnessId": "codex",
+      "ok": true,
+      "planType": "pro"
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as nobody",
+    "request": {
+      "token": "cap-ok"
+    },
+    "status": 200,
+    "response": {
+      "accessToken": "at-fresh",
+      "accountId": "user-brk_ok",
+      "billing": "subscription",
+      "billingLabel": "Subscription usage (unverified)",
+      "expiresAt": "<generated>",
+      "harnessId": "codex",
+      "ok": true,
+      "planType": "pro"
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-ok",
+    "request": {
+      "forceRefresh": true
+    },
+    "status": 200,
+    "response": {
+      "accessToken": "at-fresh",
+      "accountId": "user-brk_ok",
+      "billing": "subscription",
+      "billingLabel": "Subscription usage (unverified)",
+      "expiresAt": "<generated>",
+      "harnessId": "codex",
+      "ok": true,
+      "planType": "pro"
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-turn",
+    "request": {},
+    "status": 200,
+    "response": {
+      "accessToken": "at-kept",
+      "accountId": "user-brk_keep",
+      "billing": "subscription",
+      "billingLabel": "Subscription usage (unverified)",
+      "expiresAt": "<generated>",
+      "harnessId": "codex",
+      "ok": true,
+      "planType": "plus"
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-node",
+    "request": {
+      "forceRefresh": "yes"
+    },
+    "status": 200,
+    "response": {
+      "accessToken": "at-kept",
+      "accountId": "user-brk_keep",
+      "billing": "subscription",
+      "billingLabel": "Subscription usage (unverified)",
+      "expiresAt": "<generated>",
+      "harnessId": "codex",
+      "ok": true,
+      "planType": "plus"
+    }
+  },
+  {
+    "step": "the vendor calls",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "contentType": "application/x-www-form-urlencoded",
+        "form": {
+          "client_id": "app_parity",
+          "grant_type": "refresh_token",
+          "refresh_token": "rt-brk_ok",
+          "scope": "openid offline_access"
+        },
+        "path": "/ok"
+      },
+      {
+        "contentType": "application/x-www-form-urlencoded",
+        "form": {
+          "client_id": "app_parity",
+          "grant_type": "refresh_token",
+          "refresh_token": "rt-rotated",
+          "scope": "openid offline_access"
+        },
+        "path": "/ok"
+      },
+      {
+        "contentType": "application/x-www-form-urlencoded",
+        "form": {
+          "client_id": "app_parity",
+          "grant_type": "refresh_token",
+          "refresh_token": "rt-brk_keep"
+        },
+        "path": "/keep"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/broker/mint as cap-reused",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "The refresh token was already used (a second refresher spent it). Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-reused",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "The refresh token was already used (a second refresher spent it). Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-busy",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "The vendor refused the refresh. Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-empty",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "The vendor refused the refresh. Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-down",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "The vendor refused the refresh. Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-crash",
+    "request": {},
+    "status": 409,
+    "response": {
+      "code": "account_needs_reconnect",
+      "error": "Autopilot stopped during a refresh, so the rotated token could not be saved. Sign in to Codex again, then reconnect the account in Settings. Runs on this account are paused until you do; they will not retry or switch to API credits.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/broker/mint as cap-held",
+    "request": {},
+    "status": 503,
+    "response": {
+      "code": "broker_unavailable",
+      "error": "Another process is refreshing this subscription account; the broker asked this run to wait rather than race it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "the failed vendor calls",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "contentType": "application/x-www-form-urlencoded",
+        "form": {
+          "client_id": "app_parity",
+          "grant_type": "refresh_token",
+          "refresh_token": "rt-brk_reused",
+          "scope": "openid offline_access"
+        },
+        "path": "/reused"
+      },
+      {
+        "contentType": "application/x-www-form-urlencoded",
+        "form": {
+          "client_id": "app_parity",
+          "grant_type": "refresh_token",
+          "refresh_token": "rt-brk_busy",
+          "scope": "openid offline_access"
+        },
+        "path": "/busy"
+      },
+      {
+        "contentType": "application/x-www-form-urlencoded",
+        "form": {
+          "client_id": "app_parity",
+          "grant_type": "refresh_token",
+          "refresh_token": "rt-brk_empty",
+          "scope": "openid offline_access"
+        },
+        "path": "/empty"
+      }
+    ]
+  },
+  {
+    "step": "the tokens held",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "access": null,
+        "id": "brk_busy",
+        "refresh": "rt-brk_busy"
+      },
+      {
+        "access": null,
+        "id": "brk_crash",
+        "refresh": "rt-brk_crash"
+      },
+      {
+        "access": null,
+        "id": "brk_down",
+        "refresh": "rt-brk_down"
+      },
+      {
+        "access": null,
+        "id": "brk_empty",
+        "refresh": "rt-brk_empty"
+      },
+      {
+        "access": null,
+        "id": "brk_gen",
+        "refresh": "rt-brk_gen"
+      },
+      {
+        "access": null,
+        "id": "brk_held",
+        "refresh": "rt-brk_held"
+      },
+      {
+        "access": "at-kept",
+        "id": "brk_keep",
+        "refresh": "rt-brk_keep"
+      },
+      {
+        "access": "at-fresh",
+        "id": "brk_ok",
+        "refresh": "rt-rotated"
+      },
+      {
+        "access": null,
+        "id": "brk_reconnect",
+        "refresh": "rt-brk_reconnect"
+      },
+      {
+        "access": null,
+        "id": "brk_reused",
+        "refresh": "rt-brk_reused"
+      },
+      {
+        "access": null,
+        "id": "brk_revoked",
+        "refresh": null
+      }
+    ]
+  },
+  {
+    "step": "broker rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "accounts": [
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_busy",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "needs_reconnect",
+          "status_reason": "refresh_rejected"
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_crash",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "needs_reconnect",
+          "status_reason": "crash_during_refresh"
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_down",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "needs_reconnect",
+          "status_reason": "refresh_rejected"
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_empty",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "needs_reconnect",
+          "status_reason": "refresh_rejected"
+        },
+        {
+          "cached": false,
+          "generation": 3.0,
+          "id": "brk_gen",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "active",
+          "status_reason": null
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_held",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "active",
+          "status_reason": null
+        },
+        {
+          "cached": true,
+          "generation": 1.0,
+          "id": "brk_keep",
+          "minted": true,
+          "plan_type": "plus",
+          "refreshed": true,
+          "status": "active",
+          "status_reason": null
+        },
+        {
+          "cached": true,
+          "generation": 1.0,
+          "id": "brk_ok",
+          "minted": true,
+          "plan_type": "pro",
+          "refreshed": true,
+          "status": "active",
+          "status_reason": null
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_reconnect",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "needs_reconnect",
+          "status_reason": "refresh_token_reused"
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_reused",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "needs_reconnect",
+          "status_reason": "refresh_token_reused"
+        },
+        {
+          "cached": false,
+          "generation": 1.0,
+          "id": "brk_revoked",
+          "minted": false,
+          "plan_type": null,
+          "refreshed": false,
+          "status": "revoked",
+          "status_reason": "revoked"
+        }
+      ],
+      "attempts": [
+        {
+          "account_id": "brk_busy",
+          "committed": true,
+          "error_code": "refresh_rejected",
+          "error_detail": "the vendor refused the refresh (refresh_rejected)",
+          "generation_after": null,
+          "generation_before": 1.0,
+          "outcome": "failed",
+          "retry_safe": true
+        },
+        {
+          "account_id": "brk_crash",
+          "committed": true,
+          "error_code": "crash_during_refresh",
+          "error_detail": null,
+          "generation_after": null,
+          "generation_before": 1.0,
+          "outcome": "abandoned",
+          "retry_safe": false
+        },
+        {
+          "account_id": "brk_down",
+          "committed": true,
+          "error_code": "refresh_rejected",
+          "error_detail": "the vendor token endpoint could not be reached",
+          "generation_after": null,
+          "generation_before": 1.0,
+          "outcome": "failed",
+          "retry_safe": true
+        },
+        {
+          "account_id": "brk_empty",
+          "committed": true,
+          "error_code": "refresh_rejected",
+          "error_detail": "the vendor returned no access token",
+          "generation_after": null,
+          "generation_before": 1.0,
+          "outcome": "failed",
+          "retry_safe": true
+        },
+        {
+          "account_id": "brk_keep",
+          "committed": true,
+          "error_code": null,
+          "error_detail": null,
+          "generation_after": 1.0,
+          "generation_before": 1.0,
+          "outcome": "rotated",
+          "retry_safe": false
+        },
+        {
+          "account_id": "brk_ok",
+          "committed": true,
+          "error_code": null,
+          "error_detail": null,
+          "generation_after": 1.0,
+          "generation_before": 1.0,
+          "outcome": "rotated",
+          "retry_safe": false
+        },
+        {
+          "account_id": "brk_ok",
+          "committed": true,
+          "error_code": null,
+          "error_detail": null,
+          "generation_after": 1.0,
+          "generation_before": 1.0,
+          "outcome": "rotated",
+          "retry_safe": false
+        },
+        {
+          "account_id": "brk_reused",
+          "committed": true,
+          "error_code": "refresh_token_reused",
+          "error_detail": "the vendor refused the refresh (refresh_token_reused)",
+          "generation_after": null,
+          "generation_before": 1.0,
+          "outcome": "failed",
+          "retry_safe": false
+        }
+      ],
+      "audit": [
+        {
+          "action": "broker.refresh",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_ok",
+            "harnessId": "codex",
+            "rotated": true,
+            "runId": "run_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_ok",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_ok"
+        },
+        {
+          "action": "broker.mint",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_ok",
+            "harnessId": "codex",
+            "leaseId": "lease_ok",
+            "outcome": "refreshed",
+            "runId": "run_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_ok",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_ok"
+        },
+        {
+          "action": "broker.mint",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_ok",
+            "harnessId": "codex",
+            "leaseId": "lease_ok",
+            "outcome": "cached",
+            "runId": "run_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_ok",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_ok"
+        },
+        {
+          "action": "broker.refresh",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_ok",
+            "harnessId": "codex",
+            "rotated": true,
+            "runId": "run_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_ok",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_ok"
+        },
+        {
+          "action": "broker.mint",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_ok",
+            "harnessId": "codex",
+            "leaseId": "lease_ok",
+            "outcome": "refreshed",
+            "runId": "run_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_ok",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_ok"
+        },
+        {
+          "action": "broker.refresh",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_keep",
+            "harnessId": "codex",
+            "rotated": false,
+            "runId": "turn_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_keep",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_keep"
+        },
+        {
+          "action": "broker.mint",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_keep",
+            "harnessId": "codex",
+            "leaseId": "lease_turn",
+            "outcome": "refreshed",
+            "runId": "turn_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_keep",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_keep"
+        },
+        {
+          "action": "broker.mint",
+          "actor_id": "local-user",
+          "detail": {
+            "accountId": "user-brk_keep",
+            "harnessId": "codex",
+            "leaseId": "lease_node",
+            "outcome": "cached",
+            "runId": "node_broker",
+            "runtimeId": "rt_broker"
+          },
+          "subject_id": "brk_keep",
+          "subject_kind": "broker",
+          "subject_label": "Codex · Account brk_keep"
+        }
+      ],
+      "refresh leases": [
+        {
+          "account_id": "brk_held",
+          "generation": 1.0,
+          "owner_id": "broker_owner_elsewhere"
+        }
+      ]
+    }
+  }
+]

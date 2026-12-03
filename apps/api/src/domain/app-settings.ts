@@ -135,29 +135,3 @@ export async function saveAppSettings(
 
   return { ok: true, settings: await appSettingsView(db) };
 }
-
-export type UpdateAction = "none" | "manual" | "wait" | "apply";
-
-export interface UpdateDecision {
-  action: UpdateAction;
-  /** The update is available and would apply, but an active run is blocking it. */
-  waitingForRun: boolean;
-}
-
-/**
- * Decides what an update poll should do.
- *
- * Automatic updates are opt-out, but the safety rule is not: an active run
- * always wins and the poll reports that it is waiting rather than queueing a
- * restart. The caller can try again on a later tick.
- */
-export function resolveUpdateAction(input: {
-  autoUpdate: boolean;
-  behind: boolean;
-  activeRuns: number;
-}): UpdateDecision {
-  if (!input.behind) return { action: "none", waitingForRun: false };
-  if (!input.autoUpdate) return { action: "manual", waitingForRun: false };
-  if (input.activeRuns > 0) return { action: "wait", waitingForRun: true };
-  return { action: "apply", waitingForRun: false };
-}

@@ -21041,7 +21041,7 @@
             "type": "array",
             "description": "The commits the build is behind, newest first, at most 20.",
             "items": {
-              "$ref": "#/components/schemas/UpdateCommit"
+              "$ref": "#/components/schemas/SystemUpdateCommit"
             }
           },
           "error": {
@@ -21081,6 +21081,27 @@
           "activeRuns",
           "waitingForRun",
           "applied"
+        ]
+      },
+      "SystemUpdateCommit": {
+        "type": "object",
+        "properties": {
+          "sha": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "description": "The committer date",
+            "ISO 8601 with its offset.": null
+          }
+        },
+        "required": [
+          "sha",
+          "subject",
+          "date"
         ]
       },
       "TerminalView": {
@@ -21681,26 +21702,6 @@
           "parameters",
           "secretRef",
           "createdAt"
-        ],
-        "x-generated": "typescript"
-      },
-      "UpdateCommit": {
-        "type": "object",
-        "properties": {
-          "sha": {
-            "type": "string"
-          },
-          "subject": {
-            "type": "string"
-          },
-          "date": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "sha",
-          "subject",
-          "date"
         ],
         "x-generated": "typescript"
       },
@@ -26084,8 +26085,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       },
       "post": {
         "summary": "Call a run tool by name",
@@ -26998,8 +26999,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/approval/{id}": {
@@ -27094,8 +27095,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/attach-image": {
@@ -29521,8 +29522,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/broker.rs"
       }
     },
     "/api/broker/settings": {
@@ -31837,84 +31838,6 @@
         ],
         "x-served-by": "rust",
         "x-source": "apps/server/src/routes/debug.rs",
-        "security": [
-          {
-            "operatorToken": []
-          },
-          {
-            "operatorSession": []
-          }
-        ]
-      }
-    },
-    "/api/debug/memory": {
-      "get": {
-        "summary": "Read the API's memory use",
-        "description": "The API process's Node memory usage in bytes, its uptime and the number\nof listeners on the event bus. Every open event stream holds one\nlistener, so a count that keeps climbing while no client is open points\nat a leaked stream.\n",
-        "responses": {
-          "200": {
-            "description": "The figures.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "rss": {
-                      "type": "integer",
-                      "description": "Resident set size."
-                    },
-                    "heapTotal": {
-                      "type": "integer"
-                    },
-                    "heapUsed": {
-                      "type": "integer"
-                    },
-                    "external": {
-                      "type": "integer"
-                    },
-                    "arrayBuffers": {
-                      "type": "integer"
-                    },
-                    "uptimeSeconds": {
-                      "type": "integer"
-                    },
-                    "busListeners": {
-                      "type": "integer",
-                      "description": "Listeners on the event bus."
-                    }
-                  },
-                  "required": [
-                    "rss",
-                    "heapTotal",
-                    "heapUsed",
-                    "external",
-                    "arrayBuffers",
-                    "uptimeSeconds",
-                    "busListeners"
-                  ]
-                },
-                "example": {
-                  "rss": 580694016,
-                  "heapTotal": 90230784,
-                  "heapUsed": 63993112,
-                  "external": 218159827,
-                  "arrayBuffers": 53353598,
-                  "uptimeSeconds": 6,
-                  "busListeners": 2
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized",
-            "x-from-code": true
-          }
-        },
-        "tags": [
-          "System and session"
-        ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
         "security": [
           {
             "operatorToken": []
@@ -42294,8 +42217,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/app_update.rs",
         "security": [
           {
             "operatorToken": []
@@ -42618,7 +42541,7 @@
     "/api/version": {
       "get": {
         "summary": "Read the running build",
-        "description": "The commit the API process started from, its branch and when it\nstarted. `sha` falls back to `AUTOPILOT_COMMIT` in a container image\nwithout git, and both are empty when neither is known.\n",
+        "description": "The commit the control plane (`autopilot-server`) started from, its\nbranch and when it started. `sha` falls back to `AUTOPILOT_COMMIT` in a\ncontainer image without git, and both are empty when neither is known.\n",
         "responses": {
           "200": {
             "description": "The running build.",
@@ -42643,8 +42566,8 @@
         "tags": [
           "System and session"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/app_update.rs",
         "security": [
           {
             "operatorToken": []

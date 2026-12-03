@@ -31,6 +31,7 @@ async fn run() -> Result<()> {
 
     println!("[server] starting: open database");
     let database = Database::open(&config).await?;
+    autopilot_server::domain::app_update::init(&config.data_dir).await;
 
     println!("[server] starting: TypeScript API");
     let hub_link = (config.worker_hub == WorkerHubMode::Rust).then(|| {

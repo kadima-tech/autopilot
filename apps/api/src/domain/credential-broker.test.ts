@@ -15,7 +15,6 @@ import {
   brokerUsageProfiles,
   exchangeRefreshToken,
   issueBrokerCapability,
-  mintBrokerToken,
   mintUsageToken,
   resolveBilling,
 } from "./credential-broker";
@@ -97,6 +96,15 @@ async function fixture(t: test.TestContext, options: { adapter?: "codex" | "grok
   };
 }
 
+/**
+ * The refresh path the TypeScript API keeps (a runtime reading its allowance).
+ * A lease's capability is minted by the Rust server (tests/parity_leftovers.rs).
+ */
+async function mint(f: Fixture, deps: Parameters<typeof mintUsageToken>[3] = {}) {
+  await f.db.rows(`update broker_accounts set profile_id = 'prof_fixture' where id = $1`, [f.accountId]);
+  return mintUsageToken(f.db, "rt_1", "prof_fixture", { env: f.env, ...deps });
+}
+
 function fetchReturning(body: unknown, init: { status?: number } = {}) {
   const calls: Array<{ url: string; body: string }> = [];
   const fetchImpl = (async (url: string | URL | Request, options?: RequestInit) => {
@@ -120,7 +128,7 @@ test("a mint refreshes once, persists the rotated refresh token and never return
     ).toString("base64url")}.y`,
   });
 
-  const minted = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
+  const minted = await mint(f, { fetchImpl });
   assert.equal(minted.ok, true);
   if (!minted.ok) return;
   assert.equal(minted.token.accessToken, "access-token-1");
@@ -140,13 +148,13 @@ test("a mint refreshes once, persists the rotated refresh token and never return
   assert.equal(attempt?.outcome, "rotated");
 
   // The next mint is cached: no second vendor call spends the single-use token.
-  const again = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
+  const again = await mint(f, { fetchImpl });
   assert.equal(again.ok, true);
   assert.equal(calls.length, 1);
 
   // A harness refresh callback says the token it holds was rejected, so the
   // broker must spend the lineage again instead of returning the cache.
-  const forced = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl, forceRefresh: true });
+  const forced = await mint(f, { fetchImpl, forceRefresh: true });
   assert.equal(forced.ok, true);
   assert.equal(calls.length, 2);
 
@@ -155,7 +163,7 @@ test("a mint refreshes once, persists the rotated refresh token and never return
   );
   assert.equal(audit?.subject_id, f.accountId);
   const detail = typeof audit?.detail === "string" ? JSON.parse(audit.detail) : audit?.detail;
-  assert.equal(detail.runId, "run_1");
+  assert.equal(detail.runId, "usage");
   assert.equal(detail.runtimeId, "rt_1");
   assert.equal(JSON.stringify(detail).includes("access-token"), false);
 });
@@ -176,8 +184,8 @@ test("two waiters share one vendor refresh", async (t) => {
     );
   }) as unknown as typeof fetch;
 
-  const first = mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
-  const second = mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
+  const first = mint(f, { fetchImpl });
+  const second = mint(f, { fetchImpl });
   await new Promise((resolve) => setTimeout(resolve, 50));
   release();
   const [a, b] = await Promise.all([first, second]);
@@ -190,14 +198,14 @@ test("two waiters share one vendor refresh", async (t) => {
 test("a refused refresh marks needs_reconnect once and does not retry", async (t) => {
   const f = await fixture(t);
   const { fetchImpl, calls } = fetchReturning({ code: "refresh_token_reused" }, { status: 400 });
-  const first = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
+  const first = await mint(f, { fetchImpl });
   assert.equal(first.ok, false);
   if (!first.ok) assert.match(first.error, /already used/);
   const row = await f.db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [f.accountId]);
   assert.equal(row?.status, "needs_reconnect");
   assert.equal(row?.status_reason, "refresh_token_reused");
 
-  const second = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
+  const second = await mint(f, { fetchImpl });
   assert.equal(second.ok, false);
   assert.equal(calls.length, 1, "a needs_reconnect account is not tried again");
 });
@@ -210,7 +218,7 @@ test("a crash between rotation and persist becomes a controlled reconnect", asyn
     [f.accountId],
   );
   const { fetchImpl, calls } = fetchReturning({ access_token: "never", expires_in: 3600 });
-  const result = await mintBrokerToken(f.db, f.brokerToken, { env: f.env, fetchImpl });
+  const result = await mint(f, { fetchImpl });
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.error, /could not be saved/);
   assert.equal(calls.length, 0, "the old refresh token is never replayed");
@@ -222,10 +230,7 @@ test("a crash between rotation and persist becomes a controlled reconnect", asyn
 test("a revoked runtime or account cannot mint", async (t) => {
   const f = await fixture(t);
   await f.db.rows(`update runtimes set approval_state = 'removed' where id = 'rt_1'`);
-  const denied = await mintBrokerToken(f.db, f.brokerToken, {
-    env: f.env,
-    fetchImpl: fetchReturning({ access_token: "no" }).fetchImpl,
-  });
+  const denied = await mint(f, { fetchImpl: fetchReturning({ access_token: "no" }).fetchImpl });
   assert.equal(denied.ok, false);
   if (!denied.ok) assert.equal(denied.code, "capability_invalid");
 
@@ -233,9 +238,10 @@ test("a revoked runtime or account cannot mint", async (t) => {
   await revokeBrokerAccount(f.db, f.accountId);
   const row = await f.db.one<Record<string, any>>(`select * from broker_accounts where id = $1`, [f.accountId]);
   assert.equal(row?.ciphertext, null);
-  const deniedAgain = await mintBrokerToken(f.db, f.brokerToken, { env: f.env });
+  const deniedAgain = await mint(f);
   assert.equal(deniedAgain.ok, false);
-  if (!deniedAgain.ok) assert.equal(deniedAgain.code, "account_revoked");
+  // A revoked account is no longer offered to read; a lease's capability on it is refused in Rust (tests/parity_leftovers.rs).
+  if (!deniedAgain.ok) assert.equal(deniedAgain.code, "account_missing");
 });
 
 test("billing defaults to credits and a subscription failure never falls back", async (t) => {
@@ -341,7 +347,7 @@ test("the refresh exchange is one form-encoded OAuth grant", async () => {
   assert.equal(form.get("client_id"), "client");
 });
 
-test("a design or planning turn on subscription gets a capability the broker honours; credits gets none", async (t) => {
+test("a design or planning turn on subscription gets a capability on the turn; credits gets none", async (t) => {
   const f = await fixture(t);
   await f.db.exec(`
     insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1','p1','Design','Brief','annotated-spec');
@@ -366,15 +372,8 @@ test("a design or planning turn on subscription gets a capability the broker hon
   assert.equal(billed.billing.mode, "subscription");
   assert.equal(billed.billing.accountId, f.accountId);
 
-  const { fetchImpl } = fetchReturning({ access_token: "access-turn", refresh_token: "refresh-token-2", expires_in: 3600 });
-  const minted = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
-  assert.equal(minted.ok, true, minted.ok ? "" : minted.error);
-  if (minted.ok) assert.equal(minted.token.accessToken, "access-turn");
-
-  // A finished turn's capability stops working, like a released lease.
-  await f.db.rows(`update chat_turns set status = 'completed' where id = 'designrun_1'`);
-  const after = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
-  assert.equal(after.ok, false);
+  const stored = await f.db.one<Record<string, any>>(`select broker_token, broker_account_id from chat_turns where id = 'designrun_1'`);
+  assert.deepEqual(stored, { broker_token: billed.broker.token, broker_account_id: f.accountId });
 
   // A subscription turn with no healthy account fails with the reconnect reason, never credits.
   await revokeBrokerAccount(f.db, f.accountId);
@@ -387,7 +386,7 @@ test("a design or planning turn on subscription gets a capability the broker hon
   assert.equal(refused.ok, false);
 });
 
-test("a node turn (Review) on subscription gets a capability the broker honours", async (t) => {
+test("a node turn (Review) on subscription gets a capability on the turn", async (t) => {
   const f = await fixture(t);
   await f.db.exec(`
     insert into node_turns (id, project_id, agent, status, adapter, runtime_id, lease_id, epoch, lease_expires_at, title)
@@ -401,12 +400,8 @@ test("a node turn (Review) on subscription gets a capability the broker honours"
     projectConfiguration: { billingMode: "subscription" },
   });
   if (!billed.ok || !billed.broker) throw new Error("expected a capability");
-  const { fetchImpl } = fetchReturning({ access_token: "access-node", refresh_token: "refresh-token-3", expires_in: 3600 });
-  const minted = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
-  assert.equal(minted.ok, true, minted.ok ? "" : minted.error);
-  await f.db.rows(`update node_turns set status = 'completed' where id = 'nturn_1'`);
-  const after = await mintBrokerToken(f.db, billed.broker.token, { env: f.env, fetchImpl });
-  assert.equal(after.ok, false);
+  const stored = await f.db.one<Record<string, any>>(`select broker_token, broker_account_id from node_turns where id = 'nturn_1'`);
+  assert.deepEqual(stored, { broker_token: billed.broker.token, broker_account_id: f.accountId });
 });
 
 test("a harness on its own sign-in is labelled as that, and as API credits only when that is known", async (t) => {
