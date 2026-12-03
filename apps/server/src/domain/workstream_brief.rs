@@ -1,7 +1,7 @@
-//! A workstream's state as the platform recorded it, for `autopilot status`.
-//! Port of `loadWorkstreamState` and `workstreamStateLines` in
-//! `apps/api/src/domain/workstream-brief.ts`, which keeps both for the brief
-//! a run starts with.
+//! A workstream's state as the platform recorded it, for `autopilot status`
+//! and the brief a run starts with. Port of
+//! `apps/api/src/domain/workstream-brief.ts`, which keeps its copy for the
+//! TypeScript run start.
 
 use autopilot_contracts::change_request::change_request_readiness;
 use autopilot_contracts::domain::PushRefusalKind;
@@ -160,4 +160,26 @@ pub fn workstream_state_lines(state: &Value) -> Vec<String> {
         lines.push(format!("Waiting on the user: {}", js::to_string(item.get("title")).unwrap_or_else(|| "undefined".into())));
     }
     lines
+}
+
+const STATUS_TOOL_LINE: &str =
+    "Check before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).";
+
+/// `workstreamBrief`: the brief a run of a workstream starts with; a first run has no state to report.
+pub fn workstream_brief(state: &Value, status_tool: bool) -> String {
+    if !state["previousRun"].is_object() {
+        return if status_tool { format!("\n\n{STATUS_TOOL_LINE}") } else { String::new() };
+    }
+    let mut lines = vec![String::new(), String::new(), "## Where this work stands (recorded by the platform)".to_string()];
+    lines.extend(workstream_state_lines(state).into_iter().map(|line| format!("- {line}")));
+    lines.push("Describe the state as this says it is: do not report work as pushed or a pull request as open unless it says so.".into());
+    if status_tool {
+        lines.push(STATUS_TOOL_LINE.into());
+    }
+    lines.join("\n")
+}
+
+/// `runKickoffBrief`: the kickoff brief for `run_id` of a workstream.
+pub async fn run_kickoff_brief(db: &PgPool, workstream_id: &str, run_id: &str, status_tool: bool) -> sqlx::Result<String> {
+    Ok(load_workstream_state(db, workstream_id, run_id).await?.map(|state| workstream_brief(&state, status_tool)).unwrap_or_default())
 }

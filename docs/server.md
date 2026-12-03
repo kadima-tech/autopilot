@@ -483,6 +483,81 @@ hub's `dispatch` does the same steps itself, unchanged. A pass, as
    sources expire and the runs paused on a usage limit. The server also
    dispatches when the link opens. A failed pass is retried two seconds later.
 
+### A workstream run's lifecycle with the plugin host
+
+With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` this server
+also builds every workstream run's lease and takes its events; with either
+switch at `typescript` nothing below changes and the TypeScript hub does it
+as before.
+
+- **The grant** (`domain/workstream_grant.rs`, a port of `claimRun`,
+  `claimCandidate` and `grant`): the waits a candidate is refused for
+  (another computer holds its unpushed commits, the vault, the workspace
+  mode), the account's credential (`harness_credentials::lease_credential_for`),
+  the workspace mode and its `workstream.workspace.chosen` event, the
+  harness still being allowed (`assertStillRunnable`), the checkout (a fresh
+  base, `Mirrors::reset_to` under the mirror lock, the `worktrees` row), the
+  `git` block of a mirror or forge lease with the forge credential sealed by
+  the plugin host (`sealed_forge_access`), the project's vault files and
+  MCPs, the run's tool grants (`tools::resolve_lease_tool_grants` with the
+  plugin host's `lease_tools` and `agent_instructions`, then
+  `pin_lease_tools`), the billing and broker capability, the attachments,
+  the task snapshot and the kickoff task with its design handoff
+  (`design_handoff.rs`), the ticket, playbook, status, repository-switch,
+  investigation, desktop and discovery prompts, the memory injection, the
+  context snapshot (`run_context_snapshot.rs`), the `leases` row, the
+  checkpoint, and `run.leased` (and `run.resumed` for a recovered run). A
+  failure fails the run as `failUnleasedRun` did (a missing design keeps
+  its code). The `grant` frame is not sent for workstream runs; the server
+  sends `leased` so the TypeScript hub's agent slots (`capacityRefusal`)
+  still count the lease, and announces the workstream's chat itself.
+  Preparing a `mirror` workstream's repository is still the TypeScript
+  `CommandService`'s (`prepare-workstream`, which wakes dispatch when the
+  clone is done).
+- **Events** (`domain/workstream_turns.rs`, a port of `onEvent`): fenced,
+  then stored with `store::append_workstream` before the worker's next
+  frame is read, with the run's fetched base, the project MCP report and
+  its `projects` hint, the checkpoint fold (`observe_checkpoint_event`) and
+  the harness session row. They reach the TypeScript consumers (PM reports,
+  the chat engine, agent threads, discovery) through the stream bridge.
+- **The completion**: the lease is ended by the fence here, so its git token
+  stops working before the pushed ref is read; the pushed commit is
+  fast-forwarded into the workstream's home (`integratePushed`), in a task
+  of its own so the worker's heartbeats keep flowing. `completeRun` itself
+  is still the TypeScript `CommandService`'s: the server asks it over the
+  link (`complete-run`) and waits. The TypeScript side first sends itself a
+  `barrier` notification on `autopilot_stream` and waits until its bridge
+  listener reaches it, so every event committed before the request has been
+  published on its bus before `run.completed` is; a client on the Rust
+  stream gets them in commit order anyway. Then `completeRun`, the `runtime`
+  and chat hints, the slot and a dispatch wake, as before. The barrier gives
+  up after ten seconds when the bridge is reconnecting, which is the one
+  case where a TypeScript consumer can see a completion before an event.
+
+What `completeRun` still does in TypeScript, and why each stays there for
+now: the forge credential note (`noteForgeAuthFailure`, plugin wording); the
+steering interrupt flag (`interrupted`, the `CommandService`'s memory, set by
+`chat.stop`/steering, which are TypeScript); the conflict-fix `checkMerge`;
+screenshot capture (a `workspace.exec` on the worker through the TypeScript
+hub, and `publishRunImage`); `decideRunPause` (the TypeScript harness and
+account readers); the repository switch and investigation hand-off (both
+start a new workstream run through `createTask`/`startContinuation`);
+`autoOpenChange` (forge plugin code and the change-request recording);
+`applyQueuedMessages` (`startContinuation`); and the chat engine's
+`turnEnded`. The Rust pieces they need exist now (`repo_manager::check_merge`,
+`diff_stat`, `commit_all`, `forge_workspace::unpushed_after_run`,
+`repeat_report::investigation_hands_off`); the rest moves with the chat
+engine (`turnEnded`, steering) and `createTask`'s continuation. Moving it
+makes `complete-run` and the barrier unnecessary.
+
+`tests/parity_runs.rs` (`a_full_run_is_the_same_whichever_side_runs_its_lifecycle`)
+runs one workstream on a real repository through the TypeScript hub, the
+Rust hub with the TypeScript grant, and the Rust lifecycle under both
+`AUTOPILOT_STREAM` values, and requires the same lease frames and rows: the
+grant on its checkout, its events, the completion with its fast-forward, a
+message queued meanwhile leased as the next run, and that run pausing on a
+usage limit.
+
 ### The lease table
 
 A workstream run's lease is its `leases` row and nothing else; neither
@@ -491,9 +566,9 @@ decides every race between the two processes:
 
 | Step | Statement | Who, with `rust` |
 |---|---|---|
-| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s) | TypeScript (`grant`), when this server's dispatcher asks |
-| Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | This server, then TypeScript again for events and completions |
-| Complete | the same fence, also setting `completed`, before the pushed ref is read | TypeScript |
+| Grant | insert the row, `active`, expiring in `LEASE_TTL` (60 s) | This server with `AUTOPILOT_PLUGIN_HOST=rust` (`workstream_grant.rs`); otherwise TypeScript (`grant`), when this server's dispatcher asks |
+| Fence and renew | `update … set expires_at = now() + ttl where id, run, epoch and runtime match and it is active and unexpired returning …`; no row means stale | This server, then TypeScript again for events and completions (only this server with `AUTOPILOT_PLUGIN_HOST=rust`) |
+| Complete | the same fence, also setting `completed`, before the pushed ref is read | This server with `AUTOPILOT_PLUGIN_HOST=rust` (`fence_lease_ending`); otherwise TypeScript |
 | Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | This server |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it | This server |
 | Slots | count `active` rows per runtime | This server (dispatch) |
@@ -927,19 +1002,10 @@ its own breadth.
   counting running ones in `dispatch.rs`, asking the hub for the grant by turn
   id, fencing and finishing node lease messages in `worker_hub.rs`, and
   calling `turns.result` on the plugin host.
-- **The lease grant** (`WorkstreamTurnSource.claimRun`) is still built by the
-  TypeScript hub over the link (`grant`). Its forge part is now available
-  here (`PluginHost::sealed_forge_access`, `forge_git_env`), but the rest is
-  some thirty TypeScript modules: the kickoff brief and design handoff, the
-  task and context snapshots, playbook, discovery, investigation and
-  repository-switch prompts, the run's tool grants (`resolveLeaseToolGrants`,
-  `pinLeaseTools`), project MCPs and vault files, the account's sealed
-  credential and broker capability (`leaseCredentialFor`,
-  `issueBrokerCapability`, `resolveBilling`), the harness session to resume,
-  the forge workspace and the mirror preparation that a `mirror` run waits
-  for, and the checkpoint bookkeeping. It moves with the run's events and
-  completion ("Runs" in the status table), since those share the same turn
-  source.
+- **The lease grant** is built here with `AUTOPILOT_PLUGIN_HOST=rust` and
+  the Rust hub ("A workstream run's lifecycle with the plugin host"); the
+  run's events too. `completeRun` and preparing a `mirror` workstream's
+  repository are still asked of the TypeScript API over the link.
 
 **Project integrations with `rust`** (`plugin_host/integrations.rs`,
 `domain/project_integrations.rs`, `domain/integration_sync.rs`). Saving
@@ -1059,7 +1125,7 @@ until the hub moves.
 | The workstream lease table | In Postgres for both processes (`leases`; "The lease table", above). With `rust` this server fences and renews lease messages, answers heartbeats, expires, adopts and rebuilds at boot (`domain/lease_fence.rs`, `domain/run_checkpoint.rs`); `tests/parity_runs.rs` holds both hubs to the same frames and rows through renewal, a forged and a stale fence, expiry and re-grant, and a restart, and races a completion against an expiry |
 | `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run` and the TypeScript hub (steering's `keepWork` is its in-memory state). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
 | Dispatch (free slots, fairness across sources, which queued workstream run) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/dispatch.rs`, "Dispatch" above), TypeScript with `typescript`; `tests/parity_runs.rs` holds both to the same frames and rows. The grant is still built by the TypeScript hub, which the dispatcher asks over the link |
-| Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, the agent tool routes still TypeScript (above), the reviewer's Verify step (`workstream.verify`), watches | Still TypeScript, behind the link. A grant is built from forge plugin code. A worker's events and its completion stay with the TypeScript turn source, and must move together: appending the events here (`store::append_workstream`) would hand them to the TypeScript consumers through the stream bridge, after the TypeScript completion that follows them had already reached its bus in process, so the two could arrive out of order. The mirror writes are no longer what holds the completion back ("Mirror writes"). What still does, in `CommandService.completeRun`: noting a refused forge credential (`noteForgeAuthFailure`, forge plugin wording), the steering interrupt (`interrupted`, in the `CommandService`'s memory, deciding whether partial work is committed), the conflict-fix check (`checkMerge` after `fetchBase`), the run's screenshot capture (the project's capture command run in the checkout, `captureRunScreenshot`) and visual evidence, the usage-limit pause (`decideRunPause`, over the TypeScript harness and account readers), the repository switch and investigation hand-off, opening the change request through the forge plugin (`autoOpenChange`), queued messages (`applyQueuedMessages`, which starts the next run) and the chat engine's `turnEnded`; and in the turn source each event's bookkeeping (`observeCheckpointEvent`, the project MCP report, the session row). The consumers that react to `run.completed` in process (PM reports, the chat engine, discovery, agent threads) would also have to take it from the bridge. Moving the completion means moving those pieces first, or a link frame that hands the completion back to the TypeScript side and awaits it, which keeps the events' order only if the events take the same frame. Archiving releases checkouts on disk and closes the change request through the forge plugin. `approval.resolve` and the agent tool routes check the lease in SQL already (`activeRunForToken`), but their bodies (discovery, access grants, investigations, change requests, approvals' write decisions) are TypeScript modules of their own; they move with those. `workstream.verify` asks a worker to run the step through the TypeScript hub (`workspace.exec`) and seals the forge credential with plugin code; what it is doing and its checkout leases are rows (below). Watches are state of the TypeScript process (in-memory activity) |
+| Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, the agent tool routes still TypeScript (above), the reviewer's Verify step (`workstream.verify`), watches | With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` a workstream run's grant, events and completion fence are Rust, and `completeRun` is asked of the TypeScript API over the link behind a stream barrier ("A workstream run's lifecycle with the plugin host", which lists what `completeRun` still holds). Otherwise still TypeScript, behind the link. The other turn sources and the requests that wait for a worker stay TypeScript. Archiving releases checkouts on disk and closes the change request through the forge plugin. `approval.resolve` and the agent tool routes check the lease in SQL already (`activeRunForToken`), but their bodies (discovery, access grants, investigations, change requests, approvals' write decisions) are TypeScript modules of their own; they move with those. `workstream.verify` asks a worker to run the step through the TypeScript hub (`workspace.exec`) and seals the forge credential with plugin code; what it is doing and its checkout leases are rows (below). Watches are state of the TypeScript process (in-memory activity) |
 | Verify steps and step runs (`GET /api/workstreams/:id/verify-steps`, `POST …/verify-steps/:step/run`, `GET`/`DELETE /api/step-runs/:id`) | Rust only (`routes/verify.rs`, `domain/verify_steps.rs`, `domain/step_runs.rs`), held to answers recorded from the TypeScript handlers (`tests/parity_verify_desktop.rs`: the steps and their refusals, and live runs of a failing, a passing, a stopped and an unstartable step with their output paged by `after`). A step run is a process group this server starts in the checkout and keeps in its memory, its output counted in UTF-16 units as before; the server stops them when it stops |
 | Verify activity (`GET /api/workstreams/:id/verify-status`) and checkout leases | Rust reads, TypeScript writes: `workstream.verify` keeps what it is doing in `verify_activity` and its checkout leases in `checkout_leases` (`checkout-provisioning.ts`), and the TypeScript API clears both when it starts, since a step in flight ends with that process. This server answers `verify-status` from the row and authorizes a checkout lease's token on `/api/git` (`domain/checkout_provisioning.rs`). `tests/parity_verify_desktop.rs` reads the activity while a scripted worker runs a Verify step, under both hub values |
 | Virtual desktops (the kept desktop's viewer: `GET /api/workstreams/:id/desktop`, `…/frame`, `POST …/resume`, `…/suspend`, `…/input`; `POST /api/agent/tools/desktop/:op`) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/virtual_desktop.rs`, `routes/desktop.rs`; "The worker hub" above), TypeScript with `typescript`, since the relay needs the socket. `tests/parity_verify_desktop.rs` has a scripted worker answer state, resume, input, frames, a refused suspend, the agent's screenshot, command and click, the refusals, a kind the worker does not run, a desktop turned off, and a disconnect while asked, and requires the same answers and worker frames under both values. The run brief (`desktopPrompt`) and releasing a finished workstream's desktops (`desktops.release`) stay with the run start and archiving |

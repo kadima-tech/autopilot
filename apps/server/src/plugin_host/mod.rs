@@ -35,6 +35,8 @@ use anyhow::Result;
 use autopilot_contracts::commands::CommandInput;
 use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_env};
 use autopilot_contracts::harnesses::{harness_definitions_problem, HarnessDefinition};
+use autopilot_contracts::views::ForgeInEffect;
+use indexmap::IndexMap;
 use autopilot_contracts::stream::{plugins_changed, StreamHintKind};
 use autopilot_contracts::tools::ToolRole;
 use autopilot_contracts::workspace::{
@@ -51,7 +53,7 @@ use self::process::{CallError, Launch, PluginProcess, Serve};
 use crate::config::{Config, LegacyConfig};
 use crate::domain::commands::{done, refused};
 use crate::domain::providers::{provider_for_remote, LOCAL_PROVIDER};
-use crate::domain::tools::{register_plugin_tools, PluginToolEntry};
+use crate::domain::tools::{register_plugin_tools, PluginLeaseTool, PluginToolEntry};
 use crate::domain::workspace;
 use crate::plugins::builtin_server_plugins;
 
@@ -205,6 +207,10 @@ const ISOLATED_METHODS: &[&str] = &["tool", "tracker.list", "workflow.event", "t
 #[derive(Default)]
 struct Provided {
     tools: Vec<PluginToolEntry>,
+    /// The keys of its tools that say whether a project can use them (`available`).
+    checks_availability: Vec<String>,
+    /// What it adds to agents' instructions: (role, instructions).
+    agents: Vec<(String, String)>,
     owners: Vec<(String, ToolOwner)>,
     /// An installed plugin's registrations as its `setup` reported them, for the TypeScript API's copy.
     registrations: Option<Value>,
@@ -227,6 +233,11 @@ struct Isolated {
 struct InEffect {
     forges: Vec<Forge>,
     tools: HashMap<String, ToolOwner>,
+    /// The plugin tools in effect (`pluginTools`), one per key.
+    lease_tools: Vec<PluginToolEntry>,
+    checks_availability: HashSet<String>,
+    /// `agentExtensions`, in plugin order.
+    agents: Vec<(String, String)>,
     /// Installed plugins' trackers by registry key: (plugin id, tracker id).
     isolated_trackers: HashMap<String, (String, String)>,
     /// The workflow handlers in effect: (plugin id, built in, binding), in reload order.
@@ -526,9 +537,12 @@ impl PluginHost {
             })
             .collect::<Vec<_>>();
         let workflow = bindings(&setup.workflow);
+        let agents: Vec<(String, String)> = setup.agents.iter().map(agent_pair).collect();
         let registrations = Some(serde_json::to_value(Setup { forges: Vec::new(), ..setup }).map_err(message_of)?);
         Ok(Provided {
             tools,
+            checks_availability: Vec::new(),
+            agents,
             owners,
             registrations,
             trackers: isolated_trackers.iter().map(|(key, label, _)| (key.clone(), label.clone())).collect(),
@@ -554,6 +568,13 @@ impl PluginHost {
             owners: tools.iter().map(|tool| (tool.key.clone(), ToolOwner::Builtin)).collect(),
             registrations: None,
             tools,
+            checks_availability: setup
+                .tools
+                .iter()
+                .filter(|tool| tool.get("checksAvailability") == Some(&Value::Bool(true)))
+                .filter_map(|tool| tool.get("key").and_then(Value::as_str).map(str::to_string))
+                .collect(),
+            agents: setup.agents.iter().map(agent_pair).collect(),
             trackers: setup
                 .trackers
                 .iter()
@@ -579,6 +600,8 @@ impl PluginHost {
         let mut status: HashMap<String, Value> = HashMap::new();
         let mut provides: HashMap<String, Value> = HashMap::new();
         let mut tools: Vec<PluginToolEntry> = Vec::new();
+        let mut checks_availability: HashSet<String> = HashSet::new();
+        let mut agents: Vec<(String, String)> = Vec::new();
         let mut owners: HashMap<String, ToolOwner> = HashMap::new();
         let mut registrations: Map<String, Value> = Map::new();
         let mut trackers: Vec<(String, String)> = Vec::new();
@@ -618,6 +641,8 @@ impl PluginHost {
                         );
                     }
                     tools.extend(provided.tools);
+                    checks_availability.extend(provided.checks_availability);
+                    agents.extend(provided.agents);
                     owners.extend(provided.owners);
                     if let Some(registered) = provided.registrations {
                         registrations.insert(manifest.id.clone(), registered);
@@ -671,8 +696,15 @@ impl PluginHost {
             .filter_map(|key| tracker_registry.iter().find(|(provider, _)| provider == key))
             .map(|(key, label)| json!({ "key": key, "label": label }))
             .collect();
-        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) =
-            InEffect { forges: forges.clone(), tools: owners, isolated_trackers: isolated_trackers.clone(), workflow };
+        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect {
+            forges: forges.clone(),
+            tools: owners,
+            lease_tools: by_key.clone(),
+            checks_availability: checks_availability.clone(),
+            agents: agents.clone(),
+            isolated_trackers: isolated_trackers.clone(),
+            workflow,
+        };
         let activated = self
             .trusted
             .request(
@@ -767,6 +799,33 @@ impl PluginHost {
             results.push(plugin.process.request("workflow.event", params.clone(), CALL_TIMEOUT).await?);
         }
         Ok(results)
+    }
+
+    /// The plugin tools in effect as a lease in `project_id` sees them
+    /// (`pluginTools`, with each tool's `available` asked of its plugin; one
+    /// that fails to answer is unavailable, as in `resolveLeaseToolGrants`).
+    pub async fn lease_tools(&self, project_id: &str) -> HashMap<String, PluginLeaseTool> {
+        let (tools, checks) = {
+            let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
+            (in_effect.lease_tools.clone(), in_effect.checks_availability.clone())
+        };
+        let mut out = HashMap::new();
+        for tool in tools {
+            let available = if checks.contains(&tool.key) {
+                self.trusted_call("tool.available", json!({ "key": tool.key, "projectId": project_id })).await.is_ok_and(|answer| answer == Value::Bool(true))
+            } else {
+                true
+            };
+            let usage = tool.usage.as_str().map(str::to_string);
+            out.insert(tool.key.clone(), PluginLeaseTool { usage, available });
+        }
+        out
+    }
+
+    /// `agentInstructions(role)`: what the plugins in effect add to one agent role's instructions.
+    pub fn agent_instructions(&self, role: &str) -> Vec<String> {
+        let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
+        in_effect.agents.iter().filter(|(agent, _)| agent == role).map(|(_, instructions)| instructions.clone()).collect()
     }
 
     /// The forges in effect, in registration order, without the local fallback (`forgesInEffect`).
@@ -870,6 +929,21 @@ impl PluginHost {
         }))
         .await;
         json!({ "forges": answers })
+    }
+
+    /// `forgeGitEnv`, never failing: what git needs to reach `remote_url`, from
+    /// the forge that owns it; nothing for the local mirror, a forge without
+    /// `gitEnv`, or a call that failed.
+    pub async fn forge_git_env(&self, remote_url: &str) -> IndexMap<String, String> {
+        let Some((forge, _)) = self.forge_for_remote(remote_url) else { return IndexMap::new() };
+        let answer = self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await;
+        answer
+            .ok()
+            .and_then(|env| env.as_object().cloned())
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
+            .collect()
     }
 
     /// A tracker's method, on the built-in host (which proxies an installed plugin's tracker to its process).
@@ -1020,6 +1094,12 @@ fn tool_entry(plugin_id: &str, tool: &Value) -> PluginToolEntry {
         parameters: tool.get("parameters").cloned().filter(|value| !value.is_null()).unwrap_or(json!([])),
         roles: tool.get("roles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
     }
+}
+
+/// An agent extension as `setAgentExtensions` keeps it: (role, instructions).
+fn agent_pair(raw: &Value) -> (String, String) {
+    let text = |name: &str| raw.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+    (text("role"), text("instructions"))
 }
 
 /// `agentExtension`: a known role and bounded, non-empty instructions.

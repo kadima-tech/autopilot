@@ -108,7 +108,7 @@ async function setup(pluginId: string) {
     : nothing();
   staged.set(pluginId, provided);
   return {
-    tools: provided.tools.map(({ entry: { available: _available, ...entry } }) => entry),
+    tools: provided.tools.map(({ entry: { available, ...entry } }) => ({ ...entry, ...(available ? { checksAvailability: true } : {}) })),
     trackers: provided.trackers.map((driver) => ({ id: driver.provider, label: driver.label })),
     forges: provided.forges.map(forgeDescriptor),
     harnesses: provided.harnesses,
@@ -235,6 +235,11 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       const tracker = trackers.find((entry) => entry.provider === params.provider);
       if (!tracker) throw new Error(`No tracker "${String(params.provider)}" is in effect`);
       return callTracker(tracker, params);
+    }
+    case "tool.available": {
+      const available = tools.get(String(params.key ?? ""))?.entry.available;
+      if (!available) return true;
+      return await available(String(params.projectId ?? "")).catch(() => false);
     }
     case "ci.branchFailed":
       await notifyBranchCiFailed(String(params.workstreamId ?? ""));

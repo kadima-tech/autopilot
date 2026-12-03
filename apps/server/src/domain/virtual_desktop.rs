@@ -7,10 +7,10 @@
 //! server's hub sends `desktop.exec` to the worker the run is on, which owns
 //! the virtual machine. With `typescript` the TypeScript hub holds that
 //! socket, so the routes are forwarded and the TypeScript module answers;
-//! the run brief (`desktopPrompt`) stays there with the run start.
+//! the run brief (`desktopPrompt`) is `desktop_prompt` here.
 
 use autopilot_contracts::js;
-use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, project_virtual_desktop, VIRTUAL_DESKTOP_OPS};
+use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, project_virtual_desktop, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_OPS};
 use base64::Engine;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
@@ -234,6 +234,72 @@ fn decode_base64(text: &str) -> Vec<u8> {
         .with_decode_allow_trailing_bits(true)
         .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent);
     base64::engine::GeneralPurpose::new(&base64::alphabet::STANDARD, config).decode(usable).unwrap_or_default()
+}
+
+/// What each kind of desktop is, as the run brief names it: `(what, use, share, open, keys, limit)`.
+fn kind_brief(kind: DesktopKind) -> (&'static str, &'static str, &'static str, &'static str, &'static str, String) {
+    const LINUX_USE: &str = "Use it to launch, see and click through GUI apps (Linux builds, browsers, Electron or cross-platform apps)";
+    match kind {
+        DesktopKind::Container => (
+            "a throwaway Linux desktop in a container on the run's computer",
+            LINUX_USE,
+            "/workspace",
+            "an executable or script from this checkout",
+            "ctrl+q|return|…",
+            "Containers have no fixed limit; each takes up to 2 CPUs and 4 GB.".into(),
+        ),
+        DesktopKind::MicroVm => (
+            "a throwaway Linux desktop in its own lightweight virtual machine on the run's computer",
+            LINUX_USE,
+            "/workspace",
+            "an executable or script from this checkout",
+            "ctrl+q|return|…",
+            "Micro virtual machines have no fixed limit; each takes up to 2 CPUs and 4 GB.".into(),
+        ),
+        DesktopKind::MacOs => (
+            "a throwaway macOS virtual machine on the run's computer",
+            "Use it to launch, see and click through GUI and macOS apps (including Autopilot's own native app)",
+            "/Volumes/My Shared Files/worktree",
+            "an app, bundle or executable from this checkout",
+            "cmd+q|return|…",
+            format!("At most {MACOS_GUEST_LIMIT} macOS desktops run on one Mac at once; when the limit is reached `start` says so."),
+        ),
+    }
+}
+
+/// `desktopPrompt`: what an engineering run with the desktop tool is told.
+pub fn desktop_prompt(kind: DesktopKind) -> String {
+    let (what, use_it, share, open, keys, limit) = kind_brief(kind);
+    let linux = kind.is_linux();
+    format!(
+        r#"
+
+## Test in a virtual desktop
+
+This project runs apps under test in a virtual desktop: {a0}. {a1} instead of the user's screen. Never open windows, move the pointer or type on the user's own desktop; if the desktop cannot start, say so and stop there rather than falling back to the user's computer.{a2}
+
+    autopilot desktop start                    boot it (the first start prepares the image; status shows progress)
+    autopilot desktop open <path> [-- args…]   open {a3} inside it
+    autopilot desktop screenshot [--out f.png] capture its screen; publish it with autopilot image add
+    autopilot desktop click <x> <y> [--right] [--double]   coordinates in the screenshot's pixels
+    autopilot desktop type "<text>"   ·   autopilot desktop key <{a4}>
+    autopilot desktop exec -- <command>        run a shell command inside it
+    autopilot desktop status   ·   autopilot desktop stop
+
+The checkout is shared into the desktop read-only at {a5}, and `open` copies what you name out of it. A server the app needs must listen on an address the desktop can reach (`status` names this computer's address as seen from inside); 127.0.0.1 inside the desktop is the desktop itself. {a6} {a7}"#,
+        a0 = what,
+        a1 = use_it,
+        a2 = if linux { " It runs Linux: build the app for Linux (inside the desktop with `exec`, or in this checkout when it targets Linux) — a macOS-only app needs the project's desktop set to macOS." } else { "" },
+        a3 = open,
+        a4 = keys,
+        a5 = share,
+        a6 = limit,
+        a7 = if linux {
+            "When this run ends the desktop is suspended and kept for the user, who opens it from the workstream to try what you built: leave the finished app open in it (`autopilot desktop open`) and do not `stop` the desktop. A kept desktop is deleted when the workstream is merged, archived or discarded; take the screenshots you need before you finish."
+        } else {
+            "The desktop is deleted when this run ends, whatever happens, so take the screenshots you need before you finish."
+        },
+    )
 }
 
 #[cfg(test)]

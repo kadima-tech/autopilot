@@ -1,8 +1,8 @@
 //! Harness profiles (accounts): their settings, and creating, editing and
-//! deleting one. Port of `apps/api/src/domain/harness-profiles.ts` except
-//! importing a profile from a config folder (`harness.profile.import`), which
-//! reads the TypeScript API's own machine and stays there with
-//! `profilePayload`.
+//! deleting one, and what a lease carries of one (`profilePayload`). Port of
+//! `apps/api/src/domain/harness-profiles.ts` except importing a profile from
+//! a config folder (`harness.profile.import`), which reads the TypeScript
+//! API's own machine and stays there.
 
 use std::collections::HashMap;
 
@@ -197,6 +197,21 @@ pub async fn update_settings(db: &PgPool, profile_id: &str, settings: &Map<Strin
 pub async fn delete_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<bool> {
     let deleted = sqlx::query("delete from harness_profiles where id = $1").bind(profile_id).execute(db).await?;
     Ok(deleted.rows_affected() > 0)
+}
+
+/// `profilePayload`: what a worker needs to materialise this profile for a run.
+pub async fn profile_payload(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<Value>> {
+    let Some(row) = load(db, profile_id).await? else { return Ok(None) };
+    let config = row.try_get::<Option<Value>, _>("config")?.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);
+    let settings = row.try_get::<Option<Value>, _>("settings")?.map(|value| crate::db::stored_json(&value));
+    Ok(Some(json!({
+        "configDirEnv": row.try_get::<Option<String>, _>("config_dir_env")?,
+        "subdir": config.get("subdir").filter(|value| !value.is_null()).cloned().unwrap_or(Value::Null),
+        "files": config.get("files").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| json!({})),
+        "settings": settings.filter(|value| !value.is_null()).unwrap_or_else(|| json!({})),
+        "harnessId": row.try_get::<String, _>("harness_id")?,
+        "sourcePath": row.try_get::<Option<String>, _>("source_path")?,
+    })))
 }
 
 #[cfg(test)]

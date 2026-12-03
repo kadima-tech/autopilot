@@ -483,6 +483,11 @@ fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
     catalog().iter().find(|container| container.view.as_deref() == Some(view)).map(|container| container.id.as_str())
 }
 
+/// Whether the container a node names emits `event` (`nodeContainer(node)?.emits.includes(event)`).
+pub fn node_emits(node: &ProjectWorkflowNode, event: &str) -> bool {
+    node_agent(node).and_then(container_by_id).is_some_and(|container| container.emits.iter().any(|emitted| emitted == event))
+}
+
 /// Where an event goes. See `routeWorkflowEvent` in the TypeScript module.
 pub struct WorkflowDelivery<'a> {
     /// The node it was sent from: the link's other end, or none at the entry.

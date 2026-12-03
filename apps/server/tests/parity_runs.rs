@@ -32,9 +32,16 @@ fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
                 .collect(),
         ),
         Value::Array(items) => Value::Array(items.iter().map(|item| mask(item, base, data_dir)).collect()),
-        Value::String(text) => json!(text.replace(base, "<server>").replace(data_dir, "<data>")),
+        Value::String(text) => json!(wall_clock(&text.replace(base, "<server>").replace(data_dir, "<data>"))),
         other => other.clone(),
     }
+}
+
+/// A pause's wording names the minute it continues at, which moves with the clock.
+fn wall_clock(text: &str) -> String {
+    static MINUTE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC").unwrap());
+    MINUTE.replace_all(text, "<minute> UTC").into_owned()
 }
 
 struct Transcript {
@@ -239,6 +246,124 @@ async fn a_worker_sees_the_same_hub_whichever_side_holds_its_socket() {
         );
     }
     assert_eq!(typescript.len(), rust.len());
+}
+
+/// The rows a full workstream run leaves, without generated ids or clocks.
+async fn full_run_rows(db: &PgPool) -> Value {
+    json!({
+        "runs": rows_json(db, "select status, runtime_id, branch, worktree_path, base_sha, error, summary, billing_mode, billing_label, billing_source, attempt, waiting
+                                 from runs where workstream_id = 'ws_full' order by created_at").await,
+        "leases": rows_json(db, "select l.runtime_id, l.epoch, l.status, l.git is null as shared from leases l join runs r on r.id = l.run_id where r.workstream_id = 'ws_full' order by l.created_at").await,
+        "worktrees": rows_json(db, "select path, branch, base_ref, status from worktrees where workstream_id = 'ws_full' order by created_at").await,
+        "sessions": rows_json(db, "select harness_session_id, resumable from sessions where workstream_id = 'ws_full'").await,
+        "checkpoints": rows_json(db, "select c.branch, c.worktree_path, c.base_sha, c.head_sha, c.safe_point, c.resume_session_id from run_checkpoints c join runs r on r.id = c.run_id where r.workstream_id = 'ws_full' order by r.created_at").await,
+        "snapshots": rows_json(db, "select task_snapshot, context_snapshot from runs where workstream_id = 'ws_full' order by created_at").await,
+        "events": rows_json(db, "select type, actor_id, payload from events where workstream_id = 'ws_full' order by seq").await,
+        "workstream": rows_json(db, "select status, head_sha, workspace_mode from workstreams where id = 'ws_full'").await,
+    })
+}
+
+/// A run on a real repository from lease to completion, a message queued
+/// while it worked becoming the next run, and that run pausing on a usage
+/// limit, against one control plane.
+async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+    use support::git::{commit, git};
+    let database = Database::open().await.expect("pnpm install first");
+    let data_dir = database.data_dir();
+    let source = data_dir.join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    git(&source, &["init", "-q", "-b", "main"]);
+    let base_sha = commit(&source, "README.md", "hello\n", "Initial commit");
+    std::fs::create_dir_all(data_dir.join("repos")).unwrap();
+    let mirror = data_dir.join("repos/repo_full.git");
+    git(&data_dir, &["clone", "-q", "--bare", source.to_str().unwrap(), mirror.to_str().unwrap()]);
+
+    let server = start_with(&data_dir, &database.url, envs).await;
+    let db = database.pool().await;
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')".to_string(),
+        format!(
+            "insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_full', 'proj_parity', 'full', '{}', '{}')",
+            mirror.display(),
+            source.display()
+        ),
+        "insert into workstreams (id, project_id, repo_id, title, branch, base_branch, repo_ready) values ('ws_full', 'proj_parity', 'repo_full', 'Full run', 'feature/full', 'main', true)".into(),
+        "insert into tasks (id, workstream_id, title, objective) values ('task_full', 'ws_full', 'Make it full', 'Write the full file')".into(),
+    ] {
+        sqlx::query(&statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    sqlx::query("insert into runs (id, task_id, workstream_id, adapter, status) values ('run_full', 'task_full', 'ws_full', 'scripted', 'queued')").execute(&db).await.unwrap();
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(&db).await.unwrap();
+    let lease = worker.until(Some("lease")).await;
+    t.step("leased on its repository", &mut worker, full_run_rows(&db).await);
+
+    let fenced = fence(&lease);
+    let event = |kind: &str, payload: Value| with(&fenced, json!({ "type": "event", "event": { "type": kind, "payload": payload } }));
+    // One at a time: the TypeScript hub handles a worker's frames concurrently, so their stored order is only fixed by waiting.
+    for (kind, payload) in [
+        ("run.started", json!({ "adapter": "scripted", "model": "", "baseSha": base_sha })),
+        ("session.started", json!({ "sessionId": "harness-session-1", "resumable": true })),
+        ("run.progress", json!({ "message": "writing the file" })),
+    ] {
+        worker.send(event(kind, payload)).await;
+        wait_for(&db, &format!("select exists (select 1 from events where workstream_id = 'ws_full' and type = '{kind}')")).await;
+    }
+    sqlx::query(
+        "insert into events (workstream_id, type, payload, actor_id, chat_surface, chat_id)
+         values ('ws_full', 'user.message', '{\"text\":\"Also mention it in the README\"}', 'user', 'workstream', 'ws_full')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let home = std::path::PathBuf::from(lease["workspace"]["path"].as_str().unwrap());
+    commit(&home, "full.txt", "full\n", "Write the full file");
+    worker.send(with(&fenced, json!({ "type": "complete", "status": "completed", "summary": "Wrote it" }))).await;
+    let next = worker.until(Some("lease")).await;
+    t.step("completed, fast-forwarded, and the queued message leased", &mut worker, full_run_rows(&db).await);
+
+    let fenced = fence(&next);
+    worker
+        .send(with(&fenced, json!({ "type": "complete", "status": "failed", "error": "You've hit your usage limit. Try again later." })))
+        .await;
+    wait_for(&db, "select exists (select 1 from events where workstream_id = 'ws_full' and type = 'run.paused')").await;
+    tokio::time::sleep(SETTLE).await;
+    t.step("the next run pauses on a usage limit", &mut worker, full_run_rows(&db).await);
+
+    let steps = t.steps;
+    drop(server);
+    db.close().await;
+    database.close().await;
+    steps
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_run_is_the_same_whichever_side_runs_its_lifecycle() {
+    if Database::open().await.is_none() {
+        return;
+    }
+    let typescript = full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let mut sides = vec![("rust hub, TypeScript grant", full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "rust")]).await)];
+    for stream in ["typescript", "rust"] {
+        let envs = [("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", stream)];
+        sides.push((if stream == "rust" { "all rust" } else { "rust lifecycle" }, full_run_transcript(&envs).await));
+    }
+    for (name, steps) in &sides {
+        for (expected, actual) in typescript.iter().zip(steps) {
+            assert_eq!(
+                expected,
+                actual,
+                "{name}: step {} differs\n typescript: {}\n {name}: {}",
+                expected["step"],
+                serde_json::to_string_pretty(expected).unwrap(),
+                serde_json::to_string_pretty(actual).unwrap()
+            );
+        }
+        assert_eq!(typescript.len(), steps.len(), "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

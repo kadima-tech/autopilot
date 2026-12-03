@@ -1,6 +1,7 @@
 //! `autopilot repo switch`: an engineering agent that finds its checkout is
 //! the wrong repository of its project asks to move the work. Port of
-//! `projectRepos`, `checkRepoSwitch` and `repoSwitchAccepted` in
+//! `projectRepos`, `repoSwitchOffered`, `repoSwitchPrompt` (the run brief),
+//! `checkRepoSwitch` and `repoSwitchAccepted` in
 //! `apps/api/src/domain/repo-switch.ts`; applying the switch when the run ends
 //! stays there with the run's completion.
 
@@ -10,10 +11,12 @@ use serde_json::{Map, Value};
 use sqlx::PgPool;
 
 const REPO_SWITCH_REASON_MAX: usize = 1000;
+pub const REPO_SWITCH_COMMAND: &str = "autopilot repo switch";
 
 pub struct ProjectRepo {
     pub id: String,
     pub name: String,
+    pub remote_url: Option<String>,
 }
 
 /// What a run recorded, stored on `runs.repo_switch`.
@@ -30,11 +33,50 @@ pub struct RepoSwitchRequest {
 
 /// The project's repositories, in the order the project lists them.
 pub async fn project_repos(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<ProjectRepo>> {
-    let rows: Vec<(String, String)> = sqlx::query_as("select id, name from repos where project_id = $1 order by sort_order asc, created_at asc")
-        .bind(project_id)
-        .fetch_all(db)
-        .await?;
-    Ok(rows.into_iter().map(|(id, name)| ProjectRepo { id, name }).collect())
+    let rows: Vec<(String, String, Option<String>)> =
+        sqlx::query_as("select id, name, remote_url from repos where project_id = $1 order by sort_order asc, created_at asc")
+            .bind(project_id)
+            .fetch_all(db)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, remote_url)| ProjectRepo { id, name, remote_url: remote_url.filter(|url| !url.is_empty()) })
+        .collect())
+}
+
+/// Only a project with another repository to move to offers the switch.
+pub fn repo_switch_offered(repos: &[ProjectRepo], current_repo_id: Option<&str>) -> bool {
+    repos.len() > 1 && repos.iter().any(|repo| Some(repo.id.as_str()) != current_repo_id)
+}
+
+/// The brief section naming this run's repository, the project's others and
+/// how to move; empty when there is nowhere to go.
+pub fn repo_switch_prompt(repos: &[ProjectRepo], current_repo_id: Option<&str>) -> String {
+    if !repo_switch_offered(repos, current_repo_id) {
+        return String::new();
+    }
+    let lines: Vec<String> = repos
+        .iter()
+        .map(|repo| {
+            let remote = repo.remote_url.as_deref().map(|url| format!(" ({url})")).unwrap_or_default();
+            let current = if Some(repo.id.as_str()) == current_repo_id { " — this checkout" } else { "" };
+            format!("- {}{remote}{current}", repo.name)
+        })
+        .collect();
+    format!(
+        "\n\n## Repositories
+
+This project has several repositories. This run's checkout is the one marked below.
+
+{}
+
+If the ticket targets another of these repositories, do not work around it and do not record discovery as blocked for it. Move the ticket instead:
+
+    {REPO_SWITCH_COMMAND} <repository name> --reason \"<why this checkout is the wrong one>\"
+
+Then stop without changing anything: this run opens no pull request, its workstream is closed, and the ticket starts again in that repository. If the repository the ticket needs is not listed, record discovery as blocked and name it.",
+        lines.join("\n")
+    )
 }
 
 fn find_project_repo<'a>(repos: &'a [ProjectRepo], wanted: &str) -> Option<&'a ProjectRepo> {
@@ -99,7 +141,7 @@ mod tests {
 
     #[test]
     fn a_switch_names_another_repository_and_is_refused_when_it_cannot_be_a_clean_move() {
-        let repos = vec![ProjectRepo { id: "repo_hub".into(), name: "open-gta2".into() }, ProjectRepo { id: "repo_launcher".into(), name: "lan-launcher".into() }];
+        let repos = vec![ProjectRepo { id: "repo_hub".into(), name: "open-gta2".into(), remote_url: None }, ProjectRepo { id: "repo_launcher".into(), name: "lan-launcher".into(), remote_url: Some("git@forge.test:o/l.git".into()) }];
         let object = |value: Value| value.as_object().unwrap().clone();
         let (run, ws) = (object(json!({ "mode": "work", "repo_switch": null })), object(json!({ "repo_id": "repo_hub", "pr_url": null })));
         let request = check_repo_switch(&object(json!({ "repo": "LAN-Launcher", "reason": " the launcher " })), &repos, &run, &ws).unwrap();
@@ -109,5 +151,11 @@ mod tests {
         assert!(refused(json!({ "mode": "conflict_fix" }), json!({ "repo_id": "repo_hub" })).contains("conflict-fix run"));
         assert!(refused(json!({}), json!({ "repo_id": "repo_hub", "pr_url": "https://forge.test/pr/1" })).contains("already has a pull request"));
         assert!(refused(json!({ "repo_switch": { "repoId": "repo_launcher" } }), json!({})).contains("already asked"));
+        assert!(repo_switch_offered(&repos, Some("repo_hub")) && !repo_switch_offered(&repos[..1], Some("repo_launcher")));
+        let prompt = repo_switch_prompt(&repos, Some("repo_hub"));
+        assert!(prompt.starts_with("\n\n## Repositories\n\nThis project has several repositories."));
+        assert!(prompt.contains("- open-gta2 — this checkout\n- lan-launcher (git@forge.test:o/l.git)\n"));
+        assert!(prompt.contains("    autopilot repo switch <repository name> --reason \"<why this checkout is the wrong one>\"\n"));
+        assert_eq!(repo_switch_prompt(&repos[..1], Some("repo_hub")), "");
     }
 }

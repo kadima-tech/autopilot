@@ -3,16 +3,18 @@
 //! `oauth.disconnect` commands. Port of `apps/api/src/domain/project-mcps.ts`.
 //! Credentials are never part of a server row: each is a configuration request
 //! in the project's PM conversation (`configuration.rs`), and this module only
-//! reports whether each one is stored. What a run is leased, the PM's
-//! `save_mcp` proposal and the OAuth sign-in stay in TypeScript with their
-//! callers, which still use the TypeScript copy.
+//! reports whether each one is stored. What a workstream run is leased
+//! (`leaseProjectMcp`) and the workers' reports (`mcpReportsFrom`,
+//! `recordProjectMcpReport`) are here for the Rust grant; renewing an OAuth
+//! token close to expiry, the PM's `save_mcp` proposal and the OAuth sign-in
+//! stay in TypeScript with their callers, which still use the TypeScript copy.
 
 use std::collections::HashSet;
 
 use autopilot_contracts::configuration::{ConfigurationRequestView, ConfigurationScope};
 use autopilot_contracts::harnesses::harness_definitions;
 use autopilot_contracts::project_mcps::{
-    project_mcp_credential_key, project_mcp_problem, project_mcp_status, ProjectMcpAgentView, ProjectMcpAuth, ProjectMcpCredential,
+    project_mcp_credential_key, project_mcp_oauth_key, project_mcp_problem, ProjectMcpStatus, project_mcp_status, ProjectMcpAgentView, ProjectMcpAuth, ProjectMcpCredential,
     ProjectMcpCredentialView, ProjectMcpFields, ProjectMcpOAuthView, ProjectMcpTransport, ProjectMcpView, ProjectMcpsView,
     PROJECT_MCP_PM_AGENT,
 };
@@ -386,4 +388,141 @@ pub async fn request_project_mcp_credential(
         scope: ConfigurationScope::Project,
     };
     Ok(create_configuration_request(tx, &request).await?.map(|(request, _)| request))
+}
+
+const REPORT_MAX: usize = 300;
+const RENEW_MARGIN_MS: f64 = 5.0 * 60.0 * 1000.0;
+
+/// `loadConfigurationValue` at project scope.
+async fn project_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
+    let config: Option<Value> = sqlx::query_scalar(
+        "select config from project_integrations
+          where project_id = $1 and provider = $2 and name = $3 and enabled = true
+          order by created_at asc limit 1",
+    )
+    .bind(project_id)
+    .bind(CONFIG_PROVIDER)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(config.and_then(|config| stored_value(&crate::db::stored_json(&config)).map(str::to_string)))
+}
+
+/// `mcpAccessToken` without its renewal: the stored token while it has not
+/// expired. One close to expiry is renewed by the TypeScript API's timer
+/// (`renewMcpOAuthTokens`), not here.
+async fn mcp_access_token(tx: &mut PgConnection, project_id: &str, mcp_id: &str) -> sqlx::Result<Option<String>> {
+    let Some(value) = project_value(tx, project_id, &project_mcp_oauth_key(mcp_id)).await? else { return Ok(None) };
+    let Ok(record) = serde_json::from_str::<Value>(&value) else { return Ok(None) };
+    if !autopilot_contracts::js::truthy(record.get("client")) {
+        return Ok(None);
+    }
+    let Some(token) = record.get("accessToken").and_then(Value::as_str) else { return Ok(None) };
+    let now = Utc::now().timestamp_millis() as f64;
+    Ok(match record.get("expiresAt").and_then(Value::as_f64) {
+        Some(expires) if expires - now <= RENEW_MARGIN_MS && expires <= now => None,
+        _ => Some(token.to_string()),
+    })
+}
+
+/// `leaseProjectMcp`: the servers one run may start, credentials sealed to
+/// the runtime that claimed it. `None` when the project manages no servers,
+/// so the harness keeps its own configuration.
+pub async fn lease_project_mcp(db: &sqlx::PgPool, project_id: Option<&str>, agent: &str, public_key: Option<&str>) -> anyhow::Result<Option<Value>> {
+    let Some(project_id) = project_id.filter(|id| !id.is_empty()) else { return Ok(None) };
+    let mut tx = db.acquire().await?;
+    let manages: Option<i32> = sqlx::query_scalar("select 1 as one from project_mcp_servers where project_id = $1 limit 1")
+        .bind(project_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if manages.is_none() {
+        return Ok(None);
+    }
+    let listed = list_project_mcps(&mut tx, project_id).await?.map(|view| view.servers).unwrap_or_default();
+    let mut servers = Vec::new();
+    let mut secrets = serde_json::Map::new();
+    for (index, mcp) in listed.iter().enumerate() {
+        if !mcp.access.iter().any(|key| key == agent) || matches!(mcp.status, ProjectMcpStatus::MissingCredentials | ProjectMcpStatus::NeedsSignIn) {
+            continue;
+        }
+        let oauth = mcp.auth == ProjectMcpAuth::Oauth;
+        if (!mcp.credentials.is_empty() || oauth) && public_key.is_none() {
+            continue;
+        }
+        let mut env = Vec::new();
+        if oauth {
+            let Some(token) = mcp_access_token(&mut tx, project_id, &mcp.id).await? else { continue };
+            let secret = format!("AUTOPILOT_MCP_{}_OAUTH_TOKEN", index + 1);
+            secrets.insert(secret.clone(), Value::String(token));
+            env.push(json!({ "name": secret, "secret": secret }));
+        }
+        let mut complete = true;
+        for credential in &mcp.credentials {
+            let Some(value) = project_value(&mut tx, project_id, &project_mcp_credential_key(&mcp.id, &credential.env_var)).await? else {
+                complete = false;
+                break;
+            };
+            let secret = format!("AUTOPILOT_MCP_{}_{}", index + 1, credential.env_var.to_uppercase());
+            secrets.insert(secret.clone(), Value::String(value));
+            env.push(json!({ "name": credential.env_var, "secret": secret }));
+        }
+        if !complete {
+            continue;
+        }
+        let mut server = serde_json::Map::new();
+        server.insert("id".into(), json!(mcp.id));
+        server.insert("name".into(), json!(mcp.name));
+        server.insert("transport".into(), json!(mcp.transport.as_str()));
+        if let Some(command) = mcp.command.as_ref().filter(|command| !command.is_empty()) {
+            server.insert("command".into(), json!(command));
+        }
+        server.insert("args".into(), json!(mcp.args));
+        if let Some(url) = mcp.url.as_ref().filter(|url| !url.is_empty()) {
+            server.insert("url".into(), json!(url));
+        }
+        server.insert("env".into(), Value::Array(env));
+        servers.push(Value::Object(server));
+    }
+    let mut lease = serde_json::Map::new();
+    lease.insert("servers".into(), Value::Array(servers));
+    if let (false, Some(key)) = (secrets.is_empty(), public_key) {
+        let plaintext = serde_json::to_vec(&Value::Object(secrets))?;
+        // `sealBytesForRecipient` rejects a key it cannot parse, and the lease then fails as in TypeScript.
+        let sealed = autopilot_contracts::harness_credentials::seal_bytes_for_recipient(&plaintext, key, None).map_err(anyhow::Error::msg)?;
+        lease.insert("secrets".into(), serde_json::to_value(sealed)?);
+    }
+    Ok(Some(Value::Object(lease)))
+}
+
+/// `mcpReportsFrom`: the servers a worker reported starting, from a raw `run.progress` payload's `mcp` list.
+pub fn mcp_reports_from(payload: &Value) -> Option<Vec<(String, Option<String>)>> {
+    let raw = payload.get("mcp")?.as_array()?;
+    Some(
+        raw.iter()
+            .filter_map(|entry| {
+                let id = entry.get("id")?.as_str()?.to_string();
+                let error = entry.get("error").and_then(Value::as_str).map(autopilot_contracts::js::trim).filter(|error| !error.is_empty()).map(str::to_string);
+                Some((id, error))
+            })
+            .collect(),
+    )
+}
+
+/// `recordProjectMcpReport`: an error makes a server unavailable; none clears it. True when a server changed.
+pub async fn record_project_mcp_report(db: &sqlx::PgPool, project_id: &str, reports: &[(String, Option<String>)]) -> sqlx::Result<bool> {
+    let mut changed = false;
+    for (id, error) in reports {
+        let error = error.as_deref().map(|error| autopilot_contracts::js::slice(error, 0, REPORT_MAX));
+        let updated: Option<String> = sqlx::query_scalar(
+            "update project_mcp_servers set last_error = $3, last_checked_at = now()
+              where id = $1 and project_id = $2 returning id",
+        )
+        .bind(id)
+        .bind(project_id)
+        .bind(error)
+        .fetch_optional(db)
+        .await?;
+        changed |= updated.is_some();
+    }
+    Ok(changed)
 }

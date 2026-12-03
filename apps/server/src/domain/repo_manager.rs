@@ -7,7 +7,10 @@
 //! TypeScript `RepoManager` takes too, so the two processes never write one
 //! mirror at once. A fetch or clone carries the forge's credential, which only
 //! the TypeScript API's forge plugin has (`providers::forge_git_env`). The
-//! checkout writes (worktrees, resets, commits) stay TypeScript, with the runs.
+//! checkout writes a workstream lease and its completion make (`resetTo`,
+//! `commitAll`, `mergeFastForward`, the completion's diff reads and
+//! `checkMerge`) are here too, for the Rust run lifecycle; the TypeScript
+//! `RepoManager` keeps its copies for the runs it still owns.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -110,7 +113,7 @@ pub async fn git_with(args: &[&str], extra_env: &[(String, String)], timeout_ms:
     })
 }
 
-async fn run_git(args: &[&str], extra_env: &[(String, String)]) -> Result<String, Failure> {
+fn git_command(args: &[&str], extra_env: &[(String, String)]) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
     command.args(args).envs(extra_env.iter().map(|(name, value)| (name, value))).env("GIT_TERMINAL_PROMPT", "0");
     for (name, default) in [
@@ -122,6 +125,11 @@ async fn run_git(args: &[&str], extra_env: &[(String, String)]) -> Result<String
         command.env(name, std::env::var_os(name).unwrap_or_else(|| default.into()));
     }
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    command
+}
+
+async fn run_git(args: &[&str], extra_env: &[(String, String)]) -> Result<String, Failure> {
+    let mut command = git_command(args, extra_env);
     let mut child = command.spawn().map_err(|err| Failure::Message(format!("spawn git ENOENT: {err}")))?;
     let (stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
     let ((out, out_over), (err, err_over)) = tokio::join!(read_capped(stdout), read_capped(stderr));
@@ -349,6 +357,158 @@ impl Mirrors<'_> {
         })
         .await
     }
+
+    /// `resetTo`: the workstream's worktree on its branch, at the branch tip,
+    /// clean. With `keep`, what an interrupted attempt left uncommitted is
+    /// committed under that subject first; answers the kept commit.
+    pub async fn reset_to(&self, mirror: &Path, worktree: &Path, branch: &str, keep: Option<&str>) -> Result<Option<String>, WriteError> {
+        self.locked(mirror, async {
+            if let Some(parent) = worktree.parent() {
+                tokio::fs::create_dir_all(parent).await.map_err(|err| WriteError::Failed(err.to_string()))?;
+            }
+            let present = git(&at(worktree, &["rev-parse", "--git-dir"])).await.is_ok();
+            let kept = match keep.filter(|subject| present && !subject.is_empty()) {
+                Some(subject) => keep_leftovers(worktree, branch, subject).await,
+                None => None,
+            };
+            let worktree_arg = worktree.to_string_lossy();
+            if !present {
+                if has_ref(mirror, &format!("refs/heads/{branch}")).await {
+                    git(&at(mirror, &["worktree", "add", "--force", &worktree_arg, branch])).await?;
+                } else {
+                    git(&at(mirror, &["worktree", "add", "-b", branch, &worktree_arg, "HEAD"])).await?;
+                }
+            }
+            git(&at(worktree, &["checkout", "--force", branch])).await?;
+            git(&at(worktree, &["reset", "--hard", "HEAD"])).await?;
+            // Ignored paths (the .autopilot scratch area) are left alone.
+            git(&at(worktree, &["clean", "-fd", "--quiet"])).await?;
+            Ok(kept)
+        })
+        .await
+    }
+}
+
+/// `keepLeftovers`: commit an interrupted attempt's uncommitted work when the
+/// worktree is on the branch and holds no merge in progress. Best-effort.
+async fn keep_leftovers(worktree: &Path, branch: &str, subject: &str) -> Option<String> {
+    if current_branch(worktree).await.ok()? != branch {
+        return None;
+    }
+    let merging = git(&at(worktree, &["rev-parse", "-q", "--verify", "MERGE_HEAD"])).await.unwrap_or_default();
+    if !merging.is_empty() || !git(&at(worktree, &["ls-files", "--unmerged"])).await.ok()?.is_empty() {
+        return None;
+    }
+    commit_all(worktree, subject).await.ok().flatten().map(|commit| commit.sha)
+}
+
+/// `baseRefFor`: the fetched tracking ref with a remote, else the mirror's own branch.
+pub fn base_ref_for(remote_url: Option<&str>, base_branch: &str) -> String {
+    if remote_url.is_some_and(|url| !js_trim(url).is_empty()) {
+        format!("refs/remotes/origin/{base_branch}")
+    } else {
+        format!("refs/heads/{base_branch}")
+    }
+}
+
+/// `deleteRef`; a ref that is not there is not an error.
+pub async fn delete_ref(repo: &Path, reference: &str) {
+    drop(git(&at(repo, &["update-ref", "-d", reference])).await);
+}
+
+pub async fn current_branch(worktree: &Path) -> Result<String, String> {
+    git(&at(worktree, &["rev-parse", "--abbrev-ref", "HEAD"])).await
+}
+
+/// What `commitAll` committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub sha: String,
+    pub subject: String,
+    pub files: Vec<String>,
+}
+
+/// `commitAll`: everything in the worktree as one commit; none when nothing changed.
+pub async fn commit_all(worktree: &Path, message: &str) -> Result<Option<Commit>, String> {
+    git(&at(worktree, &["add", "-A"])).await?;
+    if git(&at(worktree, &["status", "--porcelain"])).await?.is_empty() {
+        return Ok(None);
+    }
+    git(&at(worktree, &["commit", "-m", message])).await?;
+    let sha = git(&at(worktree, &["rev-parse", "HEAD"])).await?;
+    let subject = git(&at(worktree, &["log", "-1", "--format=%s"])).await?;
+    let files = git(&at(worktree, &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "HEAD~1"]))
+        .await?
+        .split('\n')
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    Ok(Some(Commit { sha, subject, files }))
+}
+
+/// `mergeFastForward`: inside a live worktree, so its index and HEAD stay coherent; answers the new head.
+pub async fn merge_fast_forward(worktree: &Path, source_ref: &str) -> Result<String, String> {
+    git(&at(worktree, &["merge", "--ff-only", source_ref])).await?;
+    git(&at(worktree, &["rev-parse", "HEAD"])).await
+}
+
+/// `diffStat`: the counts of `base..head`.
+pub async fn diff_stat(repo: &Path, base: &str, head: &str) -> Result<DiffStat, String> {
+    Ok(parse_shortstat(&git(&at(repo, &["diff", "--shortstat", &format!("{base}..{head}")])).await?))
+}
+
+/// `branchDiffStat`: what a branch changed since it left its base, from the fetched base when there is one.
+pub async fn branch_diff_stat(repo: &Path, base_branch: &str, head: &str) -> Result<DiffStat, String> {
+    let fetched = format!("refs/remotes/origin/{base_branch}");
+    let base = if has_ref(repo, &fetched).await { fetched } else { base_branch.to_string() };
+    Ok(parse_shortstat(&git(&at(repo, &["diff", "--shortstat", &format!("{base}...{head}")])).await?))
+}
+
+/// `diffNames`: the paths `base..head` changed.
+pub async fn diff_names(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    let out = git(&at(repo, &["diff", "--name-only", &format!("{base}..{head}")])).await?;
+    Ok(out.split('\n').filter(|line| !line.is_empty()).map(str::to_string).collect())
+}
+
+/// What `checkMerge` decided: `conflict` is none when git could not tell, with its words in `detail`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeCheck {
+    pub conflict: Option<bool>,
+    pub detail: Option<String>,
+}
+
+/// `checkMerge`: whether `head_ref` merges cleanly into `base_ref`. A head
+/// containing the base tip is mergeable without a trial merge; otherwise
+/// the trial merge runs, once more if git failed for a reason other than a
+/// conflict (exit 1).
+pub async fn check_merge(repo: &Path, base_ref: &str, head_ref: &str) -> MergeCheck {
+    for reference in [base_ref, head_ref] {
+        if rev_parse(repo, reference).await.is_err() {
+            return MergeCheck { conflict: None, detail: Some(format!("{reference} does not exist in the mirror")) };
+        }
+    }
+    if is_ancestor(repo, base_ref, head_ref).await {
+        return MergeCheck { conflict: Some(false), detail: None };
+    }
+    let mut detail = String::new();
+    for _ in 0..2 {
+        let mut command = git_command(&at(repo, &["merge-tree", "--write-tree", "--quiet", base_ref, head_ref]), &[]);
+        match command.output().await {
+            Ok(output) if output.status.success() => return MergeCheck { conflict: Some(false), detail: None },
+            Ok(output) if output.status.code() == Some(1) => return MergeCheck { conflict: Some(true), detail: None },
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+                let words = if stderr.is_empty() {
+                    format!("Command failed: git -C {} merge-tree --write-tree --quiet {base_ref} {head_ref}\n", repo.display())
+                } else {
+                    stderr
+                };
+                detail = autopilot_contracts::js::slice(js_trim(&words), 0, 400);
+            }
+            Err(err) => detail = autopilot_contracts::js::slice(js_trim(&format!("spawn git ENOENT: {err}")), 0, 400),
+        }
+    }
+    MergeCheck { conflict: None, detail: Some(detail) }
 }
 
 async fn remove_all(path: &Path) {
@@ -465,5 +625,54 @@ mod tests {
         let rows = parse_numstat("1\t2\ta.txt\n-\t-\tbin.png");
         assert_eq!((rows[0].additions, rows[0].deletions, rows[0].path.as_str()), (1, 2, "a.txt"));
         assert_eq!((rows[1].additions, rows[1].deletions), (0, 0));
+    }
+
+    #[test]
+    fn base_ref_prefers_the_fetched_ref_with_a_remote() {
+        assert_eq!(base_ref_for(Some(" https://example.test/a.git "), "main"), "refs/remotes/origin/main");
+        assert_eq!(base_ref_for(Some("  "), "main"), "refs/heads/main");
+        assert_eq!(base_ref_for(None, "dev"), "refs/heads/dev");
+    }
+
+    async fn write(dir: &Path, name: &str, text: &str) {
+        tokio::fs::write(dir.join(name), text).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn checkout_writes_commit_merge_and_check_as_the_typescript_side_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        tokio::fs::create_dir_all(&repo).await.unwrap();
+        git(&at(&repo, &["init", "-q", "-b", "main"])).await.unwrap();
+        assert_eq!(commit_all(&repo, "empty").await.unwrap(), None);
+        write(&repo, "a.txt", "one\n").await;
+        let first = commit_all(&repo, "first").await;
+        // `diff-tree HEAD HEAD~1` has no parent on the root commit, as in TypeScript.
+        assert!(first.is_err());
+        git(&at(&repo, &["checkout", "-q", "-b", "work"])).await.unwrap();
+        write(&repo, "a.txt", "two\n").await;
+        let commit = commit_all(&repo, "change a").await.unwrap().unwrap();
+        assert_eq!((commit.subject.as_str(), commit.files.as_slice()), ("change a", &["a.txt".to_string()][..]));
+        assert_eq!(current_branch(&repo).await.unwrap(), "work");
+        assert_eq!(diff_names(&repo, "main", "work").await.unwrap(), ["a.txt"]);
+        let stat = diff_stat(&repo, "main", "work").await.unwrap();
+        assert_eq!((stat.files, stat.additions, stat.deletions), (1, 1, 1));
+
+        assert_eq!(check_merge(&repo, "main", "work").await, MergeCheck { conflict: Some(false), detail: None });
+        git(&at(&repo, &["checkout", "-q", "main"])).await.unwrap();
+        write(&repo, "a.txt", "three\n").await;
+        commit_all(&repo, "conflicting").await.unwrap();
+        assert_eq!(check_merge(&repo, "main", "work").await.conflict, Some(true));
+        let missing = check_merge(&repo, "main", "nope").await;
+        assert_eq!(missing, MergeCheck { conflict: None, detail: Some("nope does not exist in the mirror".into()) });
+
+        git(&at(&repo, &["checkout", "-q", "work"])).await.unwrap();
+        assert!(merge_fast_forward(&repo, "main").await.is_err());
+        write(&repo, "b.txt", "left over\n").await;
+        let kept = keep_leftovers(&repo, "work", "Interrupted: task").await.unwrap();
+        assert_eq!(git(&at(&repo, &["log", "-1", "--format=%s"])).await.unwrap(), "Interrupted: task");
+        assert_eq!(rev_parse(&repo, "HEAD").await.unwrap(), kept);
+        assert_eq!(keep_leftovers(&repo, "main", "Interrupted: task").await, None);
+        delete_ref(&repo, "refs/autopilot/runs/none").await;
     }
 }

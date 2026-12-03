@@ -1,6 +1,7 @@
 //! Attached images: validating and storing the ones a task starts with or a
-//! run publishes, and reading one back. Port of `prepareAttachments`,
-//! `insertAttachments` and `readAttachment` in
+//! run publishes, reading one back, and the ones a lease hands its worker.
+//! Port of `prepareAttachments`, `insertAttachments`, `readAttachment`,
+//! `attachmentMetadata`, `runInputAttachmentIds` and `attachmentPayloads` in
 //! `apps/api/src/domain/attachments.ts`, and `withTicketImages` from
 //! `ticket-images.ts`. The bytes live in a content-addressed store under
 //! `DATA_DIR/attachments`. The TypeScript API keeps its copies for the
@@ -182,6 +183,7 @@ pub async fn insert_attachment(
 }
 
 pub struct StoredAttachment {
+    pub name: String,
     pub mime_type: String,
     pub bytes: Vec<u8>,
 }
@@ -219,16 +221,87 @@ fn decode_base64_leniently(text: &str) -> Vec<u8> {
 /// One attachment's bytes, or `None` when the row or its bytes are gone.
 /// Rows from before the store still carry base64 in `data`.
 pub async fn read_attachment(db: &PgPool, data_dir: &Path, id: &str) -> sqlx::Result<Option<StoredAttachment>> {
-    let Some(row) = sqlx::query("select mime_type, storage, sha256, data from attachments where id = $1").bind(id).fetch_optional(db).await? else {
+    let Some(row) = sqlx::query("select name, mime_type, storage, sha256, data from attachments where id = $1").bind(id).fetch_optional(db).await? else {
         return Ok(None);
     };
+    let name: String = row.try_get("name")?;
     let mime_type: String = row.try_get("mime_type")?;
     let sha256 = row.try_get::<Option<String>, _>("sha256")?.filter(|sha| !sha.is_empty());
     if let (Some("file"), Some(sha256)) = (row.try_get::<Option<String>, _>("storage")?.as_deref(), sha256) {
-        return Ok(tokio::fs::read(blob_path(data_dir, &sha256)).await.ok().map(|bytes| StoredAttachment { mime_type, bytes }));
+        return Ok(tokio::fs::read(blob_path(data_dir, &sha256)).await.ok().map(|bytes| StoredAttachment { name, mime_type, bytes }));
     }
     let bytes = decode_base64_leniently(&row.try_get::<Option<String>, _>("data")?.unwrap_or_default());
-    Ok((!bytes.is_empty()).then_some(StoredAttachment { mime_type, bytes }))
+    Ok((!bytes.is_empty()).then_some(StoredAttachment { name, mime_type, bytes }))
+}
+
+/// `attachmentMetadata`: the stored metadata for ids, including bytes that can no longer be read.
+pub async fn attachment_metadata(db: &PgPool, ids: &[String]) -> sqlx::Result<Vec<Value>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query("select id, name, mime_type, size from attachments where id = any($1)").bind(ids).fetch_all(db).await?;
+    rows.iter()
+        .map(|row| {
+            Ok(json!({
+                "id": row.try_get::<String, _>("id")?,
+                "name": row.try_get::<String, _>("name")?,
+                "mimeType": row.try_get::<String, _>("mime_type")?,
+                "size": row.try_get::<Option<i32>, _>("size")?.unwrap_or(0),
+            }))
+        })
+        .collect()
+}
+
+/// `runInputAttachmentIds`: the images a run works from, the workstream's
+/// earlier tasks' first (oldest first, within `MAX_ATTACHMENT_TOTAL_BYTES`),
+/// then its own task's.
+pub async fn run_input_attachment_ids(db: &PgPool, task_id: &str) -> sqlx::Result<Vec<String>> {
+    let rows = sqlx::query(
+        "select a.id, a.task_id, a.size
+           from attachments a
+           join tasks t on t.id = a.task_id
+           join tasks current on current.id = $1
+          where t.workstream_id = current.workstream_id
+            and (t.id = current.id or t.created_at < current.created_at)
+          order by t.created_at asc, a.created_at asc",
+    )
+    .bind(task_id)
+    .fetch_all(db)
+    .await?;
+    let mut own = Vec::new();
+    let mut earlier = Vec::new();
+    let mut total: i64 = 0;
+    for row in &rows {
+        let id: String = row.try_get("id")?;
+        if row.try_get::<Option<String>, _>("task_id")?.as_deref() == Some(task_id) {
+            own.push(id);
+            continue;
+        }
+        let size = i64::from(row.try_get::<Option<i32>, _>("size")?.unwrap_or(0));
+        if total + size > MAX_ATTACHMENT_TOTAL_BYTES as i64 {
+            continue;
+        }
+        total += size;
+        earlier.push(id);
+    }
+    earlier.extend(own);
+    Ok(earlier)
+}
+
+/// `attachmentPayloads`: what a lease hands its worker, as base64; an unreadable one is left out.
+pub async fn attachment_payloads(db: &PgPool, data_dir: &Path, ids: &[String]) -> sqlx::Result<Vec<Value>> {
+    let mut payloads = Vec::new();
+    for id in ids {
+        let Some(stored) = read_attachment(db, data_dir, id).await? else { continue };
+        payloads.push(json!({
+            "id": id,
+            "name": stored.name,
+            "mimeType": stored.mime_type,
+            "size": stored.bytes.len(),
+            "data": base64::engine::general_purpose::STANDARD.encode(&stored.bytes),
+        }));
+    }
+    Ok(payloads)
 }
 
 #[cfg(test)]
