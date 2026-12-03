@@ -2026,6 +2026,9 @@ export class CommandService {
         return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
       case "design.grounding":
         return ensureDesignGrounding(this.db, text("reviewId"), this.designStageExecution().grounding);
+      case "workstream.ask":
+        return this.messageWorkstream(text("workstreamId"), text("text"), [], text("actorId") || "local-user", false, "work",
+          params.annotation && typeof params.annotation === "object" ? (params.annotation as Record<string, unknown>) : {});
       default:
         throw new Error(`Unknown call: ${method}`);
     }

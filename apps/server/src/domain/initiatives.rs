@@ -31,13 +31,14 @@ pub struct InitiativeActor {
     pub kind: &'static str,
     pub id: String,
     pub name: String,
+    pub conversation_id: Option<String>,
 }
 
 impl InitiativeActor {
     /// A single-user install: the person at this app is "You".
     pub fn user(actor_id: &str) -> InitiativeActor {
         let name = if actor_id == "local-user" { "You".to_string() } else { actor_id.to_string() };
-        InitiativeActor { kind: "user", id: actor_id.to_string(), name }
+        InitiativeActor { kind: "user", id: actor_id.to_string(), name, conversation_id: None }
     }
 }
 
@@ -609,7 +610,7 @@ impl Change<'_> {
     async fn record(&mut self, initiative_id: &str, summary: String, evidence: Vec<Evidence>) -> anyhow::Result<Result<Applied, Refusal>> {
         sqlx::query(
             "insert into project_initiative_events(id, initiative_id, project_id, actor_kind, actor_id, actor_name, conversation_id, operation, summary, evidence)
-             values ($1,$2,$3,$4,$5,$6,null,$7,$8,$9)",
+             values ($1,$2,$3,$4,$5,$6,$10,$7,$8,$9)",
         )
         .bind(new_id("ievt"))
         .bind(initiative_id)
@@ -620,6 +621,7 @@ impl Change<'_> {
         .bind(self.operation)
         .bind(&summary)
         .bind(serde_json::to_value(&evidence)?)
+        .bind(&self.actor.conversation_id)
         .execute(&mut *self.tx)
         .await?;
         Ok(Ok(Applied { id: initiative_id.to_string(), summary, evidence, duplicate: false }))
@@ -849,7 +851,7 @@ pub async fn apply_initiative_operation(
     project_id: &str,
     operation: &InitiativeOperation,
     actor: &InitiativeActor,
-) -> anyhow::Result<Result<(String, InitiativeView), Refusal>> {
+) -> anyhow::Result<Result<(String, InitiativeView, bool), Refusal>> {
     let mut tx = db.begin().await?;
     let applied = {
         let mut change = Change { tx: &mut tx, project_id, actor, operation: operation_name(operation) };
@@ -873,5 +875,5 @@ pub async fn apply_initiative_operation(
         };
         format!("{}. \"{}\" is now {}{with}.", applied.summary, initiative.title, initiative.status_label.to_lowercase())
     };
-    Ok(Ok((message, initiative)))
+    Ok(Ok((message, initiative, applied.duplicate)))
 }

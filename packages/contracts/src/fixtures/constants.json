@@ -2360,6 +2360,339 @@
     "work:propose": "Propose or start eligible work",
     "project:create": "Create new projects"
   },
+  "MCP_TOOLS": [
+    {
+      "name": "list_projects",
+      "title": "List projects",
+      "description": "List the projects this client may read. Requires the project:read scope. Returns only project identity and stage; no tickets, secrets or database handles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "read_project",
+      "title": "Read project state",
+      "description": "Read one project's identity, ticket summaries, active workstreams and pending approvals. Requires the project:read scope for that project. This is the same project state the PM reads; it is not raw database access.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id from list_projects."
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "list_tickets",
+      "title": "List tickets",
+      "description": "List a project's tickets with status, progress and delivery links. Requires the ticket:read scope for that project.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id."
+          },
+          "status": {
+            "type": "string",
+            "description": "Optional board status filter."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum tickets to return (1-200, default 100)."
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "ticket:read"
+      ]
+    },
+    {
+      "name": "read_ticket",
+      "title": "Read ticket state",
+      "description": "Read one ticket, including its objective, acceptance criteria, workstreams and latest result. Requires the ticket:read scope for the ticket's project.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "Ticket id within a project this client may read."
+          }
+        },
+        "required": [
+          "taskId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "ticket:read"
+      ]
+    },
+    {
+      "name": "list_notes",
+      "title": "List project notes",
+      "description": "List a project's rough notes with id, title, status, a short excerpt and updated time. Requires the note:read scope for that project. By default only notes still awaiting refinement (raw or shaping) are returned; set includePromoted and/or includeDismissed to also see those notes, which then carry their produced tickets or dismissal reason. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id."
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum notes to return (1-200, default 100)."
+          },
+          "includePromoted": {
+            "type": "boolean",
+            "description": "Also return promoted notes (default false)."
+          },
+          "includeDismissed": {
+            "type": "boolean",
+            "description": "Also return dismissed notes (default false)."
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "note:read"
+      ]
+    },
+    {
+      "name": "read_note",
+      "title": "Read one project note",
+      "description": "Read one note's full body and state. Requires the note:read scope for that project. A promoted or dismissed note is only returned when includePromoted or includeDismissed is set on this call. Read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project id."
+          },
+          "noteId": {
+            "type": "string",
+            "description": "Note id from list_notes."
+          },
+          "includePromoted": {
+            "type": "boolean",
+            "description": "Allow a promoted note (default false)."
+          },
+          "includeDismissed": {
+            "type": "boolean",
+            "description": "Allow a dismissed note (default false)."
+          }
+        },
+        "required": [
+          "projectId",
+          "noteId"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "note:read"
+      ]
+    },
+    {
+      "name": "create_note",
+      "title": "Create a project note",
+      "description": "File one raw note in a project. Requires the note:create scope. This writes the existing project-note store with this client recorded as the author; it never creates a ticket, starts a worker or changes autonomy. A repeated requestKey returns the note already filed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "Project that will own the note."
+          },
+          "title": {
+            "type": "string",
+            "description": "Optional short title."
+          },
+          "body": {
+            "type": "string",
+            "description": "Note text."
+          },
+          "requestKey": {
+            "type": "string",
+            "description": "Stable caller key for idempotent retries of this note."
+          }
+        },
+        "required": [
+          "projectId",
+          "body",
+          "requestKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "note:create"
+      ]
+    },
+    {
+      "name": "propose_work",
+      "title": "Propose or start eligible work",
+      "description": "Ask Autopilot to start work on an eligible ticket. Requires the work:propose scope. The proposal follows the project's existing autonomy: Delegate may start it through the same gate as the PM, while Review and Board leave it pending for a human approval. It cannot bypass the agent capacity limit, an active worker, a cancelled ticket or a stale proposal.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "Eligible ticket id."
+          },
+          "objective": {
+            "type": "string",
+            "description": "Narrower objective for this run; defaults to the ticket objective."
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "description": "Existing risk gate value; defaults to low."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why this work should start now."
+          },
+          "requestKey": {
+            "type": "string",
+            "description": "Stable caller key for idempotent retries of this proposal."
+          }
+        },
+        "required": [
+          "taskId",
+          "requestKey"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "work:propose"
+      ]
+    },
+    {
+      "name": "create_project",
+      "title": "Create a project",
+      "description": "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted (\"Create new projects\" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project name (1-120 characters); must not already be in use."
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional description."
+          },
+          "repository": {
+            "type": "object",
+            "description": "Optional repository to attach. Omit it to create a project without one.",
+            "properties": {
+              "remoteUrl": {
+                "type": "string",
+                "description": "Git remote URL, for example https://github.com/acme/web.git."
+              },
+              "defaultBranch": {
+                "type": "string",
+                "description": "Default branch; defaults to main."
+              },
+              "name": {
+                "type": "string",
+                "description": "Repository name; defaults to the name in the remote URL."
+              }
+            },
+            "required": [
+              "remoteUrl"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "requiredScopes": [
+        "project:create"
+      ]
+    }
+  ],
   "MEMORY_CANDIDATE_PROMPT": "## Candidate learnings\n\nAt the end of the run you may surface at most five reusable project learnings for the PM to assess. This does not write memory and does not guarantee anything is stored; the PM decides.\n\n    autopilot memory propose --input '{\"statement\":\"<one durable claim>\",\"evidence\":\"<what showed it>\",\"tags\":[\"<tag>\"]}'\n\nWrite a concise claim, not a transcript, ticket text, repository content, code or a secret. Those are rejected by the server. Prefer lessons that will help a future worker on this project. Do not propose task status, plans or anything already recorded as a ticket or note.",
   "MEMORY_LIMITS": {
     "search": {

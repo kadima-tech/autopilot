@@ -486,6 +486,7 @@ fn map_task(row: &Row, page: Page<'_>, origin_note: Value) -> Map<String, Value>
         "delivery": delivery,
         "createdAt": text(row, "created_at").unwrap_or_else(now),
         "updatedAt": text(row, "updated_at").unwrap_or_else(now),
+        "workstreams": page.workstreams.clone(),
         "stats": STAT_KEYS.iter().zip(stats).map(|(key, total)| (key.to_string(), js::number_value(total))).collect::<Map<_, _>>(),
         "progress": {
             "total": page.workstreams.len(),
@@ -493,7 +494,6 @@ fn map_task(row: &Row, page: Page<'_>, origin_note: Value) -> Map<String, Value>
             "running": count(&["queued", "in_progress", "running"]),
             "needsAction": count(&["needs_action"]),
         },
-        "workstreams": page.workstreams,
     });
     match view {
         Value::Object(map) => map,
@@ -781,6 +781,121 @@ pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str
         merged.insert(anchor as usize, id.clone());
     }
     merged
+}
+/// A project's ticket by internal id or tracker identifier (COR-12); the internal id wins (`findProjectTaskRow`).
+pub async fn find_project_task_row(db: &PgPool, project_id: &str, id_or_identifier: &str) -> sqlx::Result<Option<Map<String, Value>>> {
+    let row = sqlx::query("select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1)) order by (id=$1) desc limit 1")
+        .bind(js::trim(id_or_identifier))
+        .bind(project_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.as_ref().map(node_row))
+}
+
+const TICKET_SEARCH_LIMIT: i64 = 20;
+const TICKET_SEARCH_MAX_TERMS: usize = 8;
+const TICKET_SEARCH_EXCERPT: usize = 160;
+const TICKET_SEARCH_FIELDS: [&str; 5] = [
+    "t.id",
+    "coalesce(t.external_identifier, t.external_metadata->>'identifier', '')",
+    "t.title",
+    "t.objective",
+    "coalesce(t.external_metadata->'labels', '[]'::jsonb)::text",
+];
+
+fn like_pattern(term: &str) -> String {
+    let mut escaped = String::from("%");
+    for c in term.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped.push('%');
+    escaped
+}
+
+/// The body around the first matching word (`bodyExcerpt`), in UTF-16 units.
+fn body_excerpt(body: &str, terms: &[String]) -> Option<String> {
+    let lower = body.to_lowercase();
+    let at = terms.iter().filter_map(|term| lower.find(term.as_str()).map(|byte| js::length(&lower[..byte]))).min()?;
+    let start = at.saturating_sub(TICKET_SEARCH_EXCERPT / 4);
+    let text = js::slice(body, start, start + TICKET_SEARCH_EXCERPT);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let more = start + TICKET_SEARCH_EXCERPT < js::length(body);
+    Some(format!("{}{text}{}", if start > 0 { "…" } else { "" }, if more { "…" } else { "" }))
+}
+
+/// Search a project's tickets, open and settled, by id, tracker identifier,
+/// title, body and labels; every word must appear in one of them (`searchProjectTasks`).
+pub async fn search_project_tasks(db: &PgPool, project_id: &str, query: &str) -> anyhow::Result<Value> {
+    let whole = js::trim(query).to_string();
+    let mut terms: Vec<String> = Vec::new();
+    for term in whole.to_lowercase().split_whitespace() {
+        if !terms.iter().any(|known| known == term) {
+            terms.push(term.to_string());
+        }
+    }
+    terms.truncate(TICKET_SEARCH_MAX_TERMS);
+    if terms.is_empty() {
+        return Ok(json!({ "query": whole, "total": 0, "tickets": [] }));
+    }
+    let conditions: Vec<String> = (0..terms.len())
+        .map(|index| format!("({})", TICKET_SEARCH_FIELDS.iter().map(|field| format!("{field} ilike ${}", index + 5)).collect::<Vec<_>>().join(" or ")))
+        .collect();
+    let sql = format!(
+        "select t.*, count(*) over() as search_total from project_tasks t
+          where t.project_id = $1 and {}
+          order by (upper(t.id) = upper($2) or upper({}) = upper($2)) desc,
+                   (t.status not in ('done', 'cancelled')) desc,
+                   (t.title ilike $3) desc,
+                   t.updated_at desc, t.id
+          limit $4",
+        conditions.join(" and "),
+        TICKET_SEARCH_FIELDS[1]
+    );
+    let mut statement = sqlx::query(&sql).bind(project_id).bind(&whole).bind(like_pattern(&whole)).bind(TICKET_SEARCH_LIMIT);
+    for term in &terms {
+        statement = statement.bind(like_pattern(term));
+    }
+    let rows = statement.fetch_all(db).await?;
+    let mut total = 0.0;
+    let mut tickets = Vec::new();
+    for row in &rows {
+        let row = node_row(row);
+        total = js::to_number(row.get("search_total"));
+        let metadata = parse_json(row.get("external_metadata").cloned());
+        let labels: Vec<Value> = metadata.get("labels").and_then(Value::as_array).map(|labels| labels.iter().filter(|label| label.is_string()).cloned().collect()).unwrap_or_default();
+        let text = |value: Option<&Value>| js::to_string(value).unwrap_or_default();
+        let identifier = match row.get("external_identifier").filter(|value| !value.is_null()) {
+            Some(value) => text(Some(value)),
+            None => text(metadata.get("identifier")),
+        };
+        let values = [
+            ("id", text(row.get("id"))),
+            ("externalIdentifier", identifier.clone()),
+            ("title", text(row.get("title"))),
+            ("body", text(row.get("objective"))),
+            ("labels", labels.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
+        ];
+        let matched: Vec<&str> = values.iter().filter(|(_, value)| terms.iter().any(|term| value.to_lowercase().contains(term.as_str()))).map(|(field, _)| *field).collect();
+        let mut ticket = Map::new();
+        ticket.insert("id".into(), json!(values[0].1));
+        ticket.insert("title".into(), json!(values[2].1));
+        ticket.insert("status".into(), json!(text(row.get("status"))));
+        ticket.insert("kind".into(), json!(js::to_string(row.get("kind")).unwrap_or_else(|| "feature".into())));
+        ticket.insert("externalIdentifier".into(), if identifier.is_empty() { Value::Null } else { json!(identifier) });
+        ticket.insert("externalUrl".into(), row.get("external_url").cloned().unwrap_or(Value::Null));
+        ticket.insert("labels".into(), Value::Array(labels));
+        ticket.insert("matched".into(), json!(matched));
+        if matched.contains(&"body") {
+            if let Some(excerpt) = body_excerpt(&values[3].1, &terms) {
+                ticket.insert("excerpt".into(), json!(excerpt));
+            }
+        }
+        tickets.push(Value::Object(ticket));
+    }
+    Ok(json!({ "query": whole, "total": total, "tickets": tickets }))
 }
 
 #[cfg(test)]

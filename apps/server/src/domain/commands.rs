@@ -260,9 +260,9 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         }
         CommandInput::ProjectMcpCredential(input) => {
             let mut tx = db.begin().await?;
-            let requested = project_mcps::request_project_mcp_credential(&mut tx, &input.project_id, &input.mcp_id, &input.env_var).await?;
+            let requested = project_mcps::request_project_mcp_credential(&mut tx, &input.project_id, &input.mcp_id, &input.env_var, None).await?;
             tx.commit().await?;
-            answer(requested.map(|request| json!({ "request": request })))
+            answer(requested.map(|(request, _)| json!({ "request": request })))
         }
         CommandInput::ProjectMcpOAuthStart(input) => {
             let started = mcp_oauth::start(db, &input.project_id, &input.mcp_id, &input.api_url, input.redirect_uri.as_deref()).await?;
@@ -319,7 +319,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         CommandInput::InitiativeEdit(input) => {
             let actor = initiatives::InitiativeActor::user(SETTINGS_ACTOR);
             let applied = initiatives::apply_initiative_operation(db, &input.project_id, &input.change, &actor).await?;
-            answer(applied.map(|(message, initiative)| json!({ "message": message, "initiative": initiative })))
+            answer(applied.map(|(message, initiative, _)| json!({ "message": message, "initiative": initiative })))
         }
         CommandInput::ProjectVaultFileRemove(input) => {
             answer(project_vault::remove_vault_file(db, input).await?.map(|()| json!({ "fileId": input.file_id })))
