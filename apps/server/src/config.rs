@@ -28,6 +28,27 @@ pub struct Config {
     pub worker_hub: WorkerHubMode,
     /// Who serves `/api/stream` (`AUTOPILOT_STREAM`).
     pub stream: StreamMode,
+    /// Who runs the plugins' server halves (`AUTOPILOT_PLUGIN_HOST`).
+    pub plugin_host: PluginHostMode,
+}
+
+/// `typescript` (the default): the TypeScript API runs the plugins and
+/// publishes what they provide, as before. `rust`: this server starts the
+/// plugin processes, runs the `plugin.*` commands and publishes; the
+/// TypeScript API keeps a copy of the registries for its own callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginHostMode {
+    Rust,
+    TypeScript,
+}
+
+impl PluginHostMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PluginHostMode::Rust => "rust",
+            PluginHostMode::TypeScript => "typescript",
+        }
+    }
 }
 
 /// `typescript` (the default): `/api/stream` is forwarded to the TypeScript
@@ -119,8 +140,14 @@ impl Config {
             None | Some("typescript") => StreamMode::TypeScript,
             Some(other) => anyhow::bail!("AUTOPILOT_STREAM={other} is neither rust nor typescript"),
         };
-        // The link's secret and the stream switch reach only a TypeScript API this server starts.
+        let plugin_host = match var("AUTOPILOT_PLUGIN_HOST").as_deref() {
+            Some("rust") => PluginHostMode::Rust,
+            None | Some("typescript") => PluginHostMode::TypeScript,
+            Some(other) => anyhow::bail!("AUTOPILOT_PLUGIN_HOST={other} is neither rust nor typescript"),
+        };
+        // The link's secret and the stream and plugin switches reach only a TypeScript API this server starts.
         let external = matches!(legacy, LegacyConfig::External { .. });
+        let plugin_host = if external { PluginHostMode::TypeScript } else { plugin_host };
         let worker_hub = if external { WorkerHubMode::TypeScript } else { worker_hub };
         let stream = if external { StreamMode::TypeScript } else { stream };
         Ok(Config {
@@ -135,6 +162,7 @@ impl Config {
             parity: var("AUTOPILOT_PARITY").as_deref() == Some("1"),
             worker_hub,
             stream,
+            plugin_host,
         })
     }
 }

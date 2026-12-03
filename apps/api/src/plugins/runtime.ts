@@ -60,13 +60,13 @@ export interface ToolCaller {
   conversationId?: string | null;
 }
 
-interface LiveTool {
+export interface LiveTool {
   entry: PluginToolEntry;
   call(input: unknown, caller: ToolCaller): Promise<unknown>;
 }
 
 /** What one plugin's `setup` registered. */
-interface Provided {
+export interface Provided {
   tools: LiveTool[];
   trackers: TrackerDriver[];
   forges: RepoProvider[];
@@ -78,7 +78,7 @@ interface Provided {
   worker?: WorkerPluginPackage;
 }
 
-const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [], workflow: [], turns: [] });
+export const nothing = (): Provided => ({ tools: [], trackers: [], forges: [], harnesses: [], agents: [], workflow: [], turns: [] });
 
 /** One plugin's addition to an agent, checked: a known role and bounded, non-empty instructions. */
 function agentExtension(pluginId: string, raw: unknown): AgentExtensionEntry {
@@ -146,6 +146,13 @@ export class PluginRuntime {
       app?: FastifyInstance;
       /** Called after each reload, once what the plugins provide is in effect. */
       onReload?(): void;
+      /**
+       * Write what the plugins provide (`plugin_runtime`, the tool library,
+       * each connection's published view). False when the Rust server hosts
+       * the plugins (`AUTOPILOT_PLUGIN_HOST=rust`) and publishes them itself;
+       * this runtime then only keeps the registries for in-process callers.
+       */
+      publish?: boolean;
     },
   ) {}
 
@@ -251,23 +258,26 @@ export class PluginRuntime {
     }
 
     const entries = [...tools.values()].map((tool) => tool.entry);
-    await registerPluginTools(this.db, entries);
+    const publishes = this.options.publish !== false;
+    if (publishes) await registerPluginTools(this.db, entries);
     setPluginTools(entries);
     setTrackers(trackers);
     setForges(forges);
-    await recordPluginsInEffect(this.db, {
-      tools: entries.map((entry) => entry.key),
-      trackers: trackersInEffect().map((driver) => ({ provider: driver.provider, label: driver.label })),
-      forges: forgesInEffect().map((forge) => ({ id: forge.id, label: forge.label, remoteHostsContaining: [...(forge.remoteHostsContaining ?? [])] })),
-      plugins: Object.fromEntries(
-        installed.map(({ manifest: { id } }) => {
-          const server = status.get(id);
-          const provided = provides.get(id);
-          return [id, { ...(server ? { server } : {}), ...(provided ? { provides: provided } : {}) }];
-        }),
-      ),
-    });
-    await publishIntegrationViews(this.db);
+    if (publishes) {
+      await recordPluginsInEffect(this.db, {
+        tools: entries.map((entry) => entry.key),
+        trackers: trackersInEffect().map((driver) => ({ provider: driver.provider, label: driver.label })),
+        forges: forgesInEffect().map((forge) => ({ id: forge.id, label: forge.label, remoteHostsContaining: [...(forge.remoteHostsContaining ?? [])] })),
+        plugins: Object.fromEntries(
+          installed.map(({ manifest: { id } }) => {
+            const server = status.get(id);
+            const provided = provides.get(id);
+            return [id, { ...(server ? { server } : {}), ...(provided ? { provides: provided } : {}) }];
+          }),
+        ),
+      });
+      await publishIntegrationViews(this.db);
+    }
     setHarnessDefinitions(harnesses);
     setAgentExtensions(agents);
     setPluginWorkflowHandlers(workflow);
@@ -279,32 +289,6 @@ export class PluginRuntime {
     this.options.onReload?.();
   }
 
-  private entryFor(manifest: PluginManifest, tool: ToolDescriptor): PluginToolEntry {
-    return {
-      key: pluginToolKey(manifest.id, tool.id),
-      pluginId: manifest.id,
-      name: tool.name,
-      description: tool.description,
-      usage: tool.usage,
-      permission: tool.permission,
-      parameters: tool.parameters ?? [],
-      roles: tool.roles ?? [],
-    };
-  }
-
-  /** A built-in plugin's entry module; null when it has no server half. */
-  private async builtinModule(manifest: PluginManifest): Promise<TrustedPlugin | null> {
-    const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === manifest.id);
-    if (!builtin || !manifest.server) return null;
-    const module = (await import(pathToFileURL(path.join(builtin.dir, manifest.server.entry)).href)) as {
-      default?: TrustedPlugin;
-    };
-    if (typeof module.default?.setup !== "function") {
-      throw new Error("Its entry module does not default-export a plugin");
-    }
-    return module.default;
-  }
-
   private core(): TrustedCore {
     return {
       db: this.db,
@@ -314,61 +298,9 @@ export class PluginRuntime {
   }
 
   private async setupBuiltin(manifest: PluginManifest): Promise<Provided> {
-    const plugin = await this.builtinModule(manifest);
+    const plugin = await builtinModule(manifest);
     if (!plugin) return nothing();
-    const storage = pluginStorage(this.db, manifest.id);
-    const log = (message: string) => this.log(manifest.id, message);
-    const registered: PluginTool[] = [];
-    const provided = nothing();
-    const workflow: WorkflowHandler[] = [];
-    const turns: NodeTurnHandler[] = [];
-    const host: TrustedHost = {
-      plugin: { id: manifest.id, version: manifest.version },
-      storage,
-      tools: { register: (tool) => void registered.push(tool) },
-      trackers: { register: (driver) => void provided.trackers.push(driver) },
-      forges: { register: (provider) => void provided.forges.push(provider) },
-      harnesses: { define: (definition) => void provided.harnesses.push(definition) },
-      agents: { extend: (extension) => void provided.agents.push(agentExtension(manifest.id, extension)) },
-      workflow: {
-        handle: (binding) => {
-          if (typeof binding.handle !== "function") return;
-          const call = binding.handle;
-          workflow.push({
-            agent: binding.agent,
-            capability: binding.capability,
-            event: binding.event,
-            handle: (ctx) => call({ projectId: ctx.projectId, payload: ctx.payload, delivery: ctx.delivery, log }),
-          });
-        },
-      },
-      turns: {
-        enqueue: (request) => {
-          if (!request.agent.startsWith(`${manifest.id}/`)) {
-            return Promise.reject(new Error("A plugin can only queue a turn for its own node."));
-          }
-          return enqueueNodeTurn(this.db, request);
-        },
-        handle: (binding) => {
-          if (typeof binding.onResult !== "function" || !binding.agent.startsWith(`${manifest.id}/`)) return;
-          const call = binding.onResult;
-          turns.push({ agent: binding.agent, onResult: (result) => call(result) });
-        },
-      },
-      core: this.core(),
-      log,
-    };
-    await plugin.setup(host);
-    provided.workflow = workflow;
-    provided.turns = turns;
-    provided.tools = registered.map((tool) => ({
-      entry: {
-        ...this.entryFor(manifest, tool),
-        ...(typeof tool.available === "function" ? { available: (projectId: string) => tool.available!({ projectId }) } : {}),
-      },
-      call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
-    }));
-    return provided;
+    return setupTrustedPlugin(plugin, manifest, { db: this.db, core: this.core(), log: (message) => this.log(manifest.id, message) });
   }
 
   /**
@@ -387,7 +319,7 @@ export class PluginRuntime {
       this.routed.add(manifest.id);
       let plugin: TrustedPlugin | null;
       try {
-        plugin = await this.builtinModule(manifest);
+        plugin = await builtinModule(manifest);
       } catch (error) {
         this.log(manifest.id, `routes not served: ${error instanceof Error ? error.message : String(error)}`);
         continue;
@@ -446,7 +378,7 @@ export class PluginRuntime {
       throw new Error(`It provides a tracker but its manifest does not ask for the "${PERMISSION_TASKS_WRITE}" permission`);
     }
     const live: LiveTool[] = tools.map((tool) => ({
-      entry: this.entryFor(manifest, tool),
+      entry: toolEntry(manifest, tool),
       call: async (input, caller) => {
         // A plugin whose process died is started again for the next call
         // rather than staying dead until someone toggles it.
@@ -486,6 +418,98 @@ export class PluginRuntime {
     for (const plugin of this.isolated.values()) plugin.stop();
     this.isolated.clear();
   }
+}
+
+/** A plugin tool as the tool library knows it. */
+export function toolEntry(manifest: PluginManifest, tool: ToolDescriptor): PluginToolEntry {
+  return {
+    key: pluginToolKey(manifest.id, tool.id),
+    pluginId: manifest.id,
+    name: tool.name,
+    description: tool.description,
+    usage: tool.usage,
+    permission: tool.permission,
+    parameters: tool.parameters ?? [],
+    roles: tool.roles ?? [],
+  };
+}
+
+/** A built-in plugin's entry module; null when it has no server half. */
+export async function builtinModule(manifest: PluginManifest): Promise<TrustedPlugin | null> {
+  const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === manifest.id);
+  if (!builtin || !manifest.server) return null;
+  const module = (await import(pathToFileURL(path.join(builtin.dir, manifest.server.entry)).href)) as {
+    default?: TrustedPlugin;
+  };
+  if (typeof module.default?.setup !== "function") {
+    throw new Error("Its entry module does not default-export a plugin");
+  }
+  return module.default;
+}
+
+/**
+ * Run a built-in plugin's `setup` with the trusted host and collect what it
+ * registers. The API's runtime and the plugin host process (`host-process.ts`)
+ * both use it.
+ */
+export async function setupTrustedPlugin(
+  plugin: TrustedPlugin,
+  manifest: PluginManifest,
+  deps: { db: Db; core: TrustedCore; log(message: string): void },
+): Promise<Provided> {
+  const { db, log } = deps;
+  const storage = pluginStorage(db, manifest.id);
+  const registered: PluginTool[] = [];
+  const provided = nothing();
+  const workflow: WorkflowHandler[] = [];
+  const turns: NodeTurnHandler[] = [];
+  const host: TrustedHost = {
+    plugin: { id: manifest.id, version: manifest.version },
+    storage,
+    tools: { register: (tool) => void registered.push(tool) },
+    trackers: { register: (driver) => void provided.trackers.push(driver) },
+    forges: { register: (provider) => void provided.forges.push(provider) },
+    harnesses: { define: (definition) => void provided.harnesses.push(definition) },
+    agents: { extend: (extension) => void provided.agents.push(agentExtension(manifest.id, extension)) },
+    workflow: {
+      handle: (binding) => {
+        if (typeof binding.handle !== "function") return;
+        const call = binding.handle;
+        workflow.push({
+          agent: binding.agent,
+          capability: binding.capability,
+          event: binding.event,
+          handle: (ctx) => call({ projectId: ctx.projectId, payload: ctx.payload, delivery: ctx.delivery, log }),
+        });
+      },
+    },
+    turns: {
+      enqueue: (request) => {
+        if (!request.agent.startsWith(`${manifest.id}/`)) {
+          return Promise.reject(new Error("A plugin can only queue a turn for its own node."));
+        }
+        return enqueueNodeTurn(db, request);
+      },
+      handle: (binding) => {
+        if (typeof binding.onResult !== "function" || !binding.agent.startsWith(`${manifest.id}/`)) return;
+        const call = binding.onResult;
+        turns.push({ agent: binding.agent, onResult: (result) => call(result) });
+      },
+    },
+    core: deps.core,
+    log,
+  };
+  await plugin.setup(host);
+  provided.workflow = workflow;
+  provided.turns = turns;
+  provided.tools = registered.map((tool) => ({
+    entry: {
+      ...toolEntry(manifest, tool),
+      ...(typeof tool.available === "function" ? { available: (projectId: string) => tool.available!({ projectId }) } : {}),
+    },
+    call: (input, caller) => tool.handler(input, { ...caller, storage, log }),
+  }));
+  return provided;
 }
 
 /** Node containers the active plugins contribute, so a lease can address them. */

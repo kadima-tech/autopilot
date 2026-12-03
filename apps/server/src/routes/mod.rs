@@ -25,6 +25,7 @@ mod project_notes;
 mod project_tasks;
 mod project_workflow;
 mod projects;
+mod providers;
 mod references;
 mod routing;
 mod runtimes;
@@ -91,6 +92,15 @@ pub fn stream(mode: StreamMode) -> Router<AppState> {
     match mode {
         StreamMode::Rust => stream::routes(),
         StreamMode::TypeScript => Router::new(),
+    }
+}
+
+/// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
+pub fn plugin_host(hosted: bool) -> Router<AppState> {
+    if hosted {
+        providers::routes()
+    } else {
+        Router::new()
     }
 }
 

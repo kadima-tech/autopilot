@@ -40,6 +40,7 @@ pub mod mcp_access;
 pub mod mcp_oauth;
 pub mod memory;
 pub mod model_selection;
+pub mod node_turns;
 pub mod note_capture;
 pub mod png_evidence;
 pub mod project_integrations;

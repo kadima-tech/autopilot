@@ -157,7 +157,9 @@ A plugin's `server.entry` module default-exports an object with
 `setup(host)`. `setup` registers what the plugin provides, one method per
 extension point, and is run again whenever the plugins in effect change, so
 everything a disabled plugin provided is gone. The interface is
-`packages/plugin-api`; the runtime is `apps/api/src/plugins/`.
+`packages/plugin-api`; the runtime is `apps/api/src/plugins/`, and with
+`AUTOPILOT_PLUGIN_HOST=rust` the Rust server hosts the same plugin processes
+(`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`).
 
 **Two trust levels, one interface.**
 
