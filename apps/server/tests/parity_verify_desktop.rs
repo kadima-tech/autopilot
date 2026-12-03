@@ -9,7 +9,9 @@
 //! from the TypeScript handlers (`verify-steps`, `step-runs`). The Verify
 //! activity of a `workstream.verify` a scripted worker answers, and a
 //! scripted worker relaying a kept desktop's state, frame and input and the
-//! agent's desktop tool, are compared between the two hub values.
+//! agent's desktop tool, are compared between the two hub values. A Verify
+//! step's checkout lease token gets the same git access on `/api/git` from
+//! this server as from the TypeScript endpoint.
 
 mod support;
 
@@ -21,6 +23,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use support::git::{commit, git, git_command};
 use support::parity::{command, normalize, Check};
 use support::worker::{admit, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Server, TOKEN};
@@ -298,6 +301,57 @@ async fn desktop(server: &Server, db: &PgPool, worker: &mut Worker, t: &mut Tran
     t.step("the computer is offline", answer, worker);
 }
 
+/// What git can do on `/api/git` with a Verify step's checkout lease token, answered by one side.
+fn checkout_lease_git(server: &Server, work: &std::path::Path, legacy: bool) -> Value {
+    let run = |token: &str, repo: &str, args: &[&str]| {
+        let auth = format!("http.extraHeader=Authorization: Bearer {token}");
+        let url = format!("{}/api/git/{repo}.git", server.base);
+        let mut all = vec!["-c", auth.as_str()];
+        if legacy {
+            all.extend(["-c", "http.extraHeader=x-autopilot-legacy: 1"]);
+        }
+        all.extend(args.iter().map(|arg| if *arg == "URL" { url.as_str() } else { arg }));
+        let output = git_command(work, &all).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        json!({ "ok": output.status.success(), "out": String::from_utf8_lossy(&output.stdout).trim(), "forbidden": stderr.contains("403") })
+    };
+    json!({
+        "refs": run("tok-co-live", "repo_co", &["ls-remote", "URL"]),
+        "fetch the branch": run("tok-co-live", "repo_co", &["fetch", "-q", "URL", "+refs/heads/agent/verify:refs/remotes/co/verify"])["ok"],
+        "fetch another branch": run("tok-co-live", "repo_co", &["fetch", "-q", "URL", "+refs/heads/secret:refs/remotes/co/secret"])["ok"],
+        "push": run("tok-co-live", "repo_co", &["push", "-q", "URL", "HEAD:refs/heads/agent/verify"]),
+        "another repository": run("tok-co-live", "repo_other", &["ls-remote", "URL"])["ok"],
+        "an expired lease": run("tok-co-old", "repo_co", &["ls-remote", "URL"])["ok"],
+    })
+}
+
+async fn checkout_leases(server: &Server, db: &PgPool, data_dir: &std::path::Path) -> Value {
+    let repos = data_dir.join("repos");
+    std::fs::create_dir_all(&repos).unwrap();
+    let work = data_dir.join("co-work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q", "--initial-branch=main"]);
+    commit(&work, "a.txt", "a\n", "first");
+    for repo in ["repo_co", "repo_other"] {
+        let bare = repos.join(format!("{repo}.git"));
+        git(&repos, &["init", "-q", "--bare", "--initial-branch=main", bare.to_str().unwrap()]);
+        git(&work, &["push", "-q", bare.to_str().unwrap(), "HEAD:refs/heads/agent/verify", "HEAD:refs/heads/secret"]);
+    }
+    commit(&work, "b.txt", "b\n", "second");
+    sqlx::query(
+        "insert into checkout_leases (id, token, runtime_id, workstream_id, repo_id, read_refs, expires_at) values
+           ('co_live', 'tok-co-live', 'rt_parity', 'ws_verify', 'repo_co', '[\"refs/heads/agent/verify\"]', now() + interval '1 hour'),
+           ('co_old', 'tok-co-old', 'rt_parity', 'ws_verify', 'repo_co', '[\"refs/heads/agent/verify\"]', now() - interval '1 minute')",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    let rust = checkout_lease_git(server, &work, false);
+    let typescript = checkout_lease_git(server, &work, true);
+    assert_eq!(rust, typescript, "a checkout lease's git access differs from the TypeScript endpoint's");
+    rust
+}
+
 /// Both groups held to their recordings, then the live transcript.
 async fn transcript(hub: &str) -> (Vec<String>, Vec<Value>) {
     let database = Database::open().await.expect("pnpm install first");
@@ -314,6 +368,8 @@ async fn transcript(hub: &str) -> (Vec<String>, Vec<Value>) {
     let mut worker = Worker::connect_as(&server, RUNTIME, KEY, capabilities).await;
     admit(&server, &mut worker).await;
     let mut t = Transcript { scrub, steps: Vec::new() };
+    let leases = checkout_leases(&server, &db, &data_dir).await;
+    t.step("a checkout lease's token on /api/git", leases, &mut worker);
     verify_activity(&server, &mut worker, &mut t).await;
     desktop(&server, &db, &mut worker, &mut t).await;
 

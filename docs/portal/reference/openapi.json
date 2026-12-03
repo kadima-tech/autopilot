@@ -19974,6 +19974,7 @@
         "x-generated": "typescript"
       },
       "StepEvidence": {
+        "description": "What the worker established: a step it never ran is `unverified`, never reported as working.",
         "anyOf": [
           {
             "type": "object",
@@ -19997,8 +19998,8 @@
               "state": {
                 "type": "string",
                 "enum": [
-                  "failed",
-                  "passed"
+                  "passed",
+                  "failed"
                 ]
               },
               "detail": {
@@ -20006,8 +20007,8 @@
               },
               "exitCode": {
                 "type": [
-                  "null",
-                  "number"
+                  "number",
+                  "null"
                 ]
               }
             },
@@ -20017,8 +20018,7 @@
               "exitCode"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "StepGroup": {
         "type": "string",
@@ -20026,25 +20026,22 @@
           "Run",
           "Build",
           "Test"
-        ],
-        "description": "The run, build and test steps a finished task offers, from the project's playbook, each with what the worker itself established: a step the worker never ran is `unverified`, never reported as working.",
-        "x-generated": "typescript"
+        ]
       },
       "StepRunStatus": {
         "type": "string",
         "enum": [
-          "error",
           "running",
-          "failed",
-          "passed",
           "stopping",
-          "stopped"
-        ],
-        "description": "Run a playbook step on this machine, in a workstream's checkout, and keep what it prints so a client can follow it. The command is the playbook's, run without a shell; nothing a client sends is ever executed.",
-        "x-generated": "typescript"
+          "passed",
+          "failed",
+          "stopped",
+          "error"
+        ]
       },
       "StepRunView": {
         "type": "object",
+        "description": "A playbook step running on the control plane's machine, in the workstream's checkout.",
         "properties": {
           "id": {
             "type": "string"
@@ -20066,8 +20063,8 @@
           },
           "exitCode": {
             "type": [
-              "null",
-              "number"
+              "number",
+              "null"
             ]
           },
           "startedAt": {
@@ -20083,8 +20080,7 @@
           "status",
           "exitCode",
           "startedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "StreamMessage": {
         "anyOf": [
@@ -22537,15 +22533,16 @@
       },
       "VerifyStep": {
         "type": "object",
+        "description": "A run, build or test step from the project's playbook, with what the worker itself established about it.",
         "properties": {
           "id": {
             "type": "string",
             "enum": [
-              "test",
               "run",
               "fake",
               "real",
-              "build"
+              "build",
+              "test"
             ]
           },
           "name": {
@@ -22571,8 +22568,8 @@
           },
           "confirm": {
             "type": [
-              "null",
-              "string"
+              "string",
+              "null"
             ],
             "description": "What the confirmation says before a long-running or destructive step starts; null when it needs none."
           },
@@ -22590,8 +22587,7 @@
           "service",
           "confirm",
           "evidence"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "VersionSummary": {
         "type": "object",
@@ -27407,8 +27403,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/discovery": {
@@ -40821,8 +40817,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -40880,8 +40876,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -43668,8 +43664,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43735,8 +43731,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43887,8 +43883,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -43957,8 +43953,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -44027,8 +44023,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/desktop.rs",
         "security": [
           {
             "operatorToken": []
@@ -44800,8 +44796,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -44899,8 +44895,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
@@ -45002,8 +44998,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/verify-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/verify.rs",
         "security": [
           {
             "operatorToken": []
