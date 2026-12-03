@@ -46,6 +46,9 @@ async fn run() -> Result<()> {
         }
     };
 
+    // After the TypeScript API applied the schema, before any request is served, as its boot did.
+    autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
+
     let hub = match hub_link {
         Some(token) => {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());

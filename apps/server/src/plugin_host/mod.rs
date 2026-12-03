@@ -147,6 +147,9 @@ pub struct Forge {
     /// What it calls a change request ("merge request"); "pull request" when unset.
     #[serde(default)]
     pub change_noun: Option<String>,
+    /// Whether it reads deployments, releases and tags (`RepoProvider.deployments`).
+    #[serde(default)]
+    pub deployments: bool,
 }
 
 /// What one plugin's `setup` registered, as its process reported it.

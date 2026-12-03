@@ -6,7 +6,6 @@ import type { Db } from "./db";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
-import { loadConductorImportStatus } from "./domain/conductor";
 import type { WorkerHub } from "./domain/worker-hub";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
@@ -84,9 +83,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     },
   );
 
-  // Conductor's catalog is read on demand, never cached across process starts:
-  // the user can keep working in Conductor while Autopilot is open.
-  app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
 
 

@@ -1,4 +1,4 @@
-//! Port of `slugify` from `apps/api/src/domain/slug.ts`: project slugs and branch fragments.
+//! Port of `slugify` and `projectSlug` from `apps/api/src/domain/slug.ts`: project slugs and branch fragments.
 
 /// Lowercase ASCII words joined by `-`, at most 40 characters, `work` when nothing is left.
 pub fn slugify(input: &str) -> String {
@@ -20,6 +20,14 @@ pub fn slugify(input: &str) -> String {
         "work".into()
     } else {
         slug
+    }
+}
+
+/// `projectSlug`: an imported repository's slug, with its owner when the name alone is taken.
+pub fn project_slug(name: &str, organization: Option<&str>) -> String {
+    match organization {
+        Some(organization) if !organization.is_empty() => slugify(&format!("{name}-{organization}")),
+        _ => slugify(name),
     }
 }
 

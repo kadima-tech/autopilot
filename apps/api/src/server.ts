@@ -14,7 +14,6 @@ import { CiWatch, ciObserver } from "./domain/ci-observation";
 import { RepositoryCi } from "./domain/repository-ci";
 import { MACHINE_HEADER, recordUserMachine } from "./domain/user-computer";
 import { CommandService } from "./domain/commands";
-import { syncConductorWorkspaces } from "./domain/conductor";
 import { syncAllIntegrations } from "./domain/integration-sync";
 import { migrateLegacyDesignReviews } from "./domain/design-tickets";
 import { NoteCaptureService } from "./domain/note-capture";
@@ -208,26 +207,6 @@ async function main() {
   if (rebuilt > 0) console.log(`[api] reconciled ${rebuilt} workstream projection(s) from the event log`);
   const caughtUp = await pmReports.catchUp();
   if (caughtUp > 0) console.log(`[api] reported ${caughtUp} worker event(s) to PM conversations`);
-
-  // Imported Conductor projects were previously stored with workspace counts
-  // only. Reconcile their open workspaces into workstreams on every boot so an
-  // upgrade fixes projects that were imported before this projection existed.
-  // The same pass repairs rows written by the first importer, which had no
-  // history and a placeholder "queued" state.
-  try {
-    const synced = await syncConductorWorkspaces(db, async (workstreamId, events) => {
-      await store.append(workstreamId, events, "system:conductor");
-    });
-    if (synced.workstreams > 0 || synced.repaired > 0) {
-      console.log(
-        `[api] reconciled ${synced.workstreams} new and ${synced.repaired} existing Conductor workspace(s)`,
-      );
-    }
-  } catch (err) {
-    console.warn(
-      `[api] could not sync Conductor workspaces: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
 
   // Attachment bytes live outside the database; the store has to know where
   // before the first command writes one.

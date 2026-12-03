@@ -153,9 +153,9 @@ pub async fn insert_attachment(
     attachment: &PreparedAttachment,
     workstream_id: &str,
     task_id: Option<&str>,
-    run_id: &str,
+    run_id: Option<&str>,
 ) -> anyhow::Result<()> {
-    insert_scoped(tx, data_dir, attachment, Some(workstream_id), task_id, Some(run_id)).await
+    insert_scoped(tx, data_dir, attachment, Some(workstream_id), task_id, run_id).await
 }
 
 /// An image sent with a chat message that has no workstream: the event log's

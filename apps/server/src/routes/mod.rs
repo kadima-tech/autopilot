@@ -9,10 +9,12 @@ mod broker;
 mod chat;
 mod client_devices;
 mod commands;
+mod conductor;
 mod debug;
 mod design;
 mod desktop;
 mod diffs;
+mod environments;
 mod forge;
 mod git;
 mod harnesses;
@@ -61,6 +63,7 @@ pub fn router() -> Router<AppState> {
         .merge(chat::routes())
         .merge(client_devices::routes())
         .merge(commands::routes())
+        .merge(conductor::routes())
         .merge(debug::routes())
         .merge(design::routes())
         .merge(desktop::routes())
@@ -105,7 +108,7 @@ pub fn stream(mode: StreamMode) -> Router<AppState> {
 /// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
 pub fn plugin_host(hosted: bool) -> Router<AppState> {
     if hosted {
-        providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes())
+        providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes()).merge(environments::routes())
     } else {
         Router::new()
     }

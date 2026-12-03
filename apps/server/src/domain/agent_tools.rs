@@ -267,7 +267,7 @@ pub async fn publish_run_image(db: &PgPool, data_dir: &Path, run_id: &str, works
         "caption": js::truncate(js::trim(input.caption.as_deref().unwrap_or("")), 300),
     });
     let mut tx = db.begin().await?;
-    attachments::insert_attachment(&mut tx, data_dir, &attachment, workstream_id, None, run_id).await?;
+    attachments::insert_attachment(&mut tx, data_dir, &attachment, workstream_id, None, Some(run_id)).await?;
     let source = js::truncate(input.source.as_deref().unwrap_or("agent"), 40);
     append_workstream(&mut tx, workstream_id, &[("agent.image", json!({ "runId": run_id, "image": image, "source": source }))], "worker").await?;
     tx.commit().await?;

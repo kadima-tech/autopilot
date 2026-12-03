@@ -106,6 +106,7 @@ function forgeDescriptor(forge: RepoProvider) {
     ciDefaultTarget: typeof forge.ci?.defaultTarget === "function",
     owners: typeof forge.repositories?.owners === "function",
     repositories: Boolean(forge.repositories),
+    deployments: Boolean(forge.deployments),
   };
 }
 

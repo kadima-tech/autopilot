@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use autopilot_contracts::commands::parse_command;
 
-use crate::domain::{commands, hosted_commands, workstream_lifecycle};
+use crate::domain::{commands, conductor, environments, hosted_commands, workstream_lifecycle};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{json_response, ok, ApiResult, BODY_LIMIT};
 use crate::proxy;
@@ -48,6 +48,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
             crate::domain::chat_engine::execute(state.hub.as_deref().expect("taken only with a hub"), &command).await?
         }
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
+        Some(host) if environments::COMMANDS.contains(&kind) => environments::execute(&state.db, host, &command, payload, SETTINGS_ACTOR).await?,
         Some(host) if owns_lifecycle(state) && workstream_lifecycle::COMMANDS.contains(&kind) => {
             let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
             workstream_lifecycle::execute(&reach, &command, SETTINGS_ACTOR).await?
@@ -56,6 +57,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
             let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
             hosted_commands::execute(&reach, &command, SETTINGS_ACTOR).await?
         }
+        _ if conductor::COMMANDS.contains(&kind) => conductor::execute(&state.db, &state.config.data_dir, &command).await?,
         _ => commands::execute(&state.db, &command).await?,
     };
     let succeeded = result["ok"] == Value::Bool(true);
@@ -93,11 +95,12 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     let hosted = |kind: &str| {
         state.plugin_host.is_some()
             && (crate::plugin_host::COMMANDS.contains(&kind)
+                || environments::COMMANDS.contains(&kind)
                 || hosted_commands::runs_here(kind, payload, state.hub.as_deref())
                 || owns_lifecycle(&state) && workstream_lifecycle::COMMANDS.contains(&kind))
     };
     let engine = |kind: &str| crate::domain::chat_engine::takes(state.hub.as_deref(), kind, payload);
-    match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind) || engine(kind)) {
+    match kind.filter(|kind| commands::runs_here(kind, payload) || conductor::COMMANDS.contains(kind) || hosted(kind) || engine(kind)) {
         Some(kind) => {
             let key = parts
                 .headers

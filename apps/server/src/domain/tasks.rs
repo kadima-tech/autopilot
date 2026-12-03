@@ -533,7 +533,7 @@ pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str
         .await?;
     }
     for attachment in &prepared {
-        insert_attachment(&mut tx, reach.data_dir, attachment, &workstream_id, Some(&task_id), &run_id).await?;
+        insert_attachment(&mut tx, reach.data_dir, attachment, &workstream_id, Some(&task_id), Some(&run_id)).await?;
     }
 
     let mut routed = json!({
