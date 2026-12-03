@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatEntry, ChatHarnessChoice, ChatRef, ChatSurface, ChatTurnState, ChatView, VoiceOrigin, VoiceTarget, VoiceView } from "@autopilot/contracts";
+import type { ChatDecisionWidget, ChatDelivery, ChatDeliveryMode, ChatHarnessChoice, ChatRef, ChatSurface, VoiceOrigin, VoiceTarget, VoiceView } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import type { EventStore, StreamMessage } from "../store";
 import { CHAT_SPECS } from "./specs";
@@ -70,7 +70,6 @@ export interface ChatHandler {
   /** `reason` is recorded on the stopped turn; a steer passes its own. */
   stop(ref: ChatRef, active: Row, reason?: string): Promise<void>;
   decide(ref: ChatRef, input: ChatDecideInput): Promise<ChatResult>;
-  project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }): Promise<{ entries: ChatEntry[]; hasOlder: boolean }>;
 }
 
 export interface ChatEngineHooks {
@@ -90,24 +89,8 @@ function choosable(ref: ChatRef): boolean {
   return spec.composer.harnessPicker && spec.harness.allowPerTurnOverride;
 }
 
-export function turnState(row: Row | null): ChatTurnState | null {
-  if (!row) return null;
-  return {
-    id: String(row.id),
-    // A workstream run stays `leased` while a worker holds it; to a client that is a running turn.
-    status: row.status === "leased" ? "running" : row.status,
-    adapter: String(row.adapter ?? ""),
-    model: String(row.model ?? ""),
-    profileId: row.profile_id ? String(row.profile_id) : null,
-    // A paused run says why in its pause line (limit, reset, next step); the
-    // harness's raw failure text behind it is not a second message.
-    error: row.status === "paused" ? null : (row.error ?? null),
-    ...(row.status === "queued" && row.waiting ? { waiting: String(row.waiting) } : {}),
-  };
-}
-
 /**
- * One engine for every chat: send, stop, view and decide.
+ * One engine for every chat: send, stop and decide (its pages are read by the Rust server).
  *
  * The engine owns what is the same everywhere — request-key idempotency, the
  * one-active-turn rule, the chat SSE hint and waking the dispatcher — and
@@ -413,21 +396,6 @@ export class ChatEngine {
     this.changed(ref);
     this.hooks.wake();
     return result;
-  }
-
-  async view(ref: ChatRef, page: { before?: number; limit?: number } = {}): Promise<ChatView> {
-    const handler = this.handler(ref);
-    await handler.assertExists(ref);
-    // Read before the page, so the page holds at least this version's events.
-    const version =
-      ref.surface === "workstream"
-        ? Number((await this.db.one<{ version: unknown }>(`select version from workstreams where id = $1`, [ref.id]))?.version ?? 0)
-        : undefined;
-    const turn = turnState(await latestTurn(this.db, ref.surface, ref.id));
-    const { entries, hasOlder } = await handler.project(ref, { before: page.before, limit: page.limit ?? 200, turn });
-    const pending = handler.pendingMessages ? (await this.pending.list(ref)).map(pendingView) : [];
-    const harness = choosable(ref) ? await this.harnessChoice(ref) : null;
-    return { ref, spec: CHAT_SPECS[ref.surface], turn, entries, hasOlder, pending, harness, ...(version === undefined ? {} : { version }) };
   }
 
   /** The harness the user chose for this chat, or null for its default routing. */

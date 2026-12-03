@@ -1,7 +1,6 @@
 import {
   SUPERVISOR_INITIATIVE_SUMMARY_MAX, SUPERVISOR_LIMITS, VOICE_CHAT_ID, PmReportSchema, projectConditions, supervisorStatusText,
-  INTENT_ACTIVITY_TYPES, chatEntriesFromEvents, intentActivityEntries, AGENT_THREAD_EVENT,
-  type ChatProjectionStrategy, type ChatRef, type ChatTurnState, type SupervisorOverview, type SupervisorProject,
+  type ChatRef, type SupervisorOverview, type SupervisorProject,
   type SupervisorReport, type SupervisorDelegation, type SupervisorInitiative,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -29,20 +28,6 @@ export function supervisorInitiative(initiative: InitiativeView): SupervisorInit
   };
 }
 
-/** Messages as text, with the agent's work folded into intent-only activity like a PM chat. */
-const SUPERVISOR_PROJECTION: ChatProjectionStrategy<null> = {
-  activityTypes: INTENT_ACTIVITY_TYPES,
-  prepare: () => null,
-  entries: (row) => INTENT_ACTIVITY_TYPES.has(row.type) ? intentActivityEntries(row) : row.type === AGENT_THREAD_EVENT ? [{
-    // One line per question the Head of Product asked a PM; the thread fills in when the page is read.
-    key: `supervisor:${row.seq}`, seq: row.seq, turnId: row.turnId, createdAt: row.createdAt, eventType: row.type,
-    role: "system", kind: "widget", widget: { type: "agent.thread", data: { threadId: String(row.payload.threadId), exchangeId: String(row.payload.exchangeId) } },
-  }] : [{
-    key: `supervisor:${row.seq}`, seq: row.seq, turnId: row.turnId, createdAt: row.createdAt,
-    role: row.type !== "user.message" ? "agent" : row.payload.origin === "system" ? "system" : "user", kind: "text", text: String(row.payload.text),
-  }],
-};
-
 /**
  * Operator-only portfolio read model. The current control plane authenticates one
  * operator, not independent user accounts (auth.ts). These routes use that same
@@ -54,7 +39,7 @@ export class SupervisorService implements ChatHandler {
   readonly surfaces = ["supervisor"] as const;
   readonly busyMessage = "The supervisor is routing your message.";
   readonly agent: SupervisorAgent;
-  constructor(private db: Db, private store: EventStore, private planning: PlanningService,
+  constructor(private db: Db, private store: EventStore, planning: PlanningService,
     private engine: () => ChatEngine, dataDir = ".data", private cancelRuntime?: (turn: string, runtime: string | null) => void) {
     this.agent = new SupervisorAgent(db,store,()=>this.overview(),dataDir,planning.threads);
     planning.threads.attachWaker("supervisor", ref => this.agent.continueWithReplies(ref));
@@ -224,32 +209,4 @@ export class SupervisorService implements ChatHandler {
     if (ended) this.cancelRuntime?.(String(active.id),ended.runtimeId);
   }
   async decide(): Promise<never> { throw new ChatError("Use the originating project's existing approval controls."); }
-
-  async project(ref: ChatRef, page: { before?: number; limit: number; turn?: ChatTurnState | null }) {
-    const rows = await this.db.rows<Row>(
-      `select e.seq,e.turn_id,e.type,e.payload,e.created_at from events e
-       where e.chat_surface='supervisor' and e.chat_id=$1 and ($2::bigint is null or e.seq<$2)
-         and e.type = any($4::text[]) and coalesce(e.payload->>'final','true')<>'false'
-         and (e.type<>'agent.message' or coalesce(e.payload->>'text','')<>'')
-         and not exists (select 1 from jsonb_array_elements_text(e.payload->'projectIds') as scoped(project_id)
-           where not exists(select 1 from projects p where p.id=scoped.project_id))
-       order by e.seq desc limit $3`, [ref.id, page.before ?? null, page.limit+1, ["user.message","agent.message",AGENT_THREAD_EVENT,...INTENT_ACTIVITY_TYPES]]);
-    const hasOlder = rows.length > page.limit;
-    const entries = await this.planning.threads.withThreads(chatEntriesFromEvents(SUPERVISOR_PROJECTION, rows.slice(0,page.limit).map(row => ({
-      seq: Number(row.seq), type: String(row.type), payload: row.payload, createdAt: toIso(row.created_at)!, turnId: row.turn_id??null,
-    })), { live: page.before === undefined && page.turn?.status === "running" }));
-    if (page.before === undefined && ref.id !== VOICE_CHAT_ID) {
-      // Escalations arrive as live views of the originating PM reports, not
-      // copied notifications or a second source of approval state.
-      for (const project of (await this.overview()).projects) {
-        for (const source of project.reports.filter(r=>r.unresolved)) {
-          entries.push({key:`supervisor-source:${project.id}:${source.seq}`,seq:null,turnId:null,
-            createdAt:source.report.occurredAt,role:"system",kind:"widget",eventType:"pm.report",
-            widget:{type:"pm.report",data:{...source.report,supervisorProjectId:project.id,
-              supervisorProjectName:project.name,supervisorSourceSeq:source.seq}}});
-        }
-      }
-    }
-    return { entries, hasOlder };
-  }
 }

@@ -34,7 +34,6 @@ import { PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerPlanningRoutes } from "./planning-routes";
-import { registerChatRoutes } from "./chat-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
@@ -242,7 +241,6 @@ async function main() {
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
-  registerChatRoutes(app, { engine: chat });
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.

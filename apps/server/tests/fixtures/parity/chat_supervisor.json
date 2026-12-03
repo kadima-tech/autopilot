@@ -1,0 +1,787 @@
+[
+  {
+    "step": "GET /api/supervisor",
+    "request": null,
+    "status": 200,
+    "response": {
+      "attentionCount": 1.0,
+      "delegations": [
+        {
+          "conversationId": "pconv_sup",
+          "createdAt": "<generated>",
+          "projectId": "proj_sup",
+          "projectName": "Portfolio",
+          "response": null,
+          "seq": 58.0,
+          "sourceSeq": null,
+          "state": "queued",
+          "text": "Not yet queued"
+        },
+        {
+          "conversationId": "pconv_sup",
+          "createdAt": "<generated>",
+          "projectId": "proj_sup",
+          "projectName": "Portfolio",
+          "response": "No harness",
+          "seq": 57.0,
+          "sourceSeq": 2.0,
+          "state": "failed",
+          "text": "Try again",
+          "turnId": "pturn_sup2"
+        },
+        {
+          "conversationId": "pconv_sup",
+          "createdAt": "<generated>",
+          "projectId": "proj_sup",
+          "projectName": "Portfolio",
+          "response": "The PM will handle it.",
+          "seq": 56.0,
+          "sourceSeq": null,
+          "state": "responded",
+          "text": "Unblock S1",
+          "turnId": "pturn_sup"
+        }
+      ],
+      "limits": "I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.",
+      "projects": [
+        {
+          "activeWork": 2.0,
+          "conditions": [
+            "unknown"
+          ],
+          "conversationId": "pconv_chat",
+          "coverage": "missing",
+          "id": "proj_chat",
+          "initiatives": [],
+          "initiativesSignedOff": 0.0,
+          "name": "Chats",
+          "reports": [],
+          "sourceAt": null,
+          "stage": "active"
+        },
+        {
+          "activeWork": 0.0,
+          "conditions": [
+            "unknown"
+          ],
+          "conversationId": null,
+          "coverage": "missing",
+          "id": "proj_notes",
+          "initiatives": [],
+          "initiativesSignedOff": 0.0,
+          "name": "Notes API",
+          "reports": [],
+          "sourceAt": null,
+          "stage": "active"
+        },
+        {
+          "activeWork": 1.0,
+          "conditions": [
+            "unknown"
+          ],
+          "conversationId": "pconv_plan",
+          "coverage": "missing",
+          "id": "proj_plan",
+          "initiatives": [],
+          "initiativesSignedOff": 0.0,
+          "name": "Planning",
+          "reports": [],
+          "sourceAt": null,
+          "stage": "build"
+        },
+        {
+          "activeWork": 1.0,
+          "conditions": [
+            "blocked",
+            "needs_decision"
+          ],
+          "conversationId": "pconv_sup",
+          "coverage": "older",
+          "id": "proj_sup",
+          "initiatives": [
+            {
+              "headline": "A summary long enough to be cut at the portfolio limit, which is two hundred and eighty characters. It keeps going so that the Head of Product sees only the start of the outcome, and the PM keeps the whole text with every item, phase and piece of evidence behind it, as   the portfolio promises.",
+              "id": "pinit_open",
+              "owner": "Sam",
+              "status": "in_progress",
+              "statusLabel": "In progress",
+              "summary": "A summary long enough to be cut at the portfolio limit, which is two hundred and eighty characters. It keeps going so that the Head of Product sees only the start of the outcome, and the PM keeps the whole text with every item, phase and piece of evidence behind it, as   the por…",
+              "title": "Self-serve checkout",
+              "tone": "info",
+              "updatedAt": "<generated>"
+            }
+          ],
+          "initiativesSignedOff": 1.0,
+          "name": "Portfolio",
+          "reports": [
+            {
+              "conversationId": "pconv_sup",
+              "report": {
+                "attentionKey": "attn_key_1",
+                "dedupeKey": "rep_blocked",
+                "disposition": "decision_required",
+                "escalated": [],
+                "happened": "Something happened.",
+                "images": [],
+                "kind": "blocked",
+                "means": "It means something.",
+                "occurredAt": "<generated>",
+                "pmHandles": [],
+                "projectTaskId": null,
+                "runId": null,
+                "sourceSeq": 1.0,
+                "terse": false,
+                "text": "S1 is blocked",
+                "title": "blocked report",
+                "userAction": "Decide.",
+                "visualEvidence": null,
+                "workstreamId": "ws_s1",
+                "workstreamTitle": "Work ws_s1"
+              },
+              "seq": 44.0,
+              "unresolved": true
+            }
+          ],
+          "sourceAt": "<generated>",
+          "stage": "launch"
+        },
+        {
+          "activeWork": 0.0,
+          "conditions": [
+            "healthy"
+          ],
+          "conversationId": "pconv_ok",
+          "coverage": "current",
+          "id": "proj_ok",
+          "initiatives": [],
+          "initiativesSignedOff": 0.0,
+          "name": "Healthy one",
+          "reports": [
+            {
+              "conversationId": "pconv_ok",
+              "report": {
+                "attentionKey": null,
+                "dedupeKey": "rep_ok",
+                "disposition": "informational",
+                "escalated": [],
+                "happened": "Something happened.",
+                "images": [],
+                "kind": "completed",
+                "means": "It means something.",
+                "occurredAt": "<generated>",
+                "pmHandles": [],
+                "projectTaskId": null,
+                "runId": null,
+                "sourceSeq": 1.0,
+                "terse": false,
+                "text": "All good",
+                "title": "completed report",
+                "userAction": null,
+                "visualEvidence": null,
+                "workstreamId": "ws_ok",
+                "workstreamTitle": "Work ws_ok"
+              },
+              "seq": 46.0,
+              "unresolved": false
+            }
+          ],
+          "sourceAt": "<generated>",
+          "stage": "build"
+        }
+      ],
+      "readAt": "<generated>"
+    }
+  },
+  {
+    "step": "GET /api/chat/supervisor/head-of-product",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:47",
+          "kind": "text",
+          "role": "user",
+          "seq": 47.0,
+          "text": "How are we doing?",
+          "turnId": null
+        },
+        {
+          "activity": {
+            "duration": "",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.progress",
+                "key": "event-48",
+                "kind": "widget",
+                "role": "system",
+                "seq": 48.0,
+                "turnId": null,
+                "widget": {
+                  "data": {
+                    "message": "Reading reports"
+                  },
+                  "type": "run.progress"
+                }
+              }
+            ],
+            "events": 1.0,
+            "label": "1 action",
+            "latest": "Reading reports",
+            "live": false,
+            "summary": "1 action"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:none:48",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 48.0,
+          "turnId": null
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:51",
+          "kind": "text",
+          "role": "agent",
+          "seq": 51.0,
+          "text": "Portfolio is mixed.",
+          "turnId": null
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:53",
+          "kind": "text",
+          "role": "system",
+          "seq": 53.0,
+          "text": "A reminder",
+          "turnId": null
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.thread",
+          "key": "supervisor:54",
+          "kind": "widget",
+          "role": "system",
+          "seq": 54.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "answerer": {
+                "kind": "workstream",
+                "name": "Worker: Login loop"
+              },
+              "asker": {
+                "kind": "pm",
+                "name": "Chats PM"
+              },
+              "exchangeId": "aex_fail",
+              "messages": [
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "What is the status?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": "Tests pass."
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "And the deploy?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": true,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": ""
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_wait",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "Anything else?"
+                }
+              ],
+              "status": "failed",
+              "threadId": "athr_chat"
+            },
+            "type": "agent.thread"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "pm.report",
+          "key": "supervisor-source:proj_sup:44",
+          "kind": "widget",
+          "role": "system",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "attentionKey": "attn_key_1",
+              "dedupeKey": "rep_blocked",
+              "disposition": "decision_required",
+              "escalated": [],
+              "happened": "Something happened.",
+              "images": [],
+              "kind": "blocked",
+              "means": "It means something.",
+              "occurredAt": "<generated>",
+              "pmHandles": [],
+              "projectTaskId": null,
+              "runId": null,
+              "sourceSeq": 1.0,
+              "supervisorProjectId": "proj_sup",
+              "supervisorProjectName": "Portfolio",
+              "supervisorSourceSeq": 44.0,
+              "terse": false,
+              "text": "S1 is blocked",
+              "title": "blocked report",
+              "userAction": "Decide.",
+              "visualEvidence": null,
+              "workstreamId": "ws_s1",
+              "workstreamTitle": "Work ws_s1"
+            },
+            "type": "pm.report"
+          }
+        }
+      ],
+      "harness": {
+        "adapter": "claude",
+        "model": null,
+        "profileId": null
+      },
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "head-of-product",
+        "surface": "supervisor"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": false,
+          "harnessPicker": true,
+          "interrupt": false,
+          "placeholder": {
+            "idle": "Ask about any project, or tell me what a PM should do",
+            "locked": "Portfolio unavailable",
+            "running": "Working…"
+          },
+          "queueWhileRunning": false,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.supervisor",
+          "ui.a2ui"
+        ],
+        "session": "none",
+        "surface": "supervisor",
+        "tools": [],
+        "widgets": [
+          "pm.report",
+          "agent.thread"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/supervisor/head-of-product?limit=2",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:53",
+          "kind": "text",
+          "role": "system",
+          "seq": 53.0,
+          "text": "A reminder",
+          "turnId": null
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.thread",
+          "key": "supervisor:54",
+          "kind": "widget",
+          "role": "system",
+          "seq": 54.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "answerer": {
+                "kind": "workstream",
+                "name": "Worker: Login loop"
+              },
+              "asker": {
+                "kind": "pm",
+                "name": "Chats PM"
+              },
+              "exchangeId": "aex_fail",
+              "messages": [
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "What is the status?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": "Tests pass."
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "And the deploy?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": true,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": ""
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_wait",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "Anything else?"
+                }
+              ],
+              "status": "failed",
+              "threadId": "athr_chat"
+            },
+            "type": "agent.thread"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "pm.report",
+          "key": "supervisor-source:proj_sup:44",
+          "kind": "widget",
+          "role": "system",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "attentionKey": "attn_key_1",
+              "dedupeKey": "rep_blocked",
+              "disposition": "decision_required",
+              "escalated": [],
+              "happened": "Something happened.",
+              "images": [],
+              "kind": "blocked",
+              "means": "It means something.",
+              "occurredAt": "<generated>",
+              "pmHandles": [],
+              "projectTaskId": null,
+              "runId": null,
+              "sourceSeq": 1.0,
+              "supervisorProjectId": "proj_sup",
+              "supervisorProjectName": "Portfolio",
+              "supervisorSourceSeq": 44.0,
+              "terse": false,
+              "text": "S1 is blocked",
+              "title": "blocked report",
+              "userAction": "Decide.",
+              "visualEvidence": null,
+              "workstreamId": "ws_s1",
+              "workstreamTitle": "Work ws_s1"
+            },
+            "type": "pm.report"
+          }
+        }
+      ],
+      "harness": {
+        "adapter": "claude",
+        "model": null,
+        "profileId": null
+      },
+      "hasOlder": true,
+      "pending": [],
+      "ref": {
+        "id": "head-of-product",
+        "surface": "supervisor"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": false,
+          "harnessPicker": true,
+          "interrupt": false,
+          "placeholder": {
+            "idle": "Ask about any project, or tell me what a PM should do",
+            "locked": "Portfolio unavailable",
+            "running": "Working…"
+          },
+          "queueWhileRunning": false,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.supervisor",
+          "ui.a2ui"
+        ],
+        "session": "none",
+        "surface": "supervisor",
+        "tools": [],
+        "widgets": [
+          "pm.report",
+          "agent.thread"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/supervisor/head-of-product?before=53",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:47",
+          "kind": "text",
+          "role": "user",
+          "seq": 47.0,
+          "text": "How are we doing?",
+          "turnId": null
+        },
+        {
+          "activity": {
+            "duration": "",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.progress",
+                "key": "event-48",
+                "kind": "widget",
+                "role": "system",
+                "seq": 48.0,
+                "turnId": null,
+                "widget": {
+                  "data": {
+                    "message": "Reading reports"
+                  },
+                  "type": "run.progress"
+                }
+              }
+            ],
+            "events": 1.0,
+            "label": "1 action",
+            "latest": "Reading reports",
+            "live": false,
+            "summary": "1 action"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:none:48",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 48.0,
+          "turnId": null
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:51",
+          "kind": "text",
+          "role": "agent",
+          "seq": 51.0,
+          "text": "Portfolio is mixed.",
+          "turnId": null
+        }
+      ],
+      "harness": {
+        "adapter": "claude",
+        "model": null,
+        "profileId": null
+      },
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "head-of-product",
+        "surface": "supervisor"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": false,
+          "harnessPicker": true,
+          "interrupt": false,
+          "placeholder": {
+            "idle": "Ask about any project, or tell me what a PM should do",
+            "locked": "Portfolio unavailable",
+            "running": "Working…"
+          },
+          "queueWhileRunning": false,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.supervisor",
+          "ui.a2ui"
+        ],
+        "session": "none",
+        "surface": "supervisor",
+        "tools": [],
+        "widgets": [
+          "pm.report",
+          "agent.thread"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/supervisor/voice",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:59",
+          "kind": "text",
+          "role": "user",
+          "seq": 59.0,
+          "text": "Status, please",
+          "turnId": null
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "supervisor:60",
+          "kind": "text",
+          "role": "agent",
+          "seq": 60.0,
+          "text": "All quiet.",
+          "turnId": null
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "voice",
+        "surface": "supervisor"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": false,
+          "harnessPicker": true,
+          "interrupt": false,
+          "placeholder": {
+            "idle": "Ask about any project, or tell me what a PM should do",
+            "locked": "Portfolio unavailable",
+            "running": "Working…"
+          },
+          "queueWhileRunning": false,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.supervisor",
+          "ui.a2ui"
+        ],
+        "session": "none",
+        "surface": "supervisor",
+        "tools": [],
+        "widgets": [
+          "pm.report",
+          "agent.thread"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/supervisor/nobody",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Supervisor not found"
+    }
+  }
+]
