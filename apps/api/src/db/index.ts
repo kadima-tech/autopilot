@@ -6,6 +6,11 @@ import { migrateChatStore } from "./chat-store-migration";
 import { migrateChatTurns } from "./chat-turns-migration";
 import { MIGRATIONS, SCHEMA, splitSchema } from "./schema";
 import { seedToolCatalog } from "../domain/tools";
+import { MIRROR_LOCK_KEY } from "@autopilot/contracts";
+import type { MirrorLock } from "../domain/repo-manager";
+
+/** Connections `mirrorLocks` may hold at once; the embedded engine leaves room for them. */
+export const MIRROR_LOCK_CONNECTIONS = 3;
 
 export interface Db {
   rows<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -265,6 +270,30 @@ export function connectPg(url: string): Db {
       await pool.end();
     },
   });
+}
+
+/**
+ * Per-mirror advisory locks on their own small pool, held for a whole git
+ * write so the Rust server's writes to the same mirror wait (`MIRROR_LOCK_KEY`).
+ */
+export function mirrorLocks(url: string, max = MIRROR_LOCK_CONNECTIONS): MirrorLock {
+  const pool = new pg.Pool({ connectionString: url, max });
+  return async (mirrorPath, fn) => {
+    const name = path.basename(mirrorPath);
+    const client = await pool.connect();
+    let held = false;
+    try {
+      await client.query(`select pg_advisory_lock(${MIRROR_LOCK_KEY})`, [name]);
+      held = true;
+      return await fn();
+    } finally {
+      const released = held
+        ? await client.query(`select pg_advisory_unlock(${MIRROR_LOCK_KEY})`, [name]).then(() => true, () => false)
+        : true;
+      // A connection that may still hold the lock is closed, which releases it.
+      client.release(released ? undefined : true);
+    }
+  };
 }
 
 async function openPg(url: string): Promise<Db> {

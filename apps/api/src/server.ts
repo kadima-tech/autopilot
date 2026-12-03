@@ -6,7 +6,7 @@ import "./env-bootstrap";
 import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import { openDb } from "./db";
+import { mirrorLocks, openDb } from "./db";
 import { backfillAttachmentBlobs, configureAttachmentStore } from "./domain/attachments";
 import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
@@ -104,7 +104,7 @@ async function main() {
   const bridge = databaseUrl ? listenForBridgedMessages(databaseUrl, store) : null;
   // Set by autopilot-server with AUTOPILOT_STREAM=rust: it serves /api/stream, so this API's messages go to it.
   if (databaseUrl && process.env.AUTOPILOT_STREAM === "rust") store.forwardTo(forwardToStream(db));
-  const repos = new RepoManager(DATA_DIR);
+  const repos = new RepoManager(DATA_DIR, undefined, databaseUrl ? mirrorLocks(databaseUrl) : null);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
   const environments = new EnvironmentService(db, { repositories: new RepositoryEnvironments(db) });

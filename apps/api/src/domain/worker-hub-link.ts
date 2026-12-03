@@ -2,6 +2,7 @@ import type { IncomingMessage, Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { WorkerPluginPackage, WorkspaceTransport } from "@autopilot/contracts";
 import { safeEqual } from "./auth";
+import { forgeGitEnv } from "./providers";
 
 /**
  * The link from the Rust server's worker hub (`apps/server/src/domain/worker_hub.rs`,
@@ -132,7 +133,16 @@ export class HubLink {
     this.dropSockets();
     this.ws = ws;
     ws.on("message", (raw: Buffer) => {
-      let frame: { type?: string; id?: unknown; conn?: number; approved?: boolean; text?: string; runtimeId?: string; workstreamId?: string };
+      let frame: {
+        type?: string;
+        id?: unknown;
+        conn?: number;
+        approved?: boolean;
+        text?: string;
+        runtimeId?: string;
+        workstreamId?: string;
+        remoteUrl?: string | null;
+      };
       try {
         frame = JSON.parse(String(raw));
       } catch {
@@ -145,6 +155,10 @@ export class HubLink {
       }
       if (frame.type === "grant") {
         this.answer(frame.type, frame.id, async () => ({ lease: await this.events.grant(frame as unknown as GrantRequest) }));
+        return;
+      }
+      if (frame.type === "git-env") {
+        this.answer(frame.type, frame.id, async () => ({ env: await forgeGitEnv(frame.remoteUrl ?? null) }));
         return;
       }
       if (frame.type === "released") {

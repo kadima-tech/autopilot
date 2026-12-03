@@ -2466,6 +2466,7 @@
     "superseded",
     "retired"
   ],
+  "MIRROR_LOCK_KEY": "hashtextextended('autopilot-mirror:' || $1, 0)",
   "MODEL_TARGET": "model.target",
   "NOTE_CAPTURE_STATUSES": [
     "pending",
