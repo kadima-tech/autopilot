@@ -102,7 +102,7 @@ pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_
     let mirror = mirror_path(data_dir, repo_id);
     let outcome = async {
         let reported = head_sha.map(str::trim).filter(|sha| !sha.is_empty());
-        let Some(reported) = reported.filter(|sha| Some(*sha) != git.get("headSha").and_then(Value::as_str)) else { return None };
+        let reported = reported.filter(|sha| Some(*sha) != git.get("headSha").and_then(Value::as_str))?;
         let pushed = rev_parse(&mirror, push_ref).await.ok();
         if pushed.as_deref() != Some(reported) {
             let shown = pushed.as_deref().map_or_else(|| "nothing".to_string(), short);

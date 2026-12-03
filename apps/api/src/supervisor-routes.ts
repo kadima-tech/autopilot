@@ -16,7 +16,6 @@ export function sendDeliveryFailure(reply: FastifyReply, error: unknown) {
 
 /** Operator authentication is mandatory whenever the control plane is remote. */
 export function registerSupervisorRoutes(app: FastifyInstance, supervisor: SupervisorService, engine: ChatEngine) {
-  app.get("/api/supervisor", () => supervisor.overview());
   app.post("/api/supervisor/stop", () => engine.stop({surface:"supervisor",id:SUPERVISOR_ID}));
   app.post("/api/supervisor/messages", async (req, reply) => {
     const parsed = SupervisorMessage.safeParse(req.body);

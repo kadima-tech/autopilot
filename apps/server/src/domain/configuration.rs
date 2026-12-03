@@ -204,21 +204,42 @@ async fn write_stored_value(tx: &mut PgConnection, request: &ConfigurationReques
         .execute(&mut *tx)
         .await
         .map(drop),
-        ConfigurationScope::Project => sqlx::query(
-            "insert into project_integrations (id, project_id, provider, name, enabled, config)
-             values ($1,$2,$3,$4,true,$5::jsonb)
-             on conflict (project_id, provider, name)
-             do update set enabled = true, config = excluded.config, updated_at = now()",
-        )
-        .bind(new_id("int"))
-        .bind(&request.project_id)
-        .bind(CONFIG_PROVIDER)
-        .bind(&request.key)
-        .bind(record)
-        .execute(&mut *tx)
-        .await
-        .map(drop),
+        ConfigurationScope::Project => store_project_value(tx, &request.project_id, &request.key, value, actor).await,
     }
+}
+
+/// `storeProjectValue`: write one value to the project credential store.
+pub async fn store_project_value(tx: &mut PgConnection, project_id: &str, key: &str, value: &str, actor: &str) -> sqlx::Result<()> {
+    let record = json!({ "value": value, "setBy": actor, "setAt": js::now_iso() });
+    sqlx::query(
+        "insert into project_integrations (id, project_id, provider, name, enabled, config)
+         values ($1,$2,$3,$4,true,$5::jsonb)
+         on conflict (project_id, provider, name)
+         do update set enabled = true, config = excluded.config, updated_at = now()",
+    )
+    .bind(new_id("int"))
+    .bind(project_id)
+    .bind(CONFIG_PROVIDER)
+    .bind(key)
+    .bind(record)
+    .execute(&mut *tx)
+    .await
+    .map(drop)
+}
+
+/// `loadConfigurationValue` for a project value.
+pub async fn load_project_value(tx: &mut PgConnection, project_id: &str, key: &str) -> sqlx::Result<Option<String>> {
+    let config: Option<Value> = sqlx::query_scalar(
+        "select config from project_integrations
+          where project_id = $1 and provider = $2 and name = $3 and enabled = true
+          order by created_at asc limit 1",
+    )
+    .bind(project_id)
+    .bind(CONFIG_PROVIDER)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok(config.as_ref().and_then(stored_value).map(str::to_string))
 }
 
 async fn load_request(tx: &mut PgConnection, request_id: &str) -> sqlx::Result<Option<ConfigurationRequestView>> {

@@ -23,6 +23,11 @@ export function setBranchCiFailedListener(listener: BranchFailedListener | null)
   branchFailed = listener;
 }
 
+/** Tell the listener a workstream's branch CI newly read as failed; the Rust server asks the plugin host for it too. */
+export async function notifyBranchCiFailed(workstreamId: string): Promise<void> {
+  await branchFailed?.(workstreamId).catch(() => undefined);
+}
+
 /** CI states that mean the provider did not answer, so nothing was confirmed. */
 const UNANSWERED_STATES = new Set(["error", "denied", "connection_required"]);
 
@@ -43,9 +48,7 @@ export function ciObserver(db: Db, events: EventStore) {
     const before = typeof row?.ci_status === "string" ? JSON.parse(row.ci_status) : (row?.ci_status ?? null);
     if (sameReading(before, reading)) return;
     await events.append(workstreamId, [{ type: "ci.observed", payload: { ...reading } }], "system");
-    if (reading.state === "ok" && reading.status === "failed" && branchFailed) {
-      await branchFailed(workstreamId).catch(() => undefined);
-    }
+    if (reading.state === "ok" && reading.status === "failed") await notifyBranchCiFailed(workstreamId);
   };
 }
 

@@ -76,6 +76,28 @@ pub fn to_string(value: Option<&serde_json::Value>) -> Option<String> {
     }
 }
 
+/// `Number(value)` for a JSON value; `None` is `undefined` (NaN).
+pub fn to_number(value: Option<&serde_json::Value>) -> f64 {
+    use serde_json::Value;
+    match value {
+        None => f64::NAN,
+        Some(Value::Null) => 0.0,
+        Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
+        Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
+        Some(Value::String(text)) => {
+            let text = trim(text);
+            if text.is_empty() {
+                0.0
+            } else {
+                text.parse().unwrap_or(f64::NAN)
+            }
+        }
+        Some(Value::Array(items)) if items.is_empty() => 0.0,
+        Some(Value::Array(items)) if items.len() == 1 => to_number(Some(&Value::String(to_string(items.first()).unwrap_or_default()))),
+        Some(_) => f64::NAN,
+    }
+}
+
 /// `Date.parse` for the ISO-8601 forms the control plane writes
 /// (`2026-11-16`, `2026-11-16T09:30:00Z`, `…T09:30:00.123+01:00`): epoch
 /// milliseconds, or `None` where JavaScript would answer NaN. A date-only

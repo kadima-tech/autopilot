@@ -1,0 +1,785 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://127.0.0.1:3001",
+        "mcpId": "pmcp_gone",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown MCP server",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://127.0.0.1:3001",
+        "mcpId": "pmcp_keys",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 400,
+    "response": {
+      "error": "Keys does not sign in with OAuth.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://autopilot.lan:3001",
+        "mcpId": "pmcp_docs",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 400,
+    "response": {
+      "error": "Sign-in providers return only to an https address or to localhost, and this API is reached at http://autopilot.lan:3001. Sign in from the Autopilot app, or serve the API over https, then sign in again.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://autopilot.lan:3001",
+        "mcpId": "pmcp_docs",
+        "projectId": "proj_int",
+        "redirectUri": "http://autopilot.lan/cb"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 400,
+    "response": {
+      "error": "The sign-in must return to an https address or to localhost.",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://127.0.0.1:3001",
+        "mcpId": "pmcp_legacy",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 400,
+    "response": {
+      "error": "The authorization server refused to register Autopilot: HTTP 404",
+      "ok": false
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json, text/event-stream",
+        "authorization": null,
+        "body": {
+          "id": 1.0,
+          "jsonrpc": "2.0",
+          "method": "initialize",
+          "params": {
+            "capabilities": {},
+            "clientInfo": {
+              "name": "Autopilot",
+              "version": "1"
+            },
+            "protocolVersion": "2025-06-18"
+          }
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/legacy"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/legacy"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-authorization-server"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/openid-configuration"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": {
+          "client_name": "Autopilot",
+          "grant_types": [
+            "authorization_code",
+            "refresh_token"
+          ],
+          "redirect_uris": [
+            "http://127.0.0.1:3001/api/mcp-oauth/callback"
+          ],
+          "response_types": [
+            "code"
+          ],
+          "token_endpoint_auth_method": "none"
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/register"
+      }
+    ]
+  },
+  {
+    "step": "servers after refused sign-ins",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expires": false,
+        "id": "pmcp_docs",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": "The sign-in must return to an https address or to localhost."
+      },
+      {
+        "expires": false,
+        "id": "pmcp_keys",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": null
+      },
+      {
+        "expires": false,
+        "id": "pmcp_legacy",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": "The authorization server refused to register Autopilot: HTTP 404"
+      },
+      {
+        "expires": false,
+        "id": "pmcp_mine",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": null
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://127.0.0.1:3001/",
+        "mcpId": "pmcp_docs",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "authorizationUrl": "http://<stub>/auth/authorize?response_type=code&client_id=dyn-client&redirect_uri=http%3A%2F%2F127.0.0.1%3A3001%2Fapi%2Fmcp-oauth%2Fcallback&code_challenge=<random>&code_challenge_method=S256&state=<random>&resource=http%3A%2F%2F<stub>%2Fmcp&scope=read+write"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json, text/event-stream",
+        "authorization": null,
+        "body": {
+          "id": 1.0,
+          "jsonrpc": "2.0",
+          "method": "initialize",
+          "params": {
+            "capabilities": {},
+            "clientInfo": {
+              "name": "Autopilot",
+              "version": "1"
+            },
+            "protocolVersion": "2025-06-18"
+          }
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-authorization-server/auth"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": {
+          "client_name": "Autopilot",
+          "grant_types": [
+            "authorization_code",
+            "refresh_token"
+          ],
+          "redirect_uris": [
+            "http://127.0.0.1:3001/api/mcp-oauth/callback"
+          ],
+          "response_types": [
+            "code"
+          ],
+          "scope": "read write",
+          "token_endpoint_auth_method": "none"
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/auth/register"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://autopilot.lan:3001",
+        "mcpId": "pmcp_mine",
+        "projectId": "proj_int",
+        "redirectUri": "http://localhost:4567/callback"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "authorizationUrl": "http://<stub>/auth/authorize?response_type=code&client_id=my-client&redirect_uri=http%3A%2F%2Flocalhost%3A4567%2Fcallback&code_challenge=<random>&code_challenge_method=S256&state=<random>&resource=http%3A%2F%2F<stub>%2Fmcp&scope=read+write"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json, text/event-stream",
+        "authorization": null,
+        "body": {
+          "id": 1.0,
+          "jsonrpc": "2.0",
+          "method": "initialize",
+          "params": {
+            "capabilities": {},
+            "clientInfo": {
+              "name": "Autopilot",
+              "version": "1"
+            },
+            "protocolVersion": "2025-06-18"
+          }
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-authorization-server/auth"
+      }
+    ]
+  },
+  {
+    "step": "sign-ins waiting",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "client": {
+          "authMethod": "none",
+          "authorizationEndpoint": "http://<stub>/auth/authorize",
+          "clientId": "dyn-client",
+          "issuer": "http://<stub>/auth",
+          "redirectUri": "http://127.0.0.1:3001/api/mcp-oauth/callback",
+          "registered": true,
+          "resource": "http://<stub>/mcp",
+          "scope": "read write",
+          "tokenEndpoint": "http://<stub>/auth/token"
+        },
+        "mcp_id": "pmcp_docs",
+        "open": true,
+        "project_id": "proj_int",
+        "redirect_uri": "http://127.0.0.1:3001/api/mcp-oauth/callback"
+      },
+      {
+        "client": {
+          "authMethod": "none",
+          "authorizationEndpoint": "http://<stub>/auth/authorize",
+          "clientId": "my-client",
+          "issuer": "http://<stub>/auth",
+          "redirectUri": "http://localhost:4567/callback",
+          "registered": false,
+          "resource": "http://<stub>/mcp",
+          "scope": "read write",
+          "tokenEndpoint": "http://<stub>/auth/token"
+        },
+        "mcp_id": "pmcp_mine",
+        "open": true,
+        "project_id": "proj_int",
+        "redirect_uri": "http://localhost:4567/callback"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback",
+    "request": null,
+    "status": 400,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in did not complete</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Sign-in did not complete</h1><p>This sign-in link is incomplete. Start the sign-in again from the MCPs tab.</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback?state=unknown&code=good-code",
+    "request": null,
+    "status": 400,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in did not complete</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Sign-in did not complete</h1><p>This sign-in has expired or was already used. Start it again from the MCPs tab.</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback?state=unknown&code=good-code",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback?state=<random>&code=bad-code",
+    "request": null,
+    "status": 400,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in did not complete</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Sign-in did not complete</h1><p>The sign-in could not be completed: The code expired</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback?state=<random>&code=bad-code",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": [
+          [
+            "grant_type",
+            "authorization_code"
+          ],
+          [
+            "code",
+            "bad-code"
+          ],
+          [
+            "redirect_uri",
+            "http://localhost:4567/callback"
+          ],
+          [
+            "code_verifier",
+            "<random>"
+          ],
+          [
+            "client_id",
+            "my-client"
+          ],
+          [
+            "resource",
+            "http://<stub>/mcp"
+          ]
+        ],
+        "contentType": "application/x-www-form-urlencoded",
+        "method": "POST",
+        "path": "/auth/token"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback?state=<random>&code=good-code",
+    "request": null,
+    "status": 200,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Docs is connected</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Docs is connected</h1><p>You can close this tab and return to Autopilot.</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback?state=<random>&code=good-code",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": [
+          [
+            "grant_type",
+            "authorization_code"
+          ],
+          [
+            "code",
+            "good-code"
+          ],
+          [
+            "redirect_uri",
+            "http://127.0.0.1:3001/api/mcp-oauth/callback"
+          ],
+          [
+            "code_verifier",
+            "<random>"
+          ],
+          [
+            "client_id",
+            "dyn-client"
+          ],
+          [
+            "resource",
+            "http://<stub>/mcp"
+          ]
+        ],
+        "contentType": "application/x-www-form-urlencoded",
+        "method": "POST",
+        "path": "/auth/token"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback?state=<random>&code=good-code",
+    "request": null,
+    "status": 400,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in did not complete</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Sign-in did not complete</h1><p>This sign-in has expired or was already used. Start it again from the MCPs tab.</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback?state=<random>&code=good-code",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "servers after the callbacks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expires": true,
+        "id": "pmcp_docs",
+        "last_error": null,
+        "oauth_connected": true,
+        "oauth_error": null
+      },
+      {
+        "expires": false,
+        "id": "pmcp_keys",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": null
+      },
+      {
+        "expires": false,
+        "id": "pmcp_legacy",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": "The authorization server refused to register Autopilot: HTTP 404"
+      },
+      {
+        "expires": false,
+        "id": "pmcp_mine",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": "The sign-in could not be completed: The code expired"
+      }
+    ]
+  },
+  {
+    "step": "credentials after the callbacks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expires": true,
+        "name": "mcp:pmcp_docs:oauth",
+        "record": {
+          "accessToken": "at-1",
+          "client": {
+            "authMethod": "none",
+            "authorizationEndpoint": "http://<stub>/auth/authorize",
+            "clientId": "dyn-client",
+            "issuer": "http://<stub>/auth",
+            "redirectUri": "http://127.0.0.1:3001/api/mcp-oauth/callback",
+            "registered": true,
+            "resource": "http://<stub>/mcp",
+            "scope": "read write",
+            "tokenEndpoint": "http://<stub>/auth/token"
+          },
+          "refreshToken": "rt-1"
+        },
+        "set_by": "oauth"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://127.0.0.1:3001",
+        "mcpId": "pmcp_docs",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "authorizationUrl": "http://<stub>/auth/authorize?response_type=code&client_id=dyn-client&redirect_uri=http%3A%2F%2F127.0.0.1%3A3001%2Fapi%2Fmcp-oauth%2Fcallback&code_challenge=<random>&code_challenge_method=S256&state=<random>&resource=http%3A%2F%2F<stub>%2Fmcp&scope=read+write"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json, text/event-stream",
+        "authorization": null,
+        "body": {
+          "id": 1.0,
+          "jsonrpc": "2.0",
+          "method": "initialize",
+          "params": {
+            "capabilities": {},
+            "clientInfo": {
+              "name": "Autopilot",
+              "version": "1"
+            },
+            "protocolVersion": "2025-06-18"
+          }
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-authorization-server/auth"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback?state=<random>&error=access_denied",
+    "request": null,
+    "status": 400,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in did not complete</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Sign-in did not complete</h1><p>The sign-in was cancelled.</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback?state=<random>&error=access_denied",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "apiUrl": "http://127.0.0.1:3001",
+        "mcpId": "pmcp_mine",
+        "projectId": "proj_int"
+      },
+      "type": "project.mcp.oauth.start"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "authorizationUrl": "http://<stub>/auth/authorize?response_type=code&client_id=my-client&redirect_uri=http%3A%2F%2F127.0.0.1%3A3001%2Fapi%2Fmcp-oauth%2Fcallback&code_challenge=<random>&code_challenge_method=S256&state=<random>&resource=http%3A%2F%2F<stub>%2Fmcp&scope=read+write"
+      }
+    }
+  },
+  {
+    "step": "stub requests after /api/commands",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accept": "application/json, text/event-stream",
+        "authorization": null,
+        "body": {
+          "id": 1.0,
+          "jsonrpc": "2.0",
+          "method": "initialize",
+          "params": {
+            "capabilities": {},
+            "clientInfo": {
+              "name": "Autopilot",
+              "version": "1"
+            },
+            "protocolVersion": "2025-06-18"
+          }
+        },
+        "contentType": "application/json",
+        "method": "POST",
+        "path": "/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-protected-resource/mcp"
+      },
+      {
+        "accept": "application/json",
+        "authorization": null,
+        "body": "",
+        "contentType": null,
+        "method": "GET",
+        "path": "/.well-known/oauth-authorization-server/auth"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/mcp-oauth/callback?state=<random>&error=server_error&error_description=It%20broke",
+    "request": null,
+    "status": 400,
+    "response": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in did not complete</title>\n<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:15vh auto;max-width:28rem;padding:0 1rem;color:#1d1d1f}h1{font-size:20px}</style>\n</head><body><h1>Sign-in did not complete</h1><p>It broke</p></body></html>"
+  },
+  {
+    "step": "stub requests after /api/mcp-oauth/callback?state=<random>&error=server_error&error_description=It%20broke",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "servers at the end",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "expires": true,
+        "id": "pmcp_docs",
+        "last_error": null,
+        "oauth_connected": true,
+        "oauth_error": "The sign-in was cancelled."
+      },
+      {
+        "expires": false,
+        "id": "pmcp_keys",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": null
+      },
+      {
+        "expires": false,
+        "id": "pmcp_legacy",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": "The authorization server refused to register Autopilot: HTTP 404"
+      },
+      {
+        "expires": false,
+        "id": "pmcp_mine",
+        "last_error": null,
+        "oauth_connected": false,
+        "oauth_error": "It broke"
+      }
+    ]
+  },
+  {
+    "step": "sign-ins left",
+    "request": null,
+    "status": 200,
+    "response": []
+  }
+]

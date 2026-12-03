@@ -303,8 +303,14 @@ async fn forge_access(db: &PgPool, context: &RunContext, options: &ClaimOptions<
     let repo = row_of(db, "select remote_url, provider from repos where id = $1", repo_id).await?.unwrap_or_default();
     let Some(forge) = forge_remote(db, context, options.runtime_id, text(&repo, "remote_url").as_deref()).await? else { return Ok((false, false)) };
     let url = forge["url"].as_str().unwrap_or_default().to_string();
-    let (provider, _) = context.plugin_host.provider_of(Some(&url), id(&repo, "provider").as_deref());
-    Ok((provider != crate::domain::providers::LOCAL_PROVIDER, !forge["access"].is_null()))
+    let (provider_id, _) = provider(context, Some(&url), id(&repo, "provider").as_deref());
+    Ok((provider_id != crate::domain::providers::LOCAL_PROVIDER, !forge["access"].is_null()))
+}
+
+/// `providerForRemote` as `(id, label)`.
+fn provider(context: &RunContext, remote_url: Option<&str>, explicit: Option<&str>) -> (String, String) {
+    let provider = context.plugin_host.provider_for_remote(remote_url, explicit);
+    (provider.id().to_string(), provider.label().to_string())
 }
 
 /// `forgeRemote`: the repository's forge remote with its git credential sealed
@@ -457,14 +463,12 @@ async fn forge_lease(
     runtime_id: &str,
     run: &Row,
     repo: &Row,
-    branch: &str,
-    expected_head: Option<&str>,
-    keep: Option<&str>,
+    (branch, expected_head, keep): (&str, Option<&str>, Option<&str>),
 ) -> Result<Value, GrantError> {
     let remote_url = text(repo, "remote_url");
     let forge = forge_remote(db, context, runtime_id, remote_url.as_deref()).await?;
     let Some(forge) = forge.filter(|forge| !forge["access"].is_null()) else {
-        let (_, label) = context.plugin_host.provider_of(remote_url.as_deref().filter(|url| !url.is_empty()), id(repo, "provider").as_deref());
+        let (_, label) = provider(context, remote_url.as_deref().filter(|url| !url.is_empty()), id(repo, "provider").as_deref());
         return Err(fail(format!(
             "{branch} lives on {label}, and the control plane has no {label} credential it can hand this computer for {}. Connect {label} with an account that can push to the repository, check the computer is approved, then retry.",
             remote_url.as_deref().unwrap_or("null")
@@ -586,7 +590,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     }
 
     let git_lease = match (&repo_row, mode) {
-        (Some(repo), "forge") => Some(forge_lease(db, context, runtime_id, run, repo, &branch, base_sha.as_deref(), keep.as_deref()).await?),
+        (Some(repo), "forge") => Some(forge_lease(db, context, runtime_id, run, repo, (&branch, base_sha.as_deref(), keep.as_deref())).await?),
         (Some(repo), _) if options.git && worktree_path.is_some() => Some(git_lease(hub, context, runtime_id, run, repo, &branch, keep.as_deref()).await?),
         _ => None,
     };
@@ -607,7 +611,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
 
     let tool_token = random_uuid();
     let mut open_change_url: Option<String> = None;
-    let repo_provider = repo_row.as_ref().map(|repo| context.plugin_host.provider_of(text(repo, "remote_url").as_deref().filter(|url| !url.is_empty()), id(repo, "provider").as_deref()));
+    let repo_provider = repo_row.as_ref().map(|repo| provider(context, text(repo, "remote_url").as_deref().filter(|url| !url.is_empty()), id(repo, "provider").as_deref()));
     if let (Some(repo), Some((provider, _))) = (&repo_row, &repo_provider) {
         if id(repo, "remote_url").is_some() && provider != crate::domain::providers::LOCAL_PROVIDER {
             open_change_url = Some(format!("{base}/api/agent/tools/open-change"));

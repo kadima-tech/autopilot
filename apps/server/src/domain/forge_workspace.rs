@@ -1,18 +1,59 @@
 //! A workstream whose branch lives on the forge. Port of
 //! `apps/api/src/domain/forge-workspace.ts`: the claim decisions a grant
-//! makes, unpushed work and the wording this server answers with. The forge
-//! comparison (`comparisonDiff`), `forgeReport` and the retry/discard wording
-//! stay there with their callers.
+//! makes, unpushed work, renewing a run's forge credential
+//! (`forgeAccessForRun`) with `AUTOPILOT_PLUGIN_HOST=rust`, and the wording
+//! this server answers with. The forge comparison (`comparisonDiff`),
+//! `forgeReport` and the retry/discard wording stay there with their callers.
 
 use autopilot_contracts::domain::PushRefusalKind;
+use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_env};
+use autopilot_contracts::harness_credentials::SealedBoxEnvelope;
 use autopilot_contracts::workstream_attention::push_refusal_fix;
 use serde_json::Value;
+use sqlx::PgPool;
+
+use crate::domain::agent_tools::{active_run_for_token, text_field};
+use crate::plugin_host::PluginHost;
 
 /// Where a worker asks, with its lease's run token, for its repository's forge credential as it is now.
 pub const FORGE_ACCESS_PATH: &str = "/api/agent/tools/forge-access";
 
 pub const MIRROR: &str = "mirror";
 pub const FORGE: &str = "forge";
+
+const LOCAL_LABEL: &str = "Local mirror";
+
+/// `forgeAccessForRun`: the forge's git credential for the run's repository,
+/// sealed to the leased runtime's key, or why there is none.
+pub async fn forge_access_for_run(db: &PgPool, host: &PluginHost, token: &str) -> anyhow::Result<Result<SealedBoxEnvelope, String>> {
+    let active = match active_run_for_token(db, token, "This run already finished; its token no longer renews a forge credential").await? {
+        Ok(active) => active,
+        Err(refusal) => return Ok(Err(refusal.error)),
+    };
+    let repo_id = text_field(&active.ws, "repo_id");
+    let remote: Option<Option<String>> = if repo_id.is_empty() {
+        None
+    } else {
+        sqlx::query_scalar("select remote_url from repos where id = $1").bind(&repo_id).fetch_optional(db).await?
+    };
+    let url = remote.flatten().map(|url| autopilot_contracts::js::trim(&url).to_string()).unwrap_or_default();
+    if url.is_empty() {
+        return Ok(Err("This run's workstream has no repository on a forge".into()));
+    }
+    let public_key: Option<Option<String>> =
+        sqlx::query_scalar("select public_key from runtimes where id = $1").bind(&active.runtime_id).fetch_optional(db).await?;
+    let public_key = public_key.flatten().filter(|key| !key.is_empty());
+    let access = split_git_config_env(&host.forge_git_env(&url).await);
+    let has_credential = !access.env.is_empty() || !access.config.is_empty();
+    let sealed = match public_key {
+        Some(key) if has_credential => seal_forge_git_access(&access, &key).ok(),
+        _ => None,
+    };
+    Ok(sealed.ok_or_else(|| {
+        let label = host.forge_for_remote(&url).map_or_else(|| LOCAL_LABEL.to_string(), |(_, label)| label);
+        format!("The control plane has no {label} credential it can hand this computer. Reconnect {label}, then retry.")
+    }))
+}
 
 /// `fixedWorkspaceMode`: a workstream's mode, or none while no runtime has claimed it.
 pub fn fixed_workspace_mode(workspace_mode: Option<&str>, repo_ready: Option<bool>) -> Option<&'static str> {

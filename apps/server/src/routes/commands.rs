@@ -93,11 +93,14 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     }
 }
 
-/// `PUT`/`POST /api/settings`: the `app.settings.update` command with the
-/// body as its payload, without idempotency.
+/// A route that runs one command with a payload of its own, without idempotency.
+pub async fn run_unkeyed(state: &AppState, kind: &str, payload: &Value) -> ApiResult {
+    run(state, None, kind, if payload.is_null() { None } else { Some(payload) }).await
+}
+
+/// `PUT`/`POST /api/settings`: the `app.settings.update` command with the body as its payload.
 pub async fn save_settings(state: &AppState, body: &Value) -> ApiResult {
-    let payload = if body.is_null() { None } else { Some(body) };
-    run(state, None, "app.settings.update", payload).await
+    run_unkeyed(state, "app.settings.update", body).await
 }
 
 /// `POST /api/workstreams/:id/unarchive`: the `workstream.unarchive` command, without idempotency.

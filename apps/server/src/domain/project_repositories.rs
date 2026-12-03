@@ -100,7 +100,7 @@ async fn prepare_repository(
     }
     let repo_id = new_id("repo");
     let mut mirror = mirror_path(reach.data_dir, &repo_id);
-    let on_forge = remote_url.is_some() && source_path.is_none() && reach.host.provider_for_remote(remote_url.as_deref()) != LOCAL_PROVIDER;
+    let on_forge = remote_url.is_some() && source_path.is_none() && reach.host.provider_for_remote(remote_url.as_deref(), None).id() != LOCAL_PROVIDER;
     if (remote_url.is_some() || source_path.is_some()) && !on_forge {
         let mirrors = Mirrors { db: reach.db, data_dir: reach.data_dir, hub: reach.hub, network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
         mirror = match mirrors.prepare_mirror(&repo_id, source_path.as_deref(), remote_url.as_deref()).await {
@@ -273,7 +273,7 @@ pub async fn create_forge_repository(reach: &Reach<'_>, payload: &ForgeRepositor
     }
     input.insert("name".into(), json!(payload.name));
     input.insert("visibility".into(), json!("private"));
-    let repository = match reach.host.forge_call(&payload.forge, "repositories.create", vec![Value::Object(input)]).await {
+    let repository = match reach.host.forge_call(&payload.forge, "repositories.create", serde_json::Value::Array(vec![Value::Object(input)])).await {
         Ok(repository) => repository,
         Err(error) => return Ok(Err(format!("The repository was not created: {}", error.message))),
     };

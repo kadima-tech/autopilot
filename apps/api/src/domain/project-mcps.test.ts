@@ -4,19 +4,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { SCHEMA, MIGRATIONS } from "../db/schema";
 import type { Db } from "../db";
 import { openSealedValue, projectMcpOAuthKey, sealedBoxPublicKey } from "@autopilot/contracts";
-import { loadConfigurationValue } from "./configuration";
-import {
-  acceptedRedirect,
-  bearerChallenge,
-  callbackUrl,
-  canonicalResource,
-  finishMcpOAuth,
-  mcpAccessToken,
-  oauthRedirect,
-  renewMcpOAuthTokens,
-  startMcpOAuth,
-  wellKnownUrls,
-} from "./mcp-oauth";
+import { loadConfigurationValue, storeProjectValue } from "./configuration";
+import { mcpAccessToken, renewMcpOAuthTokens } from "./mcp-oauth";
 import {
   disconnectProjectMcpOAuth,
   leaseProjectMcp,
@@ -105,87 +94,63 @@ test("access can only name agents the project can grant", async () => {
   await db.close();
 });
 
-// ── OAuth sign-in (mcp-oauth.ts) ────────────────────────────────────────────
+// ── OAuth tokens (mcp-oauth.ts) ─────────────────────────────────────────────
+// The browser sign-in is the Rust server's (apps/server/src/domain/mcp_oauth.rs,
+// tests/parity_integrations.rs); renewing and leasing the tokens it stores stays here.
 
-/**
- * A stand-in MCP server with its own authorization server, as the MCP
- * authorization spec describes them: a 401 naming the protected-resource
- * metadata, authorization-server metadata, dynamic registration, and a token
- * endpoint that answers codes and refresh tokens.
- */
-function fakeOAuthServer(options: { registration?: boolean } = {}) {
-  const seen: { registrations: any[]; tokens: URLSearchParams[] } = { registrations: [], tokens: [] };
-  const state = { refreshRefused: false, issued: 0, expiresIn: 3600 };
+/** A token endpoint that answers refresh tokens, or refuses them. */
+function fakeTokenEndpoint() {
+  const seen: { tokens: URLSearchParams[] } = { tokens: [] };
+  const state = { refreshRefused: false, issued: 1, expiresIn: 3600 };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
-    const path = new URL(url).pathname;
-    if (url === "https://mcp.example/mcp") {
-      return new Response("unauthorized", {
-        status: 401,
-        headers: { "www-authenticate": 'Bearer resource_metadata="https://mcp.example/.well-known/oauth-protected-resource/mcp", scope="read write"' },
-      });
-    }
-    if (url === "https://mcp.example/.well-known/oauth-protected-resource/mcp") {
-      return json({ resource: "https://mcp.example/mcp", authorization_servers: ["https://auth.example"] });
-    }
-    if (url === "https://auth.example/.well-known/oauth-authorization-server") {
-      return json({
-        issuer: "https://auth.example",
-        authorization_endpoint: "https://auth.example/authorize",
-        token_endpoint: "https://auth.example/token",
-        ...(options.registration === false ? {} : { registration_endpoint: "https://auth.example/register" }),
-        code_challenge_methods_supported: ["S256"],
-      });
-    }
-    if (path === "/register") {
-      seen.registrations.push(JSON.parse(String(init?.body)));
-      return json({ client_id: "client_dyn" }, 201);
-    }
-    if (path === "/token") {
-      const form = new URLSearchParams(String(init?.body));
-      seen.tokens.push(form);
-      if (form.get("grant_type") === "refresh_token" && state.refreshRefused) return json({ error: "invalid_grant", error_description: "Refresh token revoked." }, 400);
-      state.issued += 1;
-      return json({ access_token: `at_${state.issued}`, refresh_token: `rt_${state.issued}`, expires_in: state.expiresIn, token_type: "Bearer" });
-    }
-    return new Response("not found", { status: 404 });
+    if (url !== "https://auth.example/token") return new Response("not found", { status: 404 });
+    const form = new URLSearchParams(String(init?.body));
+    seen.tokens.push(form);
+    if (state.refreshRefused) return json({ error: "invalid_grant", error_description: "Refresh token revoked." }, 400);
+    state.issued += 1;
+    return json({ access_token: `at_${state.issued}`, refresh_token: `rt_${state.issued}`, expires_in: state.expiresIn, token_type: "Bearer" });
   };
   return { fetchImpl, seen, state };
 }
 
 const oauthServer = { name: "Tracker", description: "", transport: "http" as const, url: "https://mcp.example/mcp", auth: "oauth" as const, access: ["claude"] };
 
-async function signIn(db: Db, mcpId: string, fake: ReturnType<typeof fakeOAuthServer>, redirectUri?: string, apiUrl = "http://127.0.0.1:3001") {
-  const started = await startMcpOAuth(db, { projectId: "p1", mcpId, apiUrl, redirectUri }, fake.fetchImpl);
-  assert.ok(started.ok, JSON.stringify(started));
-  const url = new URL(started.authorizationUrl);
-  const finished = await finishMcpOAuth(db, { state: url.searchParams.get("state")!, code: "code_1" }, fake.fetchImpl);
-  assert.ok(finished.ok, JSON.stringify(finished));
-  return url;
+/** What a completed sign-in leaves, as the Rust callback stores it. */
+async function signedIn(db: Db, mcpId: string, expiresInMs = 3_600_000) {
+  const expiresAt = Date.now() + expiresInMs;
+  const record = {
+    client: {
+      issuer: "https://auth.example",
+      authorizationEndpoint: "https://auth.example/authorize",
+      tokenEndpoint: "https://auth.example/token",
+      redirectUri: "http://127.0.0.1:3001/api/mcp-oauth/callback",
+      resource: "https://mcp.example/mcp",
+      clientId: "client_dyn",
+      authMethod: "none",
+      registered: true,
+    },
+    accessToken: "at_1",
+    refreshToken: "rt_1",
+    expiresAt,
+  };
+  await storeProjectValue(db, "p1", projectMcpOAuthKey(mcpId), JSON.stringify(record), "oauth");
+  await db.rows(`update project_mcp_servers set oauth_connected = true, oauth_error = null, oauth_expires_at = $2 where id = $1`, [
+    mcpId,
+    new Date(expiresAt).toISOString(),
+  ]);
 }
 
-test("an OAuth server signs in through the browser with discovery, registration and PKCE, then is leased a sealed token", async () => {
+test("a signed-in OAuth server is leased a sealed token", async () => {
   const db = await fixture();
-  const fake = fakeOAuthServer();
+  const fake = fakeTokenEndpoint();
   const saved = await saveProjectMcp(db, "p1", undefined, oauthServer);
   assert.ok(saved.ok, JSON.stringify(saved));
   assert.equal(saved.mcp.status, "needs_sign_in");
   assert.deepEqual(saved.mcp.oauth, { connected: false, expiresAt: null, error: null });
   assert.deepEqual((await leaseProjectMcp(db, "p1", "claude", "key", fake.fetchImpl))?.servers, [], "not leased before a sign-in");
 
-  const url = await signIn(db, saved.mcp.id, fake);
-  assert.equal(url.origin + url.pathname, "https://auth.example/authorize");
-  assert.equal(url.searchParams.get("client_id"), "client_dyn");
-  assert.equal(url.searchParams.get("redirect_uri"), "http://127.0.0.1:3001/api/mcp-oauth/callback");
-  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(url.searchParams.get("resource"), "https://mcp.example/mcp");
-  assert.equal(url.searchParams.get("scope"), "read write");
-  assert.deepEqual(fake.seen.registrations[0].redirect_uris, ["http://127.0.0.1:3001/api/mcp-oauth/callback"]);
-  const exchange = fake.seen.tokens[0]!;
-  assert.equal(exchange.get("grant_type"), "authorization_code");
-  assert.equal(exchange.get("resource"), "https://mcp.example/mcp");
-  assert.ok(exchange.get("code_verifier"));
-
+  await signedIn(db, saved.mcp.id);
   const view = await listProjectMcps(db, "p1");
   const server = view!.servers[0]!;
   assert.equal(server.status, "configured");
@@ -199,26 +164,24 @@ test("an OAuth server signs in through the browser with discovery, registration 
   assert.ok(!JSON.stringify(lease!.servers).includes("at_1"));
   const opened = JSON.parse(new TextDecoder().decode(await openSealedValue(lease!.secrets!, secret)));
   assert.deepEqual(opened, { AUTOPILOT_MCP_1_OAUTH_TOKEN: "at_1" });
-
-  // The state is single use: the same callback again finds nothing.
-  const replay = await finishMcpOAuth(db, { state: url.searchParams.get("state")!, code: "code_1" }, fake.fetchImpl);
-  assert.equal(replay.ok, false);
+  assert.equal(fake.seen.tokens.length, 0, "a token valid for a while yet is not renewed");
   await db.close();
 });
 
 test("a token close to expiry is renewed before a run gets it; a refused renewal asks for a new sign-in", async () => {
   const db = await fixture();
-  const fake = fakeOAuthServer();
-  fake.state.expiresIn = 60;
+  const fake = fakeTokenEndpoint();
   const saved = await saveProjectMcp(db, "p1", undefined, oauthServer);
   assert.ok(saved.ok);
-  await signIn(db, saved.mcp.id, fake);
+  await signedIn(db, saved.mcp.id, 60_000);
 
   const renewed = await mcpAccessToken(db, "p1", saved.mcp.id, fake.fetchImpl);
   assert.deepEqual(renewed, { ok: true, token: "at_2" });
   assert.equal(fake.seen.tokens.at(-1)!.get("grant_type"), "refresh_token");
   assert.equal(fake.seen.tokens.at(-1)!.get("refresh_token"), "rt_1");
+  assert.equal(fake.seen.tokens.at(-1)!.get("resource"), "https://mcp.example/mcp");
 
+  await signedIn(db, saved.mcp.id, 60_000);
   fake.state.refreshRefused = true;
   assert.equal(await renewMcpOAuthTokens(db, fake.fetchImpl), true);
   const server = (await listProjectMcps(db, "p1"))!.servers[0]!;
@@ -231,36 +194,18 @@ test("a token close to expiry is renewed before a run gets it; a refused renewal
 
 test("disconnecting or removing an OAuth server removes its stored tokens", async () => {
   const db = await fixture();
-  const fake = fakeOAuthServer();
   const saved = await saveProjectMcp(db, "p1", undefined, oauthServer);
   assert.ok(saved.ok);
-  await signIn(db, saved.mcp.id, fake);
+  await signedIn(db, saved.mcp.id);
   assert.ok(await loadConfigurationValue(db, "p1", projectMcpOAuthKey(saved.mcp.id)));
   const disconnected = await disconnectProjectMcpOAuth(db, "p1", saved.mcp.id);
   assert.ok(disconnected.ok);
   assert.equal(disconnected.mcp.status, "needs_sign_in");
   assert.equal(await loadConfigurationValue(db, "p1", projectMcpOAuthKey(saved.mcp.id)), null);
 
-  await signIn(db, saved.mcp.id, fake);
+  await signedIn(db, saved.mcp.id);
   assert.ok((await removeProjectMcp(db, "p1", saved.mcp.id)).ok);
   assert.equal(await loadConfigurationValue(db, "p1", projectMcpOAuthKey(saved.mcp.id)), null);
-  await db.close();
-});
-
-test("a server without dynamic registration needs a client id, and signs in with one", async () => {
-  const db = await fixture();
-  const fake = fakeOAuthServer({ registration: false });
-  const saved = await saveProjectMcp(db, "p1", undefined, oauthServer);
-  assert.ok(saved.ok);
-  const refused = await startMcpOAuth(db, { projectId: "p1", mcpId: saved.mcp.id, apiUrl: "http://127.0.0.1:3001" }, fake.fetchImpl);
-  assert.equal(refused.ok, false);
-  assert.match((refused as { error: string }).error, /client id/);
-
-  const withId = await saveProjectMcp(db, "p1", saved.mcp.id, { ...oauthServer, oauthClientId: "issued_client" });
-  assert.ok(withId.ok);
-  const url = await signIn(db, saved.mcp.id, fake);
-  assert.equal(url.searchParams.get("client_id"), "issued_client");
-  assert.equal((await listProjectMcps(db, "p1"))!.servers[0]!.status, "configured");
   await db.close();
 });
 
@@ -269,61 +214,4 @@ test("OAuth is for HTTP servers that list no credentials", async () => {
   assert.equal((await saveProjectMcp(db, "p1", undefined, { ...github, auth: "oauth" })).ok, false);
   assert.equal((await saveProjectMcp(db, "p1", undefined, { ...oauthServer, credentials: [{ envVar: "T", label: "T" }] })).ok, false);
   await db.close();
-});
-
-test("the bearer challenge and well-known locations follow the MCP authorization spec", () => {
-  assert.deepEqual(bearerChallenge('Bearer error="invalid_token", resource_metadata="https://x/.well-known/oauth-protected-resource", scope="a b"'), {
-    resourceMetadata: "https://x/.well-known/oauth-protected-resource",
-    scope: "a b",
-  });
-  assert.deepEqual(bearerChallenge("Basic realm=x"), {});
-  assert.deepEqual(wellKnownUrls("https://h.example/tenant/mcp", "oauth-protected-resource"), [
-    "https://h.example/.well-known/oauth-protected-resource/tenant/mcp",
-    "https://h.example/.well-known/oauth-protected-resource",
-  ]);
-  assert.equal(canonicalResource("https://h.example/"), "https://h.example");
-  assert.equal(canonicalResource("https://h.example/mcp#x"), "https://h.example/mcp");
-  assert.equal(callbackUrl("http://127.0.0.1:3001/"), "http://127.0.0.1:3001/api/mcp-oauth/callback");
-  assert.equal(callbackUrl("ftp://x"), null);
-});
-
-test("an API reached on the LAN signs in through the app's loopback, never its own http callback", async () => {
-  const db = await fixture();
-  const fake = fakeOAuthServer();
-  const saved = await saveProjectMcp(db, "p1", undefined, oauthServer);
-  assert.ok(saved.ok);
-
-  // Without the app's listener the only address is http on a LAN name, which providers refuse:
-  // refused before anything is registered or a browser opens, and the drawer says what to change.
-  const refused = await startMcpOAuth(db, { projectId: "p1", mcpId: saved.mcp.id, apiUrl: "http://studio.local:3001" }, fake.fetchImpl);
-  assert.equal(refused.ok, false);
-  assert.match((refused as { error: string }).error, /https address or to localhost.*http:\/\/studio\.local:3001.*serve the API over https/);
-  assert.equal(fake.seen.registrations.length, 0, "nothing registered with an address the provider would refuse");
-  assert.match((await listProjectMcps(db, "p1"))!.servers[0]!.oauth!.error!, /http:\/\/studio\.local:3001/);
-
-  const loopback = "http://localhost:47311/mcp-oauth/callback";
-  const url = await signIn(db, saved.mcp.id, fake, loopback, "http://studio.local:3001");
-  assert.equal(url.searchParams.get("redirect_uri"), loopback);
-  assert.deepEqual(fake.seen.registrations.at(-1).redirect_uris, [loopback]);
-  assert.equal(fake.seen.tokens[0]!.get("redirect_uri"), loopback, "the code is exchanged for the address it was returned to");
-  const server = (await listProjectMcps(db, "p1"))!.servers[0]!;
-  assert.equal(server.status, "configured");
-  assert.equal(server.oauth!.error, null);
-  await db.close();
-});
-
-test("a redirect is one providers accept: https, or http on localhost", () => {
-  for (const ok of ["https://autopilot.example.com/api/mcp-oauth/callback", "http://localhost:47311/cb", "http://app.localhost/cb", "http://127.0.0.1:3001/cb", "http://[::1]:3001/cb"]) {
-    assert.equal(acceptedRedirect(ok), true, ok);
-  }
-  for (const bad of ["http://studio.local:3001/cb", "http://192.0.2.10:3001/cb", "http://autopilot.example.com/cb", "https://u:p@x.example/cb", "https://x.example/cb#f", "ftp://x"]) {
-    assert.equal(acceptedRedirect(bad), false, bad);
-  }
-  // The three ways Autopilot is reached, without the app's listener.
-  assert.deepEqual(oauthRedirect({ apiUrl: "http://localhost:3001" }), { ok: true, redirectUri: "http://localhost:3001/api/mcp-oauth/callback" });
-  assert.deepEqual(oauthRedirect({ apiUrl: "https://autopilot.example.com" }), { ok: true, redirectUri: "https://autopilot.example.com/api/mcp-oauth/callback" });
-  assert.equal(oauthRedirect({ apiUrl: "http://studio.local:3001" }).ok, false);
-  // With it, whichever way.
-  assert.deepEqual(oauthRedirect({ apiUrl: "http://studio.local:3001", redirectUri: "http://localhost:47311/cb" }), { ok: true, redirectUri: "http://localhost:47311/cb" });
-  assert.equal(oauthRedirect({ apiUrl: "http://localhost:3001", redirectUri: "http://evil.example/cb" }).ok, false);
 });
