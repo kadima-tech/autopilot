@@ -1,0 +1,294 @@
+[
+  {
+    "step": "POST /api/workstreams/ws_verify/verify-steps/test/run",
+    "request": null,
+    "status": 200,
+    "response": {
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "running",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step> once settled",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 35.0,
+      "output": "$ sh -c \"echo seven; exit 3\"\nseven\n",
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 3.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "failed",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>?after=35",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 35.0,
+      "output": "",
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 3.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "failed",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>?after=4",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 35.0,
+      "output": " -c \"echo seven; exit 3\"\nseven\n",
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 3.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "failed",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>?after=%206abc",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 35.0,
+      "output": "c \"echo seven; exit 3\"\nseven\n",
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 3.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "failed",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>?after=-3",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 35.0,
+      "output": "$ sh -c \"echo seven; exit 3\"\nseven\n",
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 3.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "failed",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>?after=soon",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 35.0,
+      "output": "$ sh -c \"echo seven; exit 3\"\nseven\n",
+      "run": {
+        "command": "sh -c \"echo seven; exit 3\"",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 3.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "failed",
+        "stepId": "test",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_verify/verify-steps/build/run",
+    "request": null,
+    "status": 200,
+    "response": {
+      "run": {
+        "command": "echo built",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "running",
+        "stepId": "build",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step> once settled",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 19.0,
+      "output": "$ echo built\nbuilt\n",
+      "run": {
+        "command": "echo built",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": 0.0,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "passed",
+        "stepId": "build",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_verify/verify-steps/run/run",
+    "request": null,
+    "status": 200,
+    "response": {
+      "run": {
+        "command": "sleep 30",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "running",
+        "stepId": "run",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 11.0,
+      "output": "$ sleep 30\n",
+      "run": {
+        "command": "sleep 30",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "running",
+        "stepId": "run",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "DELETE /api/step-runs/<step>",
+    "request": null,
+    "status": 200,
+    "response": {
+      "run": {
+        "command": "sleep 30",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "stopping",
+        "stepId": "run",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step> once settled",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 36.0,
+      "output": "$ sleep 30\nStopped by you · SIGTERM\n",
+      "run": {
+        "command": "sleep 30",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "stopped",
+        "stepId": "run",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "DELETE /api/step-runs/<step>",
+    "request": null,
+    "status": 200,
+    "response": {
+      "run": {
+        "command": "sleep 30",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "stopped",
+        "stepId": "run",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_verify/verify-steps/real/run",
+    "request": null,
+    "status": 200,
+    "response": {
+      "run": {
+        "command": "autopilot-no-such-program --flag",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "running",
+        "stepId": "real",
+        "workstreamId": "ws_verify"
+      }
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step> once settled",
+    "request": null,
+    "status": 200,
+    "response": {
+      "next": 91.0,
+      "output": "$ autopilot-no-such-program --flag\nCould not start: spawn autopilot-no-such-program ENOENT\n",
+      "run": {
+        "command": "autopilot-no-such-program --flag",
+        "directory": "<data>/worktrees/ws_verify/home",
+        "exitCode": null,
+        "id": "<step>",
+        "startedAt": "<generated>",
+        "status": "error",
+        "stepId": "real",
+        "workstreamId": "ws_verify"
+      }
+    }
+  }
+]

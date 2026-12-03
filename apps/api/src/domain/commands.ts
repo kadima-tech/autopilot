@@ -469,7 +469,7 @@ export class CommandService {
 
   private hub: RuntimeSink | null = null;
   /** The Verify step running for each workstream, as its panel polls it. */
-  readonly verifyActivity = new VerifyActivity();
+  readonly verifyActivity: VerifyActivity;
   private designExecution: DesignStageExecution = {};
   /** Transport/env overrides for the Jev client; tests inject a fake fetch. */
   private routingDeps: JevDeps = {};
@@ -566,6 +566,7 @@ export class CommandService {
     private repos: RepoManager,
     private updates: AppUpdater,
   ) {
+    this.verifyActivity = new VerifyActivity(db);
     this.investigations = new Investigations(db, store, () => {
       const hub = this.hub as (RuntimeSink & Partial<InvestigateHub>) | null;
       return hub && typeof hub.investigateExec === "function" ? (hub as unknown as InvestigateHub) : null;
@@ -1806,10 +1807,10 @@ export class CommandService {
       [payload.workstreamId],
     );
     if (live) return refused("skipped", "An agent is working on this right now. Verify runs once its run ends.");
-    if (!this.verifyActivity.begin(payload.workstreamId, payload.action)) {
+    if (!(await this.verifyActivity.begin(payload.workstreamId, payload.action))) {
       return refused("skipped", "A Verify step is already running for this work. Wait for it to finish.");
     }
-    let release = () => undefined as void;
+    let release: () => Promise<void> = async () => undefined;
     try {
       const request = await loadCheckoutRequest(this.db, this.repos, payload.workstreamId);
       if (!request) return { ok: false, error: "Unknown workstream" };
@@ -1824,13 +1825,13 @@ export class CommandService {
       release = plan.release;
       const runtime = { runtimeId: plan.runtimeId, runtimeName: plan.runtimeName };
       if (plan.checkout) {
-        this.verifyActivity.update(payload.workstreamId, {
+        await this.verifyActivity.update(payload.workstreamId, {
           state: "preparing",
           runtimeName: plan.runtimeName,
           detail: `Preparing a checkout on ${plan.runtimeName}`,
         });
       } else {
-        this.verifyActivity.update(payload.workstreamId, { runtimeName: plan.runtimeName });
+        await this.verifyActivity.update(payload.workstreamId, { runtimeName: plan.runtimeName });
       }
       const run = await this.db.one<Row>(
         `select id, workstream_id, runtime_id from runs where workstream_id = $1 order by created_at desc limit 1`,
@@ -1847,15 +1848,15 @@ export class CommandService {
         onProgress: (detail) => {
           // The last line names the prepared commit; the command runs after it.
           const prepared = /^Prepared /.test(detail);
-          this.verifyActivity.update(payload.workstreamId, { state: prepared ? "running" : "preparing", detail });
+          void this.verifyActivity.update(payload.workstreamId, { state: prepared ? "running" : "preparing", detail }).catch(() => undefined);
         },
       });
       const state = verifyStateOf(result, Boolean(plan.checkout));
       if (state !== "existing" && state !== "prepared") return refused(state, result.detail, runtime);
       return await this.keepVerifyResult(payload, run, result, state, runtime);
     } finally {
-      release();
-      this.verifyActivity.end(payload.workstreamId);
+      await release();
+      await this.verifyActivity.end(payload.workstreamId);
     }
   }
 

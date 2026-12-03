@@ -25,8 +25,6 @@ import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
 import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
-import { StepRunManager } from "./domain/step-runs";
-import { registerVerifyRoutes } from "./verify-routes";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
@@ -148,6 +146,9 @@ async function main() {
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
+  // A Verify step in flight ended with the process that ran it.
+  await hub.checkoutLeases.clear();
+  await commands.verifyActivity.clear();
 
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
@@ -223,7 +224,6 @@ async function main() {
 
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
-  const stepRuns = new StepRunManager();
   // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
@@ -238,7 +238,6 @@ async function main() {
   const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
   const ciWatch = new CiWatch(db, repositoryCi);
   registerRoutes(app, { db, store, commands, repos, changes, hub, environments, repositoryCi });
-  registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
@@ -324,7 +323,6 @@ async function main() {
     ciWatch.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     clearInterval(mcpOAuthTimer);
-    stepRuns.closeAll();
     hub.stop();
     plugins.stop();
     pmReports.stop();

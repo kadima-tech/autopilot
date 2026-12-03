@@ -7,6 +7,7 @@ use sqlx::PgPool;
 
 use crate::config::Config;
 use crate::domain::terminals::TerminalManager;
+use crate::domain::step_runs::StepRuns;
 use crate::domain::worker_hub::WorkerHub;
 use crate::legacy::Legacy;
 use crate::stream::StreamHub;
@@ -23,6 +24,8 @@ pub struct AppState {
     /// Hears every announcement with `AUTOPILOT_STREAM=rust`; `None` forwards `/api/stream` to the TypeScript API.
     pub stream: Option<Arc<StreamHub>>,
     pub terminals: Arc<TerminalManager>,
+    /// The playbook steps this server runs for a workstream's Verify panel.
+    pub step_runs: Arc<StepRuns>,
 }
 
 impl AppState {

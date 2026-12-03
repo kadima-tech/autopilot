@@ -572,7 +572,7 @@ test("a Verify step for a computer that never ran the work carries a checkout le
   const [runtime] = await f.hub.verifyRuntimes();
   assert.equal(runtime?.checkoutOnDemand, true);
   const head = await git(f.mirror, "rev-parse", "refs/heads/ws/one");
-  const lease = f.hub.checkoutLeases.open({
+  const lease = await f.hub.checkoutLeases.open({
     runtimeId: "rt_verify",
     workstreamId: "ws_v",
     repoId: "repo_1",
@@ -619,7 +619,7 @@ test("a Verify step for a computer that never ran the work carries a checkout le
   const result = await pending;
   assert.deepEqual([result.ok, result.checkout, progress], [true, "prepared", ["Fetching the workstream: 50%"]]);
 
-  f.hub.checkoutLeases.end(lease.id);
+  await f.hub.checkoutLeases.end(lease.id);
   assert.match(await gitFails(dir, "fetch", "-q", "origin", "+refs/heads/ws/one:refs/remotes/origin/ws/one"), /401|lease token|Authentication|could not read Username/i);
 });
 
