@@ -183,6 +183,15 @@ pub enum WriteError {
     Failed(String),
 }
 
+impl WriteError {
+    pub fn message(self) -> String {
+        match self {
+            WriteError::Failed(message) => message,
+            WriteError::Unlinked => "the control plane could not reach the forge's credential".into(),
+        }
+    }
+}
+
 impl From<String> for WriteError {
     fn from(message: String) -> Self {
         WriteError::Failed(message)
@@ -462,6 +471,36 @@ pub async fn branch_diff_stat(repo: &Path, base_branch: &str, head: &str) -> Res
     let fetched = format!("refs/remotes/origin/{base_branch}");
     let base = if has_ref(repo, &fetched).await { fetched } else { base_branch.to_string() };
     Ok(parse_shortstat(&git(&at(repo, &["diff", "--shortstat", &format!("{base}...{head}")])).await?))
+}
+
+/// `commitsAhead`: how many commits `head_ref` has beyond `base_ref`; none when unreadable.
+pub async fn commits_ahead(repo: &Path, base_ref: &str, head_ref: &str) -> Option<u64> {
+    git(&at(repo, &["rev-list", "--count", &format!("{base_ref}..{head_ref}")])).await.ok()?.parse().ok()
+}
+
+/// `releaseWorkstream`: keep the home's head under `refs/autopilot/released/<id>`, then remove its worktrees.
+pub async fn release_workstream(db: &PgPool, data_dir: &Path, mirror: &Path, workstream_id: &str) -> Result<(), String> {
+    let home = home_path(data_dir, workstream_id);
+    with_mirror_lock(db, mirror, async {
+        if let Ok(head) = git(&at(&home, &["rev-parse", "--verify", "HEAD^{commit}"])).await {
+            drop(git(&at(mirror, &["update-ref", &format!("refs/autopilot/released/{workstream_id}"), &head])).await);
+        }
+    })
+    .await?;
+    let root = data_dir.join("worktrees").join(workstream_id);
+    let listed = git(&at(mirror, &["worktree", "list", "--porcelain"])).await.unwrap_or_default();
+    for path in listed.lines().filter_map(|line| line.strip_prefix("worktree ")).map(PathBuf::from) {
+        if path.starts_with(&root) {
+            let path = path.to_string_lossy().into_owned();
+            with_mirror_lock(db, mirror, async {
+                drop(git(&at(mirror, &["worktree", "remove", "--force", &path])).await);
+                drop(git(&at(mirror, &["worktree", "prune"])).await);
+            })
+            .await?;
+        }
+    }
+    remove_all(&root).await;
+    with_mirror_lock(db, mirror, async { drop(git(&at(mirror, &["worktree", "prune"])).await) }).await
 }
 
 /// `diffNames`: the paths `base..head` changed.

@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use autopilot_contracts::commands::parse_command;
 
-use crate::domain::{commands, hosted_commands};
+use crate::domain::{commands, hosted_commands, workstream_lifecycle};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{json_response, ok, ApiResult, BODY_LIMIT};
 use crate::proxy;
@@ -45,6 +45,10 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     };
     let result = match &state.plugin_host {
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
+        Some(host) if owns_lifecycle(state) && workstream_lifecycle::COMMANDS.contains(&kind) => {
+            let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
+            workstream_lifecycle::execute(&reach, &command, SETTINGS_ACTOR).await?
+        }
         Some(host) if hosted_commands::runs_here(kind, payload, state.hub.as_deref()) => {
             let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
             hosted_commands::execute(&reach, &command, SETTINGS_ACTOR).await?
@@ -69,6 +73,11 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     Ok(if succeeded { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
 }
 
+/// Whether this server owns the workstream run lifecycle: it holds the sockets and runs the plugins.
+fn owns_lifecycle(state: &AppState) -> bool {
+    state.hub.as_ref().is_some_and(|hub| hub.run_context().is_some())
+}
+
 async fn command(State(state): State<AppState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, BODY_LIMIT).await {
@@ -79,7 +88,10 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     let kind = parsed.as_ref().and_then(|body| body.get("type")).and_then(Value::as_str);
     let payload = parsed.as_ref().and_then(|body| body.get("payload"));
     let hosted = |kind: &str| {
-        state.plugin_host.is_some() && (crate::plugin_host::COMMANDS.contains(&kind) || hosted_commands::runs_here(kind, payload, state.hub.as_deref()))
+        state.plugin_host.is_some()
+            && (crate::plugin_host::COMMANDS.contains(&kind)
+                || hosted_commands::runs_here(kind, payload, state.hub.as_deref())
+                || owns_lifecycle(&state) && workstream_lifecycle::COMMANDS.contains(&kind))
     };
     match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind)) {
         Some(kind) => {
@@ -111,6 +123,17 @@ async fn unarchive(State(state): State<AppState>, Path(id): Path<String>) -> Api
     Ok(if result["ok"] == Value::Bool(true) { ok(&result) } else { json_response(StatusCode::BAD_REQUEST, &result) })
 }
 
+/// `POST /api/workstreams/:id/archive`: the `workstream.archive` command, without idempotency; forwarded unless this server owns the run lifecycle.
+async fn archive(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    if !owns_lifecycle(&state) || state.plugin_host.is_none() {
+        return proxy::forward(State(state), request).await;
+    }
+    run_unkeyed(&state, "workstream.archive", &serde_json::json!({ "workstreamId": id })).await.unwrap_or_else(axum::response::IntoResponse::into_response)
+}
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/commands", post(command)).route("/api/workstreams/{id}/unarchive", post(unarchive))
+    Router::new()
+        .route("/api/commands", post(command))
+        .route("/api/workstreams/{id}/unarchive", post(unarchive))
+        .route("/api/workstreams/{id}/archive", post(archive))
 }

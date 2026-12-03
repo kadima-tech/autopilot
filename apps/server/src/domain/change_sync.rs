@@ -4,9 +4,9 @@
 //! `change.observed` (which projects onto the workstream and reaches every
 //! client) and every attempt is recorded in `repository_readings`.
 //!
-//! The poller (`ChangeRequestSync.start`) and closing a superseded change
-//! request stay TypeScript, with archiving and the copy of the forges the
-//! TypeScript API keeps.
+//! The poller (`ChangeRequestSync.start`) stays TypeScript, with the copy of
+//! the forges the TypeScript API keeps. Closing a superseded change request
+//! is `workstream_lifecycle.rs`'s, over [`linked_change_request`].
 
 use anyhow::Result;
 use autopilot_contracts::change_request::change_request_number;
@@ -57,14 +57,14 @@ pub fn same_change_request(left: Option<&Map<String, Value>>, right: Option<&Map
         && draft(left) == draft(right)
 }
 
-struct Linked {
-    provider: String,
-    repo: Value,
-    number: i64,
+pub struct Linked {
+    pub provider: String,
+    pub repo: Value,
+    pub number: i64,
 }
 
 /// `linkedChangeRequest`: the forge, repository and number, once the forge can answer for it.
-async fn linked_change_request(db: &PgPool, host: &PluginHost, ws: &Map<String, Value>) -> Result<Result<Linked, ChangeError>> {
+pub async fn linked_change_request(db: &PgPool, host: &PluginHost, ws: &Map<String, Value>) -> Result<Result<Linked, ChangeError>> {
     if !js::truthy(ws.get("pr_url")) && ws.get("pr_number").is_none_or(Value::is_null) {
         return Ok(fail(404, "no change request linked"));
     }

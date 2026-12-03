@@ -42,7 +42,7 @@ import { CheckoutLeases, WORKSPACE_EXEC_TIMEOUT_MS, type VerifyRuntime } from ".
 import type { RepoManager } from "./repo-manager";
 import type { AgentSlots } from "./project-task-start";
 import type { EventStore, StreamMessage } from "./store";
-import { HubLink, LinkSocket, type DispatchState, type GrantRequest, type LinkedCompletion, type WorkerSocket } from "./worker-hub-link";
+import { HubLink, LinkSocket, type DispatchState, type GrantRequest, type ProjectTaskStartRequest, type WorkerSocket } from "./worker-hub-link";
 import type { WorkspaceReport } from "./forge-workspace";
 
 type Row = Record<string, any>;
@@ -429,7 +429,12 @@ export class WorkerHub {
           const entry = this.sockets.get(runtimeId);
           if (entry) entry.active = Math.max(0, entry.active - 1);
         },
-        completeRun: (request) => this.completeLinked(request),
+        startProjectTask: (request) =>
+          this.commands.startProjectTask(request.taskId, request.actorId, request.trigger, {
+            ...(request.repoId ? { repoId: request.repoId } : {}),
+            ...(request.objective ? { objective: request.objective } : {}),
+            ...(request.replacesWorker ? { replacesWorker: true } : {}),
+          }),
         prepareWorkstream: (workstreamId) => void this.commands.prepareWorkstream?.(workstreamId),
       });
     } else {
@@ -504,7 +509,7 @@ export class WorkerHub {
     if (!runtimeId) return;
     const entry = this.sockets.get(runtimeId);
     if (entry && entry.ws.readyState === WebSocket.OPEN) {
-      this.send(entry.ws, { type: "cancel", runId, ...(this.commands.isInterrupted?.(runId) ? { keepWork: true } : {}) });
+      this.send(entry.ws, { type: "cancel", runId, ...((await this.commands.isInterrupted?.(runId)) ? { keepWork: true } : {}) });
     }
   }
 
@@ -1459,6 +1464,10 @@ export class WorkerHub {
       await this.cancelRun(message.runId);
       return;
     }
+    if (message.action === "release-workspaces") {
+      this.releaseWorkspaces(message.workstreamIds);
+      return;
+    }
     if (message.action === "push-vault") {
       if (!this.link) await this.pushVault();
       return;
@@ -1629,35 +1638,6 @@ export class WorkerHub {
   private announceLease(lease: LeaseGrant) {
     const leasedSurface = lease.chat ? ChatSurface.safeParse(lease.chat.surface) : null;
     if (leasedSurface?.success) this.chatChanged({ surface: leasedSurface.data, id: lease.workstreamId });
-  }
-
-  private streamBarrier: (() => Promise<void>) | null = null;
-
-  /** How a linked completion waits for the stream bridge to publish the run's events first. */
-  setStreamBarrier(barrier: () => Promise<void>) {
-    this.streamBarrier = barrier;
-  }
-
-  /**
-   * Finish a workstream run whose events and completion fence the Rust server
-   * took. Its events reached this bus through the stream bridge, so the bridge
-   * is drained first: the consumers here see every event before `run.completed`.
-   */
-  private async completeLinked(request: LinkedCompletion): Promise<void> {
-    await this.streamBarrier?.();
-    await this.commands.completeRun(
-      request.runId,
-      request.status,
-      request.summary ?? "",
-      request.error ?? undefined,
-      (request.usage ?? null) as ReportedRunUsage | null,
-      request.report as WorkspaceReport,
-    );
-    this.store.publish({ kind: "runtime" });
-    const entry = this.sockets.get(request.runtimeId);
-    if (entry) entry.active = Math.max(0, entry.active - 1);
-    this.chatChanged({ surface: "workstream", id: request.workstreamId });
-    this.wake();
   }
 
   /** Each connection the Rust server holds, for its dispatcher. */
