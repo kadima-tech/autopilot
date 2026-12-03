@@ -20,7 +20,9 @@
 //! plugin itself: it reads what each registered from `plugin_runtime`'s
 //! `installed` row and calls this server's process (`call_isolated`).
 
+pub mod integrations;
 pub mod process;
+pub mod routes;
 pub mod source;
 pub mod storage;
 
@@ -41,7 +43,9 @@ use autopilot_contracts::workspace::{
     active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PERMISSION_AGENTS_EXTEND,
     PERMISSION_WORKER_EXECUTE,
 };
+use autopilot_contracts::views::ForgeInEffect;
 use futures_util::future::{join_all, FutureExt};
+use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::PgPool;
@@ -93,7 +97,24 @@ impl PluginLink {
 }
 
 /// The commands this server runs with `AUTOPILOT_PLUGIN_HOST=rust`.
-pub const COMMANDS: &[&str] = &["plugin.install", "plugin.enable", "plugin.disable", "plugin.uninstall"];
+pub const COMMANDS: &[&str] = &[
+    "plugin.install",
+    "plugin.enable",
+    "plugin.disable",
+    "plugin.uninstall",
+    "project.integration.save",
+    "project.integration.delete",
+    "project.integration.sync",
+];
+
+/// What only the built-in host can pass a tracker method: the database first,
+/// and a `notify` callback on its last (options) argument, whose calls the
+/// answer reports as `{ result, notified }`.
+#[derive(Default, Clone, Copy)]
+pub struct TrackerCall {
+    pub db: bool,
+    pub notify: bool,
+}
 
 /// A forge as the built-in host describes it, without calling it.
 #[derive(Debug, Clone, Deserialize)]
@@ -213,6 +234,7 @@ pub struct PluginHost {
     detected: std::sync::Mutex<Option<(Instant, Value)>>,
     permission_flag: OnceCell<Option<String>>,
     link_token: String,
+    served: std::sync::RwLock<routes::Served>,
 }
 
 /// Who a plugin tool call is for, as the tool's handler reads it (`ToolCaller`).
@@ -275,6 +297,7 @@ impl PluginHost {
                 detected: Default::default(),
                 permission_flag: OnceCell::new(),
                 link_token,
+                served: Default::default(),
             }
         }))
     }
@@ -621,6 +644,12 @@ impl PluginHost {
         if let Err(error) = &activated {
             eprintln!("[server] the plugin host could not put the plugins in effect: {error}");
         }
+        // A restarted host listens on a new port.
+        match self.trusted.request("routes", json!({}), HOST_START_TIMEOUT).await.map(serde_json::from_value::<routes::Served>) {
+            Ok(Ok(served)) => *self.served.write().unwrap_or_else(|p| p.into_inner()) = served,
+            Ok(Err(error)) => eprintln!("[server] the plugin host described its routes oddly: {error}"),
+            Err(error) => eprintln!("[server] the plugin host is not serving the plugins' routes: {error}"),
+        }
 
         let plugins: Map<String, Value> = installed
             .iter()
@@ -800,6 +829,58 @@ impl PluginHost {
         json!({ "forges": answers })
     }
 
+    /// A tracker's method, on the built-in host (which proxies an installed plugin's tracker to its process).
+    pub async fn tracker_call(&self, provider: &str, method: &str, args: Vec<Value>, with: TrackerCall) -> Result<Value, CallError> {
+        self.trusted_call("tracker.call", json!({ "provider": provider, "method": method, "args": args, "db": with.db, "notify": with.notify }))
+            .await
+    }
+
+    /// `publishIntegrationViews` for the connections `only` names (`{ id }`, `{ provider }`), or for all with `{}`.
+    pub async fn publish_integrations(&self, only: Value) -> Result<(), CallError> {
+        self.trusted_call("integrations.publish", only).await.map(drop)
+    }
+
+    /// `providerForRemote`: the forge in effect that owns `remote_url`, as (id, label); `None` for the local mirror.
+    pub fn forge_for_remote(&self, remote_url: &str) -> Option<(String, String)> {
+        let forges = self.forges();
+        let described: Vec<ForgeInEffect> = forges
+            .iter()
+            .map(|forge| ForgeInEffect { id: forge.id.clone(), label: forge.label.clone(), remote_hosts_containing: forge.remote_hosts_containing.clone() })
+            .collect();
+        let id = crate::domain::providers::provider_for_remote(&described, Some(remote_url), None);
+        forges.into_iter().find(|forge| forge.id == id).map(|forge| (forge.id, forge.label))
+    }
+
+    /// `forgeGitEnv`, never failing: what git needs to reach `remote_url`, from
+    /// the forge that owns it; nothing for the local mirror, a forge without
+    /// `gitEnv`, or a call that failed.
+    pub async fn forge_git_env(&self, remote_url: &str) -> IndexMap<String, String> {
+        let Some((forge, _)) = self.forge_for_remote(remote_url) else { return IndexMap::new() };
+        let answer = self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await;
+        answer
+            .ok()
+            .and_then(|env| env.as_object().cloned())
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
+            .collect()
+    }
+
+    /// Where to forward a request one of the built-in plugins' routes serves,
+    /// starting the built-in host again first when it had stopped.
+    pub async fn route_base(&self, method: &str, path: &str) -> Option<String> {
+        if !self.served.read().unwrap_or_else(|p| p.into_inner()).serves(method, path) {
+            return None;
+        }
+        if !self.trusted.running().await {
+            if let Err(error) = self.reload().await {
+                eprintln!("[server] the plugin host did not start again: {error:#}");
+            }
+        }
+        let url = self.served.read().unwrap_or_else(|p| p.into_inner()).url.clone();
+        (!url.is_empty()).then_some(url)
+    }
+
     /// Fetch a plugin's source and return its manifest, ready to be stored
     /// (`PluginRuntime.prepare`). A pasted manifest that names server code is
     /// fetched too, so what runs is what the source holds at that revision.
@@ -841,6 +922,9 @@ impl PluginHost {
                 }
                 outcome
             }
+            CommandInput::ProjectIntegrationSave(input) => return integrations::save(self, input).await,
+            CommandInput::ProjectIntegrationDelete(input) => return integrations::delete(&self.db, input).await,
+            CommandInput::ProjectIntegrationSync(input) => return integrations::sync(self, input).await,
             _ => return Ok(refused("Not a plugin command")),
         };
         let workspace = match outcome {

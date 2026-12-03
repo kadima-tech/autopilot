@@ -17,6 +17,7 @@ mod forge;
 mod git;
 mod harnesses;
 mod health;
+mod integrations;
 mod investigations;
 mod mcp;
 mod memory;
@@ -100,7 +101,7 @@ pub fn stream(mode: StreamMode) -> Router<AppState> {
 /// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
 pub fn plugin_host(hosted: bool) -> Router<AppState> {
     if hosted {
-        providers::routes().merge(plugin_tools::routes()).merge(forge::routes())
+        providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes())
     } else {
         Router::new()
     }

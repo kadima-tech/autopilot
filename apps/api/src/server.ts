@@ -308,7 +308,8 @@ async function main() {
         console.warn(`[api] tracker sync failed: ${err instanceof Error ? err.message : String(err)}`);
       });
   };
-  if (Number.isFinite(trackerSyncMs) && trackerSyncMs > 0) {
+  // With AUTOPILOT_PLUGIN_HOST=rust the server polls (apps/server/src/domain/integration_sync.rs).
+  if (!rustHostsPlugins && Number.isFinite(trackerSyncMs) && trackerSyncMs > 0) {
     trackerSyncTimer = setInterval(syncTrackers, trackerSyncMs);
     trackerSyncTimer.unref?.();
   }

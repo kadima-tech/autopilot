@@ -12,13 +12,13 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use support::parity::{command, mode, rows_json, Check, Mode};
-use support::{repo_root, start_with, Database, Server, Side};
+use support::parity::{command, records_here, rows_json, Check};
+use support::{failing_clis, repo_root, start_with, Database, Server, Side};
 
 const GROUP: &str = "plugins";
 
@@ -43,28 +43,6 @@ async fn gitlab_stub() -> u16 {
     port
 }
 
-/// `gh` and `glab` that know no account, first on the `PATH`.
-fn failing_clis(dir: &Path) -> String {
-    for name in ["gh", "glab"] {
-        let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
-    }
-    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
-}
-
-/// Whether this host value's run writes the recording: a recording is made
-/// from the side it names, and only one of the two runs makes it.
-fn records_here(host: &str) -> bool {
-    match mode(GROUP) {
-        Mode::Verify => true,
-        Mode::Record(Side::TypeScript) => host == "typescript",
-        Mode::Record(Side::Rust) => host == "rust",
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn the_typescript_plugin_runtime_answers_as_recorded() {
     plugins_answer_as_recorded("typescript").await;
@@ -76,7 +54,7 @@ async fn the_rust_plugin_host_answers_as_recorded() {
 }
 
 async fn plugins_answer_as_recorded(host: &str) {
-    if !records_here(host) {
+    if !records_here(GROUP, host) {
         return;
     }
     let Some(database) = Database::open().await else { return };

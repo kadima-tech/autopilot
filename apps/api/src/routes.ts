@@ -8,7 +8,6 @@ import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
 import { loadConductorImportStatus } from "./domain/conductor";
 import type { WorkerHub } from "./domain/worker-hub";
-import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
 import { comparisonDiff, FORGE_ACCESS_PATH } from "./domain/forge-workspace";
@@ -67,29 +66,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       return { ledger: await environments.ledger(req.params.id) };
     },
   );
-
-  /**
-   * Where the browser returns after signing in to an OAuth MCP server
-   * (`project.mcp.oauth.start`). Public: the single-use `state` it carries is
-   * the proof, and its code is exchanged for tokens that go straight to the
-   * project credential store. The answer is a page saying the server is
-   * connected, or why it is not.
-   */
-  app.get(MCP_OAUTH_CALLBACK_PATH, async (req: FastifyRequest<{ Querystring: Record<string, string | undefined> }>, reply) => {
-    const query = req.query ?? {};
-    const result = await finishMcpOAuth(db, {
-      state: query.state,
-      code: query.code,
-      error: query.error,
-      error_description: query.error_description,
-    });
-    store.publish({ kind: "projects" });
-    return reply
-      .code(result.ok ? 200 : 400)
-      .header("cache-control", "no-store")
-      .type("text/html; charset=utf-8")
-      .send(callbackPage(result));
-  });
 
   app.get("/api/forges/repository-owners", async () => repositoryOwners());
 

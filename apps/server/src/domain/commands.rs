@@ -20,7 +20,7 @@ use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
 use crate::domain::{
-    app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, note_capture, project_mcps,
+    app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, mcp_oauth, note_capture, project_mcps,
     project_vault, projects, workspace,
 };
 use crate::stream;
@@ -53,6 +53,7 @@ pub const PORTED: &[&str] = &[
     "project.mcp.save",
     "project.mcp.remove",
     "project.mcp.credential",
+    "project.mcp.oauth.start",
     "project.mcp.oauth.disconnect",
     "config.value.save",
     "config.value.revoke",
@@ -257,6 +258,14 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             let requested = project_mcps::request_project_mcp_credential(&mut tx, &input.project_id, &input.mcp_id, &input.env_var).await?;
             tx.commit().await?;
             answer(requested.map(|request| json!({ "request": request })))
+        }
+        CommandInput::ProjectMcpOAuthStart(input) => {
+            let started = mcp_oauth::start(db, &input.project_id, &input.mcp_id, &input.api_url, input.redirect_uri.as_deref()).await?;
+            if started.is_err() {
+                let mut conn = db.acquire().await?;
+                stream::publish_hint(&mut conn, StreamHintKind::Projects).await?;
+            }
+            answer(started.map(|url| json!({ "authorizationUrl": url })))
         }
         CommandInput::ProjectMcpOAuthDisconnect(input) => {
             let mut tx = db.begin().await?;
