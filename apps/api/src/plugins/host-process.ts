@@ -27,6 +27,7 @@ import { EventStore } from "../domain/store";
 import { forwardToStream } from "../domain/stream-bridge";
 import { setAgentExtensions, setPluginTools } from "../domain/tools";
 import { setTrackers, type TrackerDriver } from "../domain/trackers";
+import { setWorkflowDelivery, type WorkflowPublishResult } from "../domain/workflow-dispatch";
 import { setPluginWorkflowHandlers } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
 import { pluginTrackerDriver } from "./plugin-tracker";
@@ -75,6 +76,8 @@ function request(method: string, params: unknown): Promise<unknown> {
     send({ kind: "request", id, method, params });
   });
 }
+
+setWorkflowDelivery(async (event) => (await request("workflow.deliver", event)) as WorkflowPublishResult);
 
 function manifestOf(pluginId: string) {
   const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === pluginId);
@@ -242,18 +245,23 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       return (await tool.call(params.input ?? {}, params.context as ToolCaller)) ?? null;
     }
     case "workflow.event": {
-      const handler = [...active.values()]
-        .flatMap((provided) => provided.workflow)
-        .find((entry) => entry.agent === params.agent && entry.event === params.event);
-      if (!handler) throw new Error(`No handler for ${String(params.event)} on ${String(params.agent)}`);
-      return (
-        (await handler.handle({
-          db,
-          projectId: String(params.projectId ?? ""),
-          payload: (params.payload ?? {}) as Record<string, unknown>,
-          delivery: params.delivery as WorkflowDelivery,
-        })) ?? null
+      // Every handler the named plugin subscribed to this container and event, one answer each.
+      const handlers = (active.get(String(params.pluginId ?? ""))?.workflow ?? []).filter(
+        (entry) => entry.agent === params.agent && entry.event === params.event,
       );
+      if (!handlers.length) throw new Error(`No handler for ${String(params.event)} on ${String(params.agent)}`);
+      const results: unknown[] = [];
+      for (const handler of handlers) {
+        results.push(
+          (await handler.handle({
+            db,
+            projectId: String(params.projectId ?? ""),
+            payload: (params.payload ?? {}) as Record<string, unknown>,
+            delivery: params.delivery as WorkflowDelivery,
+          })) ?? null,
+        );
+      }
+      return results;
     }
     case "turns.result": {
       const handler = [...active.values()].flatMap((provided) => provided.turns).find((entry) => entry.agent === params.agent);

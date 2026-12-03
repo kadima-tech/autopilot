@@ -605,7 +605,7 @@ pub async fn list_project_task_views(db: &PgPool, project_ids: &[String]) -> any
 /* ------------------------------------------------------------------ */
 
 /// `{ taskId, task }`: the ticket's board card after the write.
-async fn task_result(db: &PgPool, task_id: &str, project_id: &str) -> anyhow::Result<Value> {
+pub async fn task_result(db: &PgPool, task_id: &str, project_id: &str) -> anyhow::Result<Value> {
     let cards = list_project_task_views(db, &[project_id.to_string()]).await?;
     let task = cards.into_iter().find(|card| card["id"].as_str() == Some(task_id)).unwrap_or(Value::Null);
     Ok(json!({ "taskId": task_id, "task": task }))

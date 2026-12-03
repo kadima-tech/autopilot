@@ -290,7 +290,7 @@ pub async fn detail(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Resul
 
 /// One note; with `with_moves` false its `transfers` are left empty, as a
 /// lifecycle command answers.
-async fn view_of(db: &PgPool, project_id: &str, note_id: &str, with_moves: bool) -> sqlx::Result<Option<ProjectNoteView>> {
+pub(crate) async fn view_of(db: &PgPool, project_id: &str, note_id: &str, with_moves: bool) -> sqlx::Result<Option<ProjectNoteView>> {
     let row = sqlx::query(&format!("{NOTE_SELECT} where n.project_id = $1 and n.id = $2"))
         .bind(project_id)
         .bind(note_id)

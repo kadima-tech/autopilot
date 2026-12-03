@@ -79,6 +79,7 @@ async fn run() -> Result<()> {
                 eprintln!("[server] AUTOPILOT_PLUGIN_HOST=rust needs the checkout's TypeScript; the TypeScript API runs the plugins");
             }
             if let Some(host) = &host {
+                host.attach_hub(hub.clone());
                 // Before listening: a client would otherwise see every plugin as not running.
                 if let Err(err) = host.reload().await {
                     eprintln!("[server] the plugins did not start: {err:#}");

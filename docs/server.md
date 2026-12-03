@@ -867,20 +867,66 @@ failed, a gated, a paused, a parked and a re-routed run, with the rows and
 events each leaves (`tests/fixtures/parity/start_projects.json`,
 `start_tasks.json`).
 
+#### Workflow dispatch
+
+With `rust`, a workflow event this server raises is delivered here
+(`domain/workflow_dispatch.rs`, a port of `deliverWorkflowEvent`): the
+project's stored workflow, the contracts' `route_workflow_event` (each
+delivery carries its `from` and `to` nodes, as the TypeScript one does), then
+for each delivery
+
+1. the built-in Design and Canvas containers' `design.requested` handler,
+   `design_tickets::ensure_design_ticket` (`ensureDesignTicket`), on the
+   caller's transaction when it has one, so a refinement that asks for a
+   design ticket rolls back with it;
+2. every plugin handler subscribed to that container and event, through
+   `PluginHost::workflow_event`: a built-in plugin's on the built-in host
+   (`workflow.event` with the plugin's id, answering once per handler), an
+   installed plugin's in its own process. The host keeps each plugin's
+   `(container, event)` bindings from its `setup`.
+
+A plugin handler that emits an event (discovery's verdict, review, the CI
+responder) calls `deliverWorkflowEvent` in the built-in host as before; there
+it asks this server (`workflow.deliver`, `setWorkflowDelivery` in
+`workflow-dispatch.ts`), so nested events reach the built-in handlers too.
+`discovery_gate` is the port of `discoveryGate`, for the board's start.
+
+These commands run here with `rust` (`domain/board_commands.rs`):
+`projectTask.create` (a Needs-design ticket asks the workflow for its design
+ticket and is removed again when that is refused), `projectTask.reenableDesign`
+and `projectNote.refineCreate` and `refineUpdate`.
+`tests/parity_workflow.rs` holds them, with the tickets, design tickets,
+reviews and note links each leaves, to the TypeScript commands' answers
+under each value (`tests/fixtures/parity/workflow_board.json`), including a
+workflow that routes `design.requested` to both Canvas and a Design node with
+its own breadth.
+
 #### What the board's starts and the grant still need
 
-- **`projectTask.create`, `update`, `reorder`, `decideDiscovery`,
-  `chooseDiscoveryOption`** stay TypeScript. A Needs-design ticket asks the
-  workflow for its design ticket (`design.requested`), and a start offers the
-  ticket to the workflow first (`ticket.ready`); both go through
-  `deliverWorkflowEvent`, whose handlers are built-in TypeScript modules
-  (Design's `ensureDesignTicket`, Engineering's `handleTicketReady`, which
-  itself creates and starts tickets through the `CommandService`, Planning's
-  `work.state_changed`) as well as plugin handlers (discovery). A start also
-  claims the tracker ticket (`tracker.claim`), reads the hub's agent slots
-  (`capacityRefusal`) and starts design turns (`startDesignTicket`). They
-  move with workflow dispatch (item 6), after which their start calls
-  `tasks::create_task`.
+- **`projectTask.update`, `reorder`, `decideDiscovery`,
+  `chooseDiscoveryOption`** stay TypeScript, and so do the TypeScript
+  callers of `deliverWorkflowEvent` (planning, the MCP endpoint, the design
+  flows, the chat engine, the CI responder's own dispatch in the API's copy of
+  the plugins). What is left is the start: it offers the ticket to the
+  workflow first (`ticket.ready`, then `discoveryGate`), and the built-in
+  Engineering handler (`handleTicketReady` in `ci-responder.ts`) and
+  Planning's `work.state_changed` (`discovery-lead.ts`) create and start
+  tickets through the `CommandService`. A start also claims the tracker
+  ticket (`tracker.claim`), reads the hub's agent slots (`capacityRefusal`,
+  the TypeScript hub's in-memory counts) and starts design turns
+  (`startDesignTicket`, the design turn source). `update` also edits a design
+  ticket directly (`ensureDesignTicket`, `clearDesignTicket`). Next: port the
+  start (`autoStartProjectTaskNow`) over `tasks::create_task`, with
+  Engineering's and Planning's handlers beside Design's in
+  `workflow_dispatch`, and a call back (`tasks.start`, `commands.execute`)
+  for the CI responder in the built-in host.
+- **Node turns** are still the TypeScript `NodeTurnSource`: its slot count is
+  reported in `dispatch-state`, its grant built by the TypeScript hub, and
+  its completion runs the plugin's `turns.result` in the API's copy of the
+  plugins. Moving them means selecting the queued `node_turns` row and
+  counting running ones in `dispatch.rs`, asking the hub for the grant by turn
+  id, fencing and finishing node lease messages in `worker_hub.rs`, and
+  calling `turns.result` on the plugin host.
 - **The lease grant** (`WorkstreamTurnSource.claimRun`) is still built by the
   TypeScript hub over the link (`grant`). Its forge part is now available
   here (`PluginHost::sealed_forge_access`, `forge_git_env`), but the rest is
@@ -941,9 +987,10 @@ operator check), and the forge credential renewal's refusals. Its
    starting work", above). Left: the pull-request agent tools
    (`createChangeRequest`, `push`) and the run grant, which can use
    `PluginHost::sealed_forge_access` once it moves.
-6. **Workflow handlers and node turns**: dispatch moves with the chat engine
-   and the worker hub's turn sources; they call `workflow.event` and
-   `turns.result`.
+6. **Workflow handlers and node turns**: delivery and the Design handler are
+   Rust ("Workflow dispatch"); the board's start, Engineering's and
+   Planning's handlers and node turns are left ("What the board's starts and
+   the grant still need").
 7. **The worker halves** (`readPluginFiles`, `plugins.update`), when the
    hub's link goes.
 8. **Then the copy goes**: `PluginRuntime`, `isolated.ts` and the switch are
@@ -976,10 +1023,10 @@ until the hub moves.
 | `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held to recorded answers |
 | `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `app.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `ignore`, `worker`, `assign`, `delete`, `note.capture.ack`, harness profiles (`harness.profile.create`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) configuration values (`config.value.save`, `revoke`), `workstream.unarchive`, `design.count.set`, `design.direction.decide`, the vault writes (`harness.vault.save`, `rewrap`, `rotate`, `harness.credential.save`, `project.vault.file.save`, `remove`), `initiative.edit`, `projectNote.promote`, `project.assignRepository`, `removeRepository`, `repository.linkCheckout`, `run.cancel` and `run.message`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
 | Memory corrections and index rebuilds | Rust, held to recorded answers, including the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
-| Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`, `promote`) | Rust, held to recorded answers (promotion in `tests/parity_commands.rs`); the `notes`, `note-captures` and `board` hints reach open clients through the stream bridge. Still TypeScript: refinement (`projectNote.refineCreate`, `refineUpdate`: a design-required proposal asks the project's workflow for its design ticket, `design.requested`, which plugin nodes handle in process) and capture, and the read model those and the MCP endpoint use |
+| Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`, `promote`) | Rust, held to recorded answers (promotion in `tests/parity_commands.rs`); the `notes`, `note-captures` and `board` hints reach open clients through the stream bridge. Refinement (`projectNote.refineCreate`, `refineUpdate`) is Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("Workflow dispatch"). Still TypeScript: capture, and the read model those and the MCP endpoint use |
 | Capture tray (`GET /api/note-captures`, `…/:id`; `note.capture.ack`) | Rust, held to recorded answers. Still TypeScript: capturing, routing, resolving and retrying a capture (they route in the background and broadcast each capture) |
 | Skipping a ticket's design gate (`projectTask.skipDesign`) | Rust, held to recorded answers; the `board` and `projects` hints reach open clients through the stream bridge |
-| The board (`GET /api/project-tasks`, `…/:id`) and the ticket commands that only write the row (`projectTask.ignore`, `worker`, `assign`, `delete`, each answering with the ticket's card) | Rust, held to recorded answers (`tests/parity_board.rs`), including the legacy design reviews a read moves into tickets first (`design_tickets::ensure_legacy_design_reviews_migrated`) and the rows a delete leaves. Delivery is the contracts' `project_task_delivery` over `plugin_runtime` and `project_integrations.published`; a ticket's worker is checked by the workstream override path of the harness resolver (`domain/harness_resolver.rs`). The `board` and `notes` hints reach open clients through the stream bridge. The TypeScript API keeps `listProjectTaskViews`/`getProjectTaskView` for the commands that answer with a ticket, planning, the MCP endpoint, voice and the run start, and its whole resolver for run starts and chat turns. Still TypeScript: `projectTask.create`, `update`, `reorder` (they may start runs), `reenableDesign` (the workflow), `decideDiscovery` (a split creates the packages through `projectTask.create` and archives the discovery workstream; accepting the risk starts the ticket) and `chooseDiscoveryOption` (it settles the choice in SQL only while a live run waits on its approval; otherwise it messages the workstream, which continues the run, or starts the ticket; dispatch is Rust with `AUTOPILOT_WORKER_HUB=rust` and `task.create` with `AUTOPILOT_PLUGIN_HOST=rust`, but these starts deliver workflow events first: "What the board's starts and the grant still need"). The discovery plugin (`plugins/discovery`) stays too: it handles `ticket.ready` in the TypeScript plugin runtime, queues a node turn and delivers the next workflow event |
+| The board (`GET /api/project-tasks`, `…/:id`) and the ticket commands that only write the row (`projectTask.ignore`, `worker`, `assign`, `delete`, each answering with the ticket's card) | Rust, held to recorded answers (`tests/parity_board.rs`), including the legacy design reviews a read moves into tickets first (`design_tickets::ensure_legacy_design_reviews_migrated`) and the rows a delete leaves. Delivery is the contracts' `project_task_delivery` over `plugin_runtime` and `project_integrations.published`; a ticket's worker is checked by the workstream override path of the harness resolver (`domain/harness_resolver.rs`). The `board` and `notes` hints reach open clients through the stream bridge. The TypeScript API keeps `listProjectTaskViews`/`getProjectTaskView` for the commands that answer with a ticket, planning, the MCP endpoint, voice and the run start, and its whole resolver for run starts and chat turns. `projectTask.create` and `reenableDesign` are Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("Workflow dispatch"). Still TypeScript: `update`, `reorder` (they may start runs), `decideDiscovery` (a split creates the packages through `projectTask.create` and archives the discovery workstream; accepting the risk starts the ticket) and `chooseDiscoveryOption` (it settles the choice in SQL only while a live run waits on its approval; otherwise it messages the workstream, which continues the run, or starts the ticket; dispatch is Rust with `AUTOPILOT_WORKER_HUB=rust` and `task.create` with `AUTOPILOT_PLUGIN_HOST=rust`, but these starts deliver workflow events first: "What the board's starts and the grant still need"). The discovery plugin (`plugins/discovery`) stays too: it handles `ticket.ready` in the TypeScript plugin runtime, queues a node turn and delivers the next workflow event |
 | Initiatives (`initiative.edit`) | Rust (`domain/initiatives.rs`), held to recorded answers (`tests/parity_commands.rs`) with the events each change records; every piece of evidence is checked against the stored runs, pull requests, CI readings, worker reports and tickets. The `planning` hint reaches open clients through the stream bridge. The TypeScript API keeps its copy of the rules and the read model for the PM's `initiative` tool and the planning context |
 | Environments (`GET /api/projects/:id/environments`, `environment.declare`, `detect`, `release`) | Still TypeScript: every ledger read (and so every declare and release, which answer from it) asks the repository provider for detected environments and deployed state over the forge's network, throttled by per-repository timestamps held in memory, and a release runs the release executor |
 | Client devices (`GET /api/client-devices`, approve, reject, remove; `device.register`) | Rust, held to recorded answers, including the audit entries and the wrapped vault keys a refusal deletes. Runtimes and devices share one decision path (`domain/approvals.rs`) |
