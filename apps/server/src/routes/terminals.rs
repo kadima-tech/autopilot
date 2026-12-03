@@ -48,12 +48,12 @@ async fn exists(state: &AppState, table: &str, id: &str) -> Result<bool, sqlx::E
 }
 
 /// The prepared checkout's directory, or the TypeScript API's refusal as it answered it.
-async fn checkout(state: &AppState, headers: &HeaderMap, path: &str) -> Result<String, Response> {
+async fn checkout(state: &AppState, headers: &HeaderMap, path: &str) -> Result<String, Box<Response>> {
     let (status, body) = proxy::ask(state, headers, Method::POST, path).await?;
     let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     match answer.get("cwd").and_then(Value::as_str) {
         Some(cwd) if status == StatusCode::OK => Ok(cwd.to_string()),
-        _ => Err(json_response(status, &answer)),
+        _ => Err(Box::new(json_response(status, &answer))),
     }
 }
 
@@ -64,7 +64,7 @@ async fn open(state: AppState, headers: HeaderMap, body: Value, scope: TerminalS
     };
     let cwd = match checkout(&state, &headers, &path).await {
         Ok(cwd) => cwd,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     match state.terminals.open(scope, &cwd, options(&body)).await {
         Ok(terminal) => ok(&json!({ "terminal": terminal })),
