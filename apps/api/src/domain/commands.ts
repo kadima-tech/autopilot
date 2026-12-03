@@ -464,7 +464,6 @@ function registerEngineeringStart(): void {
 
 export class CommandService {
   /** Runs stopped on purpose to deliver a steering message. */
-  private interrupted = new Set<string>();
 
   private hub: RuntimeSink | null = null;
   /** The Verify step running for each workstream, as its panel polls it. */
@@ -2021,16 +2020,13 @@ export class CommandService {
   /**
    * What the Rust server's board start asks of this process over the worker
    * hub's link, for the services still here: a command it has not ported,
-   * archiving a discovery workstream, and asking the user for what a blocked
-   * discovery lacks.
+   * and asking the user for what a blocked discovery lacks.
    */
   async serverCall(method: string, params: Record<string, unknown>): Promise<unknown> {
     const text = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
     switch (method) {
       case "command":
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
-      case "workstream.archive":
-        return this.setArchived(text("workstreamId"), true, text("actorId") || "local-user", text("reason") || undefined);
       case "discovery.request":
         return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
       default:
@@ -3038,7 +3034,7 @@ export class CommandService {
    * timeline shows one cancellation with the real reason instead of two.
    */
   private async stopForSteering(workstreamId: string, runId: string, actorId: string): Promise<void> {
-    this.interrupted.add(runId);
+    await this.db.rows(`insert into run_steering_interrupts (run_id) values ($1) on conflict do nothing`, [runId]);
     await this.hub?.cancelRun(runId);
     await this.store.transact(workstreamId, actorId, async (tx, append) => {
       const stopping = await tx.one<Row>(
@@ -6865,8 +6861,8 @@ export class CommandService {
   }
 
   /** A steering interrupt cancelled this run; its partial work is kept. */
-  isInterrupted(runId: string): boolean {
-    return this.interrupted.has(runId);
+  async isInterrupted(runId: string): Promise<boolean> {
+    return Boolean(await this.db.one(`select 1 as found from run_steering_interrupts where run_id = $1`, [runId]));
   }
 
   /** Called by the worker hub when a lease finishes. */
@@ -6944,7 +6940,7 @@ export class CommandService {
     // A steering interrupt kills the harness mid-turn. The worktree's uncommitted
     // work is still worth keeping: commit it and fast-forward it into the
     // workstream branch before the follow-up turn starts from that branch.
-    const wasInterrupted = this.interrupted.delete(runId);
+    const wasInterrupted = Boolean(await this.db.one(`delete from run_steering_interrupts where run_id = $1 returning run_id`, [runId]));
     // `base_sha` is the run's fetched base now, not the branch tip it expected;
     // compare a forge push with the workstream head recorded before this run.
     let preservedPartial = Boolean(wasInterrupted && forge?.headSha && forge.headSha !== ws?.head_sha);

@@ -51,31 +51,20 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server ended a lease this runtime held: a workstream's that expired, or a node turn's (no workstream). */
-  released(runtimeId: string, workstreamId: string): void;
+  /** The server ended a lease this runtime held: a workstream run's or design turn's that expired (`surface`), or a node turn's (no id). */
+  released(runtimeId: string, workstreamId: string, surface: "workstream" | "design"): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
-  /** The server granted a workstream run's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
+  /** The server granted a workstream run's or design turn's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
   leased(runtimeId: string, workstreamId: string): void;
-  /** The server took a workstream run's events and fenced its completion: finish it here (`completeRun`). */
-  completeRun(request: LinkedCompletion): Promise<void>;
+  /** The server ended a design turn this runtime held (`chat.stop`): free its slot. */
+  freed(runtimeId: string): void;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
   prepareWorkstream(workstreamId: string): void;
   /** Work the server's board start asks of a service still here (`LinkedCall`). */
   call(method: string, params: Record<string, unknown>): Promise<unknown>;
-}
-
-export interface LinkedCompletion {
-  runtimeId: string;
-  workstreamId: string;
-  runId: string;
-  status: "completed" | "failed" | "cancelled";
-  summary: string;
-  error?: string | null;
-  usage?: Record<string, unknown> | null;
-  report: Record<string, unknown>;
 }
 
 export interface DispatchState {
@@ -163,6 +152,7 @@ export class HubLink {
         runtimeId?: string;
         workstreamId?: string;
         remoteUrl?: string | null;
+        surface?: string;
       };
       try {
         frame = JSON.parse(String(raw));
@@ -182,13 +172,6 @@ export class HubLink {
         this.answer(frame.type, frame.id, async () => ({ env: await forgeGitEnv(frame.remoteUrl ?? null) }));
         return;
       }
-      if (frame.type === "complete-run") {
-        this.answer(frame.type, frame.id, async () => {
-          await this.events.completeRun(frame as unknown as LinkedCompletion);
-          return {};
-        });
-        return;
-      }
       if (frame.type === "call") {
         const call = frame as { method?: unknown; params?: unknown };
         this.answer(frame.type, frame.id, async () => ({
@@ -200,12 +183,16 @@ export class HubLink {
         this.events.leased(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
         return;
       }
+      if (frame.type === "freed") {
+        this.events.freed(String(frame.runtimeId ?? ""));
+        return;
+      }
       if (frame.type === "prepare-workstream") {
         this.events.prepareWorkstream(String(frame.workstreamId ?? ""));
         return;
       }
       if (frame.type === "released") {
-        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), frame.surface === "design" ? "design" : "workstream");
         return;
       }
       if (frame.type === "connected") {

@@ -605,6 +605,166 @@ async fn superseded_pause_events(tx: &mut PgConnection, workstream_id: &str) -> 
     Ok(closed.into_iter().map(|run_id| ("run.cancelled", json!({ "runId": run_id, "reason": SUPERSEDED_PAUSE_REASON }))).collect())
 }
 
+/// `startContinuation`: a follow-up run in an existing workstream for `text`,
+/// keeping the previous run's harness and account while the project still
+/// allows it (the ticket's own choice wins), and the previous task's gate.
+pub async fn start_continuation(db: &PgPool, workstream_id: &str, text: &str, actor_id: &str, attachments: &[Value], mode: &str) -> anyhow::Result<Result<Value, String>> {
+    let Some(ws) = row_json(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
+    let previous: Option<Value> =
+        sqlx::query_scalar("select to_jsonb(r) from runs r where workstream_id = $1 order by created_at desc limit 1").bind(workstream_id).fetch_optional(db).await?;
+    let previous = previous.and_then(|run| run.as_object().cloned());
+    let previous_task = match &previous {
+        Some(run) => row_json(db, "tasks", &self::text(run, "task_id")).await?,
+        None => None,
+    };
+    let imported = crate::domain::views::parse_imported_session(ws.get("imported_session").cloned());
+    let project_id = self::text(&ws, "project_id");
+    let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_optional(db).await?.flatten();
+    let policy = project_harness_policy(&Value::Object(effective_configuration(db, &configuration.unwrap_or(Value::Null)).await?));
+    let ticket = match ws.get("project_task_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        Some(ticket_id) => row_json(db, "project_tasks", ticket_id).await?,
+        None => None,
+    };
+    let stored = ticket.as_ref().and_then(stored_task_worker);
+    let risk = previous_task.as_ref().and_then(|task| task.get("risk")).filter(|risk| !risk.is_null()).and_then(|risk| js::to_string(Some(risk))).unwrap_or_else(|| "low".into());
+    let requires_approval = requires_execution_approval(&risk, previous_task.as_ref().and_then(|task| task.get("requires_approval")).and_then(Value::as_bool).filter(|gate| *gate));
+    let context = RoutingContext { project_id: project_id.clone(), title: js::slice(text, 0, 200), objective: text.into(), prompt: text.into(), risk: risk.clone() };
+
+    let mut notice: Option<String> = None;
+    let routing = match &stored {
+        Some(stored) => choose_routing(db, Some(&stored.adapter), stored.model.as_deref(), &policy, &context).await?,
+        None => {
+            let previous_adapter = previous.as_ref().map_or_else(|| imported.get("adapter").and_then(Value::as_str).map(str::to_string), |run| run.get("adapter").and_then(Value::as_str).map(str::to_string));
+            let previous_model = match &previous {
+                Some(run) => run.get("model").and_then(Value::as_str).map(str::to_string),
+                None => imported.get("model").and_then(Value::as_str).map(str::to_string),
+            }
+            .filter(|model| !model.is_empty());
+            let adapter = previous_adapter.unwrap_or_else(|| "scripted".into());
+            if project_allows_harness(&policy, &adapter) {
+                let scripted = adapter == "scripted";
+                let model = previous_model.or_else(|| scripted.then(|| "scripted/deterministic".to_string()));
+                let (model_reason, mode) = if scripted {
+                    ("the scripted adapter is deterministic and does not use a model", "off")
+                } else {
+                    ("inherited from the previous turn", "inherited")
+                };
+                Ok(RoutingDecision {
+                    adapter,
+                    model: model.unwrap_or_default(),
+                    reason: "follow-up message".into(),
+                    model_reason: model_reason.into(),
+                    mode,
+                    routed_by: if scripted { "default" } else { "project" },
+                    fallback: false,
+                    fallback_reason: None,
+                    confidence: None,
+                })
+            } else {
+                let fresh = choose_routing(db, None, None, &policy, &context).await?;
+                if let Ok(fresh) = &fresh {
+                    notice = Some(format!("\"{adapter}\" is no longer assigned to this project, so this follow-up runs on \"{}\" instead.", fresh.adapter));
+                }
+                fresh
+            }
+        }
+    };
+    let routing = match routing {
+        Ok(routing) => routing,
+        Err(error) => return Ok(Err(error)),
+    };
+    let adapter = routing.adapter.clone();
+    let model = Some(routing.model.clone()).filter(|model| !model.is_empty());
+    let preferred_profile = match (&stored, &notice) {
+        (Some(stored), _) => stored.profile_id.clone(),
+        (None, Some(_)) => project_harness_account(&policy, &adapter).map(str::to_string),
+        (None, None) => previous.as_ref().and_then(|run| run.get("profile_id")).and_then(Value::as_str).map(str::to_string),
+    };
+    let account = match check_harness_access(db, &policy, &adapter, preferred_profile.as_deref(), &accounts::configured(db).await?).await? {
+        Ok(account) => account,
+        Err(error) => return Ok(Err(error)),
+    };
+    if account.sandbox_requested {
+        let capabilities: Vec<Value> = online_runtimes(db).await?.into_iter().map(|(_, caps)| caps).collect();
+        if !open_shell_available(&capabilities) {
+            return Ok(Err(OPENSHELL_UNAVAILABLE.into()));
+        }
+    }
+    let label = if text.is_empty() { format!("{} attached image{}", attachments.len(), if attachments.len() == 1 { "" } else { "s" }) } else { text.to_string() };
+    let title = if label.encode_utf16().count() > 70 { format!("{}…", js::slice(&label, 0, 67)) } else { label };
+    let mut reasons = vec!["follow-up message".to_string()];
+    if stored.is_some() {
+        reasons.push("the ticket's saved harness/model choice".into());
+    }
+    reasons.extend(notice.clone());
+    if !routing.model_reason.is_empty() {
+        reasons.push(routing.model_reason.clone());
+    }
+    let policy_name = if stored.is_some() { "task" } else { "continuation" };
+    let task_id = new_id("task");
+    let run_id = new_id("run");
+
+    let mut tx = db.begin().await?;
+    let task_routing = json!({
+        "adapter": adapter, "model": model, "policy": policy_name, "reasons": reasons, "mode": routing.mode, "routedBy": routing.routed_by,
+        "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
+    });
+    sqlx::query("insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval, routing) values ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb)")
+        .bind(&task_id)
+        .bind(workstream_id)
+        .bind(&title)
+        .bind(text)
+        .bind(&risk)
+        .bind(requires_approval)
+        .bind(&task_routing)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("insert into runs (id, task_id, workstream_id, attempt, status, mode, adapter, model, profile_id) values ($1,$2,$3,1,$4,$5,$6,$7,$8)")
+        .bind(&run_id)
+        .bind(&task_id)
+        .bind(workstream_id)
+        .bind(if requires_approval { "pending_approval" } else { "queued" })
+        .bind(mode)
+        .bind(&adapter)
+        .bind(&model)
+        .bind(&account.profile_id)
+        .execute(&mut *tx)
+        .await?;
+    for attachment in attachments {
+        sqlx::query("update attachments set task_id = $2, run_id = $3 where id = $1 and workstream_id = $4")
+            .bind(attachment.get("id").and_then(Value::as_str).unwrap_or_default())
+            .bind(&task_id)
+            .bind(&run_id)
+            .bind(workstream_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let mut events: Vec<(&str, Value)> = vec![
+        ("task.created", json!({ "taskId": task_id, "title": title, "objective": text, "risk": risk, "requiresApproval": requires_approval, "attachments": [] })),
+        (
+            "routing.decided",
+            json!({
+                "taskId": task_id, "adapter": adapter, "model": model.clone().unwrap_or_default(), "policy": policy_name, "reasons": reasons,
+                "overridden": routing.mode == "explicit", "modelReason": routing.model_reason, "mode": routing.mode, "routedBy": routing.routed_by,
+                "fallback": routing.fallback, "fallbackReason": routing.fallback_reason, "confidence": routing.confidence,
+            }),
+        ),
+    ];
+    events.extend(superseded_pause_events(&mut tx, workstream_id).await?);
+    if let Some(notice) = &notice {
+        events.push(("run.progress", json!({ "runId": run_id, "message": notice })));
+    }
+    if requires_approval {
+        let approval = request_execution_approval(&mut tx, workstream_id, &task_id, &run_id, &risk, &title, text).await?;
+        events.push(("approval.requested", approval));
+    } else {
+        events.push(("run.queued", json!({ "runId": run_id, "taskId": task_id, "attempt": 1, "adapter": adapter, "model": model.clone().unwrap_or_default() })));
+    }
+    append_workstream(&mut tx, workstream_id, &events, actor_id).await?;
+    tx.commit().await?;
+    Ok(Ok(json!({ "workstreamId": workstream_id, "taskId": task_id, "runId": run_id, "requiresApproval": requires_approval })))
+}
+
 /// `task.retry`: run a task again. A parked run resumes from its checkpoint;
 /// a paused one continues once; otherwise a new attempt passes the same gate
 /// and keeps its harness unless the ticket's choice or the project changed.

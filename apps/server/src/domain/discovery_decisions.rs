@@ -8,9 +8,8 @@
 //! `answerDiscoveryChoice` of `CommandService`, which keep them for their
 //! TypeScript callers.
 //!
-//! What still runs in the TypeScript API is asked over the worker hub's link:
-//! archiving the discovery workstream (it cancels runs and closes the change
-//! request) and messaging a workstream (the chat engine).
+//! Messaging a workstream (the chat engine) is still asked of the TypeScript
+//! API over the worker hub's link.
 
 use anyhow::Result;
 use autopilot_contracts::commands::{parse_command, CommandInput, ProjectTaskChooseDiscoveryOption, ProjectTaskDecideDiscovery};
@@ -28,7 +27,7 @@ use crate::domain::board_start::{start_project_task, typescript_command, Overrid
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
-use crate::domain::{board_commands, store};
+use crate::domain::{board_commands, store, workstream_lifecycle};
 use crate::stream;
 
 /// How a split's packages become tickets.
@@ -262,12 +261,9 @@ pub async fn decide(reach: &Reach<'_>, payload: &ProjectTaskDecideDiscovery, act
         append(reach, workstream_id, &[("discovery.decided", json!({ "projectTaskId": payload.task_id, "decision": kind, "message": decided.message }))], actor).await?;
         let archived: Option<bool> = sqlx::query_scalar("select archived from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await?;
         if archived == Some(false) {
-            let hub = reach.hub.ok_or_else(|| anyhow::anyhow!("The worker hub is not running"))?;
-            hub.call_typescript(
-                "workstream.archive",
-                json!({ "workstreamId": workstream_id, "actorId": actor, "reason": "closed after its discovery decision" }),
-            )
-            .await?;
+            if let Err(error) = workstream_lifecycle::archive(reach, workstream_id, actor, "closed after its discovery decision", None).await? {
+                return Ok(Err(error));
+            }
         }
     }
     let others: Vec<String> = sqlx::query_scalar("select id from workstreams where project_task_id = $1 and id <> $2")

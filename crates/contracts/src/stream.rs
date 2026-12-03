@@ -95,6 +95,8 @@ pub enum RuntimeControlAction {
     PushVault,
     /// Tell the worker holding a cancelled run's lease to stop (names a run, no runtime).
     CancelRun,
+    /// Remove finished workstreams' checkouts and kept desktops from the workers (names workstreams, no runtime).
+    ReleaseWorkspaces,
 }
 
 pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
@@ -112,6 +114,11 @@ pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Op
 /// A run was cancelled: the worker holding its lease is told to stop.
 pub fn cancel_run(run_id: &str) -> Value {
     json!({ "kind": "runtime-control", "action": RuntimeControlAction::CancelRun.as_str(), "runId": run_id })
+}
+
+/// Finished workstreams: the workers that keep their own checkouts or desktops remove theirs.
+pub fn release_workspaces(workstream_ids: &[String]) -> Value {
+    json!({ "kind": "runtime-control", "action": RuntimeControlAction::ReleaseWorkspaces.as_str(), "workstreamIds": workstream_ids })
 }
 
 /// The vault or a subscription account changed: every approved runtime gets a fresh vault copy.
@@ -132,11 +139,12 @@ pub fn plugins_changed() -> Value {
     json!({ "kind": "plugins-changed" })
 }
 
-/// Sent by the TypeScript API to itself on `autopilot_stream`: once its
-/// listener reaches it, every announcement committed before it has been
-/// published on its bus (the workstream completion waits for this).
-pub fn barrier(id: &str) -> Value {
-    json!({ "kind": "barrier", "id": id })
+/// A workstream run ended (this server finished its completion): the
+/// TypeScript chat engine delivers the chat's next pending message
+/// (`ChatEngine.turnEnded`). Sent after the completion's rows, so its
+/// listener has published every event of the run first.
+pub fn turn_ended(surface: &str, id: &str, status: &str) -> Value {
+    json!({ "kind": "turn-ended", "surface": surface, "id": id, "status": status })
 }
 
 /// A notification's payload as the listener reads it (`readBridgedMessage`).
@@ -148,8 +156,8 @@ pub enum BridgedMessage {
     TicketAccess { project_id: String },
     /// For the TypeScript API's copy of the plugin registries, never for clients.
     PluginsChanged,
-    /// For the TypeScript API's own listener, never for clients.
-    Barrier(String),
+    /// For the TypeScript chat engine, never for clients.
+    TurnEnded { surface: String, id: String, status: String },
     /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
     /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
@@ -189,6 +197,10 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
             if action == Some(RuntimeControlAction::CancelRun.as_str()) {
                 return id(message, "runId").map(|run_id| BridgedMessage::RuntimeControl(cancel_run(&run_id)));
             }
+            if action == Some(RuntimeControlAction::ReleaseWorkspaces.as_str()) {
+                let ids: Vec<String> = message.get("workstreamIds")?.as_array()?.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string).collect();
+                return (!ids.is_empty()).then(|| BridgedMessage::RuntimeControl(release_workspaces(&ids)));
+            }
             let runtime_id = id(message, "runtimeId")?;
             let action = action.filter(|action| RUNTIME_CONTROL_ACTIONS.contains(action))?;
             let mut normalised = json!({ "kind": "runtime-control", "runtimeId": runtime_id, "action": action });
@@ -202,7 +214,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
         }
         Some("ticket-access") => id(message, "projectId").map(|project_id| BridgedMessage::TicketAccess { project_id }),
         Some("plugins-changed") => Some(BridgedMessage::PluginsChanged),
-        Some("barrier") => id(message, "id").map(BridgedMessage::Barrier),
+        Some("turn-ended") => Some(BridgedMessage::TurnEnded { surface: id(message, "surface")?, id: id(message, "id")?, status: id(message, "status")? }),
         Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
         Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
         Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
@@ -302,8 +314,16 @@ mod tests {
         );
         assert_eq!(read_bridged_message(r#"{"kind":"ticket-access","projectId":"p1"}"#), Some(BridgedMessage::TicketAccess { project_id: "p1".into() }));
         assert_eq!(read_bridged_message(&plugins_changed().to_string()), Some(BridgedMessage::PluginsChanged));
-        assert_eq!(read_bridged_message(&barrier("b1").to_string()), Some(BridgedMessage::Barrier("b1".into())));
-        assert_eq!(read_bridged_message(r#"{"kind":"barrier"}"#), None);
+        assert_eq!(
+            read_bridged_message(&turn_ended("workstream", "ws_1", "completed").to_string()),
+            Some(BridgedMessage::TurnEnded { surface: "workstream".into(), id: "ws_1".into(), status: "completed".into() })
+        );
+        assert_eq!(read_bridged_message(r#"{"kind":"turn-ended","surface":"workstream"}"#), None);
+        assert_eq!(
+            read_bridged_message(&release_workspaces(&["ws_1".into()]).to_string()),
+            Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))
+        );
+        assert_eq!(read_bridged_message(r#"{"kind":"runtime-control","action":"release-workspaces","workstreamIds":[]}"#), None);
         assert_eq!(
             read_bridged_message(r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r","x":1}"#),
             Some(BridgedMessage::RuntimeControl(runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "r")))))

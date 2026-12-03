@@ -1,9 +1,9 @@
 //! `autopilot repo switch`: an engineering agent that finds its checkout is
 //! the wrong repository of its project asks to move the work. Port of
 //! `projectRepos`, `repoSwitchOffered`, `repoSwitchPrompt` (the run brief),
-//! `checkRepoSwitch` and `repoSwitchAccepted` in
-//! `apps/api/src/domain/repo-switch.ts`; applying the switch when the run ends
-//! stays there with the run's completion.
+//! `checkRepoSwitch`, `repoSwitchAccepted`, `repoSwitchOf`, `repoSwitchMessage`
+//! and `repoSwitchObjective` in `apps/api/src/domain/repo-switch.ts`; the
+//! switch is applied when the run ends (`run_completion.rs`).
 
 use autopilot_contracts::js;
 use serde::Serialize;
@@ -132,6 +132,45 @@ pub fn repo_switch_accepted(request: &RepoSwitchRequest) -> String {
         "Recorded. When this run ends the ticket starts again in {}. Stop now: change nothing here, and do not open a pull request or record discovery.",
         request.repo_name
     )
+}
+
+/// `repoSwitchOf`: the request stored on a run, or none when it made none.
+pub fn repo_switch_of(run: &Map<String, Value>) -> Option<RepoSwitchRequest> {
+    let raw = crate::db::stored_json(run.get("repo_switch").unwrap_or(&Value::Null));
+    let raw = raw.as_object().filter(|raw| js::truthy(raw.get("repoId")))?;
+    let text = |key: &str| js::to_string(raw.get(key).filter(|value| !value.is_null()));
+    let present = |key: &str| raw.get(key).filter(|value| js::truthy(Some(value))).and_then(|value| js::to_string(Some(value)));
+    Some(RepoSwitchRequest {
+        repo_id: text("repoId").unwrap_or_default(),
+        repo_name: text("repoName").or_else(|| text("repoId")).unwrap_or_default(),
+        from_repo_id: present("fromRepoId"),
+        from_repo_name: present("fromRepoName"),
+        reason: text("reason").unwrap_or_default(),
+        requested_at: text("requestedAt").unwrap_or_default(),
+    })
+}
+
+/// `repoSwitchMessage`: the old workstream's account of the move.
+pub fn repo_switch_message(request: &RepoSwitchRequest, outcome: Result<Option<&str>, &str>) -> String {
+    let from = request.from_repo_name.as_deref().map(|name| format!(" from {name}")).unwrap_or_default();
+    let why = if request.reason.is_empty() { String::new() } else { format!(" Reason: {}", request.reason) };
+    match outcome {
+        Err(error) => format!("The agent asked to move this work{from} to {}, but it could not be started there: {error}{why}", request.repo_name),
+        Ok(workstream_id) => {
+            let place = workstream_id.map(|id| format!(" ({id})")).unwrap_or_default();
+            format!(
+                "Moved{from} to {}: the agent found this checkout was the wrong repository. The work continues in a new workstream{place}; this one is closed without a pull request.{why}",
+                request.repo_name
+            )
+        }
+    }
+}
+
+/// `repoSwitchObjective`: the restarted work's objective, telling the next run why it is there.
+pub fn repo_switch_objective(objective: &str, request: &RepoSwitchRequest) -> String {
+    let from = request.from_repo_name.as_deref().unwrap_or("another repository");
+    let why = if request.reason.is_empty() { ".".to_string() } else { format!(" because: {}", request.reason) };
+    js::trim(&format!("{objective}\n\nThis work moved here from {from}{why}")).to_string()
 }
 
 #[cfg(test)]

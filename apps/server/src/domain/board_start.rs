@@ -3,7 +3,7 @@
 //! `startProjectTask`, `recordProjectTaskStart` and `capacityRefusal` of
 //! `CommandService` in `apps/api/src/domain/commands.ts`, which keeps them for
 //! the TypeScript callers that still start work in process (planning, the MCP
-//! endpoint, voice, a repository switch, an investigation hand-off).
+//! endpoint, voice).
 //!
 //! A feature ticket is offered to the project's workflow first
 //! (`ticket.ready`, then `discovery_gate`); then the design and discovery
@@ -30,7 +30,7 @@ use crate::domain::project_task_start::{active_project_task_work, board_start_re
 use crate::domain::repeat_report::{investigation_due, INVESTIGATION_START_NOTE};
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, discovery_gate, workflow_entry_node_id, Gate, WorkflowEvent};
-use crate::domain::{commands, dispatch, store, tasks};
+use crate::domain::{commands, dispatch, store, tasks, workstream_lifecycle};
 use crate::plugin_host::TrackerCall;
 use crate::stream;
 
@@ -163,12 +163,14 @@ pub async fn typescript_command(reach: &Reach<'_>, kind: &str, payload: Value, a
 /// else in the TypeScript API. The answer is a `CommandResult`.
 pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
     crate::plugins::refresh_harness_registry(reach.db).await?;
-    if hosted_commands::runs_here(kind, reach.hub) {
+    let owns_runs = reach.hub.is_some_and(|hub| hub.run_context().is_some());
+    let lifecycle = owns_runs && workstream_lifecycle::COMMANDS.contains(&kind);
+    if lifecycle || hosted_commands::runs_here(kind, Some(&payload), reach.hub) {
         let command = match parse_command(kind, Some(&payload)) {
             Ok(command) => command,
             Err(err) => return Ok(refused(err.message())),
         };
-        return hosted_commands::execute(reach, &command, actor).await;
+        return if lifecycle { workstream_lifecycle::execute(reach, &command, actor).await } else { hosted_commands::execute(reach, &command, actor).await };
     }
     if commands::runs_here(kind, Some(&payload)) {
         let command = match parse_command(kind, Some(&payload)) {

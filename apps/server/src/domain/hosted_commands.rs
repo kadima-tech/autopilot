@@ -35,9 +35,18 @@ pub const COMMANDS: &[&str] = &[
 /// server holds the workers' sockets too (`AUTOPILOT_WORKER_HUB=rust`).
 pub const BOARD_START_COMMANDS: &[&str] = &["projectTask.update", "projectTask.reorder", "projectTask.decideDiscovery", "projectTask.chooseDiscoveryOption"];
 
-/// Whether `kind` runs here, given the plugin host is this server's.
-pub fn runs_here(kind: &str, hub: Option<&WorkerHub>) -> bool {
-    COMMANDS.contains(&kind) || (BOARD_START_COMMANDS.contains(&kind) && hub.is_some_and(|hub| hub.run_context().is_some()))
+/// Whether this server runs one request with the plugin host: one of
+/// [`COMMANDS`], or, with this server's hub owning the runs, a board start
+/// command or a command on a chat whose turns are granted here (the design
+/// chat's `chat.stop`).
+pub fn runs_here(kind: &str, payload: Option<&Value>, hub: Option<&WorkerHub>) -> bool {
+    if COMMANDS.contains(&kind) {
+        return true;
+    }
+    let owns_turns = hub.is_some_and(|hub| hub.run_context().is_some());
+    owns_turns
+        && (BOARD_START_COMMANDS.contains(&kind)
+            || kind == "chat.stop" && payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str) == Some("design"))
 }
 
 /// What these commands reach besides the database.
@@ -91,6 +100,10 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
         CommandInput::ProjectTaskChooseDiscoveryOption(input) => answer_or_refuse(discovery_decisions::choose(reach, input, actor_id).await),
         CommandInput::ProjectTaskUpdate(input) => answer_or_refuse(board_commands::update_project_task(reach, input, actor_id).await),
         CommandInput::ProjectTaskReorder(input) => answer_or_refuse(board_commands::reorder_project_task(reach, input, actor_id).await),
+        CommandInput::ChatStop(input) => match reach.hub {
+            Some(hub) => answer(crate::domain::design_agent::stop(reach.db, hub, &input.r#ref.id).await?),
+            None => refused("This control plane does not hold the workers' connections"),
+        },
         other => answer(board_commands::execute(reach, other).await?),
     })
 }

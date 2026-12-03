@@ -238,7 +238,10 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case "forge.call": {
       const forge = forges.find((entry) => entry.id === params.forge);
       if (!forge) throw new Error(`No forge "${String(params.forge)}" is in effect`);
-      return callPath(forge, String(params.method ?? ""), Array.isArray(params.args) ? params.args : []);
+      const args: unknown[] = Array.isArray(params.args) ? [...params.args] : [];
+      // `db: true`: the database goes on the first argument, an options object (`gitAuthFailure`).
+      if (params.db === true) args[0] = { ...(args[0] && typeof args[0] === "object" ? args[0] : {}), db };
+      return callPath(forge, String(params.method ?? ""), args);
     }
     case "tracker.call": {
       const tracker = trackers.find((entry) => entry.provider === params.provider);

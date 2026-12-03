@@ -94,7 +94,7 @@ async fn run() -> Result<()> {
     if let Some(hub) = &hub {
         if let Some(host) = &plugin_host {
             hub.own_runs(RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: host.clone() });
-            hub.recover_node_turns().await;
+            hub.recover_turns().await;
         }
         tokio::spawn(hub.clone().run_dispatch());
     }
