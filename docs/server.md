@@ -583,8 +583,43 @@ change request closed on the forge), `workstream.openChange`,
 `workstream.unpushed.discard`/`retry`. `tests/parity_run_lifecycle.rs`
 holds them to the TypeScript commands' recorded answers with the rows and
 events each leaves. Still TypeScript: `workstream.integrate` (and the merge
-sync it shares with the change-request poller), `approval.resolve`, and the
-pull-request agent tools.
+sync it shares with the change-request poller) and the pull-request agent
+tools.
+
+#### Resolving approvals
+
+With both switches at `rust`, `approval.resolve` runs here
+(`domain/approval_resolution.rs`, a port of `resolveApproval` and what it
+calls: `answerDiscoveryAccess`, `answerDiscoveryChoice`, the investigation
+module's `resolveApproval`, `precheckAccessApproval` and
+`resolveAccessApproval`, `appendApprovalEvents`, `setProjectAutoApprove` and
+`releasePendingToolApprovals`). Every kind is handled: an execution approval
+queues or cancels its run (and wakes dispatch), a tool approval checks its
+run or chat turn is still live and may store an "always allow" rule or switch
+the project to auto-approve and release its other pending tool calls, the
+investigation and access approvals record their decisions and follow-ups,
+and discovery's access requests and choices settle the ticket. Its events go
+where the asking turn's conversation is: the workstream, the PM, breakout or
+canvas chat (with the `planning` hint), or the design review (with
+`design`).
+
+Other Rust code resolves an approval through one function:
+
+```rust
+// apps/server/src/domain/approval_resolution.rs
+pub async fn resolve_approval(
+    reach: &Reach<'_>,                 // hosted_commands::Reach
+    input: &autopilot_contracts::commands::ApprovalResolve,
+    actor_id: &str,
+) -> anyhow::Result<Result<(), String>>; // Err(message) is the command's refusal
+```
+
+It answers what the TypeScript `resolveApproval` answered (`Ok(())` for
+`{ ok: true }`, `Err` with its wording), so `chat.decide` and the board's
+handlers call it rather than the TypeScript command. One step is still asked
+of the TypeScript API: when a discovery answer arrives after its run ended,
+the answer is sent to the workstream as the user's message
+(`workstream.message` over the hub's link), which is the chat engine's.
 
 ### A design turn's lifecycle
 
