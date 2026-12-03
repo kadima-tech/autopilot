@@ -144,6 +144,7 @@ async function main() {
   stage("reconcile in-flight runs");
   const hubLinkToken = process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined;
   if (hubLinkToken) hub.useServerLeases();
+  if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") hub.useServerDesignTurns();
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
