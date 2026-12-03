@@ -235,6 +235,7 @@ export class WorkerHub {
   private gitTransport = false;
   private readonly workstream: WorkstreamTurnSource;
   private readonly nodes: NodeTurnSource;
+  private readonly design: DesignTurnSource | null;
   private readonly sources: TurnSource[];
   /** Where the next fair claim starts; see claimFairly. */
   private cursor = 0;
@@ -273,11 +274,12 @@ export class WorkerHub {
     this.checkoutLeases = new CheckoutLeases(db);
     this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
     this.nodes = new NodeTurnSource(db);
+    this.design = design ? new DesignTurnSource(db, design) : null;
     this.sources = [
       this.workstream,
       this.nodes,
       ...(planning ? [new PlanningTurnSource(db, planning)] : []),
-      ...(design ? [new DesignTurnSource(db, design)] : []),
+      ...(this.design ? [this.design] : []),
       ...(supervisor ? [supervisor] : []),
     ];
   }
@@ -312,6 +314,15 @@ export class WorkerHub {
    */
   useServerLeases() {
     this.workstream.serverOwnsLeases = true;
+  }
+
+  /**
+   * The Rust server also grants design turns, takes their events, counts
+   * their slots and expires them (`AUTOPILOT_PLUGIN_HOST=rust`); a fenced
+   * completion still reaches this hub. Set before `recover`.
+   */
+  useServerDesignTurns() {
+    if (this.design) this.design.serverOwnsTurns = true;
   }
 
   /** Every turn one runtime holds, on every source. */
@@ -407,12 +418,16 @@ export class WorkerHub {
         closed: (socket) => {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
         },
-        released: (runtimeId, workstreamId) => this.turnEnded({ runtimeId, ref: { surface: "workstream", id: workstreamId } }),
+        released: (runtimeId, workstreamId, surface) => this.turnEnded({ runtimeId, ref: { surface, id: workstreamId } }),
         dispatchState: () => this.linkedDispatchState(),
         grant: (request) => this.grantLinked(request),
         leased: (runtimeId) => {
           const entry = this.sockets.get(runtimeId);
           if (entry) entry.active += 1;
+        },
+        freed: (runtimeId) => {
+          const entry = this.sockets.get(runtimeId);
+          if (entry) entry.active = Math.max(0, entry.active - 1);
         },
         completeRun: (request) => this.completeLinked(request),
         prepareWorkstream: (workstreamId) => void this.commands.prepareWorkstream?.(workstreamId),

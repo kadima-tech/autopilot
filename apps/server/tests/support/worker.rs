@@ -11,6 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use super::parity::normalize;
 use super::{Server, Side, TOKEN};
 
 pub const RUNTIME: &str = "rt_parity";
@@ -127,3 +128,55 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     }
     panic!("timed out waiting for {sql}");
 }
+
+/// Values that differ between two runs by design: lease ids and tokens, and
+/// whatever names the server's port or data directory.
+pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let lower = key.to_ascii_lowercase();
+                    let generated = key == "leaseId" || key == "id" && value.as_str().is_some_and(|id| id.starts_with("lease_"))
+                        || lower.ends_with("token") && value.is_string();
+                    (key.clone(), if generated { json!("<generated>") } else { mask(value, base, data_dir) })
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(|item| mask(item, base, data_dir)).collect()),
+        Value::String(text) => json!(wall_clock(&text.replace(base, "<server>").replace(data_dir, "<data>"))),
+        other => other.clone(),
+    }
+}
+
+/// A pause's wording names the minute it continues at, which moves with the clock.
+fn wall_clock(text: &str) -> String {
+    static MINUTE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC").unwrap());
+    MINUTE.replace_all(text, "<minute> UTC").into_owned()
+}
+
+pub struct Transcript {
+    pub base: String,
+    pub data_dir: String,
+    pub steps: Vec<Value>,
+}
+
+impl Transcript {
+    pub fn step(&mut self, name: &str, worker: &mut Worker, rows: Value) {
+        let received: Vec<Value> = worker.received.drain(..).map(|frame| normalize(&mask(&frame, &self.base, &self.data_dir), true)).collect();
+        let rows = normalize(&mask(&rows, &self.base, &self.data_dir), true);
+        self.steps.push(json!({ "step": name, "received": received, "rows": rows }));
+    }
+}
+
+pub fn fence(lease: &Value) -> Value {
+    json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": "workstream" })
+}
+
+pub fn with(base: &Value, extra: Value) -> Value {
+    let mut merged = base.clone();
+    merged.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    merged
+}
+

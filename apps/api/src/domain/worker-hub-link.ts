@@ -51,14 +51,16 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server expired a workstream lease this runtime held. */
-  released(runtimeId: string, workstreamId: string): void;
+  /** The server expired a lease this runtime held: a workstream run's, or a design turn's (`surface`). */
+  released(runtimeId: string, workstreamId: string, surface: "workstream" | "design"): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
-  /** The server granted a workstream run's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
+  /** The server granted a workstream run's or design turn's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
   leased(runtimeId: string, workstreamId: string): void;
+  /** The server ended a design turn this runtime held (`chat.stop`): free its slot. */
+  freed(runtimeId: string): void;
   /** The server took a workstream run's events and fenced its completion: finish it here (`completeRun`). */
   completeRun(request: LinkedCompletion): Promise<void>;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
@@ -159,6 +161,7 @@ export class HubLink {
         runtimeId?: string;
         workstreamId?: string;
         remoteUrl?: string | null;
+        surface?: string;
       };
       try {
         frame = JSON.parse(String(raw));
@@ -189,12 +192,16 @@ export class HubLink {
         this.events.leased(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
         return;
       }
+      if (frame.type === "freed") {
+        this.events.freed(String(frame.runtimeId ?? ""));
+        return;
+      }
       if (frame.type === "prepare-workstream") {
         this.events.prepareWorkstream(String(frame.workstreamId ?? ""));
         return;
       }
       if (frame.type === "released") {
-        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), frame.surface === "design" ? "design" : "workstream");
         return;
       }
       if (frame.type === "connected") {
