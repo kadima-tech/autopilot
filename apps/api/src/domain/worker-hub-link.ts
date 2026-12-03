@@ -59,21 +59,23 @@ export interface HubLinkEvents {
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
   /** The server granted a workstream run's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
   leased(runtimeId: string, workstreamId: string): void;
-  /** The server took a workstream run's events and fenced its completion: finish it here (`completeRun`). */
-  completeRun(request: LinkedCompletion): Promise<void>;
+  /**
+   * The server finished a workstream run whose ticket starts again from it
+   * (a repository switch or an investigation's hand-off): start the ticket
+   * through the board's start path, which stays here.
+   */
+  startProjectTask(request: ProjectTaskStartRequest): Promise<unknown>;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
   prepareWorkstream(workstreamId: string): void;
 }
 
-export interface LinkedCompletion {
-  runtimeId: string;
-  workstreamId: string;
-  runId: string;
-  status: "completed" | "failed" | "cancelled";
-  summary: string;
-  error?: string | null;
-  usage?: Record<string, unknown> | null;
-  report: Record<string, unknown>;
+export interface ProjectTaskStartRequest {
+  taskId: string;
+  actorId: string;
+  trigger: string;
+  repoId?: string;
+  objective?: string;
+  replacesWorker?: boolean;
 }
 
 export interface DispatchState {
@@ -178,11 +180,8 @@ export class HubLink {
         this.answer(frame.type, frame.id, async () => ({ env: await forgeGitEnv(frame.remoteUrl ?? null) }));
         return;
       }
-      if (frame.type === "complete-run") {
-        this.answer(frame.type, frame.id, async () => {
-          await this.events.completeRun(frame as unknown as LinkedCompletion);
-          return {};
-        });
+      if (frame.type === "start-project-task") {
+        this.answer(frame.type, frame.id, async () => ({ outcome: await this.events.startProjectTask(frame as unknown as ProjectTaskStartRequest) }));
         return;
       }
       if (frame.type === "leased") {

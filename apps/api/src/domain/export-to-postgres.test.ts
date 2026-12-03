@@ -133,6 +133,7 @@ insert into agent_exchanges (id, thread_id, request_key, question, status, answe
 insert into repository_readings (workstream_id, kind, attempted_at, checked_at, error) values ('ws_1', 'ci', now(), now(), null);
 insert into checkout_leases (id, token, runtime_id, workstream_id, repo_id, read_refs, expires_at) values ('co_1', 'tok_co', 'rt_local', 'ws_1', 'repo_1', '["refs/heads/main"]', '2026-11-11 10:10:00+00');
 insert into verify_activity (workstream_id, state, action, runtime_name, detail) values ('ws_1', 'preparing', 'test', 'Laptop', 'Preparing a checkout on Laptop');
+insert into run_steering_interrupts (run_id, created_at) values ('run_1', '2026-11-11 10:04:00+00');
 insert into design_reviews (id, project_id, title, brief, mode) values ('dreview_1', 'proj_1', 'Look', 'Make it nice', 'full');
 insert into design_versions (id, review_id, stage, version, artifact, mode, harness, harness_reason) values
   ('dver_1', 'dreview_1', 'spec', 1, '{"html": "<p>hi</p>"}', 'full', 'claude', 'default');
