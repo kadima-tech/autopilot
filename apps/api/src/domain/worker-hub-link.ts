@@ -51,7 +51,7 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server expired a workstream lease this runtime held. */
+  /** The server ended a lease this runtime held: a workstream's that expired, or a node turn's (no workstream). */
   released(runtimeId: string, workstreamId: string): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
@@ -63,6 +63,8 @@ export interface HubLinkEvents {
   completeRun(request: LinkedCompletion): Promise<void>;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
   prepareWorkstream(workstreamId: string): void;
+  /** Work the server's board start asks of a service still here (`LinkedCall`). */
+  call(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
 
 export interface LinkedCompletion {
@@ -89,6 +91,8 @@ export interface GrantRequest {
   runtimeId: string;
   source: string;
   runId?: string;
+  /** The queued node turn the server chose (`node_turns`), with the plugin host and the hub both Rust. */
+  turnId?: string;
   adapters: string[];
   transport: WorkspaceTransport;
   forgeWorkspace: boolean;
@@ -183,6 +187,13 @@ export class HubLink {
           await this.events.completeRun(frame as unknown as LinkedCompletion);
           return {};
         });
+        return;
+      }
+      if (frame.type === "call") {
+        const call = frame as { method?: unknown; params?: unknown };
+        this.answer(frame.type, frame.id, async () => ({
+          result: (await this.events.call(String(call.method ?? ""), (call.params ?? {}) as Record<string, unknown>)) ?? null,
+        }));
         return;
       }
       if (frame.type === "leased") {

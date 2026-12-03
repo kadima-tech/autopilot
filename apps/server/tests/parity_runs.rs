@@ -606,3 +606,105 @@ async fn dispatch_is_the_same_whichever_side_decides_it() {
     }
     assert_eq!(typescript.len(), rust.len());
 }
+
+const NODE_AGENT: &str = "autopilot.discovery/agent";
+
+async fn node_rows(db: &PgPool) -> Value {
+    json!({
+        "turns": rows_json(db, "select id, status, runtime_id, epoch, error, summary, output, waiting, lease_id is not null as leased, finished_at is not null as finished from node_turns order by id").await,
+        "sessions": rows_json(db, "select node_turn_id, workstream_id, harness_session_id, resumable from sessions where node_turn_id is not null order by node_turn_id").await,
+        "discovery": rows_json(db, "select id, discovery->>'status' as status, discovery->>'summary' as summary, discovery->>'failed' as failed from project_tasks order by id").await,
+    })
+}
+
+async fn queue_node_turn(db: &PgPool, id: &str, workstream: Option<&str>) {
+    let objective = "Ticket: ptask_node\nActor: local-user\nTrigger: drag\nTitle: Inspect it";
+    sqlx::query(
+        "insert into node_turns (id, project_id, agent, workstream_id, project_task_id, adapter, title, objective)
+         values ($1, 'proj_parity', $2, $3, 'ptask_node', 'scripted', 'Discovery: Inspect it', $4)",
+    )
+    .bind(id)
+    .bind(NODE_AGENT)
+    .bind(workstream)
+    .bind(objective)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
+}
+
+/// A plugin node's turn on one control plane: leased, renewed, its session
+/// kept, a stale fence refused, completed with a failure its plugin records on
+/// the ticket, and a second turn whose lease runs out.
+async fn node_turn_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+    let database = Database::open().await.expect("pnpm install first");
+    let data_dir = database.data_dir();
+    let server = start_with(&data_dir, &database.url, envs).await;
+    let db = database.pool().await;
+    for statement in [
+        "insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')",
+        "insert into workstreams (id, project_id, title, branch) values ('ws_node', 'proj_parity', 'Node', 'node')",
+        "insert into project_tasks (id, project_id, title, objective, status, sort_order, kind) values ('ptask_node', 'proj_parity', 'Inspect it', 'Look.', 'backlog', 0, 'feature')",
+    ] {
+        sqlx::query(statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+    let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    queue_node_turn(&db, "nturn_a", Some("ws_node")).await;
+    let lease = worker.until(Some("lease")).await;
+    t.step("the node turn is leased", &mut worker, node_rows(&db).await);
+
+    let fenced = json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": NODE_AGENT });
+    worker.send(with(&fenced, json!({ "type": "heartbeat" }))).await;
+    let session = json!({ "type": "event", "event": { "type": "session.started", "payload": { "sessionId": "node-session", "resumable": false } } });
+    worker.send(with(&fenced, session)).await;
+    wait_for(&db, "select exists (select 1 from sessions where node_turn_id = 'nturn_a')").await;
+    worker.send(with(&fenced, json!({ "type": "heartbeat", "epoch": 99 }))).await;
+    worker.until(Some("error")).await;
+    t.step("renewed, its session kept and a stale fence refused", &mut worker, node_rows(&db).await);
+
+    worker.send(with(&fenced, json!({ "type": "complete", "status": "failed", "error": "The harness crashed." }))).await;
+    wait_for(&db, "select exists (select 1 from project_tasks where id = 'ptask_node' and discovery is not null)").await;
+    worker.listen(SETTLE).await;
+    t.step("its failure reaches the plugin, which records it on the ticket", &mut worker, node_rows(&db).await);
+
+    queue_node_turn(&db, "nturn_b", None).await;
+    worker.until(Some("lease")).await;
+    sqlx::query("update node_turns set lease_expires_at = now() - interval '1 second' where id = 'nturn_b'").execute(&db).await.unwrap();
+    wait_for(&db, "select exists (select 1 from node_turns where id = 'nturn_b' and status = 'failed')").await;
+    worker.listen(SETTLE).await;
+    t.step("a lapsed lease fails the turn", &mut worker, node_rows(&db).await);
+
+    let steps = t.steps;
+    drop(server);
+    db.close().await;
+    database.close().await;
+    steps
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_turn_is_the_same_whichever_side_runs_it() {
+    if Database::open().await.is_none() {
+        return;
+    }
+    let typescript = node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await;
+    let sides = [
+        ("all typescript", node_turn_transcript(&[]).await),
+        ("all rust", node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await),
+    ];
+    for (name, steps) in &sides {
+        for (expected, actual) in typescript.iter().zip(steps) {
+            assert_eq!(
+                expected,
+                actual,
+                "{name}: step {} differs\n typescript hub: {}\n {name}: {}",
+                expected["step"],
+                serde_json::to_string_pretty(expected).unwrap(),
+                serde_json::to_string_pretty(actual).unwrap()
+            );
+        }
+        assert_eq!(typescript.len(), steps.len(), "{name}");
+    }
+}

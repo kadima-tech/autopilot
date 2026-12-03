@@ -314,6 +314,15 @@ export class WorkerHub {
     this.workstream.serverOwnsLeases = true;
   }
 
+  /**
+   * The Rust server also selects, counts, fences and finishes node turns
+   * (`AUTOPILOT_PLUGIN_HOST=rust` with the Rust hub); this hub only builds
+   * the grant for the turn it chose. Set before `recover`.
+   */
+  useServerNodeTurns() {
+    this.nodes.serverOwnsTurns = true;
+  }
+
   /** Every turn one runtime holds, on every source. */
   private async activeOn(runtimeId: string): Promise<number> {
     let total = 0;
@@ -407,7 +416,8 @@ export class WorkerHub {
         closed: (socket) => {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
         },
-        released: (runtimeId, workstreamId) => this.turnEnded({ runtimeId, ref: { surface: "workstream", id: workstreamId } }),
+        released: (runtimeId, workstreamId) =>
+          this.turnEnded({ runtimeId, ref: workstreamId ? { surface: "workstream", id: workstreamId } : null }),
         dispatchState: () => this.linkedDispatchState(),
         grant: (request) => this.grantLinked(request),
         leased: (runtimeId) => {
@@ -416,6 +426,7 @@ export class WorkerHub {
         },
         completeRun: (request) => this.completeLinked(request),
         prepareWorkstream: (workstreamId) => void this.commands.prepareWorkstream?.(workstreamId),
+        call: (method, params) => this.commands.serverCall(method, params),
       });
     } else {
       this.wss = new WebSocketServer({ server, path: "/api/worker" });
@@ -1676,7 +1687,9 @@ export class WorkerHub {
       lease =
         source === this.workstream && request.runId
           ? await this.workstream.claimRun(request.runtimeId, request.runId, options)
-          : await source.claimNext(request.runtimeId, request.adapters, options);
+          : source === this.nodes && request.turnId
+            ? await this.nodes.claimTurn(request.runtimeId, request.turnId)
+            : await source.claimNext(request.runtimeId, request.adapters, options);
     } catch (err) {
       this.leaseFailed(source.surface, err);
       throw err;

@@ -114,6 +114,15 @@ pub struct TrackerCall {
     pub notify: bool,
 }
 
+/// The tracker whose settings and claim apply to a ticket, as the built-in host names it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskTracker {
+    pub provider: String,
+    pub label: String,
+    pub ticket_noun: String,
+}
+
 /// A forge as the built-in host describes it, without calling it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -220,6 +229,12 @@ struct Provided {
     forges: Vec<Forge>,
     harnesses: Vec<HarnessDefinition>,
     workflow: Vec<WorkflowBinding>,
+    /// The node containers whose turn results it handles (`turns.handle`).
+    turns: Vec<String>,
+}
+
+fn turn_agents(turns: &[Value]) -> Vec<String> {
+    turns.iter().filter_map(|turn| turn.get("agent").and_then(Value::as_str)).map(str::to_string).collect()
 }
 
 struct Isolated {
@@ -242,6 +257,8 @@ struct InEffect {
     isolated_trackers: HashMap<String, (String, String)>,
     /// The workflow handlers in effect: (plugin id, built in, binding), in reload order.
     workflow: Vec<(String, bool, WorkflowBinding)>,
+    /// The node turn handlers in effect: (container, plugin id, built in); the first registered wins.
+    turns: Vec<(String, String, bool)>,
 }
 
 pub struct PluginHost {
@@ -350,6 +367,19 @@ impl PluginHost {
                 let core = self.core();
                 let delivered = crate::domain::workflow_dispatch::deliver_workflow_event(&core.reach(), None, &event).await.map_err(|err| format!("{err:#}"))?;
                 Ok(delivered.to_value())
+            }
+            // The CI responder's engineering dispatch, which starts and runs work as the board does.
+            "commands.execute" => {
+                let core = self.core();
+                let kind = params.get("type").and_then(Value::as_str).unwrap_or_default();
+                let actor = params.get("actorId").and_then(Value::as_str).unwrap_or("local-user");
+                crate::domain::board_start::execute_command(&core.reach(), kind, params.get("payload").cloned().unwrap_or(json!({})), actor)
+                    .await
+                    .map_err(|err| format!("{err:#}"))
+            }
+            "tasks.start" => {
+                let core = self.core();
+                crate::domain::board_start::start_from_host(&core.reach(), params).await.map_err(|err| format!("{err:#}"))
             }
             "tracker.list" => {
                 let key = params.get("key").and_then(Value::as_str).unwrap_or_default();
@@ -537,6 +567,7 @@ impl PluginHost {
             })
             .collect::<Vec<_>>();
         let workflow = bindings(&setup.workflow);
+        let turns = turn_agents(&setup.turns);
         let agents: Vec<(String, String)> = setup.agents.iter().map(agent_pair).collect();
         let registrations = Some(serde_json::to_value(Setup { forges: Vec::new(), ..setup }).map_err(message_of)?);
         Ok(Provided {
@@ -550,6 +581,7 @@ impl PluginHost {
             forges: Vec::new(),
             harnesses,
             workflow,
+            turns,
         })
     }
 
@@ -587,6 +619,7 @@ impl PluginHost {
             forges: setup.forges.iter().map(|forge| serde_json::from_value(forge.clone())).collect::<Result<_, _>>().map_err(message_of)?,
             harnesses,
             workflow: bindings(&setup.workflow),
+            turns: turn_agents(&setup.turns),
         })
     }
 
@@ -610,6 +643,7 @@ impl PluginHost {
         let mut harnesses: Vec<HarnessDefinition> = Vec::new();
         let mut builtins_in_effect: Vec<String> = Vec::new();
         let mut workflow: Vec<(String, bool, WorkflowBinding)> = Vec::new();
+        let mut turns: Vec<(String, String, bool)> = Vec::new();
 
         for plugin in &installed {
             let manifest = &plugin.manifest;
@@ -654,6 +688,7 @@ impl PluginHost {
                     forges.extend(provided.forges);
                     harnesses.extend(provided.harnesses);
                     workflow.extend(provided.workflow.into_iter().map(|binding| (manifest.id.clone(), plugin.builtin, binding)));
+                    turns.extend(provided.turns.into_iter().map(|agent| (agent, manifest.id.clone(), plugin.builtin)));
                     if plugin.builtin {
                         builtins_in_effect.push(manifest.id.clone());
                     }
@@ -704,6 +739,7 @@ impl PluginHost {
             agents: agents.clone(),
             isolated_trackers: isolated_trackers.clone(),
             workflow,
+            turns,
         };
         let activated = self
             .trusted
@@ -799,6 +835,29 @@ impl PluginHost {
             results.push(plugin.process.request("workflow.event", params.clone(), CALL_TIMEOUT).await?);
         }
         Ok(results)
+    }
+
+    /// Whether a plugin in effect handles the turn results of the node container `agent`.
+    pub fn handles_turns(&self, agent: &str) -> bool {
+        self.in_effect.read().unwrap_or_else(|p| p.into_inner()).turns.iter().any(|(known, ..)| known == agent)
+    }
+
+    /// A finished node turn, to the plugin that registered its container (`onResult`).
+    pub async fn turns_result(&self, agent: &str, result: Value) -> Result<Value, CallError> {
+        let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).turns.iter().find(|(known, ..)| known == agent).cloned();
+        let (_, plugin_id, builtin) = owner.ok_or_else(|| CallError::new(format!("No turn handler for {agent}")))?;
+        let params = json!({ "agent": agent, "result": result });
+        if builtin {
+            return self.trusted_call("turns.result", params).await;
+        }
+        self.isolated_request(&plugin_id, "turns.result", params).await.map_err(CallError::new)
+    }
+
+    /// The tracker whose settings and claim apply to a ticket (`trackerForTask`): the one
+    /// its card came from, else the one that governs cards from no tracker.
+    pub async fn tracker_for_task(&self, external_source: Option<&str>) -> Result<Option<TaskTracker>, CallError> {
+        let answer = self.trusted_call("tracker.forTask", json!({ "externalSource": external_source })).await?;
+        Ok(serde_json::from_value(answer).ok())
     }
 
     /// The plugin tools in effect as a lease in `project_id` sees them

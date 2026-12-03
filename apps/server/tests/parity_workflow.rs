@@ -5,7 +5,9 @@
 //! routes `design.requested` to Canvas with its own breadth), turning a
 //! skipped design gate back on, and creating and updating a ticket from a
 //! refinement proposal, with the tickets, design tickets and reviews each
-//! leaves, held to the answers the TypeScript commands gave.
+//! leaves, held to the answers the TypeScript commands gave. A second group
+//! holds the board's starts (drops, edits and discovery decisions) with the
+//! plugin host and the worker hub on either side.
 
 mod support;
 
@@ -185,5 +187,174 @@ async fn board(server: &Server, db: &PgPool) -> Vec<String> {
         "select l.proposal_id, t.title from project_note_tickets l join project_tasks t on t.id = l.task_id order by l.proposal_id nulls last, t.title",
     )
     .await;
+    check.finish()
+}
+
+/// The board's starts (`projectTask.reorder`, `update`, `decideDiscovery`,
+/// `chooseDiscoveryOption`) with both the plugin host and the worker hub on one
+/// side or the other ("What the board's starts and the grant still need").
+const STARTS: &str = "workflow_starts";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn board_starts_answer_as_recorded_with_the_typescript_api() {
+    starts_answer_as_recorded("typescript").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn board_starts_answer_as_recorded_with_the_rust_host_and_hub() {
+    starts_answer_as_recorded("rust").await;
+}
+
+async fn starts_answer_as_recorded(side: &str) {
+    if !support::parity::records_here(STARTS, side) {
+        return;
+    }
+    let Some(database) = Database::open().await else { return };
+    let envs = [("AUTOPILOT_PLUGIN_HOST", side), ("AUTOPILOT_WORKER_HUB", side), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
+    let server = start_with(&database.data_dir(), &database.url, &envs).await;
+    let db = database.pool().await;
+    seed_starts(&db).await;
+    let failures = starts(&server, &db).await;
+    drop(server);
+    db.close().await;
+    database.close().await;
+    assert!(failures.is_empty(), "{} difference(s) from the recordings ({side}):\n{}", failures.len(), failures.join("\n"));
+}
+
+/// No saved workflow carries `ticket.ready` to an Engineering node here.
+const NO_ENGINEERING: &str = r#"{"workflow": {"entry": "lead", "nodes": [
+  {"id": "lead", "title": "Project Lead", "plugin": "autopilot.planning", "agent": "autopilot.planning/pm", "order": 0, "lead": true}], "links": []}}"#;
+
+const SPLIT: &str = r#"{"status": "split_proposed", "summary": "Too big.", "risks": ["Schema drift"], "inspected": [], "couldNotInspect": [], "asked": [],
+  "packages": [{"title": "Schema first", "risk": "Schema drift"}, {"title": "Then the UI", "risk": "UI churn"}], "bug": false, "options": [], "constraints": [],
+  "updatedAt": "2026-01-01T00:00:00.000Z"}"#;
+
+const OPTIONS: &str = r#"{"status": "options_proposed", "summary": "Two ways.", "risks": [], "inspected": [], "couldNotInspect": [], "asked": [], "packages": [],
+  "bug": false, "constraints": [], "updatedAt": "2026-01-01T00:00:00.000Z",
+  "options": [{"title": "Migrate", "changes": "A migration.", "manualSteps": [], "repositories": ["web"], "size": "small", "risk": "Low", "violates": []},
+              {"title": "Script", "changes": "A script.", "manualSteps": ["Run it by hand"], "repositories": ["web"], "size": "medium", "risk": "Manual", "violates": []}]}"#;
+
+async fn seed_starts(db: &PgPool) {
+    run(db, &[
+        "insert into credential_vaults (id, recovery_wrap) values ('vault_install', '{\"v\": 1, \"alg\": \"hkdf-sha256+xchacha20poly1305-ietf\", \"salt\": \"c2FsdA\", \"nonce\": \"bm9uY2U\", \"ciphertext\": \"Y2lwaGVy\"}'::jsonb)",
+        "insert into harness_profiles (id, harness_id, name) values ('prof_claude', 'claude', 'Work')",
+        "insert into harness_credentials (id, profile_id, harness_id, kind, vault_id, ciphertext) values
+           ('hcred_claude', 'prof_claude', 'claude', 'claude_code_oauth_token', 'vault_install', '{}'::jsonb)",
+        r#"insert into projects (id, name, slug, configuration) values
+           ('proj_go', 'Go', 'go', '{"planning": {"autonomy": "delegate"}, "applications": [{"id": "web-app", "name": "Web", "repoId": "repo_go"}]}'::jsonb),
+           ('proj_review', 'Review', 'review', '{}'::jsonb),
+           ('proj_noeng', 'No engineering', 'noeng', '{}'::jsonb)"#,
+        "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch, sort_order) values
+           ('repo_go', 'proj_go', 'web', '/mirrors/go.git', 'https://github.com/acme/go.git', 'main', 0),
+           ('repo_review', 'proj_review', 'rev', '/mirrors/rev.git', 'https://github.com/acme/rev.git', 'main', 0),
+           ('repo_noeng', 'proj_noeng', 'none', '/mirrors/none.git', 'https://github.com/acme/none.git', 'main', 0)",
+        "insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, needs_design, design_for_task_id) values
+           ('ptask_go', 'proj_go', 'Go ticket', 'Ship it.', 'backlog', 0, 'feature', false, null),
+           ('ptask_blocked', 'proj_go', 'Blocked ticket', 'Needs a design.', 'backlog', 1, 'feature', true, null),
+           ('ptask_gdesign', 'proj_go', 'Design: Blocked ticket', 'A brief.', 'backlog', 2, 'design', false, 'ptask_blocked'),
+           ('ptask_split', 'proj_go', 'Split ticket', 'Too big.', 'planned', 0, 'feature', false, null),
+           ('ptask_risk', 'proj_go', 'Risky ticket', 'Risky.', 'planned', 1, 'feature', false, null),
+           ('ptask_options', 'proj_go', 'Options ticket', 'Two ways.', 'planned', 2, 'feature', false, null),
+           ('ptask_gone', 'proj_go', 'Gone ticket', '', 'cancelled', 0, 'feature', false, null),
+           ('ptask_review', 'proj_review', 'Review ticket', 'Ask first.', 'backlog', 3, 'feature', false, null),
+           ('ptask_noeng', 'proj_noeng', 'No engineering', 'Nowhere.', 'backlog', 4, 'feature', false, null)",
+    ])
+    .await;
+    for (task, discovery) in [("ptask_split", SPLIT), ("ptask_risk", SPLIT), ("ptask_options", OPTIONS)] {
+        sqlx::query("update project_tasks set discovery = $2::jsonb where id = $1").bind(task).bind(serde_json::from_str::<Value>(discovery).unwrap()).execute(db).await.unwrap();
+    }
+    sqlx::query("update projects set configuration = $1::jsonb where id = 'proj_noeng'")
+        .bind(serde_json::from_str::<Value>(NO_ENGINEERING).unwrap())
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+async fn start_rows(check: &mut Check<'_>, db: &PgPool, what: &str) {
+    observe(
+        check,
+        db,
+        what,
+        "select t.title, t.status, t.sort_order, t.kind, t.needs_design, f.title as design_for,
+                t.sync_state->'lastStart'->>'state' as start_state, t.sync_state->'lastStart'->>'kind' as start_kind,
+                t.sync_state->'lastStart'->>'trigger' as start_trigger, t.sync_state->'lastStart'->>'actor' as start_actor,
+                t.sync_state->'lastStart'->>'message' as start_message, t.sync_state->>'lastStartError' as start_error,
+                t.sync_state->'lastStart'->>'at' is not null as start_at,
+                t.discovery->>'status' as discovery, t.discovery->'decision'->>'kind' as decision, t.discovery->'decision'->>'decidedBy' as decided_by,
+                t.discovery->'decision'->'accepted' as accepted, t.discovery->'choice'->>'title' as choice
+           from project_tasks t left join project_tasks f on f.id = t.design_for_task_id
+          order by t.project_id, t.status, t.sort_order, t.title",
+    )
+    .await;
+    observe(
+        check,
+        db,
+        "the workstreams, runs and approvals",
+        "select t.title as ticket, w.status, r.status as run, r.adapter, a.action, a.status as approval
+           from workstreams w join project_tasks t on t.id = w.project_task_id
+           left join runs r on r.workstream_id = w.id left join approvals a on a.run_id = r.id
+          order by t.title",
+    )
+    .await;
+    observe(
+        check,
+        db,
+        "the start events",
+        "select t.title as ticket, e.payload->>'trigger' as trigger, e.payload->>'mode' as mode, e.payload->>'message' as message,
+                e.payload->>'approvalId' is not null as has_approval, e.actor_id
+           from events e join workstreams w on w.id = e.workstream_id join project_tasks t on t.id = w.project_task_id
+          where e.type = 'project_task.started' order by t.title",
+    )
+    .await;
+}
+
+async fn starts(server: &Server, db: &PgPool) -> Vec<String> {
+    let mut check = Check::new(server, STARTS);
+    let reorder = |task: &str, ids: Value, trigger: &str| json!({ "taskId": task, "status": "in_progress", "taskIds": ids, "trigger": trigger });
+
+    step(&mut check, "projectTask.reorder", reorder("ptask_nope", json!(["ptask_nope"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_review"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go", "ptask_go"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", json!({ "taskId": "ptask_go", "status": "planned", "taskIds": ["ptask_split", "ptask_go"], "trigger": "reorder" })).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "reorder")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_review", json!(["ptask_review", "ptask_go"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_review", json!(["ptask_review", "ptask_go"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_noeng", json!(["ptask_noeng"]), "keyboard")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_blocked", json!(["ptask_blocked"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_split", json!(["ptask_split"]), "drag")).await;
+    step(&mut check, "projectTask.reorder", reorder("ptask_gone", json!(["ptask_gone"]), "drag")).await;
+    start_rows(&mut check, db, "the tickets after the drops").await;
+
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_nope", "title": "x" })).await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_go", "applicationId": "mobile" })).await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "needsDesign": true })).await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_go", "projectId": "proj_nope" })).await;
+    step(
+        &mut check,
+        "projectTask.update",
+        json!({ "taskId": "ptask_go", "title": " Go ticket, renamed ", "objective": "Ship it now.", "applicationId": "web-app",
+                "externalSource": " linear ", "externalNumber": 7, "assigneeName": " Ada ", "assigneeEmail": null }),
+    )
+    .await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "objective": "A sharper brief.", "designIntent": "iteration" })).await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_review", "status": "review", "trigger": "status_edit" })).await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_blocked", "needsDesign": false })).await;
+    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_split", "status": "in_progress", "trigger": "status_edit" })).await;
+    start_rows(&mut check, db, "the tickets after the edits").await;
+
+    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_nope", "decision": "split" })).await;
+    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_go", "decision": "accept_risk" })).await;
+    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split", "packages": [{ "title": "Only one", "risk": "r" }] })).await;
+    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split" })).await;
+    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split" })).await;
+    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_risk", "decision": "accept_risk" })).await;
+    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_go", "option": 1 })).await;
+    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 3 })).await;
+    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options" })).await;
+    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 2, "text": " Keep it short. " })).await;
+    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 1 })).await;
+    start_rows(&mut check, db, "the tickets after the decisions").await;
     check.finish()
 }

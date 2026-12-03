@@ -89,7 +89,7 @@ pub struct AgentRun {
 }
 
 /// A harness is attached to the run and can still call run-scoped tools.
-fn run_is_live(status: Option<&str>) -> bool {
+pub(crate) fn run_is_live(status: Option<&str>) -> bool {
     matches!(status, Some("leased" | "running"))
 }
 

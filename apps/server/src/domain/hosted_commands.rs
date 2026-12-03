@@ -15,7 +15,7 @@ use sqlx::PgPool;
 
 use crate::domain::commands::{done, refused};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{board_commands, project_repositories, tasks};
+use crate::domain::{board_commands, discovery_decisions, project_repositories, tasks};
 use crate::plugin_host::PluginHost;
 
 pub const COMMANDS: &[&str] = &[
@@ -29,6 +29,16 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineCreate",
     "projectNote.refineUpdate",
 ];
+
+/// The commands that may start a ticket through the board's start, which
+/// counts the connected computers' slots: they run here only when this
+/// server holds the workers' sockets too (`AUTOPILOT_WORKER_HUB=rust`).
+pub const BOARD_START_COMMANDS: &[&str] = &["projectTask.update", "projectTask.reorder", "projectTask.decideDiscovery", "projectTask.chooseDiscoveryOption"];
+
+/// Whether `kind` runs here, given the plugin host is this server's.
+pub fn runs_here(kind: &str, hub: Option<&WorkerHub>) -> bool {
+    COMMANDS.contains(&kind) || (BOARD_START_COMMANDS.contains(&kind) && hub.is_some_and(|hub| hub.run_context().is_some()))
+}
 
 /// What these commands reach besides the database.
 pub struct Reach<'a> {
@@ -61,6 +71,15 @@ fn answer(outcome: Result<Value, String>) -> Value {
     }
 }
 
+/// A command that may call a plugin or the TypeScript API answers a failure
+/// as a refusal, as `CommandService.execute` caught every throw.
+fn answer_or_refuse(outcome: anyhow::Result<Result<Value, String>>) -> Value {
+    match outcome {
+        Ok(outcome) => answer(outcome),
+        Err(err) => refused(format!("{err:#}")),
+    }
+}
+
 pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) -> anyhow::Result<Value> {
     Ok(match command {
         CommandInput::ProjectCreate(input) => answer(project_repositories::create_project(reach, input).await?),
@@ -68,6 +87,10 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
         CommandInput::ForgeRepositoryCreate(input) => answer(project_repositories::create_forge_repository(reach, input).await?),
         CommandInput::TaskCreate(input) => answer(tasks::create_task(reach, input, actor_id).await?),
         CommandInput::TaskRetry(input) => answer(tasks::retry_task(reach.db, &input.run_id, actor_id).await?),
+        CommandInput::ProjectTaskDecideDiscovery(input) => answer_or_refuse(discovery_decisions::decide(reach, input, actor_id).await),
+        CommandInput::ProjectTaskChooseDiscoveryOption(input) => answer_or_refuse(discovery_decisions::choose(reach, input, actor_id).await),
+        CommandInput::ProjectTaskUpdate(input) => answer_or_refuse(board_commands::update_project_task(reach, input, actor_id).await),
+        CommandInput::ProjectTaskReorder(input) => answer_or_refuse(board_commands::reorder_project_task(reach, input, actor_id).await),
         other => answer(board_commands::execute(reach, other).await?),
     })
 }

@@ -30,12 +30,13 @@ use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::broker_usage_profiles;
-use crate::domain::dispatch;
+use crate::domain::{dispatch, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
 use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::workstream_turns;
+use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
 /// Where the TypeScript API accepts the link, and the header carrying its secret.
@@ -395,7 +396,15 @@ impl WorkerHub {
         if message.get("type").and_then(Value::as_str) == Some("workspace.exec.result") && self.answered(&runtime_id, &message) {
             return;
         }
-        let lease = read_lease_message(message.get("type"), message.get("surface")).filter(|lease| lease.agent.as_deref() == Some("workstream"));
+        let lease = read_lease_message(message.get("type"), message.get("surface"));
+        if let (Some(lease), Some(context)) = (&lease, self.runs.get()) {
+            if let (None, Some(agent)) = (&lease.surface, &lease.agent) {
+                let host = context.plugin_host.clone();
+                self.node_message(conn, &runtime_id, &host, agent, lease.kind, message).await;
+                return;
+            }
+        }
+        let lease = lease.filter(|lease| lease.agent.as_deref() == Some("workstream"));
         if let Some(lease) = lease {
             if self.runs.get().is_some() && lease.kind != LeaseMessageKind::Heartbeat {
                 self.run_message(conn, &runtime_id, lease.kind, message).await;
@@ -471,6 +480,57 @@ impl WorkerHub {
         });
     }
 
+    /// A plugin node turn's heartbeat, event or completion (`NodeTurnSource`).
+    /// A completion hands the result to the node's plugin in a task of its
+    /// own, then frees the slot the TypeScript hub counted for the grant.
+    async fn node_message(self: &Arc<Self>, conn: u64, runtime_id: &str, host: &Arc<PluginHost>, agent: &str, kind: LeaseMessageKind, message: Value) {
+        let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+        if !host.handles_turns(agent) {
+            let surface = js::to_string(message.get("surface")).unwrap_or_else(|| "undefined".into());
+            self.error(conn, &format!("unknown chat surface {surface} for run {run}"));
+            return;
+        }
+        let turn = match node_turns::fence(&self.db, runtime_id, &Fence::of(&message)).await {
+            Ok(Some(turn)) => turn,
+            Ok(None) => return self.error(conn, &format!("stale lease epoch for run {run}")),
+            Err(err) => return self.error(conn, &format!("{err:#}")),
+        };
+        let done = match kind {
+            LeaseMessageKind::Heartbeat => node_turns::heartbeat(&self.db, &turn).await,
+            LeaseMessageKind::Event => node_turns::on_event(&self.db, &turn, &message).await,
+            LeaseMessageKind::Complete => {
+                let (hub, host, runtime_id) = (self.clone(), host.clone(), runtime_id.to_string());
+                tokio::spawn(async move {
+                    let (status, error, summary, output) = node_turns::completion(&message);
+                    match node_turns::finish(&hub.db, &host, &turn, status, error.as_deref(), summary.as_deref(), &output).await {
+                        Ok(_) => hub.node_released(&runtime_id),
+                        Err(err) => hub.error(conn, &format!("{err:#}")),
+                    }
+                    hub.wake();
+                });
+                Ok(())
+            }
+        };
+        if let Err(err) = done {
+            self.error(conn, &format!("{err:#}"));
+        }
+    }
+
+    /// Tell the TypeScript hub, which counted a node turn's grant against its runtime, that the slot is free.
+    fn node_released(&self, runtime_id: &str) {
+        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "" }));
+    }
+
+    /// At boot, once the plugins are in effect: end the node turns the previous process leased.
+    pub async fn recover_node_turns(&self) {
+        let Some(context) = self.runs.get() else { return };
+        match node_turns::recover(&self.db, &context.plugin_host).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} node turn(s) a restart interrupted"),
+            Err(err) => eprintln!("[server] could not end the interrupted node turns: {err:#}"),
+        }
+    }
+
     /// `onComplete` after the fence: the pushed commit is integrated here, then `completeRun` runs in the TypeScript API.
     async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value) -> anyhow::Result<()> {
         lease_fence::note_resumed(&self.db, lease).await?;
@@ -504,6 +564,18 @@ impl WorkerHub {
                     }
                 }
                 Err(err) => eprintln!("[server] expiring workstream leases failed: {err:#}"),
+            }
+            if let Some(context) = self.runs.get() {
+                match node_turns::expire(&self.db, &context.plugin_host).await {
+                    Ok(freed) if !freed.is_empty() => {
+                        for runtime_id in freed {
+                            self.node_released(&runtime_id);
+                        }
+                        self.wake();
+                    }
+                    Ok(_) => {}
+                    Err(err) => eprintln!("[server] expiring node turns failed: {err:#}"),
+                }
             }
             let wait = match lease_fence::next_expiry(&self.db).await {
                 Ok(Some(seconds)) => Duration::from_secs_f64(seconds.clamp(0.05, EXPIRY_TICK.as_secs_f64())),
@@ -891,6 +963,12 @@ impl WorkerHub {
         }
     }
 
+    /// Ask a service the TypeScript API still runs (`CommandService.serverCall`) and wait for what it answered.
+    pub(crate) async fn call_typescript(&self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let answer = self.ask(json!({ "type": "call", "method": method, "params": params })).await?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
     /// Dispatch whenever the TypeScript hub asks for a pass (`wake`), for as long as the server runs.
     pub async fn run_dispatch(self: Arc<Self>) {
         loop {
@@ -982,7 +1060,7 @@ impl WorkerHub {
                 self.dispatch_wanted.notify_one();
             }
             Some("wake") => self.dispatch_wanted.notify_one(),
-            Some("dispatch-state" | "grant" | "git-env" | "complete-run" | "prepare-workstream") => {
+            Some("dispatch-state" | "grant" | "git-env" | "complete-run" | "prepare-workstream" | "call") => {
                 let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(frame);

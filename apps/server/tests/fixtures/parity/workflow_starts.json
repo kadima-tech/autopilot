@@ -1,0 +1,1870 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_nope",
+        "taskIds": [
+          "ptask_nope"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_review"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 400,
+    "response": {
+      "error": "The moved task must be part of the new order",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go",
+          "ptask_go"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 400,
+    "response": {
+      "error": "The new order contains duplicate tasks",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "planned",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_split",
+          "ptask_go"
+        ],
+        "trigger": "reorder"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "status": "planned",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_split",
+          "ptask_risk",
+          "ptask_options",
+          "ptask_go"
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "requiresApproval": false,
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go"
+        ],
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "startKind": "feature",
+        "startMessage": "This ticket already has an active worker. Open it in Engineering instead of starting a second one.",
+        "startState": "already_running",
+        "started": false,
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go"
+        ],
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go"
+        ],
+        "trigger": "reorder"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "status": "in_progress",
+        "taskId": "ptask_go",
+        "taskIds": [
+          "ptask_go"
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_review",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "requiresApproval": true,
+        "startKind": "feature",
+        "startMessage": "Approval requested. The worker starts once the approval card is approved.",
+        "startState": "approval",
+        "started": true,
+        "status": "in_progress",
+        "taskId": "ptask_review",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go"
+        ],
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_review",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "startKind": "feature",
+        "startMessage": "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again.",
+        "startState": "already_running",
+        "started": false,
+        "status": "in_progress",
+        "taskId": "ptask_review",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go"
+        ],
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_noeng",
+        "taskIds": [
+          "ptask_noeng"
+        ],
+        "trigger": "keyboard"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "requiresApproval": true,
+        "startKind": "feature",
+        "startMessage": "Approval requested. The worker starts once the approval card is approved.",
+        "startState": "approval",
+        "started": true,
+        "status": "in_progress",
+        "taskId": "ptask_noeng",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go",
+          "ptask_noeng"
+        ],
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_blocked",
+        "taskIds": [
+          "ptask_blocked"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "startError": "This ticket is blocked by design \"Design: Blocked ticket\" (not started). Approve the design and pin its spec before starting a worker.",
+        "startKind": "feature",
+        "startState": "refused",
+        "started": false,
+        "status": "in_progress",
+        "taskId": "ptask_blocked",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go",
+          "ptask_noeng",
+          "ptask_blocked"
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_split",
+        "taskIds": [
+          "ptask_split"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "startError": "Discovery recommends splitting this ticket and is waiting on you. Split it, adjust the split or accept the risk before starting a worker.",
+        "startKind": "feature",
+        "startState": "refused",
+        "started": false,
+        "status": "in_progress",
+        "taskId": "ptask_split",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go",
+          "ptask_noeng",
+          "ptask_blocked",
+          "ptask_split"
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_gone",
+        "taskIds": [
+          "ptask_gone"
+        ],
+        "trigger": "drag"
+      },
+      "type": "projectTask.reorder"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "startError": "Reopen this cancelled planning task before starting a worker.",
+        "startKind": "feature",
+        "startState": "refused",
+        "started": false,
+        "status": "in_progress",
+        "taskId": "ptask_gone",
+        "taskIds": [
+          "ptask_review",
+          "ptask_go",
+          "ptask_noeng",
+          "ptask_blocked",
+          "ptask_split",
+          "ptask_gone"
+        ]
+      }
+    }
+  },
+  {
+    "step": "the tickets after the drops",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": "Blocked ticket",
+        "discovery": null,
+        "kind": "design",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "backlog",
+        "title": "Design: Blocked ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "This ticket already has an active worker. Open it in Engineering instead of starting a second one.",
+        "start_state": "already_running",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Go ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": true,
+        "sort_order": 3.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "This ticket is blocked by design \"Design: Blocked ticket\" (not started). Approve the design and pin its spec before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Blocked ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "split_proposed",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 4.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Discovery recommends splitting this ticket and is waiting on you. Split it, adjust the split or accept the risk before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Split ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 5.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Reopen this cancelled planning task before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Gone ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "split_proposed",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "planned",
+        "title": "Risky ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "options_proposed",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "planned",
+        "title": "Options ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "Approval requested. The worker starts once the approval card is approved.",
+        "start_state": "approval",
+        "start_trigger": "keyboard",
+        "status": "in_progress",
+        "title": "No engineering"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 0.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again.",
+        "start_state": "already_running",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Review ticket"
+      }
+    ]
+  },
+  {
+    "step": "the workstreams, runs and approvals",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": null,
+        "adapter": "scripted",
+        "approval": null,
+        "run": "queued",
+        "status": "queued",
+        "ticket": "Go ticket"
+      },
+      {
+        "action": "execute",
+        "adapter": "scripted",
+        "approval": "pending",
+        "run": "pending_approval",
+        "status": "needs_action",
+        "ticket": "No engineering"
+      },
+      {
+        "action": "execute",
+        "adapter": "scripted",
+        "approval": "pending",
+        "run": "pending_approval",
+        "status": "needs_action",
+        "ticket": "Review ticket"
+      }
+    ]
+  },
+  {
+    "step": "the start events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "has_approval": false,
+        "message": "Ticket claimed and an agent was started for this card.",
+        "mode": "workstream",
+        "ticket": "Go ticket",
+        "trigger": "drag"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": true,
+        "message": "Approval requested. The worker starts once the approval card is approved.",
+        "mode": "approval",
+        "ticket": "No engineering",
+        "trigger": "keyboard"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": true,
+        "message": "Approval requested. The worker starts once the approval card is approved.",
+        "mode": "approval",
+        "ticket": "Review ticket",
+        "trigger": "drag"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_nope",
+        "title": "x"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "mobile",
+        "taskId": "ptask_go"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"mobile\" is not one of this project's applications.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "needsDesign": true,
+        "taskId": "ptask_gdesign"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "A design ticket cannot itself need design.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_nope",
+        "taskId": "ptask_go"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "web-app",
+        "assigneeEmail": null,
+        "assigneeName": " Ada ",
+        "externalNumber": 7.0,
+        "externalSource": " linear ",
+        "objective": "Ship it now.",
+        "taskId": "ptask_go",
+        "title": " Go ticket, renamed "
+      },
+      "type": "projectTask.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": "web-app",
+          "assignee": {
+            "email": null,
+            "id": null,
+            "name": "Ada"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No Linear connection is configured for this project; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": 7.0,
+          "externalSource": "linear",
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_go",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 1.0,
+            "total": 1.0
+          },
+          "projectId": "proj_go",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_progress",
+          "sync": {
+            "error": null,
+            "lastSyncedAt": null,
+            "pending": false,
+            "provider": "linear"
+          },
+          "title": "Go ticket, renamed",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "agent/go-ticket-f6170",
+              "changeRequest": null,
+              "ci": null,
+              "id": "<generated>",
+              "latestRun": {
+                "adapter": "scripted",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "<generated>",
+                "model": "scripted/deterministic",
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "queued",
+                "summary": null,
+                "taskId": "<generated>",
+                "usage": null,
+                "workstreamId": "<generated>",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "queued",
+              "title": "Go ticket",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        "taskId": "ptask_go"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "designIntent": "iteration",
+        "objective": "A sharper brief.",
+        "taskId": "ptask_gdesign"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_blocked",
+            "featureTaskTitle": "Blocked ticket",
+            "intent": "iteration",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": null,
+            "reviewId": "dreview_8ed6ebab06",
+            "stage": "brief",
+            "status": "in_progress"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_blocked",
+          "designForTaskTitle": "Blocked ticket",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_gdesign",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_go",
+          "sortOrder": 2.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Design: Blocked ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_gdesign"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "review",
+        "taskId": "ptask_review",
+        "trigger": "status_edit"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"backlog\"|\"planned\"|\"in_progress\"|\"in_review\"|\"done\"|\"cancelled\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "needsDesign": false,
+        "taskId": "ptask_blocked"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_blocked",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_go",
+          "sortOrder": 3.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_progress",
+          "sync": null,
+          "title": "Blocked ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_blocked"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_split",
+        "trigger": "status_edit"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "choiceLine": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "label": "Needs you · Decide how to proceed",
+            "missingAccess": null,
+            "open": true,
+            "optionCards": [],
+            "options": [],
+            "packages": [
+              {
+                "risk": "Schema drift",
+                "title": "Schema first"
+              },
+              {
+                "risk": "UI churn",
+                "title": "Then the UI"
+              }
+            ],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [
+              "Schema drift"
+            ],
+            "status": "split_proposed",
+            "summary": "Too big.",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": null
+          },
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_split",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_go",
+          "sortOrder": 4.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_progress",
+          "sync": null,
+          "title": "Split ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_split"
+      }
+    }
+  },
+  {
+    "step": "the tickets after the edits",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "This ticket already has an active worker. Open it in Engineering instead of starting a second one.",
+        "start_state": "already_running",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Go ticket, renamed"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 3.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "This ticket is blocked by design \"Design: Blocked ticket\" (not started). Approve the design and pin its spec before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Blocked ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "split_proposed",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 4.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Discovery recommends splitting this ticket and is waiting on you. Split it, adjust the split or accept the risk before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Split ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 5.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Reopen this cancelled planning task before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Gone ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "split_proposed",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "planned",
+        "title": "Risky ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "options_proposed",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "planned",
+        "title": "Options ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "Approval requested. The worker starts once the approval card is approved.",
+        "start_state": "approval",
+        "start_trigger": "keyboard",
+        "status": "in_progress",
+        "title": "No engineering"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 0.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again.",
+        "start_state": "already_running",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Review ticket"
+      }
+    ]
+  },
+  {
+    "step": "the workstreams, runs and approvals",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": null,
+        "adapter": "scripted",
+        "approval": null,
+        "run": "queued",
+        "status": "queued",
+        "ticket": "Go ticket, renamed"
+      },
+      {
+        "action": "execute",
+        "adapter": "scripted",
+        "approval": "pending",
+        "run": "pending_approval",
+        "status": "needs_action",
+        "ticket": "No engineering"
+      },
+      {
+        "action": "execute",
+        "adapter": "scripted",
+        "approval": "pending",
+        "run": "pending_approval",
+        "status": "needs_action",
+        "ticket": "Review ticket"
+      }
+    ]
+  },
+  {
+    "step": "the start events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "has_approval": false,
+        "message": "Ticket claimed and an agent was started for this card.",
+        "mode": "workstream",
+        "ticket": "Go ticket, renamed",
+        "trigger": "drag"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": true,
+        "message": "Approval requested. The worker starts once the approval card is approved.",
+        "mode": "approval",
+        "ticket": "No engineering",
+        "trigger": "keyboard"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": true,
+        "message": "Approval requested. The worker starts once the approval card is approved.",
+        "mode": "approval",
+        "ticket": "Review ticket",
+        "trigger": "drag"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "split",
+        "taskId": "ptask_nope"
+      },
+      "type": "projectTask.decideDiscovery"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "accept_risk",
+        "taskId": "ptask_go"
+      },
+      "type": "projectTask.decideDiscovery"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket has no discovery to decide.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "split",
+        "packages": [
+          {
+            "risk": "r",
+            "title": "Only one"
+          }
+        ],
+        "taskId": "ptask_split"
+      },
+      "type": "projectTask.decideDiscovery"
+    },
+    "status": 400,
+    "response": {
+      "error": "A split needs at least two work packages.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "split",
+        "taskId": "ptask_split"
+      },
+      "type": "projectTask.decideDiscovery"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "taskId": "ptask_split"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "split",
+        "taskId": "ptask_split"
+      },
+      "type": "projectTask.decideDiscovery"
+    },
+    "status": 400,
+    "response": {
+      "error": "There is no split decision open on this ticket (Split recorded).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "accept_risk",
+        "taskId": "ptask_risk"
+      },
+      "type": "projectTask.decideDiscovery"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "requiresApproval": false,
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
+        "taskId": "ptask_risk",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "option": 1.0,
+        "taskId": "ptask_go"
+      },
+      "type": "projectTask.chooseDiscoveryOption"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket has no discovery to choose on.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "option": 3.0,
+        "taskId": "ptask_options"
+      },
+      "type": "projectTask.chooseDiscoveryOption"
+    },
+    "status": 400,
+    "response": {
+      "error": "There is no option 3; choose 1 to 2.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_options"
+      },
+      "type": "projectTask.chooseDiscoveryOption"
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose one of the approaches, or write your own.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "option": 2.0,
+        "taskId": "ptask_options",
+        "text": " Keep it short. "
+      },
+      "type": "projectTask.chooseDiscoveryOption"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "requiresApproval": false,
+        "startKind": "feature",
+        "startMessage": "Ticket claimed and an agent was started for this card.",
+        "startState": "started",
+        "started": true,
+        "taskId": "ptask_options",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "option": 1.0,
+        "taskId": "ptask_options"
+      },
+      "type": "projectTask.chooseDiscoveryOption"
+    },
+    "status": 400,
+    "response": {
+      "error": "There is no choice of approach open on this ticket (Implementing · Approach chosen).",
+      "ok": false
+    }
+  },
+  {
+    "step": "the tickets after the decisions",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 0.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "backlog",
+        "title": "Schema first"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": null,
+        "start_at": false,
+        "start_error": null,
+        "start_kind": null,
+        "start_message": null,
+        "start_state": null,
+        "start_trigger": null,
+        "status": "backlog",
+        "title": "Then the UI"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "This ticket already has an active worker. Open it in Engineering instead of starting a second one.",
+        "start_state": "already_running",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Go ticket, renamed"
+      },
+      {
+        "accepted": [
+          "Schema drift",
+          "UI churn"
+        ],
+        "choice": null,
+        "decided_by": "local-user",
+        "decision": "accept_risk",
+        "design_for": null,
+        "discovery": "risk_accepted",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 1.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "Ticket claimed and an agent was started for this card.",
+        "start_state": "started",
+        "start_trigger": "discovery",
+        "status": "in_progress",
+        "title": "Risky ticket"
+      },
+      {
+        "accepted": null,
+        "choice": "Script",
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": "option_chosen",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "Ticket claimed and an agent was started for this card.",
+        "start_state": "started",
+        "start_trigger": "discovery",
+        "status": "in_progress",
+        "title": "Options ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 3.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "This ticket is blocked by design \"Design: Blocked ticket\" (not started). Approve the design and pin its spec before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Blocked ticket"
+      },
+      {
+        "accepted": [],
+        "choice": null,
+        "decided_by": "local-user",
+        "decision": "split",
+        "design_for": null,
+        "discovery": "split_recorded",
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 4.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Discovery recommends splitting this ticket and is waiting on you. Split it, adjust the split or accept the risk before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Split ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 5.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Reopen this cancelled planning task before starting a worker.",
+        "start_kind": "feature",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Gone ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 2.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "Approval requested. The worker starts once the approval card is approved.",
+        "start_state": "approval",
+        "start_trigger": "keyboard",
+        "status": "in_progress",
+        "title": "No engineering"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": null,
+        "discovery": null,
+        "kind": "feature",
+        "needs_design": false,
+        "sort_order": 0.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": null,
+        "start_kind": "feature",
+        "start_message": "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again.",
+        "start_state": "already_running",
+        "start_trigger": "drag",
+        "status": "in_progress",
+        "title": "Review ticket"
+      }
+    ]
+  },
+  {
+    "step": "the workstreams, runs and approvals",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": null,
+        "adapter": "scripted",
+        "approval": null,
+        "run": "queued",
+        "status": "queued",
+        "ticket": "Go ticket, renamed"
+      },
+      {
+        "action": "execute",
+        "adapter": "scripted",
+        "approval": "pending",
+        "run": "pending_approval",
+        "status": "needs_action",
+        "ticket": "No engineering"
+      },
+      {
+        "action": null,
+        "adapter": "scripted",
+        "approval": null,
+        "run": "queued",
+        "status": "queued",
+        "ticket": "Options ticket"
+      },
+      {
+        "action": "execute",
+        "adapter": "scripted",
+        "approval": "pending",
+        "run": "pending_approval",
+        "status": "needs_action",
+        "ticket": "Review ticket"
+      },
+      {
+        "action": null,
+        "adapter": "scripted",
+        "approval": null,
+        "run": "queued",
+        "status": "queued",
+        "ticket": "Risky ticket"
+      }
+    ]
+  },
+  {
+    "step": "the start events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "has_approval": false,
+        "message": "Ticket claimed and an agent was started for this card.",
+        "mode": "workstream",
+        "ticket": "Go ticket, renamed",
+        "trigger": "drag"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": true,
+        "message": "Approval requested. The worker starts once the approval card is approved.",
+        "mode": "approval",
+        "ticket": "No engineering",
+        "trigger": "keyboard"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": false,
+        "message": "Ticket claimed and an agent was started for this card.",
+        "mode": "workstream",
+        "ticket": "Options ticket",
+        "trigger": "discovery"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": true,
+        "message": "Approval requested. The worker starts once the approval card is approved.",
+        "mode": "approval",
+        "ticket": "Review ticket",
+        "trigger": "drag"
+      },
+      {
+        "actor_id": "local-user",
+        "has_approval": false,
+        "message": "Ticket claimed and an agent was started for this card.",
+        "mode": "workstream",
+        "ticket": "Risky ticket",
+        "trigger": "discovery"
+      }
+    ]
+  }
+]

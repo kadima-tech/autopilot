@@ -619,7 +619,7 @@ export class CiResponder {
   }
 }
 
-interface DispatchCommands {
+export interface DispatchCommands {
   execute(input: CommandInput, actorId?: string): Promise<CommandResult>;
   startProjectTask(
     taskId: string,

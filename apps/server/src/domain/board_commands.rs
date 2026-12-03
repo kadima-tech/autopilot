@@ -1,13 +1,15 @@
 //! The board commands that ask the project's workflow for a design ticket
 //! (`design.requested`), with `AUTOPILOT_PLUGIN_HOST=rust`: `projectTask.create`,
 //! `projectTask.reenableDesign`, `projectNote.refineCreate` and
-//! `refineUpdate`. Port of those cases of `CommandService` in
+//! `refineUpdate`; and, with the worker hub Rust too, the two that may start
+//! a ticket through the board's start (`board_start`): `projectTask.update`
+//! and `projectTask.reorder`. Port of those cases of `CommandService` in
 //! `apps/api/src/domain/commands.ts`, which keeps them for its in-process
 //! callers and for `typescript`.
 
 use anyhow::Result;
 use autopilot_contracts::applications::project_application;
-use autopilot_contracts::commands::{CommandInput, ProjectNoteRefineCreate, ProjectNoteRefineUpdate, ProjectTaskCreate};
+use autopilot_contracts::commands::{CommandInput, ProjectNoteRefineCreate, ProjectNoteRefineUpdate, ProjectTaskCreate, ProjectTaskReorder, ProjectTaskUpdate};
 use autopilot_contracts::domain::{MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE};
 use autopilot_contracts::js;
 use autopilot_contracts::planning::{refinement_ticket_objective, DesignDecision};
@@ -15,7 +17,8 @@ use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, Row};
 
-use crate::domain::design_tickets::{next_order, reenable_design_gate, request_design_ticket};
+use crate::domain::board_start::{auto_start, Overrides};
+use crate::domain::design_tickets::{clear_design_ticket, design_work_started, ensure_design_ticket, next_order, reenable_design_gate, request_design_ticket};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
 use crate::domain::{project_notes, project_tasks};
@@ -53,7 +56,7 @@ async fn hint(reach: &Reach<'_>, kinds: &[StreamHintKind], notes: Option<&str>) 
 /// `projectTask.create`. A Needs-design ticket asks the workflow for its
 /// design ticket; a refused request removes the feature again, since the
 /// two are one planning gesture.
-async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTaskCreate) -> Result<Result<Value, String>> {
+pub(crate) async fn create_project_task(reach: &Reach<'_>, payload: &ProjectTaskCreate) -> Result<Result<Value, String>> {
     let db = reach.db;
     let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await?;
     let Some(configuration) = configuration else { return Ok(Err("Unknown project".into())) };
@@ -281,4 +284,246 @@ async fn refine_update(reach: &Reach<'_>, payload: &ProjectNoteRefineUpdate) -> 
     }
     tx.commit().await?;
     Ok(Ok(answer(reach, project_id, note_id, task_id).await?))
+}
+
+fn column_text(row: &Map<String, Value>, key: &str) -> Option<String> {
+    row.get(key).filter(|value| !value.is_null()).and_then(|value| js::to_string(Some(value)))
+}
+
+/// `value?.trim() || null` for a payload field, else the stored column.
+fn edited(value: &Option<String>, row: &Map<String, Value>, key: &str) -> Option<String> {
+    match value {
+        None => column_text(row, key),
+        Some(text) => Some(js::trim(text).to_string()).filter(|text| !text.is_empty()),
+    }
+}
+
+/// As [`edited`], for a field whose null clears it.
+fn edited_nullable(value: &Option<Option<String>>, row: &Map<String, Value>, key: &str) -> Option<String> {
+    match value {
+        None => column_text(row, key),
+        Some(value) => edited(&Some(value.clone().unwrap_or_default()), row, key),
+    }
+}
+
+/// Insert `value` under `key` when it is present, as a TypeScript object literal leaves out `undefined`.
+fn put(input: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    if let Some(value) = value {
+        input.insert(key.into(), value);
+    }
+}
+
+/// `projectTask.update`. A design ticket moved to In Progress from its editor starts its design loop.
+pub async fn update_project_task(reach: &Reach<'_>, payload: &ProjectTaskUpdate, actor: &str) -> Result<Result<Value, String>> {
+    let db = reach.db;
+    let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(&payload.task_id).fetch_optional(db).await? else {
+        return Ok(Err("Unknown planning task".into()));
+    };
+    let row = crate::db::node_row(&task);
+    let task_project = column_text(&row, "project_id").unwrap_or_default();
+    let project_id = payload.project_id.clone().unwrap_or_else(|| task_project.clone());
+    if project_id != task_project {
+        let project: Option<String> = sqlx::query_scalar("select id from projects where id = $1").bind(&project_id).fetch_optional(db).await?;
+        if project.is_none() {
+            return Ok(Err("Unknown project".into()));
+        }
+        let origin: Option<i32> = sqlx::query_scalar(
+            "select 1 from project_note_tickets where task_id = $1 union all select 1 from project_notes where promoted_task_id = $1 limit 1",
+        )
+        .bind(&payload.task_id)
+        .fetch_optional(db)
+        .await?;
+        if origin.is_some() {
+            return Ok(Err("A ticket promoted from a note must stay in the note's project.".into()));
+        }
+    }
+
+    let previous_status = column_text(&row, "status").unwrap_or_default();
+    let status = payload.status.as_ref().map(wire).and_then(|status| status.as_str().map(str::to_string)).unwrap_or_else(|| previous_status.clone());
+    let sort_order = if status != previous_status { next_order(db, &status).await? } else { task.try_get::<Option<i32>, _>("sort_order")?.unwrap_or(0) };
+    let external_source = edited(&payload.external_source, &row, "external_source");
+    let external_id = edited(&payload.external_id, &row, "external_id");
+    let external_identifier = edited(&payload.external_identifier, &row, "external_identifier");
+    let external_number: Option<i32> = match payload.external_number {
+        None => task.try_get("external_number")?,
+        Some(number) => i32::try_from(number).ok(),
+    };
+    let external_url = edited(&payload.external_url, &row, "external_url");
+    let assignee_id = edited_nullable(&payload.assignee_id, &row, "assignee_id");
+    let assignee_name = edited_nullable(&payload.assignee_name, &row, "assignee_name");
+    let assignee_email = edited_nullable(&payload.assignee_email, &row, "assignee_email");
+    let application_id = match &payload.application_id {
+        None if project_id == task_project => column_text(&row, "application_id"),
+        None => None,
+        Some(application) => application.clone(),
+    };
+    if let Some(Some(application)) = &payload.application_id {
+        let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_optional(db).await?;
+        if project_application(&crate::db::stored_json(&configuration.unwrap_or(Value::Null)), Some(application)).is_none() {
+            return Ok(Err(format!("\"{application}\" is not one of this project's applications.")));
+        }
+    }
+
+    let kind = column_text(&row, "kind").unwrap_or_else(|| "feature".into());
+    let needs_design = row.get("needs_design") == Some(&Value::Bool(true));
+    let next_needs_design = payload.needs_design.unwrap_or(needs_design);
+    let intent = payload.design_intent.as_ref().map(wire);
+    let mode = payload.design_mode.as_ref().map(wire);
+    let pack = payload.design_pack_id.as_ref().map(|pack| pack.clone().map_or(Value::Null, Value::String));
+    if kind == "design" {
+        if project_id != task_project {
+            return Ok(Err("A design stays in the project of its linked feature ticket.".into()));
+        }
+        let mut conn = db.acquire().await?;
+        if design_work_started(&mut conn, &payload.task_id).await? {
+            let changes_brief = payload.objective.as_ref().is_some_and(|objective| Some(objective) != column_text(&row, "objective").as_ref());
+            let changes_workflow = [(&intent, "design_intent"), (&mode, "design_mode"), (&pack, "design_pack_id")]
+                .iter()
+                .any(|(value, column)| value.as_ref().is_some_and(|value| Some(value) != row.get(*column)));
+            if changes_brief || changes_workflow {
+                return Ok(Err("Design work has started. Give feedback in Design to create an iteration; the original brief and workflow are preserved.".into()));
+            }
+        }
+        if payload.needs_design == Some(true) {
+            return Ok(Err("A design ticket cannot itself need design.".into()));
+        }
+        if intent.is_some() || mode.is_some() || pack.is_some() || payload.objective.is_some() || payload.title.is_some() {
+            let Some(feature_id) = column_text(&row, "design_for_task_id") else {
+                return Ok(Err("This design ticket is not linked to a feature.".into()));
+            };
+            let mut input = Map::new();
+            input.insert("featureTaskId".into(), json!(feature_id));
+            put(&mut input, "title", payload.title.clone().map(Value::String));
+            put(&mut input, "brief", payload.objective.clone().map(Value::String));
+            put(&mut input, "intent", intent.clone());
+            put(&mut input, "mode", mode.clone());
+            put(&mut input, "packId", pack.clone());
+            let ensured = ensure_design_ticket(&mut conn, &Value::Object(input), None).await?;
+            if ensured["ok"] != Value::Bool(true) {
+                return Ok(Err(js::to_string(ensured.get("error")).unwrap_or_default()));
+            }
+        }
+    } else if next_needs_design || intent.is_some() || mode.is_some() || pack.is_some() || payload.design_context.is_some() {
+        let mut input = Map::new();
+        input.insert("featureTaskId".into(), json!(payload.task_id));
+        let title = match &payload.title {
+            None => column_text(&row, "title").unwrap_or_default(),
+            Some(title) => format!("Design: {}", js::trim(title)),
+        };
+        input.insert("title".into(), json!(title));
+        put(&mut input, "brief", payload.objective.clone().map(Value::String));
+        put(&mut input, "intent", intent.clone());
+        put(&mut input, "mode", mode.clone());
+        put(&mut input, "packId", pack.clone());
+        put(&mut input, "context", payload.design_context.as_ref().map(wire));
+        if let Err(error) = request_design_ticket(reach, None, &task_project, Value::Object(input)).await? {
+            return Ok(Err(error));
+        }
+    } else if needs_design && payload.needs_design == Some(false) {
+        let mut conn = db.acquire().await?;
+        if let Err(error) = clear_design_ticket(&mut conn, &payload.task_id).await? {
+            return Ok(Err(error));
+        }
+    }
+
+    let title = match &payload.title {
+        None => column_text(&row, "title"),
+        Some(title) => Some(js::trim(title).to_string()),
+    };
+    let objective = payload.objective.clone().or_else(|| column_text(&row, "objective"));
+    let updated = sqlx::query(
+        "update project_tasks
+            set project_id = $2, title = $3, objective = $4, status = $5, sort_order = $6,
+                external_source = $7, external_id = $8, external_url = $9,
+                external_identifier = $10, external_number = $11,
+                assignee_id = $12, assignee_name = $13, assignee_email = $14,
+                needs_design = $15, application_id = $16, updated_at = now()
+          where id = $1",
+    )
+    .bind(&payload.task_id)
+    .bind(&project_id)
+    .bind(title)
+    .bind(objective)
+    .bind(&status)
+    .bind(sort_order)
+    .bind(external_source)
+    .bind(external_id)
+    .bind(external_url)
+    .bind(external_identifier)
+    .bind(external_number)
+    .bind(assignee_id)
+    .bind(assignee_name)
+    .bind(assignee_email)
+    .bind(next_needs_design)
+    .bind(application_id)
+    .execute(db)
+    .await;
+    if let Err(err) = updated {
+        return Ok(Err(err.to_string()));
+    }
+
+    // Only a design ticket starts from its editor; an engineering worker starts from a drag or the Spawn composer.
+    let trigger = wire(&payload.trigger).as_str().unwrap_or("board").to_string();
+    let starts = !actor.starts_with("planning:") && trigger == "status_edit" && status == "in_progress" && previous_status != "in_progress" && kind == "design";
+    let start = if starts { Some(auto_start(reach, &payload.task_id, actor, &trigger, Some(&previous_status), Overrides::default()).await?) } else { None };
+    let mut result = Map::new();
+    result.insert("taskId".into(), json!(payload.task_id));
+    if let Some(start) = start {
+        result.extend(start.fields());
+    }
+    if let Value::Object(card) = project_tasks::task_result(db, &payload.task_id, &project_id).await? {
+        result.extend(card);
+    }
+    hint(reach, &[StreamHintKind::Board], None).await?;
+    Ok(Ok(Value::Object(result)))
+}
+
+/// `projectTask.reorder`: a full destination column. A drop into In Progress
+/// (or a drag within it, which retries a refused start) starts the ticket.
+pub async fn reorder_project_task(reach: &Reach<'_>, payload: &ProjectTaskReorder, actor: &str) -> Result<Result<Value, String>> {
+    let db = reach.db;
+    let previous: Option<String> = sqlx::query_scalar("select status from project_tasks where id = $1").bind(&payload.task_id).fetch_optional(db).await?;
+    let Some(previous) = previous else { return Ok(Err("Unknown planning task".into())) };
+    if !payload.task_ids.contains(&payload.task_id) {
+        return Ok(Err("The moved task must be part of the new order".into()));
+    }
+    let unique: std::collections::HashSet<&String> = payload.task_ids.iter().collect();
+    if unique.len() != payload.task_ids.len() {
+        return Ok(Err("The new order contains duplicate tasks".into()));
+    }
+    let status = wire(&payload.status).as_str().unwrap_or_default().to_string();
+    let mut tx = db.begin().await?;
+    let current: Vec<String> = sqlx::query_scalar("select id from project_tasks where status = $1 order by sort_order asc, created_at asc")
+        .bind(&status)
+        .fetch_all(&mut *tx)
+        .await?;
+    let ordered = project_tasks::merge_column_order(&current, &payload.task_ids, &payload.task_id);
+    for (index, id) in ordered.iter().enumerate() {
+        sqlx::query(
+            "update project_tasks
+                set status = $2, sort_order = $3,
+                    updated_at = case when id = $4 then now() else updated_at end
+              where id = $1 and (id = $4 or status = $2)",
+        )
+        .bind(id)
+        .bind(&status)
+        .bind(index as i32)
+        .bind(&payload.task_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    let trigger = wire(&payload.trigger).as_str().unwrap_or("board").to_string();
+    let starts = status == "in_progress" && (previous != "in_progress" || trigger == "drag");
+    let start = if starts { Some(auto_start(reach, &payload.task_id, actor, &trigger, Some(&previous), Overrides::default()).await?) } else { None };
+    let mut result = Map::new();
+    result.insert("taskId".into(), json!(payload.task_id));
+    result.insert("status".into(), json!(status));
+    result.insert("taskIds".into(), json!(ordered));
+    if let Some(start) = start {
+        result.extend(start.fields());
+    }
+    hint(reach, &[StreamHintKind::Board], None).await?;
+    Ok(Ok(Value::Object(result)))
 }

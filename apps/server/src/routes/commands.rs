@@ -45,7 +45,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     };
     let result = match &state.plugin_host {
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
-        Some(host) if hosted_commands::COMMANDS.contains(&kind) => {
+        Some(host) if hosted_commands::runs_here(kind, state.hub.as_deref()) => {
             let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
             hosted_commands::execute(&reach, &command, SETTINGS_ACTOR).await?
         }
@@ -78,7 +78,8 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
     let kind = parsed.as_ref().and_then(|body| body.get("type")).and_then(Value::as_str);
     let payload = parsed.as_ref().and_then(|body| body.get("payload"));
-    let hosted = |kind: &str| state.plugin_host.is_some() && (crate::plugin_host::COMMANDS.contains(&kind) || hosted_commands::COMMANDS.contains(&kind));
+    let hosted =
+        |kind: &str| state.plugin_host.is_some() && (crate::plugin_host::COMMANDS.contains(&kind) || hosted_commands::runs_here(kind, state.hub.as_deref()));
     match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind)) {
         Some(kind) => {
             let key = parts

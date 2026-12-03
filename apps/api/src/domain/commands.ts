@@ -46,7 +46,7 @@ import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { AppUpdater } from "./app-update";
-import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
+import { parseCommand, cleanFollowUps, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import { precheckAccessApproval, resolveAccessApproval } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
 import { desktopTool, type DesktopHub } from "./virtual-desktop";
@@ -162,7 +162,7 @@ import {
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
 import "./discovery-lead";
-import { ticketAccessChanged } from "./discovery-requests";
+import { requestForTicket, requestsOf, ticketAccessChanged } from "./discovery-requests";
 import { ENGINEERING_AGENT, ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
@@ -2016,6 +2016,26 @@ export class CommandService {
       return { repo: null, error: "This project has no repository yet. Add one before creating a task." };
     }
     return { repo };
+  }
+
+  /**
+   * What the Rust server's board start asks of this process over the worker
+   * hub's link, for the services still here: a command it has not ported,
+   * archiving a discovery workstream, and asking the user for what a blocked
+   * discovery lacks.
+   */
+  async serverCall(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const text = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
+    switch (method) {
+      case "command":
+        return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
+      case "workstream.archive":
+        return this.setArchived(text("workstreamId"), true, text("actorId") || "local-user", text("reason") || undefined);
+      case "discovery.request":
+        return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
+      default:
+        throw new Error(`Unknown call: ${method}`);
+    }
   }
 
   /** Workstreams whose repository is being prepared, by id. */

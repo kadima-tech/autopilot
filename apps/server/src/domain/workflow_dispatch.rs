@@ -10,19 +10,26 @@
 //! plugin handler that emits an event asks this server to deliver it
 //! (`workflow.deliver`), so nested events take the same path.
 //!
+//! With the worker hub Rust too, the built-in Engineering container's
+//! `ticket.ready` (a package discovery judged ready, or a red default branch)
+//! and the Planning container's `work.state_changed` (a split or a block) run
+//! here as well, through the board's start (`board_start`).
+//!
 //! The TypeScript dispatcher stays for the TypeScript callers that still run
 //! in process (planning, the MCP endpoint, the design flows, the chat engine)
 //! and for `typescript`.
 
 use anyhow::Result;
 use autopilot_contracts::project_workflow::project_workflow;
-use autopilot_contracts::workflow_events::{container_surface, route_workflow_event, workflow_entry, WorkflowDelivery};
+use autopilot_contracts::discovery::DiscoveryPackage;
+use autopilot_contracts::workflow_events::{builtin_node_containers, container_surface, route_workflow_event, workflow_entry, WorkflowDelivery};
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
 use serde_json::{json, Value};
 use sqlx::PgConnection;
 
-use crate::domain::design_tickets;
+use crate::domain::board_start::{self, Overrides};
+use crate::domain::{design_tickets, discovery_decisions};
 use crate::domain::hosted_commands::Reach;
 
 const DESIGN_REQUESTED: &str = "design.requested";
@@ -98,6 +105,14 @@ pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgC
                 let directions = delivery.config.get("directions").and_then(Value::as_f64);
                 delivered.results.push(design_tickets::ensure_design_ticket(conn, &event.payload, directions).await?);
             }
+            if board_starts_here(reach) {
+                if event.kind == TICKET_READY && Some(agent) == builtin_agent("engineering") {
+                    delivered.results.push(engineering_ticket_ready(reach, &event.payload).await?);
+                }
+                if event.kind == WORK_STATE_CHANGED && Some(agent) == builtin_agent("planning") {
+                    delivered.results.push(planning_state_changed(reach, &event.project_id, &event.payload).await?);
+                }
+            }
             let answers = reach
                 .host
                 .workflow_event(agent, &event.kind, &event.project_id, &event.payload, &json)
@@ -108,6 +123,145 @@ pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgC
         Ok(delivered)
     }
     .boxed()
+}
+
+const TICKET_READY: &str = "ticket.ready";
+const WORK_STATE_CHANGED: &str = "work.state_changed";
+const CI_RESPONDER_ACTOR: &str = "ci-responder";
+
+/// The built-in Engineering and Planning containers start and split tickets
+/// through the board's start, which needs this server to hold the workers'
+/// sockets; otherwise their handlers are the TypeScript API's.
+fn board_starts_here(reach: &Reach<'_>) -> bool {
+    reach.hub.is_some_and(|hub| hub.run_context().is_some())
+}
+
+/// The built-in container with this capability (`ENGINEERING_AGENT`, the planning container).
+fn builtin_agent(capability: &str) -> Option<&'static str> {
+    builtin_node_containers().iter().find(|container| container.capability == capability).map(|container| container.id.as_str())
+}
+
+fn payload_text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
+    payload.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
+}
+
+/// The Engineering container's `ticket.ready` (`handleTicketReady`): a
+/// package discovery judged ready starts through the board's own path; a red
+/// default branch (`start: "immediate"`) opens a ticket and starts an
+/// engineer without waiting on the project's autonomy. Anything else is left alone.
+async fn engineering_ticket_ready(reach: &Reach<'_>, payload: &Value) -> Result<Value> {
+    if payload.get("fromDiscovery") == Some(&Value::Bool(true)) {
+        let Some(task_id) = payload_text(payload, "taskId") else { return Ok(Value::Null) };
+        let overrides = Overrides { repo_id: payload_text(payload, "repoId").map(str::to_string), from_workflow: true, ..Overrides::default() };
+        let actor = payload_text(payload, "actorId").unwrap_or("discovery");
+        let trigger = payload_text(payload, "trigger").unwrap_or("discovery");
+        let _ = board_start::start_project_task(reach, task_id, actor, trigger, overrides).await?;
+        return Ok(Value::Null);
+    }
+    if payload_text(payload, "start") != Some("immediate") {
+        return Ok(Value::Null);
+    }
+    let (project_id, repo_id, title) = (payload_text(payload, "projectId"), payload_text(payload, "repositoryId"), payload_text(payload, "title"));
+    let (Some(project_id), Some(repo_id), Some(title)) = (project_id, repo_id, title) else {
+        return Ok(opened(None, None, "refused", "The ticket is missing its repository or title."));
+    };
+    let objective = payload_text(payload, "objective").unwrap_or_default();
+    open_engineering(reach, project_id, repo_id, title, objective).await
+}
+
+/// `OpenedWork`.
+fn opened(task_id: Option<&str>, workstream_id: Option<&str>, state: &str, message: &str) -> Value {
+    json!({ "taskId": task_id, "workstreamId": workstream_id, "state": state, "message": message })
+}
+
+/// `engineeringDispatch.open` with `startImmediately`: the ticket, its start, and its approval released.
+async fn open_engineering(reach: &Reach<'_>, project_id: &str, repo_id: &str, title: &str, objective: &str) -> Result<Value> {
+    let created = board_start::execute_command(
+        reach,
+        "projectTask.create",
+        json!({ "projectId": project_id, "title": title, "objective": objective, "status": "backlog" }),
+        CI_RESPONDER_ACTOR,
+    )
+    .await?;
+    if created["ok"] != Value::Bool(true) {
+        let error = created["error"].as_str().unwrap_or("The ticket could not be created.");
+        return Ok(opened(None, None, "refused", error));
+    }
+    let Some(task_id) = created["result"]["taskId"].as_str().filter(|id| !id.is_empty()) else {
+        return Ok(opened(None, None, "refused", "The ticket could not be created."));
+    };
+    let overrides =
+        Overrides { repo_id: Some(repo_id.to_string()), objective: Some(objective.to_string()).filter(|text| !text.is_empty()), from_workflow: true, ..Overrides::default() };
+    let started = match board_start::start_project_task(reach, task_id, CI_RESPONDER_ACTOR, "ci", overrides).await {
+        Ok(Ok(started)) => started,
+        Ok(Err(error)) => return Ok(opened(Some(task_id), None, "refused", &error)),
+        Err(err) => return Ok(opened(Some(task_id), None, "refused", &format!("{err:#}"))),
+    };
+    let workstream_id = started["workstreamId"].as_str();
+    let state = started["startState"].as_str().unwrap_or_default();
+    let message = started["startMessage"].as_str().or_else(|| started["startError"].as_str()).unwrap_or_default();
+    match state {
+        "started" | "already_running" => Ok(opened(Some(task_id), workstream_id, state, message)),
+        "approval" => {
+            let Some(approval_id) = started["approvalId"].as_str().filter(|id| !id.is_empty()) else {
+                return Ok(opened(Some(task_id), workstream_id, "refused", "The start was waiting for approval and had no approval to release."));
+            };
+            let released = board_start::execute_command(
+                reach,
+                "approval.resolve",
+                json!({ "approvalId": approval_id, "decision": "approved", "note": "A red default branch starts an engineer without waiting for approval." }),
+                CI_RESPONDER_ACTOR,
+            )
+            .await?;
+            if released["ok"] != Value::Bool(true) {
+                let error = released["error"].as_str().unwrap_or("The approval could not be released.");
+                return Ok(opened(Some(task_id), workstream_id, "refused", error));
+            }
+            Ok(opened(Some(task_id), workstream_id, "started", "An engineer was started."))
+        }
+        _ => Ok(opened(Some(task_id), workstream_id, "refused", if message.is_empty() { "The engineer could not be started." } else { message })),
+    }
+}
+
+/// The work packages of a split verdict, read leniently from the event (`packagesOf`).
+fn packages_of(value: Option<&Value>) -> Vec<DiscoveryPackage> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+            let (title, risk) = (text("title"), text("risk"));
+            let optional = |key: &str| item.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
+            (!title.is_empty() && !risk.is_empty()).then(|| DiscoveryPackage { title, risk, repo_id: optional("repoId"), repo_name: optional("repoName") })
+        })
+        .collect()
+}
+
+/// The Project Lead's `work.state_changed` (`discovery-lead.ts`): a blocked
+/// verdict asks the user for what its blockers name (the planning service's
+/// flows, in the TypeScript API); a split creates the packages and starts none.
+async fn planning_state_changed(reach: &Reach<'_>, project_id: &str, payload: &Value) -> Result<Value> {
+    let Some(task_id) = payload.get("taskId").and_then(Value::as_str) else { return Ok(Value::Null) };
+    match payload.get("verdict").and_then(Value::as_str) {
+        Some("blocked") => {
+            let hub = reach.hub.ok_or_else(|| anyhow::anyhow!("The worker hub is not running"))?;
+            let params = json!({ "projectId": project_id, "taskId": task_id, "blockers": payload.get("blockers").cloned().unwrap_or(Value::Null) });
+            hub.call_typescript("discovery.request", params).await
+        }
+        Some("split") => {
+            let packages = packages_of(payload.get("children").filter(|children| !children.is_null()).or_else(|| payload.get("packages")));
+            if packages.len() < 2 {
+                return Ok(Value::Null);
+            }
+            let lead = discovery_decisions::Packages::Lead { project_id };
+            Ok(match discovery_decisions::decide_discovery(reach, task_id, true, packages, "Project lead", lead).await? {
+                Ok(decided) => decided.to_value(),
+                Err(error) => json!({ "ok": false, "error": error }),
+            })
+        }
+        _ => Ok(Value::Null),
+    }
 }
 
 /// The Project Lead's node id (`workflowEntryNodeId`).

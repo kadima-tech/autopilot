@@ -1,16 +1,23 @@
-//! Queueing a plugin node's turn. Port of `enqueueNodeTurn` in
-//! `apps/api/src/domain/chat/node-turns.ts`, for installed plugins this
-//! server hosts (`turns.enqueue`). Running the turn (`NodeTurnSource`) is
-//! still the TypeScript worker hub's.
+//! A plugin node's turns. Port of `apps/api/src/domain/chat/node-turns.ts`:
+//! queueing one (`enqueueNodeTurn`, for installed plugins this server hosts,
+//! `turns.enqueue`) and, with the plugin host and the worker hub both Rust,
+//! what `NodeTurnSource` did with a leased turn: the slots it holds, its
+//! fence, heartbeat, events, completion, expiry and recovery, and handing the
+//! result to the plugin that registered the container (`turns.result`). The
+//! grant itself is still built by the TypeScript hub (`claimTurn`), since it
+//! bills the turn with `billChatTurn`.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use autopilot_contracts::js;
 use regex::Regex;
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
 
 use crate::domain::ids::new_id;
+use crate::domain::lease_fence::Fence;
+use crate::plugin_host::PluginHost;
 
 fn text(input: &Value, name: &str) -> String {
     input.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_string()
@@ -90,4 +97,189 @@ pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, Stri
     .await
     .map_err(fail)?;
     Ok(json!({ "id": id }))
+}
+
+/// A queued turn the dispatcher may lease.
+pub struct Candidate {
+    pub id: String,
+    pub adapter: String,
+    pub agent: String,
+    pub workstream_id: Option<String>,
+}
+
+/// The 20 oldest queued turns, and the workstreams a turn in flight already holds.
+pub async fn candidates(db: &PgPool) -> sqlx::Result<(Vec<Candidate>, HashSet<String>)> {
+    let rows = sqlx::query("select id, adapter, agent, workstream_id from node_turns where status = 'queued' order by created_at asc limit 20")
+        .fetch_all(db)
+        .await?;
+    let mut queued = Vec::with_capacity(rows.len());
+    for row in rows {
+        queued.push(Candidate { id: row.try_get("id")?, adapter: row.try_get("adapter")?, agent: row.try_get("agent")?, workstream_id: row.try_get("workstream_id")? });
+    }
+    if queued.is_empty() {
+        return Ok((queued, HashSet::new()));
+    }
+    let busy = sqlx::query_scalar("select workstream_id from node_turns where status in ('leased','running') and workstream_id is not null")
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    Ok((queued, busy))
+}
+
+/// Whether the hub claimed the turn before refusing it (it holds a lease id).
+pub async fn was_claimed(db: &PgPool, id: &str) -> sqlx::Result<bool> {
+    Ok(sqlx::query_scalar::<_, bool>("select lease_id is not null from node_turns where id = $1").bind(id).fetch_optional(db).await?.unwrap_or(false))
+}
+
+/// The turns each runtime holds, for its agent slots.
+pub async fn running_on(db: &PgPool, runtime_ids: &[&str]) -> sqlx::Result<HashMap<String, i64>> {
+    Ok(sqlx::query_as("select runtime_id, count(*)::bigint from node_turns where status in ('leased','running') and runtime_id = any($1) group by runtime_id")
+        .bind(runtime_ids)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+/// A leased turn, as its fence found it.
+#[derive(Clone)]
+pub struct NodeTurn {
+    pub id: String,
+    pub project_id: String,
+    pub agent: String,
+    pub workstream_id: Option<String>,
+    pub runtime_id: Option<String>,
+}
+
+fn node_turn(row: &sqlx::postgres::PgRow) -> sqlx::Result<NodeTurn> {
+    Ok(NodeTurn {
+        id: row.try_get("id")?,
+        project_id: row.try_get("project_id")?,
+        agent: row.try_get("agent")?,
+        workstream_id: row.try_get("workstream_id")?,
+        runtime_id: row.try_get("runtime_id")?,
+    })
+}
+
+const TURN_COLUMNS: &str = "id, project_id, agent, workstream_id, runtime_id";
+
+/// The turn a lease message names, when this runtime holds it at that epoch; none means stale.
+pub async fn fence(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<NodeTurn>> {
+    let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
+    sqlx::query(&format!(
+        "select {TURN_COLUMNS} from node_turns where id = $1 and lease_id = $2 and epoch = $3 and runtime_id = $4 and status = 'running'"
+    ))
+    .bind(run_id)
+    .bind(lease_id)
+    .bind(epoch)
+    .bind(runtime_id)
+    .fetch_optional(db)
+    .await?
+    .as_ref()
+    .map(node_turn)
+    .transpose()
+}
+
+pub async fn heartbeat(db: &PgPool, turn: &NodeTurn) -> sqlx::Result<()> {
+    sqlx::query("update node_turns set lease_expires_at = now() + interval '60 seconds' where id = $1").bind(&turn.id).execute(db).await?;
+    Ok(())
+}
+
+/// A turn's event: only the harness session it started is kept, so a later turn on the workstream can resume it.
+pub async fn on_event(db: &PgPool, turn: &NodeTurn, message: &Value) -> sqlx::Result<()> {
+    let event = message.get("event").unwrap_or(&Value::Null);
+    let Some(workstream_id) = &turn.workstream_id else { return Ok(()) };
+    if event.get("type").and_then(Value::as_str) != Some("session.started") {
+        return Ok(());
+    }
+    let payload = event.get("payload").unwrap_or(&Value::Null);
+    let session_id = js::to_string(payload.get("sessionId")).unwrap_or_default();
+    let session_id = js::trim(&session_id);
+    if session_id.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("insert into sessions (id, node_turn_id, workstream_id, harness_session_id, resumable) values ($1,$2,$3,$4,$5)")
+        .bind(new_id("sess"))
+        .bind(&turn.id)
+        .bind(workstream_id)
+        .bind(session_id)
+        .bind(payload.get("resumable") != Some(&Value::Bool(false)))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// How a `complete` message ends the turn: its status, error, summary and output.
+pub fn completion(message: &Value) -> (&'static str, Option<String>, Option<String>, Value) {
+    let status = match message.get("status").and_then(Value::as_str) {
+        Some("completed") => "completed",
+        Some("cancelled") => "cancelled",
+        _ => "failed",
+    };
+    let text = |name: &str| message.get(name).and_then(Value::as_str).map(str::to_string);
+    let output = message.get("output").filter(|value| !value.is_null()).or_else(|| message.get("artifact")).cloned().unwrap_or(Value::Null);
+    (status, text("error"), text("summary"), output)
+}
+
+/// Record the turn's end once and hand its result to the container's plugin;
+/// a handler that fails does not unfinish it. True when this call ended it.
+pub async fn finish(db: &PgPool, host: &PluginHost, turn: &NodeTurn, status: &str, error: Option<&str>, summary: Option<&str>, output: &Value) -> sqlx::Result<bool> {
+    let stored = (!output.is_null()).then(|| output.clone());
+    let ended: Option<String> = sqlx::query_scalar(
+        "update node_turns
+            set status = $2, error = $3, summary = $4, output = $5::jsonb, finished_at = now(), lease_expires_at = null
+          where id = $1 and status not in ('completed','failed','cancelled')
+          returning id",
+    )
+    .bind(&turn.id)
+    .bind(status)
+    .bind(error)
+    .bind(summary)
+    .bind(stored)
+    .fetch_optional(db)
+    .await?;
+    if ended.is_none() {
+        return Ok(false);
+    }
+    let result = json!({
+        "turnId": turn.id,
+        "projectId": turn.project_id,
+        "agent": turn.agent,
+        "workstreamId": turn.workstream_id,
+        "status": status,
+        "summary": summary,
+        "error": error,
+        "output": output,
+    });
+    if host.handles_turns(&turn.agent) {
+        if let Err(err) = host.turns_result(&turn.agent, result).await {
+            eprintln!("[server] the {} turn handler failed: {}", turn.agent, err.message);
+        }
+    }
+    Ok(true)
+}
+
+async fn turns_where(db: &PgPool, condition: &str) -> sqlx::Result<Vec<NodeTurn>> {
+    sqlx::query(&format!("select {TURN_COLUMNS} from node_turns where {condition}")).fetch_all(db).await?.iter().map(node_turn).collect()
+}
+
+/// Fail the turns whose lease ran out; the runtimes whose slots they freed.
+pub async fn expire(db: &PgPool, host: &PluginHost) -> sqlx::Result<Vec<String>> {
+    let mut freed = Vec::new();
+    for turn in turns_where(db, "status = 'running' and lease_expires_at < now()").await? {
+        if finish(db, host, &turn, "failed", Some("The lease ran out before the turn finished."), None, &Value::Null).await? {
+            freed.extend(turn.runtime_id);
+        }
+    }
+    Ok(freed)
+}
+
+/// At boot: no worker can still be running a turn the previous process leased.
+pub async fn recover(db: &PgPool, host: &PluginHost) -> sqlx::Result<usize> {
+    let turns = turns_where(db, "status in ('leased','running')").await?;
+    for turn in &turns {
+        finish(db, host, turn, "failed", Some("The platform restarted while this turn was in flight."), None, &Value::Null).await?;
+    }
+    Ok(turns.len())
 }
