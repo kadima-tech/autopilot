@@ -20,6 +20,7 @@ import { renderPresentationVectors } from "./presentation-vectors";
 import { renderMemoryContentVectors } from "./memory-content-vectors";
 import { renderNoteTextVectors } from "./note-text-vectors";
 import { renderWorkstreamAttentionVectors } from "./workstream-attention-vectors";
+import { renderDiscoveryVectors } from "./discovery-vectors";
 
 const FIXTURES = path.resolve(import.meta.dirname, "../src/fixtures");
 
@@ -69,6 +70,8 @@ export function generatedFixtures(): Array<{ file: string; contents: string }> {
     { file: path.join(FIXTURES, "note-text.json"), contents: renderNoteTextVectors() },
     // What the projector's attention items say about discovery and unpushed commits.
     { file: path.join(FIXTURES, "workstream-attention.json"), contents: renderWorkstreamAttentionVectors() },
+    // Recording discovery: each refusal, and the record, message and approval it leaves.
+    { file: path.join(FIXTURES, "discovery.json"), contents: renderDiscoveryVectors() },
   ];
 }
 

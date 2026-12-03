@@ -776,6 +776,10 @@ pub fn is_investigation_env_var(name: &str) -> bool {
         && !["PATH", "HOME", "SHELL", "USER", "PWD"].contains(&name)
 }
 
+/// How a run asks for access to an environment no grant covers yet: it
+/// proposes an agent identity of its own, which the user approves and sets up.
+pub const PROPOSE_ACCESS_COMMAND: &str = r#"autopilot investigate propose --environment "<org / project / environment>" --kind "<a database, an API, a cloud project>" --identity "<agent identity to create>" --setup <manual|pull_request|both> [--step "<owner>: <what they do>"]... [--found "<how access is managed today>"]"#;
+
 pub const CONTROL_PLANE_TARGET_NAME: &str = "Autopilot control plane";
 pub const CONTROL_PLANE_VIEWS: &[&str] = &["runtimes", "checkouts", "tool-errors"];
 

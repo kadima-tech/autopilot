@@ -2,17 +2,17 @@
 //! minted for its lease. Port of `activeRunForToken`, `verifyRunToolAccess`
 //! and the tool bodies of `CommandService` in `apps/api/src/domain/commands.ts`
 //! (`workstreamStatusTool`, `switchRepoTool`, `recordPlaybookTool`,
-//! `attachImage`, `reportImageUnavailable`, `accessTool`,
+//! `attachImage`, `reportImageUnavailable`, `accessTool`, `recordDiscoveryTool`,
 //! `discoveryAccessStatus` and the `status` operation of `investigateTool`).
 //! The TypeScript API keeps `activeRunForToken` for the tools still there
-//! (recording discovery, the pull-request and desktop tools, investigations,
-//! tool approvals) and `publishRunImage` for a reviewer's capture.
+//! (the pull-request and desktop tools, investigations, tool approvals) and
+//! `publishRunImage` for a reviewer's capture.
 
 use std::path::Path;
 
 use anyhow::Result;
 use autopilot_contracts::attachments::MAX_RUN_IMAGES;
-use autopilot_contracts::discovery::{DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION};
+use autopilot_contracts::discovery::{discovery_waiting, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DISCOVERY_RECORD_COMMAND};
 use autopilot_contracts::investigate::investigation_declined_message;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
@@ -301,8 +301,13 @@ pub async fn access_tool(db: &PgPool, token: &str, op: &str, body: &Map<String, 
     }
 }
 
-const DISCOVERY_WAIT_COMMAND: &str = "autopilot discovery wait";
-const DISCOVERY_RECORD_COMMAND: &str = "autopilot discovery record";
+/// `autopilot discovery record`: the engineering agent's discovery result.
+pub async fn record_discovery_tool(db: &PgPool, token: &str, raw: &Value) -> Result<ToolAnswer> {
+    let run = run_or_refuse!(tool_run(db, token, "The run has already finished; it cannot record discovery", Some("discovery.record")));
+    // A run that can request access must have asked before it records a block.
+    let can_ask = verify_run_tool_access(db, &text_field(&run.lease, "id"), "investigate", &run.project_id).await?.is_none();
+    discovery::record_discovery(db, &run, raw, can_ask).await
+}
 
 fn said(note: Option<&str>) -> String {
     note.map(js::trim).filter(|note| !note.is_empty()).map(|note| format!("\n\nThe user said: {note}")).unwrap_or_default()
@@ -324,10 +329,10 @@ pub async fn discovery_access_status(db: &PgPool, token: &str, approval_id: Opti
     .fetch_optional(db)
     .await?;
     let Some(approval) = approval.map(|row| node_row(&row)) else { return Ok(Err(Refusal::new("Unknown access request"))) };
-    let choice = approval.get("action").and_then(Value::as_str) == Some(DISCOVERY_CHOICE_ACTION);
+    let action = approval.get("action").and_then(Value::as_str).unwrap_or_default();
+    let choice = action == DISCOVERY_CHOICE_ACTION;
     if approval.get("status").and_then(Value::as_str) == Some("pending") {
-        let what = if choice { "Nobody has chosen an approach yet." } else { "Nobody has answered the access request yet." };
-        let message = format!("{what} Keep the run open: run `{DISCOVERY_WAIT_COMMAND} {approval_id}` to keep waiting.");
+        let message = discovery_waiting(action, &approval_id);
         return Ok(Ok(json!({ "decision": "pending", "approvalId": approval_id, "message": message })));
     }
     let approved = approval.get("status").and_then(Value::as_str) == Some("approved");

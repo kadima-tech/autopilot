@@ -1,24 +1,21 @@
 import {
   DISCOVERY_OPEN_STATUSES,
   DISCOVERY_OPTION_SIZES,
-  DiscoveryRecordSchema,
+  DISCOVERY_RECORD_COMMAND,
+  DISCOVERY_WAIT_COMMAND,
   discoveryChoice,
   discoveryChoiceBrief,
   discoveryChoiceLine,
   discoveryChoiceProblem,
-  discoveryOptionCard,
   discoveryOptionText,
-  discoveryOptionsProblem,
   discoveryView,
-  normalizedViolations,
+  freshDiscovery,
   userConstraints,
   REPRODUCTION_HOWS,
   discoveryAttention,
   discoveryMessage,
-  recordedReproduction,
   reproductionAfterProblem,
   reproductionHandoff,
-  reproductionProblem,
   ticketIsBug,
   type ProjectTaskReproduction,
   type ReproductionHow,
@@ -26,7 +23,6 @@ import {
   type DiscoveryOption,
   type DiscoveryOptionSize,
   type DiscoveryPackage,
-  type DiscoveryRecordInput,
   type ProjectTaskDiscoveryChoice,
   type ProjectTaskDiscoveryView,
   type DiscoveryStatus,
@@ -35,7 +31,6 @@ import {
   DISCOVERY_STATE_LABELS,
 } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
-import { PROPOSE_ACCESS_COMMAND } from "./investigate";
 
 type Row = Record<string, any>;
 
@@ -48,7 +43,8 @@ type Row = Record<string, any>;
  *
  * The record lives on the ticket (`project_tasks.discovery`), so the board, the
  * ticket page and the run conversation read one state. The agent writes it
- * with `autopilot discovery record`; the PM (or the ticket's own decision form)
+ * with `autopilot discovery record`, which the Rust server answers
+ * (`apps/server/src/domain/discovery.rs`); the PM (or the ticket's own decision form)
  * resolves an open one, never the engineering agent. Nothing here starts,
  * splits or implements anything: the callers do, after the checks below.
  */
@@ -182,32 +178,6 @@ async function save(db: Db, taskId: string, discovery: ProjectTaskDiscovery): Pr
   ]);
 }
 
-function fresh(status: DiscoveryStatus, workstreamId: string | null, bug: boolean): ProjectTaskDiscovery {
-  return {
-    status,
-    inspected: [],
-    couldNotInspect: [],
-    risks: [],
-    summary: "",
-    recommendation: null,
-    missingAccess: null,
-    asked: [],
-    unrequestable: null,
-    packages: [],
-    bug,
-    reproduction: null,
-    decision: null,
-    options: [],
-    constraints: [],
-    choice: null,
-    workstreamId,
-    updatedAt: new Date().toISOString(),
-    failed: false,
-    label: DISCOVERY_STATE_LABELS[status],
-    open: DISCOVERY_OPEN_STATUSES.includes(status),
-  };
-}
-
 /**
  * Why a worker may not start on this ticket yet, or null when it may.
  *
@@ -232,10 +202,6 @@ export function discoveryStartBlock(row: Row): string | null {
   // discovery, which is how a person retries a failed or unanswered one.
   return null;
 }
-
-export const DISCOVERY_RECORD_COMMAND = "autopilot discovery record";
-/** Keeps an agent waiting on its access request; the record command names the request's id. */
-export const DISCOVERY_WAIT_COMMAND = "autopilot discovery wait";
 
 const DISCOVERY_PROMPT = `## Discovery comes first
 
@@ -367,7 +333,7 @@ export async function prepareDiscoveryRun(
   // unassigned harness): this run is the retry, and inspects for itself.
   const bug = taskIsBug(task!);
   const constraints = userConstraints(objective);
-  await save(db, projectTaskId, { ...fresh("discovering", workstreamId, bug), constraints });
+  await save(db, projectTaskId, { ...freshDiscovery("discovering", workstreamId, bug, new Date().toISOString()), constraints });
   return {
     ...none,
     prompt: `\n\n${discoveryPrompt(bug, constraints)}`,
@@ -376,122 +342,6 @@ export async function prepareDiscoveryRun(
         ? current.workstreamId
         : null,
   };
-}
-
-export type DiscoveryRecordResult =
-  | { ok: true; discovery: ProjectTaskDiscovery; message: string; next: string }
-  | { ok: false; error: string };
-
-/**
- * The agent's record of what it found. Refuses anything that would put an
- * unverified picture on the ticket: a proceed or split with something left
- * uninspected, a block that does not name the access, a split of fewer than
- * two packages, or a second record once discovery has settled.
- */
-export async function recordDiscovery(
-  db: Db,
-  projectTaskId: string | null | undefined,
-  workstreamId: string,
-  rawInput: unknown,
-  options: { canAsk: boolean } = { canAsk: false },
-): Promise<DiscoveryRecordResult> {
-  const task = projectTaskId ? await db.one<Row>(`select * from project_tasks where id = $1`, [projectTaskId]) : null;
-  if (!task || !discoveryApplies(task)) {
-    return { ok: false, error: "Discovery applies to engineering tickets only; this run is not on one." };
-  }
-  const current = discoveryFromRow(task);
-  if (!current || current.status !== "discovering") {
-    return {
-      ok: false,
-      error: current
-        ? `Discovery is already recorded (${current.label}). It is recorded once per run.`
-        : "Discovery has not started on this ticket.",
-    };
-  }
-  const parsed = DiscoveryRecordSchema.safeParse(rawInput);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    return { ok: false, error: `Invalid discovery record: ${issue?.path.join(".") || "input"} ${issue?.message ?? ""}`.trim() };
-  }
-  const input: DiscoveryRecordInput = parsed.data;
-  const bug = current.bug || taskIsBug(task);
-  const problem =
-    discoveryRecordProblem(input, current.constraints) ??
-    reproductionProblem(input, bug) ??
-    (options.canAsk ? unaskedBlockProblem(input, current.asked) : null);
-  if (problem) return { ok: false, error: problem };
-
-  const status: DiscoveryStatus =
-    input.recommendation === "blocked"
-      ? "blocked"
-      : input.recommendation === "split"
-        ? "split_proposed"
-        : input.recommendation === "options"
-          ? "options_proposed"
-          : "proceed";
-  const discovery: ProjectTaskDiscovery = {
-    ...fresh(status, workstreamId, bug),
-    inspected: input.inspected,
-    couldNotInspect: input.couldNotInspect,
-    risks: input.risks,
-    summary: input.summary,
-    // A block records no recommendation: it was not judged on a verified picture.
-    recommendation: input.recommendation === "blocked" ? null : input.recommendation,
-    missingAccess: input.recommendation === "blocked" ? input.missingAccess ?? null : null,
-    asked: current.asked,
-    unrequestable: input.recommendation === "blocked" ? input.unrequestable ?? null : null,
-    packages: input.recommendation === "split" ? input.packages : [],
-    options:
-      input.recommendation === "options"
-        ? input.options.map((option) => ({ ...option, violates: normalizedViolations(option, current.constraints) }))
-        : [],
-    constraints: current.constraints,
-    reproduction: input.reproduction ? recordedReproduction(input.reproduction) : null,
-  };
-  await save(db, String(task.id), discovery);
-  const next =
-    status === "proceed"
-      ? "Recorded. Continue into implementation."
-      : status === "split_proposed"
-        ? "Recorded. The user decides whether to split. Stop now and do not implement anything."
-        : status === "options_proposed"
-          ? "Recorded. The user is asked to choose an approach."
-          : "Recorded. The user is asked for this access.";
-  return { ok: true, discovery, message: discoveryMessage(discovery), next };
-}
-
-/** The rule behind "never judge an unverified picture"; null when the record is acceptable. */
-export function discoveryRecordProblem(input: DiscoveryRecordInput, constraints: string[] = []): string | null {
-  if (input.recommendation === "blocked") {
-    if (!input.missingAccess) return "A blocked discovery must name the missing access (missingAccess).";
-    return null;
-  }
-  if (input.inspected.length === 0) return "Say what you inspected before recommending anything.";
-  if (input.couldNotInspect.length > 0) {
-    return "You listed something you could not inspect, so there is no verified picture to recommend on. Record recommendation \"blocked\" and name the missing access.";
-  }
-  if (input.recommendation === "split" && input.packages.length < 2) {
-    return "A split recommendation needs at least two work packages, each with the risk it removes.";
-  }
-  if (input.recommendation === "options") return discoveryOptionsProblem(input.options, constraints);
-  return null;
-}
-
-/**
- * Why a block is refused because the agent never asked for the access, or
- * null. An agent that can request access asks before it says it has none.
- */
-export function unaskedBlockProblem(input: DiscoveryRecordInput, asked: string[]): string | null {
-  if (input.recommendation !== "blocked" || asked.length > 0 || input.unrequestable) return null;
-  return [
-    "You have not asked for this access, so it is not missing yet. Ask for it first with `autopilot investigate request`; the user approves it and the command waits for their answer:",
-    '- an app or a computer: --target "<app>" --computer <name> --scope "<what and why>" (also when the computer is offline now)',
-    "- Autopilot's own runs, checkouts and tool errors: --kind control-plane --scope \"<why>\"",
-    '- a database, API or deployment: --kind system --target "<name>" --grant <environment> --scope "<why>"',
-    `- an environment no grant covers yet (a cloud project, a database, an API): ${PROPOSE_ACCESS_COMMAND}`,
-    "- one of the user's logins: --kind login --login <gcloud|aws|…> --scope \"<why>\"",
-    "Record blocked once the user declined, or the access they approved still cannot reach what you need (for example the computer is still offline). If no request can give this access, say why in unrequestable.",
-  ].join("\n");
 }
 
 /** One access request as the ticket keeps it: what was asked for, and how it ended. */
@@ -655,38 +505,6 @@ export async function decideDiscovery(
 /* ------------------------------------------------------------------ */
 
 /**
- * The access request a block opens: the approval card the user answers. It
- * names its own actions, so the app shows "give access", "answer" and
- * "decline" rather than a generic approve/deny.
- */
-export function discoveryAccessRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): {
-  title: string;
-  detail: string;
-  scope: Record<string, unknown>;
-} {
-  const missing = discovery.missingAccess ?? "Access it could not name";
-  // The card shows the first lines: what it needs, then that the run waits.
-  const lines = [`The agent needs: ${missing}`, "The run waits for you: give the access and continue, or answer with what it should know or do instead."];
-  if (discovery.couldNotInspect.length) lines.push(`It could not inspect: ${discovery.couldNotInspect.join("; ")}`);
-  return {
-    title: "The agent needs access to continue",
-    detail: lines.join("\n"),
-    scope: {
-      projectTaskId,
-      missingAccess: missing,
-      approveLabel: "I've given the access, continue",
-      answerLabel: "Answer",
-      declineLabel: "Decline",
-    },
-  };
-}
-
-/** What the agent is told while its access request is still open. */
-export function discoveryAccessWaiting(approvalId: string): string {
-  return `Nobody has answered the access request yet. Keep the run open: run \`${DISCOVERY_WAIT_COMMAND} ${approvalId}\` to keep waiting.`;
-}
-
-/**
  * The user answered a block while its run waits: discovery opens again on the
  * same run, so the agent inspects with the access and records once more.
  * Nothing changes when discovery has moved on since.
@@ -696,7 +514,7 @@ export async function reopenDiscovery(db: Db, projectTaskId: string, workstreamI
   const current = task ? discoveryFromRow(task) : null;
   if (!current || current.status !== "blocked") return null;
   // What it asked for stays: the answer was to that request.
-  const reopened = { ...fresh("discovering", workstreamId, current.bug), asked: current.asked };
+  const reopened = { ...freshDiscovery("discovering", workstreamId, current.bug, new Date().toISOString()), asked: current.asked };
   await save(db, projectTaskId, reopened);
   return reopened;
 }
@@ -704,40 +522,6 @@ export async function reopenDiscovery(db: Db, projectTaskId: string, workstreamI
 /* ------------------------------------------------------------------ */
 /* Options ask the user to choose and hold the run                     */
 /* ------------------------------------------------------------------ */
-
-/**
- * The choice an options record opens: the approval card the workstream shows
- * with every option inline. Its scope carries the options and the user's
- * constraints, so the card renders them without reading the ticket.
- */
-export function discoveryChoiceRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): {
-  title: string;
-  detail: string;
-  scope: Record<string, unknown>;
-} {
-  const lines = [
-    discovery.summary || "Discovery found materially different ways to solve this ticket.",
-    "The run waits for you: choose an approach, or write your own.",
-  ];
-  return {
-    title: "Choose how to solve this ticket",
-    detail: lines.join("\n"),
-    scope: {
-      projectTaskId,
-      // Each option in the words the card shows, so the app renders and never rewords them.
-      options: discovery.options.map(discoveryOptionCard),
-      constraints: discovery.constraints,
-      answerLabel: "Write your own",
-      approveLabel: "Choose",
-      declineLabel: null,
-    },
-  };
-}
-
-/** What the agent is told while its options wait for the user's choice. */
-export function discoveryChoiceWaiting(approvalId: string): string {
-  return `Nobody has chosen an approach yet. Keep the run open: run \`${DISCOVERY_WAIT_COMMAND} ${approvalId}\` to keep waiting.`;
-}
 
 /** What the agent is told once the user answered its options. */
 export function discoveryChoiceAnswer(discovery: ProjectTaskDiscovery | null, decision: "approved" | "denied", note: string | null | undefined): string {

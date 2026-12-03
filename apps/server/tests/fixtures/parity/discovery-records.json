@@ -1,0 +1,1493 @@
+[
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed",
+      "risks": [
+        "Bounded retries"
+      ],
+      "summary": "  The retry guard covers replays.  ",
+      "token": "ignored"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. Continue into implementation.",
+        "status": "proceed"
+      }
+    }
+  },
+  {
+    "step": "proceed",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [],
+            "packages": [],
+            "recommendation": "proceed",
+            "reproduction": null,
+            "risks": [
+              "Bounded retries"
+            ],
+            "status": "proceed",
+            "summary": "The retry guard covers replays.",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Discovery · Implementing\nThe retry guard covers replays.\nInspected: Webhook dispatcher; Retry tests\nRisks: Bounded retries",
+            "projectTaskId": "ptask_disc",
+            "status": "proceed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "queued"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "options": [
+        {
+          "changes": "Marks P3009 as applied.",
+          "manualSteps": [
+            "Run `prisma migrate resolve` against dev"
+          ],
+          "repositories": [
+            "iam-service"
+          ],
+          "size": "small",
+          "title": "No-op migration plus a runbook",
+          "violates": [
+            "\"no database operations by hand\""
+          ]
+        },
+        {
+          "changes": "Adds a resolve mode.",
+          "repositories": [
+            "iam-service",
+            "migration-runner"
+          ],
+          "risk": "Touches the shared runner.",
+          "size": "medium",
+          "title": "Resolve mode in the migration runner"
+        }
+      ],
+      "packages": [
+        {
+          "risk": "Prevents duplicate webhooks.",
+          "title": "Make delivery idempotent"
+        },
+        {
+          "risk": "Gives operators a rollback path.",
+          "title": "Route delivery through the queue"
+        }
+      ],
+      "recommendation": "split",
+      "risks": [
+        "Duplicates"
+      ],
+      "summary": "Two risks."
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. The user decides whether to split. Stop now and do not implement anything.",
+        "status": "split_proposed"
+      }
+    }
+  },
+  {
+    "step": "split",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [],
+            "packages": [
+              {
+                "risk": "Prevents duplicate webhooks.",
+                "title": "Make delivery idempotent"
+              },
+              {
+                "risk": "Gives operators a rollback path.",
+                "title": "Route delivery through the queue"
+              }
+            ],
+            "recommendation": "split",
+            "reproduction": null,
+            "risks": [
+              "Duplicates"
+            ],
+            "status": "split_proposed",
+            "summary": "Two risks.",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Discovery · Needs you · Decide how to proceed\nTwo risks.\nInspected: Webhook dispatcher; Retry tests\nRisks: Duplicates\nRecommendation: split into work packages. Implementation is paused.\n1. Make delivery idempotent — removes: Prevents duplicate webhooks.\n2. Route delivery through the queue — removes: Gives operators a rollback path.\nOpen the ticket to split as suggested, adjust the split, or accept the risk and proceed.",
+            "projectTaskId": "ptask_disc",
+            "status": "split_proposed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "options": [
+        {
+          "changes": "Marks P3009 as applied.",
+          "manualSteps": [
+            "Run `prisma migrate resolve` against dev"
+          ],
+          "repositories": [
+            "iam-service"
+          ],
+          "size": "small",
+          "title": "No-op migration plus a runbook",
+          "violates": [
+            "\"no database operations by hand\""
+          ]
+        },
+        {
+          "changes": "Adds a resolve mode.",
+          "repositories": [
+            "iam-service",
+            "migration-runner"
+          ],
+          "risk": "Touches the shared runner.",
+          "size": "medium",
+          "title": "Resolve mode in the migration runner"
+        }
+      ],
+      "recommendation": "options",
+      "summary": "P3009 blocks deploys."
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Recorded. The user is asked to choose an approach. Nobody has chosen an approach yet. Keep the run open: run `autopilot discovery wait <generated>` to keep waiting.",
+        "status": "options_proposed"
+      }
+    }
+  },
+  {
+    "step": "options",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "discovery_choice",
+          "run_id": "run_disc",
+          "scope": {
+            "answerLabel": "Write your own",
+            "approveLabel": "Choose",
+            "constraints": [
+              "No database operations by hand"
+            ],
+            "declineLabel": null,
+            "options": [
+              {
+                "breaks": "Breaks your constraint: \"No database operations by hand\"",
+                "changes": "Changes: Marks P3009 as applied.",
+                "hasManualSteps": true,
+                "manual": "You would still do by hand: Run `prisma migrate resolve` against dev",
+                "number": 1.0,
+                "repositories": "Repositories: iam-service",
+                "risk": null,
+                "size": "Small",
+                "title": "No-op migration plus a runbook"
+              },
+              {
+                "breaks": null,
+                "changes": "Changes: Adds a resolve mode.",
+                "hasManualSteps": false,
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "number": 2.0,
+                "repositories": "Repositories: iam-service, migration-runner",
+                "risk": "Risk: Touches the shared runner.",
+                "size": "Medium",
+                "title": "Resolve mode in the migration runner"
+              }
+            ],
+            "projectTaskId": "ptask_disc"
+          },
+          "status": "pending",
+          "task_id": "task_disc",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [
+              "No database operations by hand"
+            ],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [
+              {
+                "changes": "Marks P3009 as applied.",
+                "manualSteps": [
+                  "Run `prisma migrate resolve` against dev"
+                ],
+                "repositories": [
+                  "iam-service"
+                ],
+                "risk": "",
+                "size": "small",
+                "title": "No-op migration plus a runbook",
+                "violates": [
+                  "No database operations by hand"
+                ]
+              },
+              {
+                "changes": "Adds a resolve mode.",
+                "manualSteps": [],
+                "repositories": [
+                  "iam-service",
+                  "migration-runner"
+                ],
+                "risk": "Touches the shared runner.",
+                "size": "medium",
+                "title": "Resolve mode in the migration runner",
+                "violates": []
+              }
+            ],
+            "packages": [],
+            "recommendation": "options",
+            "reproduction": null,
+            "risks": [],
+            "status": "options_proposed",
+            "summary": "P3009 blocks deploys.",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "approvalId": "<generated>",
+            "message": "Discovery · Needs you · Choose an approach\nP3009 blocks deploys.\nInspected: Webhook dispatcher; Retry tests\nYour constraints: \"No database operations by hand\"\nApproaches to choose from. Implementation is paused until you choose.\n1. No-op migration plus a runbook (Small)\n   Changes: Marks P3009 as applied.\n   You would still do by hand: Run `prisma migrate resolve` against dev\n   Repositories: iam-service\n   Breaks your constraint: \"No database operations by hand\"\n2. Resolve mode in the migration runner (Medium)\n   Changes: Adds a resolve mode.\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: iam-service, migration-runner\n   Risk: Touches the shared runner.",
+            "projectTaskId": "ptask_disc",
+            "status": "options_proposed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "discovery_choice",
+            "approvalId": "<generated>",
+            "detail": "P3009 blocks deploys.\nThe run waits for you: choose an approach, or write your own.",
+            "runId": "run_disc",
+            "scope": {
+              "answerLabel": "Write your own",
+              "approveLabel": "Choose",
+              "constraints": [
+                "No database operations by hand"
+              ],
+              "declineLabel": null,
+              "options": [
+                {
+                  "breaks": "Breaks your constraint: \"No database operations by hand\"",
+                  "changes": "Changes: Marks P3009 as applied.",
+                  "hasManualSteps": true,
+                  "manual": "You would still do by hand: Run `prisma migrate resolve` against dev",
+                  "number": 1.0,
+                  "repositories": "Repositories: iam-service",
+                  "risk": null,
+                  "size": "Small",
+                  "title": "No-op migration plus a runbook"
+                },
+                {
+                  "breaks": null,
+                  "changes": "Changes: Adds a resolve mode.",
+                  "hasManualSteps": false,
+                  "manual": "No manual steps: nothing is left for a person to do by hand.",
+                  "number": 2.0,
+                  "repositories": "Repositories: iam-service, migration-runner",
+                  "risk": "Risk: Touches the shared runner.",
+                  "size": "Medium",
+                  "title": "Resolve mode in the migration runner"
+                }
+              ],
+              "projectTaskId": "ptask_disc"
+            },
+            "severity": "normal",
+            "title": "Choose how to solve this ticket"
+          },
+          "run_id": "run_disc",
+          "type": "approval.requested",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "options": [
+        {
+          "changes": "a",
+          "size": "large",
+          "title": "A"
+        },
+        {
+          "changes": "Adds a resolve mode.",
+          "repositories": [
+            "iam-service",
+            "migration-runner"
+          ],
+          "risk": "Touches the shared runner.",
+          "size": "medium",
+          "title": "Resolve mode in the migration runner"
+        }
+      ],
+      "recommendation": "options"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Recorded. The user is asked to choose an approach. Nobody has chosen an approach yet. Keep the run open: run `autopilot discovery wait <generated>` to keep waiting.",
+        "status": "options_proposed"
+      }
+    }
+  },
+  {
+    "step": "options without a summary",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "discovery_choice",
+          "run_id": "run_disc",
+          "scope": {
+            "answerLabel": "Write your own",
+            "approveLabel": "Choose",
+            "constraints": [],
+            "declineLabel": null,
+            "options": [
+              {
+                "breaks": null,
+                "changes": "Changes: a",
+                "hasManualSteps": false,
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "number": 1.0,
+                "repositories": "Repositories: this repository only",
+                "risk": null,
+                "size": "Large",
+                "title": "A"
+              },
+              {
+                "breaks": null,
+                "changes": "Changes: Adds a resolve mode.",
+                "hasManualSteps": false,
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "number": 2.0,
+                "repositories": "Repositories: iam-service, migration-runner",
+                "risk": "Risk: Touches the shared runner.",
+                "size": "Medium",
+                "title": "Resolve mode in the migration runner"
+              }
+            ],
+            "projectTaskId": "ptask_disc"
+          },
+          "status": "pending",
+          "task_id": "task_disc",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [
+              {
+                "changes": "a",
+                "manualSteps": [],
+                "repositories": [],
+                "risk": "",
+                "size": "large",
+                "title": "A",
+                "violates": []
+              },
+              {
+                "changes": "Adds a resolve mode.",
+                "manualSteps": [],
+                "repositories": [
+                  "iam-service",
+                  "migration-runner"
+                ],
+                "risk": "Touches the shared runner.",
+                "size": "medium",
+                "title": "Resolve mode in the migration runner",
+                "violates": []
+              }
+            ],
+            "packages": [],
+            "recommendation": "options",
+            "reproduction": null,
+            "risks": [],
+            "status": "options_proposed",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "approvalId": "<generated>",
+            "message": "Discovery · Needs you · Choose an approach\nInspected: Webhook dispatcher; Retry tests\nApproaches to choose from. Implementation is paused until you choose.\n1. A (Large)\n   Changes: a\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: this repository only\n2. Resolve mode in the migration runner (Medium)\n   Changes: Adds a resolve mode.\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: iam-service, migration-runner\n   Risk: Touches the shared runner.",
+            "projectTaskId": "ptask_disc",
+            "status": "options_proposed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "discovery_choice",
+            "approvalId": "<generated>",
+            "detail": "Discovery found materially different ways to solve this ticket.\nThe run waits for you: choose an approach, or write your own.",
+            "runId": "run_disc",
+            "scope": {
+              "answerLabel": "Write your own",
+              "approveLabel": "Choose",
+              "constraints": [],
+              "declineLabel": null,
+              "options": [
+                {
+                  "breaks": null,
+                  "changes": "Changes: a",
+                  "hasManualSteps": false,
+                  "manual": "No manual steps: nothing is left for a person to do by hand.",
+                  "number": 1.0,
+                  "repositories": "Repositories: this repository only",
+                  "risk": null,
+                  "size": "Large",
+                  "title": "A"
+                },
+                {
+                  "breaks": null,
+                  "changes": "Changes: Adds a resolve mode.",
+                  "hasManualSteps": false,
+                  "manual": "No manual steps: nothing is left for a person to do by hand.",
+                  "number": 2.0,
+                  "repositories": "Repositories: iam-service, migration-runner",
+                  "risk": "Risk: Touches the shared runner.",
+                  "size": "Medium",
+                  "title": "Resolve mode in the migration runner"
+                }
+              ],
+              "projectTaskId": "ptask_disc"
+            },
+            "severity": "normal",
+            "title": "Choose how to solve this ticket"
+          },
+          "run_id": "run_disc",
+          "type": "approval.requested",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "couldNotInspect": [
+        "Queue config",
+        "Dead letters"
+      ],
+      "inspected": [
+        "Dispatcher"
+      ],
+      "missingAccess": "Read access to staging",
+      "packages": [
+        {
+          "risk": "Prevents duplicate webhooks.",
+          "title": "Make delivery idempotent"
+        },
+        {
+          "risk": "Gives operators a rollback path.",
+          "title": "Route delivery through the queue"
+        }
+      ],
+      "recommendation": "blocked"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Recorded. The user is asked for this access. Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait <generated>` to keep waiting.",
+        "status": "blocked"
+      }
+    }
+  },
+  {
+    "step": "blocked after asking",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "discovery_access",
+          "run_id": "run_disc",
+          "scope": {
+            "answerLabel": "Answer",
+            "approveLabel": "I've given the access, continue",
+            "declineLabel": "Decline",
+            "missingAccess": "Read access to staging",
+            "projectTaskId": "ptask_disc"
+          },
+          "status": "pending",
+          "task_id": "task_disc",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [
+              "Autopilot control plane · asked the user"
+            ],
+            "bug": false,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [
+              "Queue config",
+              "Dead letters"
+            ],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Dispatcher"
+            ],
+            "missingAccess": "Read access to staging",
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "approvalId": "<generated>",
+            "message": "Discovery · Needs you · Missing access\nMissing access: Read access to staging\nAsked for: Autopilot control plane · asked the user\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.\nInspected: Dispatcher\nCould not inspect: Queue config; Dead letters",
+            "projectTaskId": "ptask_disc",
+            "status": "blocked"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "discovery_access",
+            "approvalId": "<generated>",
+            "detail": "The agent needs: Read access to staging\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.\nIt could not inspect: Queue config; Dead letters",
+            "runId": "run_disc",
+            "scope": {
+              "answerLabel": "Answer",
+              "approveLabel": "I've given the access, continue",
+              "declineLabel": "Decline",
+              "missingAccess": "Read access to staging",
+              "projectTaskId": "ptask_disc"
+            },
+            "severity": "normal",
+            "title": "The agent needs access to continue"
+          },
+          "run_id": "run_disc",
+          "type": "approval.requested",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "missingAccess": "The vendor's status page",
+      "recommendation": "blocked",
+      "unrequestable": "Behind the vendor's login"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Recorded. The user is asked for this access. Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait <generated>` to keep waiting.",
+        "status": "blocked"
+      }
+    }
+  },
+  {
+    "step": "blocked, unrequestable",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "discovery_access",
+          "run_id": "run_disc",
+          "scope": {
+            "answerLabel": "Answer",
+            "approveLabel": "I've given the access, continue",
+            "declineLabel": "Decline",
+            "missingAccess": "The vendor's status page",
+            "projectTaskId": "ptask_disc"
+          },
+          "status": "pending",
+          "task_id": "task_disc",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "missingAccess": "The vendor's status page",
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": "Behind the vendor's login",
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "approvalId": "<generated>",
+            "message": "Discovery · Needs you · Missing access\nMissing access: The vendor's status page\nNo access request can give it: Behind the vendor's login\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.",
+            "projectTaskId": "ptask_disc",
+            "status": "blocked"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "discovery_access",
+            "approvalId": "<generated>",
+            "detail": "The agent needs: The vendor's status page\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.",
+            "runId": "run_disc",
+            "scope": {
+              "answerLabel": "Answer",
+              "approveLabel": "I've given the access, continue",
+              "declineLabel": "Decline",
+              "missingAccess": "The vendor's status page",
+              "projectTaskId": "ptask_disc"
+            },
+            "severity": "normal",
+            "title": "The agent needs access to continue"
+          },
+          "run_id": "run_disc",
+          "type": "approval.requested",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-cannot-ask",
+    "request": {
+      "missingAccess": "Read access",
+      "recommendation": "blocked"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Recorded. The user is asked for this access. Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait <generated>` to keep waiting.",
+        "status": "blocked"
+      }
+    }
+  },
+  {
+    "step": "blocked by a run that cannot ask",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "discovery_access",
+          "run_id": "run_ask",
+          "scope": {
+            "answerLabel": "Answer",
+            "approveLabel": "I've given the access, continue",
+            "declineLabel": "Decline",
+            "missingAccess": "Read access",
+            "projectTaskId": "ptask_disc"
+          },
+          "status": "pending",
+          "task_id": "task_disc",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "missingAccess": "Read access",
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "approvalId": "<generated>",
+            "message": "Discovery · Needs you · Missing access\nMissing access: Read access\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.",
+            "projectTaskId": "ptask_disc",
+            "status": "blocked"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "discovery_access",
+            "approvalId": "<generated>",
+            "detail": "The agent needs: Read access\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.",
+            "runId": "run_ask",
+            "scope": {
+              "answerLabel": "Answer",
+              "approveLabel": "I've given the access, continue",
+              "declineLabel": "Decline",
+              "missingAccess": "Read access",
+              "projectTaskId": "ptask_disc"
+            },
+            "severity": "normal",
+            "title": "The agent needs access to continue"
+          },
+          "run_id": "run_ask",
+          "type": "approval.requested",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "missingAccess": "A target for MyApp",
+      "recommendation": "blocked"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Recorded. The user is asked for this access. Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait <generated>` to keep waiting.",
+        "status": "blocked"
+      }
+    }
+  },
+  {
+    "step": "bug blocked",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "discovery_access",
+          "run_id": "run_disc",
+          "scope": {
+            "answerLabel": "Answer",
+            "approveLabel": "I've given the access, continue",
+            "declineLabel": "Decline",
+            "missingAccess": "A target for MyApp",
+            "projectTaskId": "ptask_disc"
+          },
+          "status": "pending",
+          "task_id": "task_disc",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [
+              "one",
+              "two"
+            ],
+            "bug": true,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "missingAccess": "A target for MyApp",
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "approvalId": "<generated>",
+            "message": "Discovery · Needs you · Missing access\nMissing access: A target for MyApp\nAsked for: one; two\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.\nThe failure could not be reproduced without that access.",
+            "projectTaskId": "ptask_disc",
+            "status": "blocked"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "discovery_access",
+            "approvalId": "<generated>",
+            "detail": "The agent needs: A target for MyApp\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.",
+            "runId": "run_disc",
+            "scope": {
+              "answerLabel": "Answer",
+              "approveLabel": "I've given the access, continue",
+              "declineLabel": "Decline",
+              "missingAccess": "A target for MyApp",
+              "projectTaskId": "ptask_disc"
+            },
+            "severity": "normal",
+            "title": "The agent needs access to continue"
+          },
+          "run_id": "run_disc",
+          "type": "approval.requested",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "needs_action"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed",
+      "reproduction": {
+        "command": "tail -n 3 app.log",
+        "how": "investigate",
+        "observed": "capture failed",
+        "target": " MyApp on Mac Studio "
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. Continue into implementation.",
+        "status": "proceed"
+      }
+    }
+  },
+  {
+    "step": "bug reproduced",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": true,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [],
+            "packages": [],
+            "recommendation": "proceed",
+            "reproduction": {
+              "after": null,
+              "before": "capture failed",
+              "command": "tail -n 3 app.log",
+              "how": "investigate",
+              "provedAt": null,
+              "target": "MyApp on Mac Studio"
+            },
+            "risks": [],
+            "status": "proceed",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Discovery · Implementing\nReproduced with an investigate run on MyApp on Mac Studio: tail -n 3 app.log\nInspected: Webhook dispatcher; Retry tests",
+            "projectTaskId": "ptask_disc",
+            "status": "proceed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "queued"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed",
+      "reproduction": {
+        "command": "pnpm test",
+        "how": "test",
+        "observed": "1 failing",
+        "target": ""
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. Continue into implementation.",
+        "status": "proceed"
+      }
+    }
+  },
+  {
+    "step": "bug reproduced by a test",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": true,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [],
+            "packages": [],
+            "recommendation": "proceed",
+            "reproduction": {
+              "after": null,
+              "before": "1 failing",
+              "command": "pnpm test",
+              "how": "test",
+              "provedAt": null,
+              "target": null
+            },
+            "risks": [],
+            "status": "proceed",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Discovery · Implementing\nReproduced with a test that fails before the change: pnpm test\nInspected: Webhook dispatcher; Retry tests",
+            "projectTaskId": "ptask_disc",
+            "status": "proceed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "queued"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed",
+      "reproduction": {
+        "command": "autopilot tool x",
+        "how": "tool",
+        "observed": "error"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. Continue into implementation.",
+        "status": "proceed"
+      }
+    }
+  },
+  {
+    "step": "bug labelled on its tracker",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": true,
+            "choice": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [
+              "Webhook dispatcher",
+              "Retry tests"
+            ],
+            "missingAccess": null,
+            "options": [],
+            "packages": [],
+            "recommendation": "proceed",
+            "reproduction": {
+              "after": null,
+              "before": "error",
+              "command": "autopilot tool x",
+              "how": "tool",
+              "provedAt": null,
+              "target": null
+            },
+            "risks": [],
+            "status": "proceed",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Discovery · Implementing\nReproduced with a tool call: autopilot tool x\nInspected: Webhook dispatcher; Retry tests",
+            "projectTaskId": "ptask_disc",
+            "status": "proceed"
+          },
+          "run_id": null,
+          "type": "discovery.recorded",
+          "workstream_id": "ws_disc"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "queued"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery is already recorded (Implementing). It is recorded once per run.",
+      "ok": false
+    }
+  }
+]
