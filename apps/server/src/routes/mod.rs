@@ -18,6 +18,7 @@ mod investigations;
 mod mcp;
 mod memory;
 mod note_captures;
+mod planning;
 mod project_mcps;
 mod project_notes;
 mod project_tasks;
@@ -29,6 +30,7 @@ mod runtimes;
 mod settings;
 mod stages;
 mod stream;
+mod supervisor;
 mod terminals;
 mod tools;
 mod usage;
@@ -61,6 +63,7 @@ pub fn router() -> Router<AppState> {
         .merge(mcp::routes())
         .merge(memory::routes())
         .merge(note_captures::routes())
+        .merge(planning::routes())
         .merge(project_mcps::routes())
         .merge(project_notes::routes())
         .merge(project_tasks::routes())
@@ -71,6 +74,7 @@ pub fn router() -> Router<AppState> {
         .merge(runtimes::routes())
         .merge(settings::routes())
         .merge(stages::routes())
+        .merge(supervisor::routes())
         .merge(terminals::routes())
         .merge(tools::routes())
         .merge(usage::routes())

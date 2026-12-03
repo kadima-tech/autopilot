@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChatRef, ChatTurnState } from "@autopilot/contracts";
+import type { ChatRef } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import { PLANNING_SURFACES, planningChatRef, type PlanningService } from "../../planning";
 import type { CommandService } from "../../commands";
@@ -65,10 +65,5 @@ export class PlanningChatHandler implements ChatHandler {
       return (await this.planning.decideRefinement(ref.id, input.targetId, apply ? "approve" : "reject", input.ids)) as ChatResult;
     }
     throw new ChatError(`A ${ref.surface} chat has no ${input.widget} decisions.`);
-  }
-
-  async project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }) {
-    const view = await this.planning.chatEntries(ref, { before: page.before, limit: page.limit });
-    return { entries: view.entries, hasOlder: view.hasOlder };
   }
 }

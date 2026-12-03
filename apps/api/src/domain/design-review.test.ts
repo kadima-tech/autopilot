@@ -594,17 +594,6 @@ test("a studio message is stored with its turn and rendered once before the resp
     "the note carries the send time",
   );
 
-  // A late response row is after the message, and the derived note does not
-  // show a second copy of it beside the stored event.
-  await store.appendChat({ surface: "design", id: review.id }, turn.id, "agent.message", { text: "Reworked the options." });
-  const handler = new DesignChatHandler(db, store, commands, () => null, agent);
-  const projected = await handler.project({ surface: "design", id: review.id }, { limit: 200, turn: null });
-  assert.equal(projected.entries.filter((entry) => entry.text === text).length, 1);
-  assert.ok(
-    projected.entries.findIndex((entry) => entry.text === text) <
-      projected.entries.findIndex((entry) => entry.text === "Reworked the options."),
-  );
-
   const refused = await commands.execute({
     type: "design.message.send",
     payload: { reviewId: review.id, text: "A second message while the first turn is still running." },
@@ -1038,10 +1027,10 @@ test("a design run's script waits on the same tool approval as an engineering ru
   assert.deepEqual(row, { workstream_id: null, review_id: reviewId, run_id: lease?.runId });
 
   // The card is in the design conversation, decided there like a workstream's.
-  const handler = new DesignChatHandler(db, store, commands, () => null, agent);
+  const handler = new DesignChatHandler(db, commands, () => null, agent);
   const ref = { surface: "design" as const, id: reviewId };
-  const card = (await handler.project(ref, { limit: 50, turn: null })).entries.find((entry) => entry.widget?.type === "approval");
-  assert.equal((card?.widget?.data as any)?.approvalId, approvalId);
+  const card = await db.one<Row>(`select payload from events where chat_surface = 'design' and chat_id = $1 and type = 'approval.requested'`, [reviewId]);
+  assert.equal(card?.payload.approvalId, approvalId);
   await handler.decide(ref, { widget: "approval", targetId: approvalId, decision: "approved" } as any);
   assert.deepEqual((await commands.toolApprovalStatus({ token, approvalId })).result, { decision: "allow", note: undefined });
 

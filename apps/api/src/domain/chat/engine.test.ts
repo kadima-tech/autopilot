@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { storedChat } from "../testing";
 import Fastify from "fastify";
 import type { ChatRef } from "@autopilot/contracts";
-import { registerChatRoutes } from "../../chat-routes";
 import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { registerPlanningRoutes } from "../../planning-routes";
 import { registerRoutes } from "../../routes";
@@ -12,6 +12,7 @@ import { PlanningService } from "../planning";
 import { EventStore, type StreamMessage } from "../store";
 import { createChatEngine, type ChatRuntime } from "./create-engine";
 import { ChatError } from "./engine";
+import { CHAT_SPECS } from "./specs";
 
 type Row = Record<string, any>;
 
@@ -87,9 +88,9 @@ test("a PM message sent during a turn is held as pending; stop holds it and an e
   assert.ok(f.calls.includes(`cancelPlanningRun:${stopped.turnId}`));
   assert.equal((await f.db.one(`select status from chat_turns where id = $1`, [stopped.turnId]))?.status, "cancelled");
   assert.deepEqual(await f.engine.stop(f.pm), { stopped: false });
-  assert.equal((await f.engine.view(f.pm)).pending.length, 1, "a stopped turn holds the queued message");
+  assert.equal((await storedChat(f.db, f.engine, f.pm)).pending.length, 1, "a stopped turn holds the queued message");
   await f.engine.deliverPending(f.pm);
-  const view = await f.engine.view(f.pm);
+  const view = await storedChat(f.db, f.engine, f.pm);
   assert.equal(view.pending.length, 0);
   assert.equal(view.turn?.status, "queued");
   assert.ok(f.hints.some((hint) => hint.surface === "planning" && hint.id === f.conversation.id));
@@ -108,18 +109,17 @@ test("workstream: a follow-up starts a run, a busy turn queues the message, inte
 
   const queued = await f.engine.send(ref, { text: "Also docs", requestKey: "w2" });
   assert.equal(queued.queued, true);
-  assert.equal((await f.engine.view(ref)).pending.map((message) => message.text).join(), "Also docs", "the queued message waits above the composer");
+  assert.equal((await storedChat(f.db, f.engine, ref)).pending.map((message) => message.text).join(), "Also docs", "the queued message waits above the composer");
   assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Also docs'`), 0, "and is not in the transcript yet");
   const interrupted = await f.engine.send(ref, { text: "Now", requestKey: "w3", interrupt: true });
   assert.equal(interrupted.queued, false, "a steer goes out as soon as the run it stopped is gone");
   assert.equal((await f.db.one(`select status from runs where id = $1`, [run!.id]))?.status, "cancelled");
   assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Now'`), 1);
-  assert.deepEqual((await f.engine.view(ref)).pending.map((message) => message.text), ["Also docs"], "the queued message still waits");
+  assert.deepEqual((await storedChat(f.db, f.engine, ref)).pending.map((message) => message.text), ["Also docs"], "the queued message still waits");
 
-  const view = await f.engine.view(ref);
-  assert.equal(view.spec.surface, "workstream");
+  const view = await storedChat(f.db, f.engine, ref);
   assert.notEqual(view.turn?.id, run!.id, "the steer started the next run");
-  assert.ok(view.entries.some((entry) => entry.text === "Add tests"));
+  assert.ok(view.messages.some((entry) => entry.text === "Add tests"));
 
   await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "w4", adapter: "codex" }), /keeps its harness/);
   await assert.rejects(f.engine.send({ surface: "workstream", id: "missing" }, { text: "x", requestKey: "w5" }), (err: unknown) => err instanceof ChatError && err.status === 404);
@@ -151,9 +151,9 @@ test("design: a busy review refuses a reply, stop cancels the stage without bloc
   // A design run's tool approvals are decided here, but only this review's.
   await assert.rejects(f.engine.decide(ref, { widget: "approval", targetId: "x", decision: "approved" }), /Approval not found in this design/);
   await assert.rejects(f.engine.send(ref, { text: "x", requestKey: "img", attachments: [{}] }), /not a supported image type/);
-  const view = await f.engine.view(ref);
+  const view = await storedChat(f.db, f.engine, ref);
   assert.equal(view.turn?.status, "cancelled");
-  assert.equal(view.spec.output?.file, "design-artifact.json");
+  assert.equal(CHAT_SPECS.design.output?.file, "design-artifact.json");
 });
 
 test("decide: workstream approvals and PM actions go through their existing paths and stay scoped to the chat", async (t) => {
@@ -188,7 +188,6 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });
   registerPlanningRoutes(app, f.planning, f.engine);
-  registerChatRoutes(app, { engine: f.engine });
   t.after(() => app.close());
   const command = (type: string, payload: unknown) => app.inject({ method: "POST", url: "/api/commands", payload: { type, payload } });
 
@@ -206,11 +205,8 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
   assert.equal((await command("chat.pending.remove", { ref: f.pm, id: pendingId })).json().result.removed, true);
   assert.match((await command("chat.pending.remove", { ref: f.pm, id: pendingId })).json().error, /removed/);
 
-  const view = (await app.inject({ method: "GET", url: `/api/chat/planning/${f.conversation.id}` })).json();
-  assert.equal(view.turn.id, turnId);
-  assert.equal(view.turn.status, "queued");
-  assert.equal(view.spec.surface, "planning");
-  assert.equal((await app.inject({ method: "GET", url: `/api/chat/breakout/${f.conversation.id}` })).statusCode, 404);
+  const turn = await f.db.one<{ id: string; status: string }>(`select id, status from chat_turns where conversation_id = $1 order by created_at desc, id desc limit 1`, [f.conversation.id]);
+  assert.deepEqual([turn?.id, turn?.status], [turnId, "queued"]);
 
   assert.equal((await command("chat.stop", { ref: f.pm })).json().result.stopped, true);
   const alias = await app.inject({ method: "POST", url: `/api/planning/conversations/${f.conversation.id}/messages`, payload: { text: "Via alias", requestId: "alias-1" } });
@@ -237,10 +233,10 @@ test("a harness chosen for a chat is kept, shown in its view and runs every turn
   const turnAdapter = async (turnId: unknown) =>
     (await f.db.one<Row>(`select adapter from chat_turns where id = $1`, [turnId]))?.adapter;
 
-  assert.equal((await f.engine.view(f.pm)).harness, null, "no choice: the default routing");
+  assert.equal((await storedChat(f.db, f.engine, f.pm)).harness, null, "no choice: the default routing");
   await f.engine.selectHarness(f.pm, { adapter: "claude", model: null });
   assert.ok(f.hints.some((hint) => hint.id === f.pm.id), "every client is told the chat changed");
-  assert.deepEqual((await f.engine.view(f.pm)).harness, { adapter: "claude", profileId: null, model: null });
+  assert.deepEqual((await storedChat(f.db, f.engine, f.pm)).harness, { adapter: "claude", profileId: null, model: null });
 
   // Turn after turn, a message that names no harness runs on the choice.
   const first = await f.engine.send(f.pm, { text: "One", requestKey: "h1" });
@@ -249,23 +245,23 @@ test("a harness chosen for a chat is kept, shown in its view and runs every turn
   const second = await f.engine.send(f.pm, { text: "Two", requestKey: "h2" });
   assert.equal(await turnAdapter(second.turnId), "claude");
   await f.engine.stop(f.pm);
-  assert.deepEqual((await f.engine.view(f.pm)).harness?.adapter, "claude", "finishing turns keeps it");
+  assert.deepEqual((await storedChat(f.db, f.engine, f.pm)).harness?.adapter, "claude", "finishing turns keeps it");
 
   // A choice nothing can run is kept and refuses the send instead of rerouting it.
   await f.engine.selectHarness(f.pm, { adapter: "grok" });
   await assert.rejects(f.engine.send(f.pm, { text: "Three", requestKey: "h3" }));
   assert.equal(await count(f.db, `select 1 from chat_turns where conversation_id = $1`, [f.conversation.id]), 2);
-  assert.equal((await f.engine.view(f.pm)).harness?.adapter, "grok");
+  assert.equal((await storedChat(f.db, f.engine, f.pm)).harness?.adapter, "grok");
 
   // No adapter returns the chat to its default routing.
   await f.engine.selectHarness(f.pm, { adapter: null });
-  assert.equal((await f.engine.view(f.pm)).harness, null);
+  assert.equal((await storedChat(f.db, f.engine, f.pm)).harness, null);
   const third = await f.engine.send(f.pm, { text: "Four", requestKey: "h4" });
   assert.ok(third.turnId);
 
   // Another chat keeps its own routing.
   const other = await f.planning.create("p1");
-  assert.equal((await f.engine.view({ surface: "planning", id: other.id })).harness, null);
+  assert.equal((await storedChat(f.db, f.engine, { surface: "planning", id: other.id })).harness, null);
 });
 
 test("the canvas design agent runs on the harness chosen in its composer, over the project's PM harness", async (t) => {
@@ -273,10 +269,10 @@ test("the canvas design agent runs on the harness chosen in its composer, over t
   await f.db.rows(`update projects set configuration = jsonb_set(configuration, '{planning}', '{"adapter":"dsh"}'::jsonb) where id = 'p1'`);
   const canvas = await f.planning.openCanvas("p1", "Design canvas");
   const ref = { surface: "canvas", id: canvas.id } as ChatRef;
-  assert.equal((await f.engine.view(ref)).spec.composer.harnessPicker, true);
+  assert.equal(CHAT_SPECS[ref.surface].composer.harnessPicker, true);
   await assert.rejects(f.engine.send(ref, { text: "Map the app", requestKey: "c0" }), /dsh/, "the PM harness is offline");
   await f.engine.selectHarness(ref, { adapter: "claude", model: null });
-  assert.deepEqual((await f.engine.view(ref)).harness, { adapter: "claude", profileId: null, model: null });
+  assert.deepEqual((await storedChat(f.db, f.engine, ref)).harness, { adapter: "claude", profileId: null, model: null });
   const sent = await f.engine.send(ref, { text: "Map the app", requestKey: "c1" });
   assert.deepEqual(await f.db.one(`select adapter, surface from chat_turns where id = $1`, [sent.turnId]), { adapter: "claude", surface: "canvas" });
   // The conversation it once ran in as a breakout is not this chat.
@@ -288,15 +284,5 @@ test("the canvas design agent runs on the harness chosen in its composer, over t
 test("a chat that keeps its harness refuses a harness choice", async (t) => {
   const f = await fixture(t);
   await assert.rejects(f.engine.selectHarness({ surface: "workstream", id: "ws1" }, { adapter: "claude" }), ChatError);
-  assert.equal((await f.engine.view({ surface: "workstream", id: "ws1" })).harness, null);
-});
-
-test("a workstream chat says the workstream version its page holds; other chats do not", async (t) => {
-  const f = await fixture(t);
-  await f.store.append("ws1", [{ type: "workstream.created", payload: { projectId: "p1", title: "Work", goal: "", branch: "b1", baseBranch: "main", repoId: "repo_1" } }]);
-  const stored = Number((await f.db.one<Row>(`select version from workstreams where id = 'ws1'`))?.version);
-  assert.ok(stored > 0);
-  const view = await f.engine.view({ surface: "workstream", id: "ws1" });
-  assert.equal(view.version, stored);
-  assert.equal((await f.engine.view(f.pm)).version, undefined);
+  assert.equal((await storedChat(f.db, f.engine, { surface: "workstream", id: "ws1" })).harness, null);
 });

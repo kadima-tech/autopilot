@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { CHAT_AGENT_STREAM_TYPES, INTENT_ACTIVITY_TYPES, chatDelivery, chatEntriesFromEvents, deliveryNote, planningProjection, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ToolRole, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, type LeaseGitForgeWorkspace, leaseChat } from "@autopilot/contracts";
+import { CHAT_AGENT_STREAM_TYPES, chatDelivery, deliveryNote, BreakoutOpenSchema, BreakoutReturnSchema, ImageAttachmentInput, MAX_ATTACHMENTS, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE, PlanningActionSchema, PlanningFocusSchema, PlanningSettingsSchema, RefineNoteProposalSchema, projectHarnessPolicy, projectHarnessAccount, withDesignDecision, wrapPlanningContext, PM_REPORT_EVENT, type PlanningSettings, type PlanningDetail, type PlanningActionInput, type PlanningBreakout, type PlanningConversationKind, type ToolRole, type ChatDelivery, type ChatRef, type ChatStoredEvent, type ControlToWorker, type NoteRefinementSession, type WorkerToControl, type LeaseGitForgeWorkspace, leaseChat } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { toIso } from "../db";
 import type { CommandResult, CommandService } from "./commands";
@@ -1083,31 +1083,6 @@ export class PlanningService {
       : [];
     const kind = conversationKind(c.kind);
     return {plan:await this.plan(c.project_id),hasMoreEvents,conversation:{id,projectId:c.project_id,title:c.title,updatedAt:toIso(c.updated_at)!,kind}, events:events.map(e=>({seq:Number(e.seq),turnId:e.turn_id,type:e.type,payload:object(e.payload),createdAt:toIso(e.created_at)!})),actions:actions.map(a=>({id:a.id,conversationId:id,action:object(a.action),reason:a.reason,status:a.status,result:a.result?object(a.result):null,createdAt:toIso(a.created_at)!,actor:a.actor_id?{kind:a.actor_kind==="mcp"?"mcp" as const:"system" as const,id:String(a.actor_id),name:String(a.actor_name??a.actor_id)}:null})),refinements,turn:turn as PlanningDetail["turn"],settings:await this.settings(c.project_id),breakout,breakouts};
-  }
-  /**
-   * The conversation as chat entries, from the full stored stream. The cards
-   * (actions, refinements, breakouts) come from the same records `detail`
-   * reads, so both views agree on what is live.
-   */
-  async chatEntries(ref: ChatRef, options: { before?: number; limit?: number } = {}) {
-    const c = await this.conversation(ref.id);
-    if (planningChatRef(ref.id, c.kind).surface !== ref.surface) throw new Error("Conversation not found");
-    const [page, detail] = await Promise.all([
-      this.store.readChat(ref, { ...options, alignActivity: INTENT_ACTIVITY_TYPES }),
-      this.detail(ref.id),
-    ]);
-    const entries = chatEntriesFromEvents(
-      planningProjection({
-        actions: detail.actions,
-        refinements: detail.refinements ?? [],
-        breakout: detail.breakout,
-        breakouts: detail.breakouts ?? [],
-        latestPage: options.before === undefined,
-      }),
-      page.events,
-      { live: options.before === undefined && detail.turn?.status === "running" },
-    );
-    return { entries: await this.threads.withThreads(entries), hasOlder: page.hasMore, turn: detail.turn };
   }
   /**
    * Start a PM or breakout turn for a user message. `delivery` is set when the

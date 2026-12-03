@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { storedChat } from "./testing";
+import { CHAT_SPECS } from "./chat/specs";
 import Fastify from "fastify";
-import { InitiativeOperationSchema, SUPERVISOR_ID, SUPERVISOR_INITIATIVE_SUMMARY_MAX, type SupervisorOverview } from "@autopilot/contracts";
+import { InitiativeOperationSchema, SUPERVISOR_ID, SUPERVISOR_INITIATIVE_SUMMARY_MAX } from "@autopilot/contracts";
 import { applyInitiativeOperation } from "./initiatives";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 import { registerSupervisorRoutes } from "../supervisor-routes";
-import { registerChatRoutes } from "../chat-routes";
 import { registerAuth } from "./auth";
 import { CommandService } from "./commands";
 import { PlanningService } from "./planning";
@@ -62,9 +63,9 @@ test("overview reuses PM sources, keeps overlapping conditions, counts each proj
 test("portfolio conversation never executes or broadcasts an unscoped instruction", async t => {
   const f = await fixture(t);
   await f.engine.send(f.ref, {text: "Merge all projects", requestKey: "portfolio"});
-  const view = await f.engine.view(f.ref);
-  assert.equal(view.entries.filter(e=>e.kind==="text").length, 2);
-  assert.match(view.entries.find(e=>e.role==="agent")!.text!, /do not broadcast instructions/);
+  const view = await storedChat(f.db, f.engine, f.ref);
+  assert.equal(view.messages.length, 2);
+  assert.match(view.messages.find(e=>e.role==="agent")!.text!, /do not broadcast instructions/);
   assert.equal((await f.db.rows(`select id from chat_turns`)).length, 0);
   assert.equal((await f.supervisor.overview()).delegations.length, 0);
 });
@@ -109,9 +110,7 @@ test("deleted projects disappear from portfolio, retained history and dispatch",
   const overview = await f.supervisor.overview();
   assert.ok(!overview.projects.some(p=>p.id==="two"));
   assert.equal(overview.delegations.length, 0);
-  assert.equal((await f.engine.view(f.ref)).entries.filter(e=>e.kind==="text").length, 0);
   await assert.rejects(f.engine.send(f.ref, {text:"Investigate",requestKey:"new",supervisorTarget:{projectId:"two"}}), /no longer available/);
-  await assert.rejects(f.engine.view({surface:"supervisor",id:"other-user"}), /not found/);
 });
 
 test("portfolio routes require the operator, not an agent tool token", async t => {
@@ -120,12 +119,9 @@ test("portfolio routes require the operator, not an agent tool token", async t =
   t.after(() => app.close());
   registerAuth(app, {apiToken:"operator-token-at-least-24-characters",workerToken:"worker-token-at-least-24-characters"});
   registerSupervisorRoutes(app, f.supervisor, f.engine);
-  registerChatRoutes(app, {engine:f.engine});
-  for (const path of ["/api/supervisor",`/api/chat/supervisor/${SUPERVISOR_ID}`]) {
-    assert.equal((await app.inject({method:"GET",url:path})).statusCode, 401);
-    assert.equal((await app.inject({method:"GET",url:path,headers:{authorization:"Bearer worker-token-at-least-24-characters"}})).statusCode, 401);
-    assert.equal((await app.inject({method:"GET",url:path,headers:{authorization:"Bearer operator-token-at-least-24-characters"}})).statusCode, 200);
-  }
+  const payload={text:"Reply",requestKey:"auth"};
+  assert.equal((await app.inject({method:"POST",url:"/api/supervisor/messages",payload})).statusCode, 401);
+  assert.equal((await app.inject({method:"POST",url:"/api/supervisor/messages",headers:{authorization:"Bearer worker-token-at-least-24-characters"},payload})).statusCode, 401);
   const response = await app.inject({method:"POST",url:"/api/supervisor/messages",headers:{authorization:"Bearer operator-token-at-least-24-characters"},payload:{text:"Reply",requestKey:"bad",sourceSeq:42}});
   assert.equal(response.statusCode, 400);
 });
@@ -153,8 +149,8 @@ test("a supervisor-capable runtime answers portfolio questions without project t
   await f.supervisor.agent.onEvent("runtime",{...fence,event:{type:"action.proposed",payload:{action:{type:"merge"}}}});
   assert.equal((await f.db.rows(`select id from planning_actions`)).length,0);
   await f.supervisor.agent.onComplete("runtime",{...fence,status:"completed",summary:"Atlas is blocked; its PM reports missing credentials. Beacon needs a decision about failed tests."});
-  const view = await f.engine.view(f.ref);
-  assert.match(view.entries.find(e=>e.role==="agent")!.text!,/Atlas is blocked/);
+  const view = await storedChat(f.db, f.engine, f.ref);
+  assert.match(view.messages.find(e=>e.role==="agent")!.text!,/Atlas is blocked/);
   assert.equal(view.turn?.status,"completed");
 });
 
@@ -171,31 +167,25 @@ test("the Head of Product chat shows the agent working from the moment the quest
   await send("agent.thinking",{text:"Atlas looks stuck"});
   await send("agent.message",{text:"Unchecked draft"});
 
-  const live = await f.engine.view(f.ref);
+  const live = await storedChat(f.db, f.engine, f.ref);
   assert.equal(live.turn?.status,"running");
-  const question = live.entries.find(e=>e.role==="user")!;
+  const question = live.messages.find(e=>e.role==="user")!;
   assert.equal(question.turnId,queued.turnId,"the question carries its turn, so elapsed time starts when it was sent");
-  const activity = live.entries.find(e=>e.kind==="activity")!;
-  assert.equal(activity.turnId,queued.turnId);
-  assert.equal(activity.activity!.live,true);
-  assert.deepEqual(activity.activity!.entries.map(e=>e.widget!.data),[
-    {message:"Reading the portfolio"},
-    {name:"shell",ok:true,status:"completed",content:"withheld",callId:"c1",durationMs:40,exitCode:0},
-  ]);
-  assert.doesNotMatch(JSON.stringify(live.entries),/portfolio\.json|secret|Atlas looks stuck|Unchecked draft/);
+  // The Rust page folds these into the turn's intent-only activity.
+  const work = await f.db.rows<any>(`select type,turn_id from events where chat_surface='supervisor' and chat_id=$1 and type in ('agent.progress','tool.call') order by seq`,[f.ref.id]);
+  assert.ok(work.length>0 && work.every(row=>row.turn_id===queued.turnId));
 
   await f.supervisor.agent.onComplete("runtime",{...fence,status:"completed",summary:"Atlas is blocked."});
-  const done = await f.engine.view(f.ref);
-  assert.deepEqual(done.entries.filter(e=>e.kind!=="widget").map(e=>e.kind==="activity"?"activity":e.text),["Where are we?","activity","Atlas is blocked."]);
-  assert.equal(done.entries.find(e=>e.kind==="activity")!.activity!.live,false);
+  const done = await storedChat(f.db, f.engine, f.ref);
+  assert.deepEqual(done.messages.filter(e=>e.final&&e.text).map(e=>e.text),["Where are we?","Atlas is blocked."]);
 });
 
 test("the Head of Product runs on the harness and model chosen in its composer", async t => {
   const f = await fixture(t);
   await f.db.rows(`update runtimes set capabilities='{"adapters":["codex","claude"],"supervisorChat":true}'::jsonb where id='runtime'`);
-  assert.equal((await f.engine.view(f.ref)).spec.composer.harnessPicker, true);
+  assert.equal(CHAT_SPECS.supervisor.composer.harnessPicker, true);
   await f.engine.selectHarness(f.ref, {adapter:"claude",model:"claude-opus-4-1"});
-  assert.deepEqual((await f.engine.view(f.ref)).harness, {adapter:"claude",profileId:null,model:"claude-opus-4-1"});
+  assert.deepEqual((await storedChat(f.db, f.engine, f.ref)).harness, {adapter:"claude",profileId:null,model:"claude-opus-4-1"});
   const queued = await f.engine.send(f.ref, {text:"Where are we?",requestKey:"chosen"});
   const turn = (await f.db.one<any>(`select adapter,model from chat_turns where id=$1`,[queued.turnId]))!;
   assert.deepEqual({adapter:turn.adapter,model:turn.model},{adapter:"claude",model:"claude/claude-opus-4-1"});
@@ -212,7 +202,7 @@ test("a chosen Head of Product harness that cannot run refuses the send instead 
   await f.engine.selectHarness(f.ref, {adapter:"grok"});
   await assert.rejects(f.engine.send(f.ref, {text:"Where are we?",requestKey:"unavailable"}), /grok/);
   assert.equal((await f.db.rows(`select id from chat_turns`)).length,0);
-  assert.equal((await f.engine.view(f.ref)).entries.filter(e=>e.kind==="text").length,0);
+  assert.equal((await storedChat(f.db, f.engine, f.ref)).messages.length,0);
   // Back to the default routing, the turn runs again.
   await f.engine.selectHarness(f.ref, {adapter:null});
   const queued = await f.engine.send(f.ref, {text:"Where are we?",requestKey:"default"});
@@ -226,8 +216,8 @@ test("supervisor answer is withheld when its project visibility changes mid-turn
   const lease = (await f.supervisor.agent.claimNext("runtime",["codex"]))!;
   await f.db.rows(`delete from projects where id='two'`);
   await f.supervisor.agent.onComplete("runtime",{runId:lease.runId,leaseId:lease.leaseId,epoch:lease.epoch,status:"completed",summary:"Private Beacon details"});
-  const view = await f.engine.view(f.ref);
-  assert.doesNotMatch(JSON.stringify(view.entries),/Private Beacon/);
+  const view = await storedChat(f.db, f.engine, f.ref);
+  assert.doesNotMatch(JSON.stringify(view.messages),/Private Beacon/);
   assert.equal(view.turn?.status,"failed");
 });
 

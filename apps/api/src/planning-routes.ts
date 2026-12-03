@@ -22,7 +22,6 @@ export function registerPlanningRoutes(app: FastifyInstance, planning: PlanningS
     return {ok:true,conversation:await planning.openCanvas(req.params.projectId,body.title,body.designTaskId,body.fresh)};
   }));
   app.put<{Params:{projectId:string}}>("/api/projects/:projectId/planning/settings",(req,reply)=>respond(reply,async()=>({ok:true,settings:await planning.saveSettings(req.params.projectId,req.body)})));
-  app.get<{Params:{id:string};Querystring:{before?:string}}>("/api/planning/conversations/:id",(req,reply)=>respond(reply,()=>planning.detail(req.params.id,req.query.before?z.coerce.number().int().positive().parse(req.query.before):undefined)));
   /** Open one focused breakout from a PM conversation; the link is recorded there. */
   app.post<{Params:{id:string}}>("/api/planning/conversations/:id/breakouts",(req,reply)=>respond(reply,async()=>({ok:true,breakout:await planning.openBreakout(req.params.id,req.body)})));
   /** Start a refinement working session (a breakout holding the notes and their drafts). Creates no ticket. */

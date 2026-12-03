@@ -3,7 +3,6 @@ import test from "node:test";
 import { chatEntriesFromWorkstreamEvents } from "@autopilot/contracts";
 import { CommandService } from "./commands";
 import { PAUSE_ATTENTION_DETAIL } from "./projector";
-import { turnState } from "./chat/engine";
 import { SUPERSEDED_PAUSE_REASON } from "./run-pause";
 import { MAX_AUTO_CONTINUES, RESET_GRACE_MS } from "./usage-limit";
 import { EventStore } from "./store";
@@ -288,9 +287,6 @@ test("one limit hit is one message: repeated polls before the reset add none", a
     // The one message names the limit, its reset and what happens next.
     assert.match(reason, /^Paused on the 5-hour limit \(resets \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\)\. /);
     assert.match(reason, autoContinue ? /Continues automatically at / : /waits for you to resume it\.$/);
-
-    // The turn under the transcript does not repeat the harness's raw failure text.
-    assert.equal(turnState((await f.run("run_1"))!)!.error, null);
 
     // A pause that waits for the user leaves one decision, which does not restate the pause.
     const attention = await f.db.rows<Row>(`select title, detail from attention_items where run_id = 'run_1'`);

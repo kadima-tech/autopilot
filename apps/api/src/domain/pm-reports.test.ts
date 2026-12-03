@@ -118,11 +118,9 @@ test("reports survive a reload and render as report widgets", async (t) => {
   const [row] = await f.reports();
   const reloaded = f.planning();
   const detail = await reloaded.detail(row.chat_id);
-  assert.ok(detail.events.some((event) => event.type === "pm.report"));
-  const chat = await reloaded.chatEntries({ surface: "planning", id: row.chat_id });
-  const widgets = chat.entries.filter((entry) => entry.widget?.type === "pm.report");
-  assert.equal(widgets.length, 1);
-  const report = (widgets[0]!.widget!.data as any).report;
+  const reports = detail.events.filter((event) => event.type === "pm.report");
+  assert.equal(reports.length, 1);
+  const report = reports[0]!.payload as any;
   assert.equal(report.terse, false);
   assert.match(report.happened, /2 files changed/);
   assert.deepEqual(report.escalated.map((step: any) => step.operation), ["review_change", "merge"]);

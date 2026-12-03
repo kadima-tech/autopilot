@@ -465,15 +465,6 @@ test('PM turns keep the full agent stream while the PM transcript reads one answ
  assert.deepEqual(detail.events.filter(e=>e.type==='agent.message').map(e=>e.payload.text),['Draft, finished']);
  assert.ok(!detail.events.some(e=>e.type==='agent.thinking'||e.type==='tool.call'),'the PM detail shows no raw stream');
  assert.equal(detail.events.find(e=>e.type==='agent.progress')?.payload.message,'Reviewing project context');
- const chat=await f.service.chatEntries({surface:'planning',id:f.conversation.id});
- assert.deepEqual(chat.entries.filter(e=>e.eventType==='agent.message').map(e=>e.text),['Draft, finished']);
- const activity=chat.entries.find(e=>e.kind==='activity')!.activity!;
- assert.deepEqual(activity.entries.map(e=>e.widget!.data),[
-  {name:'bash',ok:true,status:'completed',content:'withheld'},
-  {message:'Reviewing project context'},
- ],'the PM chat shows the call and its intent, never the command or its output');
- assert.doesNotMatch(JSON.stringify(chat.entries),/autopilot planning context|Considering the board/);
- await assert.rejects(f.service.chatEntries({surface:'breakout',id:f.conversation.id}),/not found/);
  await f.service.handle('rt',{type:'planning.complete',runId:f.lease.runId,leaseId:f.lease.leaseId,epoch:f.lease.epoch,status:'completed',summary:'Summary'});
  assert.equal((await f.db.one<any>(`select count(*)::int as n from events where chat_id=$1 and type='agent.message'`,[f.conversation.id]))?.n,2,'the summary is not added when the turn already answered');
  await f.service.message(f.conversation.id,{text:'Next',requestId:'next'});
@@ -893,8 +884,8 @@ test('a PM reads a page the user links: its fetch goes through the project tool 
  // The card is in the PM conversation and decided there.
  const handler=new PlanningChatHandler(f.db,f.service,()=>null,f.commands);
  const ref={surface:'planning' as const,id:f.conversation.id};
- const card=(await handler.project(ref,{limit:50,turn:null})).entries.find(entry=>entry.widget?.type==='approval');
- assert.equal((card?.widget?.data as any)?.approvalId,approvalId);
+ const card=await f.db.one<any>(`select payload from events where chat_surface='planning' and chat_id=$1 and type='approval.requested'`,[f.conversation.id]);
+ assert.equal(card?.payload.approvalId,approvalId);
  await handler.decide(ref,{widget:'approval',targetId:approvalId,decision:'approved'} as any);
  assert.deepEqual((await f.commands.toolApprovalStatus({token:f.token,approvalId})).result,{decision:'allow',note:undefined});
  assert.deepEqual((await fetchPage()).result,{decision:'allow'},'approved once, the rule holds for the rest of the turn');

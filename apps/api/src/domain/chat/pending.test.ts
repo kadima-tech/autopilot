@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { storedChat } from "../testing";
 import { deliveryNote, type ChatRef } from "@autopilot/contracts";
 import type { Db } from "../../db";
 import { openMemoryDb, seedAccounts } from "../../db/testing";
@@ -72,16 +73,16 @@ test("messages sent during a PM turn are accepted at once, shown pending and del
   const retry = await f.engine.send(f.pm, { text: "Also check the docs", requestKey: "m1" });
   assert.equal(retry.duplicate, true, "a retried send is not recorded twice");
 
-  let view = await f.engine.view(f.pm);
+  let view = await storedChat(f.db, f.engine, f.pm);
   assert.deepEqual(view.pending.map((p) => [p.text, p.mode, p.status]), [["Also check the docs", "queue", "pending"], ["And the changelog", "queue", "pending"]]);
   assert.equal(view.turn?.status, "running", "the running turn is still reported as running");
-  assert.ok(!view.entries.some((e) => e.text === "Also check the docs"), "a pending message is not rendered as delivered");
+  assert.ok(!view.messages.some((e) => e.text === "Also check the docs"), "a pending message is not rendered as delivered");
 
   await complete(f, first);
   // The next message is delivered as its own turn after the first completes,
   // asynchronously: wait for that turn rather than read the view at once.
-  await until(async () => (await f.engine.view(f.pm)).turn?.status === "queued");
-  view = await f.engine.view(f.pm);
+  await until(async () => (await storedChat(f.db, f.engine, f.pm)).turn?.status === "queued");
+  view = await storedChat(f.db, f.engine, f.pm);
   assert.deepEqual(view.pending.map((p) => p.text), ["And the changelog"]);
   assert.equal(view.turn?.status, "queued");
   const second = await lease(f);
@@ -95,9 +96,9 @@ test("messages sent during a PM turn are accepted at once, shown pending and del
   assert.equal(messages[0]!.delivery, null);
   assert.equal(messages[1]!.delivery.mode, "queue");
   assert.ok(Date.parse(messages[1]!.delivery.sentAt) > 0, "the transcript keeps when it was sent");
-  const entry = (await f.engine.view(f.pm)).entries.find((e) => e.text === "Also check the docs");
+  const entry = (await storedChat(f.db, f.engine, f.pm)).messages.find((e) => e.text === "Also check the docs");
   assert.equal(entry?.delivery?.mode, "queue", "the delivered entry says it waited");
-  assert.equal((await f.engine.view(f.pm)).pending.length, 0);
+  assert.equal((await storedChat(f.db, f.engine, f.pm)).pending.length, 0);
 });
 
 test("a steer stops the running turn, is delivered next ahead of queued messages, and tells the PM it is a change of course", async (t) => {
@@ -112,7 +113,7 @@ test("a steer stops the running turn, is delivered next ahead of queued messages
   const stopped = await f.db.one<Row>(`select status, error from chat_turns where id = $1`, [first.runId]);
   assert.equal(stopped?.status, "cancelled");
   assert.equal(stopped?.error, STEER_REASON);
-  const view = await f.engine.view(f.pm);
+  const view = await storedChat(f.db, f.engine, f.pm);
   assert.deepEqual(view.pending.map((p) => [p.text, p.mode]), [["Then summarise", "queue"]], "the queued message keeps waiting");
 
   const steerTurn = await lease(f);
@@ -120,7 +121,7 @@ test("a steer stops the running turn, is delivered next ahead of queued messages
   const objective = String(steerTurn.task.objective);
   assert.match(objective, /"delivery": "steer"/);
   assert.ok(objective.includes(deliveryNote({ mode: "steer", sentAt: "" })!), "the PM is told to acknowledge the change of course");
-  const steerEntry = view.entries.find((e) => e.text === "Stop — focus on Q4 instead");
+  const steerEntry = view.messages.find((e) => e.text === "Stop — focus on Q4 instead");
   assert.equal(steerEntry?.delivery?.mode, "steer", "a steered message is marked differently from a queued one");
 
   await complete(f, steerTurn);
@@ -140,7 +141,7 @@ test("a pending message can be edited, switched between queue and steer, or remo
   assert.equal((edited.pending as Row).text, "Typo here");
   await f.engine.removePending(f.pm, String(b.pendingId));
   await assert.rejects(f.engine.updatePending({ surface: "planning", id: (await f.planning.create("p1", "Other")).id }, String(a.pendingId), { text: "x" }), /not found|removed|delivered/i);
-  assert.deepEqual((await f.engine.view(f.pm)).pending.map((p) => p.text), ["Typo here", "Actually, change course"]);
+  assert.deepEqual((await storedChat(f.db, f.engine, f.pm)).pending.map((p) => p.text), ["Typo here", "Actually, change course"]);
 
   // Switching to steer while the PM works stops the turn and delivers it now.
   await f.engine.updatePending(f.pm, String(c.pendingId), { mode: "steer" });
@@ -153,15 +154,15 @@ test("a pending message can be edited, switched between queue and steer, or remo
   const messages = await userMessages(f.db, f.conversation.id);
   assert.deepEqual(messages.map((m) => m.text), ["Start", "Actually, change course"]);
   assert.ok(!messages.some((m) => m.text === "Drop me"), "a removed message is never delivered");
-  assert.deepEqual((await f.engine.view(f.pm)).pending.map((p) => [p.text, p.mode]), [["Typo here", "queue"]]);
+  assert.deepEqual((await storedChat(f.db, f.engine, f.pm)).pending.map((p) => [p.text, p.mode]), [["Typo here", "queue"]]);
 
   // A steer that could not be delivered stays a steer until the user switches it back.
   await f.db.rows(`update runtimes set status = 'offline'`);
   const stuck = await f.engine.send(f.pm, { text: "Steer that fails", requestKey: "e4", mode: "steer" });
-  const failed = (await f.engine.view(f.pm)).pending.find((p) => p.id === stuck.pendingId);
+  const failed = (await storedChat(f.db, f.engine, f.pm)).pending.find((p) => p.id === stuck.pendingId);
   assert.deepEqual([failed?.mode, failed?.status], ["steer", "failed"]);
   await f.engine.updatePending(f.pm, String(stuck.pendingId), { mode: "queue" });
-  const switched = (await f.engine.view(f.pm)).pending.find((p) => p.id === stuck.pendingId);
+  const switched = (await storedChat(f.db, f.engine, f.pm)).pending.find((p) => p.id === stuck.pendingId);
   assert.deepEqual([switched?.mode, switched?.status], ["queue", "failed"], "switching mode never promotes or retries silently");
 });
 
@@ -172,7 +173,7 @@ test("a reload or restart keeps pending messages, and delivers the ones waiting 
   await f.engine.send(f.pm, { text: "Waiting", requestKey: "r1" });
 
   const restarted = build(f.db);
-  assert.deepEqual((await restarted.engine.view(f.pm)).pending.map((p) => p.text), ["Waiting"], "a reopened chat shows it");
+  assert.deepEqual((await storedChat(f.db, restarted.engine, f.pm)).pending.map((p) => p.text), ["Waiting"], "a reopened chat shows it");
 
   // The turn completed while nothing was listening (the old process died).
   await f.db.rows(`update chat_turns set status = 'completed', finished_at = now() where id = $1`, [first.runId]);
@@ -182,7 +183,7 @@ test("a reload or restart keeps pending messages, and delivers the ones waiting 
   assert.equal(await restarted.engine.resumePending(), 0);
   const messages = await userMessages(f.db, f.conversation.id);
   assert.deepEqual(messages.map((m) => m.text), ["First", "Waiting"]);
-  assert.equal((await restarted.engine.view(f.pm)).pending.length, 0);
+  assert.equal((await storedChat(f.db, restarted.engine, f.pm)).pending.length, 0);
 });
 
 test("a message sent exactly as the turn completes is delivered once, whichever side wins the race", async (t) => {
@@ -196,7 +197,7 @@ test("a message sent exactly as the turn completes is delivered once, whichever 
   const racing = (await userMessages(f.db, f.conversation.id)).filter((m) => m.text === "Racing");
   assert.equal(racing.length, 1);
   assert.equal(await f.db.one<Row>(`select count(*)::int as n from chat_turns where conversation_id = $1`, [f.conversation.id]).then((r) => r?.n), 2);
-  assert.equal((await f.engine.view(f.pm)).pending.length, 0);
+  assert.equal((await storedChat(f.db, f.engine, f.pm)).pending.length, 0);
 
   // Another window starts a turn between this send's check and its enqueue:
   // the message queues behind that turn instead of failing.
@@ -213,7 +214,7 @@ test("a message sent exactly as the turn completes is delivered once, whichever 
   };
   const b = await f.engine.send(f.pm, { text: "Window B", requestKey: "c3" });
   assert.equal(b.queued, true);
-  assert.deepEqual((await f.engine.view(f.pm)).pending.map((p) => p.text), ["Window B"]);
+  assert.deepEqual((await storedChat(f.db, f.engine, f.pm)).pending.map((p) => p.text), ["Window B"]);
 });
 
 test("a failed turn holds pending messages; a failed delivery is reported, kept, and holds the queue until retried", async (t) => {
@@ -223,14 +224,14 @@ test("a failed turn holds pending messages; a failed delivery is reported, kept,
   const held = await f.engine.send(f.pm, { text: "After the failure", requestKey: "f1" });
   const later = await f.engine.send(f.pm, { text: "Behind it", requestKey: "f2" });
   await complete(f, first, "failed");
-  let view = await f.engine.view(f.pm);
+  let view = await storedChat(f.db, f.engine, f.pm);
   assert.equal(view.turn?.status, "failed");
   assert.deepEqual(view.pending.map((p) => [p.text, p.status]), [["After the failure", "pending"], ["Behind it", "pending"]], "nothing was dropped");
 
   // Delivery now fails: no runtime can take the turn.
   await f.db.rows(`update runtimes set status = 'offline'`);
   await f.engine.deliverPending(f.pm);
-  view = await f.engine.view(f.pm);
+  view = await storedChat(f.db, f.engine, f.pm);
   assert.equal(view.pending[0]?.id, held.pendingId);
   assert.equal(view.pending[0]?.status, "failed");
   assert.match(String(view.pending[0]?.error), /harness|runtime/i, "the reason is reported on the message");
@@ -240,7 +241,7 @@ test("a failed turn holds pending messages; a failed delivery is reported, kept,
 
   await f.db.rows(`update runtimes set status = 'online'`);
   await f.engine.deliverPending(f.pm, String(held.pendingId));
-  view = await f.engine.view(f.pm);
+  view = await storedChat(f.db, f.engine, f.pm);
   assert.deepEqual(view.pending.map((p) => p.text), ["Behind it"]);
   assert.deepEqual((await userMessages(f.db, f.conversation.id)).map((m) => m.text), ["Go", "After the failure"]);
 });
@@ -257,19 +258,19 @@ test("a PM image is stored with the message, previewed while queued, and handed 
 
   const queued = await f.engine.send(f.pm, { text: "Match this", attachments: [image], requestKey: "i1" });
   assert.equal(queued.queued, true);
-  let view = await f.engine.view(f.pm);
+  let view = await storedChat(f.db, f.engine, f.pm);
   assert.equal(view.pending[0]?.attachments.length, 1, "the waiting message keeps its image");
   assert.equal(view.pending[0]?.attachments[0]?.name, "checkout.png");
 
   await complete(f, first);
-  const after = await f.engine.view(f.pm);
+  const after = await storedChat(f.db, f.engine, f.pm);
   assert.deepEqual(after.pending.map((p) => [p.status, p.error]), [], "the image message was delivered, not held");
   const delivered = await lease(f);
   assert.deepEqual(delivered.task.attachments?.map((attachment) => attachment.name), ["checkout.png"]);
   assert.equal(Buffer.from(delivered.task.attachments![0]!.data, "base64").toString(), "png", "the model receives the bytes");
 
-  view = await f.engine.view(f.pm);
-  const entry = view.entries.find((candidate) => candidate.text === "Match this");
+  view = await storedChat(f.db, f.engine, f.pm);
+  const entry = view.messages.find((candidate) => candidate.text === "Match this");
   assert.equal(entry?.attachments?.[0]?.name, "checkout.png", "the transcript records the image");
   const stored = await f.db.one<Row>(`select id, size from attachments where name = 'checkout.png'`);
   assert.equal(entry?.attachments?.[0]?.id, stored?.id, "the entry references the stored image");

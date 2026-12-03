@@ -145,7 +145,7 @@ pub async fn project_task_origin_note(db: &PgPool, task_id: &str, project_id: &s
 }
 
 /// Tickets produced by these notes, grouped by note, in the order produced.
-async fn ticket_links(db: &PgPool, project_id: &str, note_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<ProjectNoteTicketLink>>> {
+pub async fn ticket_links(db: &PgPool, project_id: &str, note_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<ProjectNoteTicketLink>>> {
     let mut grouped: HashMap<String, Vec<ProjectNoteTicketLink>> = HashMap::new();
     if note_ids.is_empty() {
         return Ok(grouped);
