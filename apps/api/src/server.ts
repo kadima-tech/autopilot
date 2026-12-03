@@ -23,7 +23,7 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
-import { forwardToStream, listenForBridgedMessages, setAgentWaker } from "./domain/stream-bridge";
+import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
@@ -150,8 +150,8 @@ async function main() {
     hub.useServerDesignTurns();
     hub.useServerNodeTurns();
     hub.useServerChatTurns();
+    hub.useServerSupervisorTurns();
     chat.useServerSurfaces(PLANNING_SURFACES);
-    setAgentWaker((ref) => planning.threads.wake(ref));
   }
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
@@ -230,7 +230,9 @@ async function main() {
   registerRoutes(app, { db, store, commands, repos, changes, hub, environments, repositoryCi });
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
-  registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
+  const voice = new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl);
+  commands.attachServerCall("voice.answer", (params) => voice.serverAnswer(params));
+  registerVoiceRoutes(app, voice);
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.

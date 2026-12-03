@@ -1,9 +1,10 @@
 //! The chat engine's writes for the surfaces whose turns this server runs
 //! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`): planning,
-//! breakout and canvas. Port of `ChatEngine.send`, `stop`, `deliverNext`,
-//! `turnEnded`, `updatePending` (a steer), `deliverPending` and
-//! `resumePending` (`apps/api/src/domain/chat/engine.ts`) with the planning
-//! handler (`handlers/planning.ts`).
+//! breakout and canvas, and the supervisor chats' sends and stops. Port of
+//! `ChatEngine.send`, `stop`, `deliverNext`, `turnEnded`, `updatePending` (a
+//! steer), `deliverPending` and `resumePending`
+//! (`apps/api/src/domain/chat/engine.ts`) with the planning handler
+//! (`handlers/planning.ts`) and the supervisor's (`supervisor_turns.rs`).
 //!
 //! One delivery at a time per chat: the TypeScript engine chained promises
 //! by chat in its memory; here a delivery holds a Postgres advisory lock on
@@ -28,6 +29,7 @@ use crate::domain::attachments::ImageInput;
 use crate::domain::chat::{assert_exists, ChatError};
 use crate::domain::ids::{new_id, random_uuid};
 use crate::domain::planning_turns::{self, MessageInput, SURFACES};
+use crate::domain::supervisor_turns;
 use crate::domain::turn_store;
 use crate::domain::worker_hub::WorkerHub;
 
@@ -46,7 +48,13 @@ pub fn owns(hub: Option<&WorkerHub>, surface: &str) -> bool {
     hub.is_some_and(|hub| hub.run_context().is_some()) && SURFACES.contains(&surface)
 }
 
-/// The command types the engine runs here for the surfaces it owns.
+/// Whether this server runs the supervisor chats' sends and stops: it runs their turns.
+pub fn owns_supervisor(hub: Option<&WorkerHub>) -> bool {
+    hub.is_some_and(|hub| hub.run_context().is_some())
+}
+
+/// The command types the engine runs here for the surfaces it owns. The
+/// supervisor chats keep no pending messages, so only a send and a stop.
 pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bool {
     let surface = payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str).unwrap_or_default();
     let engine = match kind {
@@ -54,7 +62,7 @@ pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bo
         "chat.pending.update" => crate::domain::chat::update_steers(payload),
         _ => false,
     };
-    engine && owns(hub, surface)
+    (engine && owns(hub, surface)) || (matches!(kind, "chat.send" | "chat.stop") && surface == "supervisor" && owns_supervisor(hub))
 }
 
 fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
@@ -91,6 +99,7 @@ async fn changed(db: &PgPool, surface: ChatSurface, id: &str) -> Result<()> {
 /* Sending */
 
 /// A message to send, as `ChatSendInput`.
+#[derive(Default)]
 pub struct Outgoing {
     pub text: String,
     pub attachments: Vec<Value>,
@@ -100,6 +109,10 @@ pub struct Outgoing {
     pub model: Option<String>,
     pub profile_id: Option<String>,
     pub request_key: Option<String>,
+    /// The supervisor chats only: the project (and escalation) an instruction is for.
+    pub supervisor_target: Option<(String, Option<i64>)>,
+    /// The voice chat only: who raised the message, what it is about and what the app showed.
+    pub voice: Option<Value>,
 }
 
 async fn send(hub: &WorkerHub, input: &ChatSend) -> Result<Value> {
@@ -112,14 +125,16 @@ async fn send(hub: &WorkerHub, input: &ChatSend) -> Result<Value> {
         model: input.model.clone(),
         profile_id: input.profile_id.clone(),
         request_key: Some(input.request_key.clone()),
+        ..Outgoing::default()
     };
     send_message(hub, surface_of(input.r#ref.surface.as_str()), &input.r#ref.id, outgoing).await
 }
 
-/// `ChatEngine.send` for a planning, breakout or canvas chat.
+/// `ChatEngine.send` for a planning, breakout, canvas or supervisor chat.
 pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut input: Outgoing) -> Result<Value> {
     let db = hub.db();
     let spec = chat_spec(surface);
+    let supervised = surface == ChatSurface::Supervisor;
     exists(db, surface, id).await?;
     if !input.attachments.is_empty() && !spec.composer.attachments {
         return Err(chat_error(StatusCode::BAD_REQUEST, "This chat does not take attachments."));
@@ -147,9 +162,13 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
         if let Some(prior) = claim_request(db, surface, id, key).await? {
             return Ok(duplicate(prior));
         }
-        let existing: Option<String> = sqlx::query_scalar("select id from chat_turns where conversation_id = $1 and request_key = $2").bind(id).bind(key).fetch_optional(db).await?;
-        if let Some(turn) = existing {
-            let result = json!({ "turnId": turn });
+        let existing = if supervised {
+            supervisor_turns::existing(db, id, key).await?
+        } else {
+            let turn: Option<String> = sqlx::query_scalar("select id from chat_turns where conversation_id = $1 and request_key = $2").bind(id).bind(key).fetch_optional(db).await?;
+            turn.map(|turn| json!({ "turnId": turn }))
+        };
+        if let Some(result) = existing {
             finish_request(db, surface, id, key, &result).await?;
             return Ok(duplicate(result));
         }
@@ -158,7 +177,10 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
     let sent = async {
         let active = turn_store::active_turn(db, surface.as_str(), id).await?;
         if active.is_some() && !spec.composer.queue_while_running {
-            return Err(chat_error(StatusCode::CONFLICT, BUSY));
+            return Err(chat_error(StatusCode::CONFLICT, if supervised { supervisor_turns::BUSY } else { BUSY }));
+        }
+        if supervised {
+            return supervisor_turns::enqueue(hub, id, &input).await;
         }
         send_pending(hub, surface, id, input, active.is_some()).await
     };
@@ -302,7 +324,14 @@ pub async fn stop(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<Val
     let db = hub.db();
     exists(db, surface, id).await?;
     let Some(active) = turn_store::active_turn(db, surface.as_str(), id).await? else { return Ok(json!({ "stopped": false })) };
-    stop_turn(hub, id, STOPPED).await?;
+    if surface == ChatSurface::Supervisor {
+        let turn = turn_store::text(&active, "id").unwrap_or_default();
+        if let Some((turn, Some(runtime))) = supervisor_turns::cancel(hub, &turn).await? {
+            hub.cancel_turn(&runtime, &turn);
+        }
+    } else {
+        stop_turn(hub, id, STOPPED).await?;
+    }
     changed(db, surface, id).await?;
     hub.wake();
     Ok(json!({ "stopped": true, "turnId": turn_store::text(&active, "id") }))

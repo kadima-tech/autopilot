@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { z } from "zod";
 import {
-  SUPERVISOR_ID, VOICE_CHAT_ID, VoiceMessage, VoiceTargetSchema,
+  SUPERVISOR_CHAT_TOOLS, SUPERVISOR_ID, SUPERVISOR_TOOL_USAGE, VOICE_CHAT_ID, VOICE_LIKELY_NOTE, VOICE_OBJECTIVE,
+  VOICE_SYSTEM_NOTICE, VoiceMessage, VoiceTargetSchema, type SupervisorTool,
   type LeaseToolGrant, type ProjectTaskSummary, type SupervisorOverview, type VoiceTarget, type VoiceTier, type VoiceVia, type WorkstreamView,
 } from "@autopilot/contracts";
 import { toIso, type Db } from "../db";
@@ -23,56 +24,15 @@ import {
   JEV_VOICE_ESCALATE, chooseVoiceIntentWithJev, loadJevCredential, resolveJevVoiceMinConfidence, type JevDeps,
 } from "./jev-routing";
 import {
- spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
+  once, spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
   voiceHint, voiceItemTarget, voiceMatchScore, voiceOptions, voiceRoute, voiceScene, type VoiceAction, type VoicePortfolio, type VoiceScene,
 } from "./voice-fast";
 
 type Row = Record<string, any>;
 const REF = supervisorRef(VOICE_CHAT_ID);
 
-export const VOICE_TOOLS = ["status", "pending", "show", "instruct_pm", "start_work", "stop_work", "decide"] as const;
-/** Every tool a chat on the supervisor surface may hold: the voice chat's, and asking a PM a question. */
-const SUPERVISOR_TOOLS = [...VOICE_TOOLS, "ask_pm"] as const;
-export type VoiceTool = (typeof SUPERVISOR_TOOLS)[number];
-
-/**
- * The Head of Product's tools: read any project, direct its PM and ask its PM
- * a question. It never starts, stops or approves anything itself; a PM it
- * instructs acts within that project's own autonomy and approval rules.
- */
-export const HEAD_OF_PRODUCT_TOOLS = ["status", "pending", "instruct_pm", "ask_pm"] as const satisfies readonly VoiceTool[];
-
-/** Which tools each chat on the supervisor surface holds, and the prefix its agent calls them by. */
-const CHAT_TOOLS: Record<string, { prefix: string; tools: readonly VoiceTool[] }> = {
-  [VOICE_CHAT_ID]: { prefix: "voice", tools: VOICE_TOOLS },
-  [SUPERVISOR_ID]: { prefix: "supervisor", tools: HEAD_OF_PRODUCT_TOOLS },
-};
-
-const VOICE_TOOL_USAGE: Record<VoiceTool, string> = {
-  status:
-    'What is going on. No input for the whole portfolio; one project, ticket or workstream by id; or "query" to resolve what the user said (a tracker identifier or part of a title) into candidates: {"query":"COR-4262"} or {"projectId":"<project id>"}',
-  pending:
-    'Everything waiting on the user (approvals, proposed decisions, requested configuration, blocked or failed work), each with the target to show or decide: {} or {"projectId":"<project id>"}',
-  show:
-    'Navigate the app to an item and highlight it, with a few words on why: {"target":{"kind":"task","projectId":"<project id>","taskId":"<ticket id>"},"reason":"The ticket you asked about"}. One of the app\'s views, listed under "views" in your context, is {"kind":"view","screen":"<view id>","tab":"<optional tab id>"}',
-  instruct_pm:
-    'Send an instruction to one project\'s project manager, who acts on it within that project\'s autonomy and approval rules; returns the receipt: {"projectId":"<project id>","text":"Prioritise the login bug this week"}',
-  ask_pm:
-    'Ask one project\'s project manager a question in an agent-to-agent thread, apart from both of your conversations with the user. The PM\'s reply comes back to you in a later turn that starts by itself: {"projectId":"<project id>","question":"What is the brief for the checkout initiative?"}',
-  start_work:
-    'Start work on a ticket. Needs the user\'s spoken confirmation; in a project with several repositories it returns the choices until repoId is given: {"projectId":"<project id>","taskId":"<ticket id or identifier>","confirmationKey":"<only on the confirmed second call>"}',
-  stop_work:
-    'Stop the running work on a workstream. Needs the user\'s spoken confirmation: {"workstreamId":"<workstream id>","confirmationKey":"<only on the confirmed second call>"}',
-  decide:
-    'Approve or reject a pending decision or approval, using its target from pending. Needs the user\'s spoken confirmation: {"target":{"kind":"approval","workstreamId":"<workstream id>","approvalId":"<approval id>"},"decision":"approve","confirmationKey":"<only on the confirmed second call>"}',
-};
-
-const SYSTEM_NOTICE =
-  "This message is a system notice raised by the app, not something the user said. Call voice.show on the item in \"about\", then ask the user one short question about it. Take no other action.";
-
-/** What a voice turn's agent is told before its context, which follows inline as JSON. */
-export const VOICE_OBJECTIVE =
-  "Answer the latest message in the JSON below. It also holds the conversation so far and the state of every project, so read it before reaching for a tool; use your tools for anything it does not show, and before acting on anything that may have changed.";
+type VoiceTool = SupervisorTool;
+const CHAT_TOOLS = SUPERVISOR_CHAT_TOOLS;
 
 const CONFIRMATION_TTL_MS = 5 * 60 * 1000;
 /** A queued turn's lease and its status calls reuse the overview read for the message while it is this fresh. */
@@ -180,7 +140,7 @@ export class VoiceService implements VoiceTurns {
   grants(chatId: string = VOICE_CHAT_ID): LeaseToolGrant[] {
     const chat = CHAT_TOOLS[chatId];
     if (!chat) return [];
-    return chat.tools.map((tool) => ({ id: `${chat.prefix}.${tool}`, url: `${this.apiUrl}/api/voice/tools/${tool}`, usage: VOICE_TOOL_USAGE[tool] }));
+    return chat.tools.map((tool) => ({ id: `${chat.prefix}.${tool}`, url: `${this.apiUrl}/api/voice/tools/${tool}`, usage: SUPERVISOR_TOOL_USAGE[tool] }));
   }
 
   async objective(turn: Row, transcript: Row[], overview: SupervisorOverview) {
@@ -190,11 +150,11 @@ export class VoiceService implements VoiceTurns {
     const context = {
       now: new Date(this.now()).toISOString(),
       message: { text: latest?.text ?? "", origin: voice.origin ?? "user" },
-      ...(voice.origin === "system" ? { notice: SYSTEM_NOTICE } : {}),
+      ...(voice.origin === "system" ? { notice: VOICE_SYSTEM_NOTICE } : {}),
       ...(voice.about ? { about: { target: voice.about, description: await describeVoiceTarget(this.db, voice.about) } } : {}),
       ...(voice.view ? { screen: voice.view } : {}),
       views: (await loadVoiceScreens(this.db)).map((screen) => ({ id: screen.id, title: screen.title, tabs: screen.tabs.map((tab) => tab.id) })),
-      ...(likely.length ? { likely: { note: "What the user's words most plausibly name, matched before you were asked. A guess: check it with voice.status before acting on it.", candidates: likely } } : {}),
+      ...(likely.length ? { likely: { note: VOICE_LIKELY_NOTE, candidates: likely } } : {}),
       // An acknowledgement is answered with an empty reply, which is not part of the conversation.
       transcript: transcript.filter((entry) => entry.type !== "agent.message" || entry.text).map((entry) => ({
         role: entry.type === "agent.message" ? "you" : entry.origin === "system" ? "system notice" : "user",
@@ -270,6 +230,25 @@ export class VoiceService implements VoiceTurns {
     const action = offered.actions.get(chosen.choice);
     if (!action || chosen.confidence === null || chosen.confidence < threshold) return escalate("low_confidence", { jev: { ...jev, threshold }, hint });
     return reply({ tier: 1, intent: chosen.choice, confidence: chosen.confidence, jev }, await this.attempt(() => this.perform(action, turn, scene)));
+  }
+
+  /**
+   * `answer` for a voice message the Rust server sends (`supervisor_turns.rs`):
+   * the fast tiers stay here with the services their actions call, and the
+   * server queues the agent's turn with the `escalated` data.
+   */
+  async serverAnswer(params: Record<string, unknown>) {
+    const input = params as unknown as ChatSendInput;
+    const projects = await this.db.rows<Row>(`select id,name from projects order by sort_order,name,id`);
+    try {
+      return await this.answer(input, {
+        projects: projects.map((project) => ({ id: String(project.id), name: String(project.name) })),
+        overview: once(() => this.supervisor.overview()),
+      });
+    } catch (error) {
+      if (error instanceof ChatError) return { refused: { status: error.status, message: error.message } };
+      throw error;
+    }
   }
 
   /** A refusal a handler raises is the reply; anything else is a failure of the request. */

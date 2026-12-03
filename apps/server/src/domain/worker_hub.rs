@@ -37,7 +37,7 @@ use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::{planning_turns, run_completion, turn_store, workstream_turns};
+use crate::domain::{planning_turns, run_completion, supervisor_turns, turn_store, workstream_turns};
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
@@ -412,6 +412,10 @@ impl WorkerHub {
             self.planning_message(conn, &runtime_id, lease.kind, message).await;
             return;
         }
+        if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(supervisor_turns::SUPERVISOR)) {
+            self.supervisor_message(conn, &runtime_id, lease.kind, message).await;
+            return;
+        }
         if let Some(design) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(design_agent::DESIGN)) {
             if self.design_message(conn, &runtime_id, design.kind, &message).await {
                 self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
@@ -609,6 +613,32 @@ impl WorkerHub {
         }
     }
 
+    /// A Head of Product or voice turn's heartbeat, event or completion
+    /// (`supervisor_turns::handle`), as `planning_message` takes a planning one.
+    async fn supervisor_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        let handled = async move {
+            match supervisor_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
+                Ok(planning_turns::Handled::Stale) => {
+                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                    hub.error(conn, &format!("stale lease epoch for run {run}"));
+                }
+                Ok(planning_turns::Handled::Completed(surface, chat)) => {
+                    hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
+                    hub.wake();
+                }
+                Ok(planning_turns::Handled::Continued) => {}
+                Err(err) => hub.error(conn, &format!("{err:#}")),
+            }
+        };
+        if kind == LeaseMessageKind::Complete {
+            tokio::spawn(handled);
+        } else {
+            handled.await;
+        }
+    }
+
     /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
     fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
         self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
@@ -631,6 +661,11 @@ impl WorkerHub {
             Ok(0) => {}
             Ok(ended) => println!("[server] ended {ended} planning turn(s) a restart interrupted"),
             Err(err) => eprintln!("[server] could not end the interrupted planning turns: {err:#}"),
+        }
+        match supervisor_turns::recover(self).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} supervisor turn(s) a restart interrupted"),
+            Err(err) => eprintln!("[server] could not end the interrupted supervisor turns: {err:#}"),
         }
         match crate::domain::chat_engine::resume_pending(self).await {
             Ok(0) => {}
@@ -691,6 +726,17 @@ impl WorkerHub {
                     }
                     Err(err) => eprintln!("[server] expiring planning turns failed: {err:#}"),
                 }
+                match supervisor_turns::expire(&self).await {
+                    Ok(ended) => {
+                        for (runtime_id, chat) in &ended {
+                            self.chat_turn_released(runtime_id, supervisor_turns::SUPERVISOR, chat);
+                        }
+                        if !ended.is_empty() {
+                            self.wake();
+                        }
+                    }
+                    Err(err) => eprintln!("[server] expiring supervisor turns failed: {err:#}"),
+                }
                 match design_agent::expire(&self.db).await {
                     Ok(ended) => {
                         for turn in &ended {
@@ -703,7 +749,7 @@ impl WorkerHub {
                     }
                     Err(err) => eprintln!("[server] expiring design turns failed: {err:#}"),
                 }
-                let surfaces: Vec<&str> = std::iter::once(design_agent::DESIGN).chain(planning_turns::SURFACES.iter().copied()).collect();
+                let surfaces: Vec<&str> = [design_agent::DESIGN, supervisor_turns::SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
                 if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &surfaces).await {
                     next = Some(next.map_or(turns, |leases| leases.min(turns)));
                 }

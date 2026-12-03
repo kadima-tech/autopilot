@@ -269,7 +269,7 @@ export class WorkerHub {
     planning?: PlanningService,
     design?: DesignAgentService,
     memory?: MemoryService,
-    supervisor?: SupervisorAgent,
+    private supervisor?: SupervisorAgent,
   ) {
     this.checkoutLeases = new CheckoutLeases(db);
     this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
@@ -341,6 +341,15 @@ export class WorkerHub {
    */
   useServerNodeTurns() {
     this.nodes.serverOwnsTurns = true;
+  }
+
+  /**
+   * The Rust server also queues, grants, fences, counts, expires and recovers
+   * the Head of Product's and the voice agent's turns (`supervisor_turns.rs`),
+   * so `dispatch-state` leaves them out. Set before `recover`.
+   */
+  useServerSupervisorTurns() {
+    if (this.supervisor) this.supervisor.serverOwned = true;
   }
 
   /** Every turn one runtime holds, on every source. */
@@ -1660,7 +1669,10 @@ export class WorkerHub {
     for (const entry of this.sockets.values()) {
       if (!(entry.ws instanceof LinkSocket)) continue;
       let turns = 0;
-      for (const source of this.sources) if (source !== this.workstream) turns += await source.activeForRuntime(entry.runtimeId);
+      for (const source of this.sources) {
+        if (source === this.workstream || (source === this.supervisor && this.supervisor.serverOwned)) continue;
+        turns += await source.activeForRuntime(entry.runtimeId);
+      }
       states.push({ runtimeId: entry.runtimeId, conn: entry.ws.conn, mode: entry.mode, turns });
     }
     return states;

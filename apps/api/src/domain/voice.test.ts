@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { storedChat } from "./testing";
 import Fastify from "fastify";
-import { SUPERVISOR_ID, VOICE_CHAT_ID, VOICE_RULES, type ChatRef } from "@autopilot/contracts";
+import { HEAD_OF_PRODUCT_TOOLS, SUPERVISOR_ID, VOICE_CHAT_ID, VOICE_RULES, VOICE_TOOLS, type ChatRef } from "@autopilot/contracts";
 import { registerAuth } from "./auth";
 import { registerVoiceRoutes } from "../voice-routes";
 import type { StreamMessage } from "./store";
-import { HEAD_OF_PRODUCT_TOOLS, VOICE_TOOLS } from "./voice";
 import { voiceMatchScore } from "./voice-fast";
 import { voiceContext, voiceFixture } from "./voice.fixture";
 

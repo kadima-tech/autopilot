@@ -70,6 +70,12 @@ export class SupervisorAgent implements TurnSource {
   readonly handles = SURFACES;
   private active = new ActiveTurns();
   private voice: VoiceTurns | null = null;
+  /**
+   * The Rust server leases, fences, expires and recovers these turns
+   * (`AUTOPILOT_WORKER_HUB=rust` with `AUTOPILOT_PLUGIN_HOST=rust`,
+   * `supervisor_turns.rs`). A turn queued here is a row it still leases.
+   */
+  serverOwned = false;
   constructor(private db: Db, private store: EventStore, private overview: () => Promise<SupervisorOverview>, private dataDir: string, private threads?: AgentThreads) {}
   attachVoice(voice: VoiceTurns) { this.voice = voice; }
   get voiceTurns() { return this.voice; }
@@ -120,6 +126,7 @@ export class SupervisorAgent implements TurnSource {
     return {turnId};
   }
   async claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
+    if (this.serverOwned) return null;
     const runtime = await this.db.one<Row>(`select capabilities from runtimes where id=$1`,[runtimeId]);
     if (runtime?.capabilities?.supervisorChat !== true) return null;
     for (const turn of await queuedTurns(this.db,SURFACES)) {
@@ -265,11 +272,13 @@ export class SupervisorAgent implements TurnSource {
     return {runtimeId:turn.runtime_id??null,released:true};
   }
   async recover() {
+    if (this.serverOwned) return 0;
     const turns = await runningTurns(this.db,SURFACES);
     for (const t of turns) await this.finish(t.id,"failed","","The platform restarted while the supervisor was responding. Ask again.");
     return turns.length;
   }
   async expire() {
+    if (this.serverOwned) return [];
     const turns = await expiredTurns(this.db,SURFACES);
     for (const t of turns) await this.finish(t.id,"failed","","Supervisor runtime stopped heartbeating. Ask again.");
     return turns.map(t=>({runtimeId:String(t.runtime_id),ref:supervisorRef(String(t.chat_id))}));

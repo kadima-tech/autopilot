@@ -463,7 +463,9 @@ hub's `dispatch` does the same steps itself, unchanged. A pass, as
    this server's ("A design turn's lifecycle", below): it counts the
    runtime's `running` design `chat_turns` rows itself, and the TypeScript
    hub leaves design out of `dispatch-state`; node turns are counted from
-   `node_turns` here too ("The board's starts and node turns").
+   `node_turns` here too ("The board's starts and node turns"), and
+   planning, breakout, canvas and supervisor turns from their rows, which
+   `dispatch-state` leaves out ("Supervisor and voice turns in Rust").
 3. **Which turn.** For each connection with a free slot, the sources are
    taken round-robin from a cursor kept across passes (`claimFairly`); one
    grant per connection per round, rounds until nothing more is granted, and
@@ -707,8 +709,9 @@ In the TypeScript API's memory, and so the reason most of it has not moved:
   supervisor agent likewise. Dispatch asks for those counts at the start of
   every pass (`dispatch-state`, "Dispatch" above). A turn's fence, renewal
   and expiry are SQL on `chat_turns` (`turn-store.ts`), but the counter that
-  frees its slot is in memory. Design is the exception with both Rust
-  switches: dispatch counts its running rows ("A design turn's lifecycle").
+  frees its slot is in memory. With both Rust switches dispatch counts the
+  running rows of design, planning, breakout, canvas and supervisor turns
+  itself, and `dispatch-state` leaves them out.
 - **The turn sources.** `PlanningTurnSource`, `DesignTurnSource`, the node
   and supervisor sources build each grant (prompt parts, the context file,
   the account and its sealed credential, the harness session to resume), and
@@ -719,8 +722,8 @@ In the TypeScript API's memory, and so the reason most of it has not moved:
 - **The services a handler calls**: `PlanningService.message`, `cancel`,
   `applyAction`, `decideRefinement`; `CommandService.messageWorkstream`,
   `interruptWorkstreamRun`, `sendDesignMessageNow`, `approval.resolve`,
-  `design.gate.decide`, `design.design.pick`; the supervisor agent and its
-  voice fast path; `AgentThreads` asking and waking agents.
+  `design.gate.decide`, `design.design.pick`; the voice fast path and voice
+  tools; `AgentThreads` asking agents.
 
 ### Phases
 
@@ -752,7 +755,8 @@ In the TypeScript API's memory, and so the reason most of it has not moved:
 3. **The turn stores and their sources, surface by surface, with dispatch's
    accounting.** Design first (one source, no pending messages, no queue),
    then planning, breakout and canvas (pending messages, the PM's actions and
-   agent threads), then the supervisor, node turns last (plugin handlers).
+   agent threads), then the supervisor (done with both switches, below), node
+   turns last (plugin handlers).
    Moving a source means the server builds its grants, takes its events and
    completions over the worker link, and counts its slots from `chat_turns`
    itself instead of asking `dispatch-state`. Workstream runs already have
@@ -792,7 +796,8 @@ move with that service, not with the engine.
 With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`,
 `chat.send`, `chat.stop`, `chat.pending.deliver` and a steering
 `chat.pending.update` on a planning, breakout or canvas chat are Rust
-(below); `chat.decide` stays TypeScript there too.
+(below), and so are `chat.send` and `chat.stop` on a supervisor chat
+("Supervisor and voice turns in Rust"); `chat.decide` stays TypeScript there too.
 
 ### Planning, breakout and canvas turns in Rust
 
@@ -819,11 +824,9 @@ With both switches at `rust` this server runs those turns
   events become the chat's rows (`agent_stream.rs`), and a completion ends the
   turn (`finish`), closes a breakout's settled refinement sessions, delivers
   the next pending message, continues an open breakout after an approval,
-  answers an agent thread's question and wakes the asking chat. A PM asking
-  chat is woken here; the Head of Product's turns are still TypeScript, so
-  for it the server sends `{ kind: "agent-wake", surface, id }` on the stream
-  bridge and the TypeScript agent threads start that turn. Expiry and the
-  recovery at boot run here too.
+  answers an agent thread's question and wakes the asking chat, a PM's or
+  the Head of Product's (`supervisor_turns::continue_with_replies`). Expiry
+  and the recovery at boot run here too.
 - **The engine's writes** (`chat_engine.rs`): the request-key claim in
   `chat_requests`, sending or queueing, steering (stopping the running turn
   with the steer's reason) and delivering the next message. One delivery at
@@ -836,8 +839,8 @@ With both switches at `rust` this server runs those turns
 - **Still TypeScript**, writing the same rows (dispatch picks up a turn they
   queue): `chat.decide`, the PM's tools (`POST /api/planning/tools`), the
   planning routes that apply actions or open breakouts and refinement
-  sessions, an agent asking a PM (`askPm`), a reply's continuation started
-  by the TypeScript agent threads, and the Head of Product sending to a PM.
+  sessions, an agent asking a PM (`askPm`, which the voice tools call too),
+  and the Head of Product's voice tool `instruct_pm` sending to a PM.
 
 `tests/parity_planning_turns.rs` drives one scripted worker through a PM turn
 under the TypeScript hub, the Rust hub with the TypeScript source, and the
@@ -845,6 +848,82 @@ Rust source and engine, and requires the same frames and rows: a
 `chat.send` and its lease, the session, progress and answer events, a
 message queued meanwhile, the completion and the queued message's lease, a
 stale fence, a `chat.stop` and the stopped turn's stale completion.
+
+### Supervisor and voice turns in Rust
+
+The supervisor surface has two chats: the Head of Product's
+(`head-of-product`) and the voice agent's (`voice`). With both switches at
+`rust` this server runs their turns (`domain/supervisor_turns.rs`, with the
+voice parts in `domain/voice.rs`); with either at `typescript` nothing
+changes and `SupervisorService`/`SupervisorAgent` do it.
+
+- **Sending** (`POST /api/supervisor/messages`, `POST /api/voice/messages`,
+  and `chat.send` on a supervisor chat) goes through `chat_engine.rs`: the
+  chat's harness choice, the request-key claim, a key already answered
+  (`existing`: the turn or the `supervisor.receipt` it left), and a busy
+  chat refused with 409 (the surface keeps no pending messages). Then
+  `enqueue`: a voice message first asks the TypeScript API for its fast
+  tiers over the link (`voice.answer`, `VoiceService.serverAnswer`: a
+  spoken yes or no to a pending confirmation, Jev's choice of one offered
+  action), which write the whole turn there and answer `{ turnId }`, or
+  answer `escalated` with why the agent must answer. The agent's turn is
+  then queued here on the composer's harness or the planning routing over
+  the runtimes that offer `supervisorChat` (and `voiceChat` for voice),
+  passing over accounts whose credential was refused; a voice turn records
+  `voice.route`. With no agent available the answer is the sourced
+  portfolio report, written at once with the user's message and a
+  `supervisor.receipt`. A message with `projectId` (a reply to an
+  escalation with `sourceSeq`) is routed to that project's PM instead
+  (`delegate`, through the Rust planning engine under the key
+  `supervisor:<requestKey>`) and records `supervisor.delegated`. A route's
+  refusal keeps its status; any other failure is the 500 that asks for a
+  retry with the same key (`sendDeliveryFailure`). The voice route checks
+  the target a message is `about` here (`resolve_voice_target`).
+- **Dispatch** leases them when the round-robin reaches the `supervisor`
+  source (`supervisor_turns::claim`): the account (a turn's own, else the
+  install's for the harness unless refused), the credential for this
+  runtime (a turn whose credential cannot travel here waits), the claim
+  with a tool token, billing and the broker capability, the portfolio as it
+  is now (a turn queued for a project no longer visible fails), the replies
+  to its questions marked read, and the conversation. The Head of Product's
+  task carries the portfolio and conversation as JSON with the latest
+  message as its prompt; the voice agent's carries `VOICE_OBJECTIVE` and its
+  context (the message, what it is about, the views, the likely items the
+  fast tiers matched). Both get the tool grants of `SUPERVISOR_CHAT_TOOLS`
+  (contracts), served by the voice tool route. A slot counts the runtime's
+  running supervisor rows; the TypeScript hub is sent `leased`, `released`
+  and `freed` only for its agent slots, and its source grants, expires and
+  recovers nothing (`useServerSupervisorTurns`), and `dispatch-state`
+  leaves it out.
+- **Lease messages** are fenced on the row: a voice turn's growing answer is
+  stored as a draft (`final: false`) so speech can start, the agent's work
+  as the chat's activity rows. A completion rechecks the projects the turn
+  read, ends it, says its summary (a voice turn's with `via`, its tier and
+  timings, or a refused credential's spoken failure), and starts the Head of
+  Product's turn for a PM reply that arrived meanwhile.
+- **Stop** (`POST /api/supervisor/stop`, `POST /api/voice/stop`, `chat.stop`)
+  cancels the turn and tells the worker holding it. Expiry and the recovery
+  at boot run here too.
+- **Agent threads.** A PM's thread turn that answers the Head of Product's
+  question (finished in `planning_turns.rs`) starts its next turn here
+  directly; the `agent-wake` bridge message that asked the TypeScript API to
+  is gone.
+- **Still TypeScript**: the voice fast tiers and the voice tools
+  (`POST /api/voice/tools/:key`, authorised by a turn's token whichever side
+  granted it), since their actions call TypeScript services (`startProjectTask`,
+  `run.cancel`, `approval.resolve`, `planning.applyAction`, `askPm`), and
+  `GET /api/voice/turns`.
+
+`tests/parity_supervisor_turns.rs` drives one scripted worker through the
+TypeScript hub, the Rust hub with the TypeScript source and the Rust source,
+and requires the same frames and rows: a Head of Product turn and its lease,
+its activity, a busy refusal and a repeated key, the turn asking the PM
+through its voice tool, the PM's thread turn answering and starting the Head
+of Product's next turn, a stale fence, a voice turn with its draft and its
+stop, and an instruction routed to the PM. Its `supervisor-routes` group
+holds both chats' routes with no worker online (refusals, the sourced
+answer, a repeated key, routing to a PM, a target that does not exist, the
+stops) to the TypeScript handlers' recorded answers.
 
 `tests/parity_chat.rs` holds the reads (paging, an activity burst kept whole,
 agent-thread lines and the answering run hidden, a queued run's reason, a
@@ -1316,7 +1395,7 @@ until the hub moves.
 | Announcing writes to `/api/stream` | The stream bridge ("Announcing writes", above) |
 | `/api/stream` | Rust with `AUTOPILOT_STREAM=rust`, TypeScript with `typescript` (the default); `tests/parity_stream.rs` holds both to the same frames ("The stream", above) |
 | Agent tools (`POST /api/agent/tools/*`: `memory-candidate` and `memory`, `status`, `playbook`, `repo-switch`, `attach-image`/`image`/`screenshot`, `access/propose`, `read`, `write` and `write/:id/status`, `authorize`, `complete`, `discovery`, `discovery/status`, `investigate/status`, and the image names of `POST /api/agent/tools`) | Rust, held to recorded answers (`tests/parity_agent_tools.rs`; recording discovery in `tests/parity_discovery.rs`, with every refusal and the record, approval and events each shape leaves) with the rows and events each leaves, including the token refusals (missing, unknown, expired, a finished run's, a tool the lease was not granted). The run token is checked against its `leases` row (`domain::agent_tools::active_run_for_token`, as `activeRunForToken`); workstream events go through `store::append_workstream` and a recorded playbook entry sends the `projects` hint. Recording discovery reads its schema, rules and wording from the contracts (`discovery::check_discovery_record`, `recorded_discovery`, `discovery_request`; `fixtures/discovery.json` holds both languages to the same answers); its access request or choice is answered through `approval.resolve`, which stays TypeScript. The server owns the paths and forwards what stays TypeScript: the pull-request tools (`open-change`, `open-pull-request`, `open-pr`, `pr` and those names on `POST /api/agent/tools`: the provider check is forge plugin code), `desktop/:op` with `AUTOPILOT_WORKER_HUB=typescript` (the run's VM through the TypeScript hub; with `rust` it is answered here, "The worker hub" above), every other investigation operation (targets read the hub's live connections; the rest run on a worker or hold watches in memory) |
-| Supervisor (`GET /api/supervisor`) | Rust (`domain/supervisor.rs`), held to recorded answers (`tests/parity_chat.rs`). Sending to and stopping the Head of Product (`POST /api/supervisor/messages`, `…/stop`) move with the chat engine's writes |
+| Supervisor (`GET /api/supervisor`) | Rust (`domain/supervisor.rs`), held to recorded answers (`tests/parity_chat.rs`). Sending to and stopping the Head of Product and the voice agent (`POST /api/supervisor/messages`, `…/stop`, `POST /api/voice/messages`, `…/stop`) are Rust with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`, with their turns ("Supervisor and voice turns in Rust", `tests/parity_supervisor_turns.rs`), forwarded otherwise. Still TypeScript: the voice fast tiers (asked over the link), the voice tools and `GET /api/voice/turns` |
 | The PM's tools (`POST /api/planning/tools`) | Still TypeScript. The token is a planning turn's (`chat_turns`), which Rust could check, but most tools start or apply things the TypeScript services own: `action` may apply at once (`applyAction`: tickets, workers, repositories, MCPs), `ask` starts another agent's turn, `refine` opens refinement sessions and breakouts, `context` builds the planning context (`readContext`, with memory selection and repository freshness), and `config` asks through the configuration requests. Only `plan` and `focus` are plain rows and a hint; splitting the route by `tool` for those two would leave the PM's tool calls answered by two processes for no gain, so the endpoint moves whole with the planning turn source |
 | Installing, enabling and running plugins (`plugin.install`, `enable`, `disable`, `uninstall`; reloads; `plugin_runtime`, the tool library and the integrations' views) | Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("The plugin host"), held to recorded answers under both values (`tests/parity_plugins.rs`); TypeScript with `typescript` (the default). Plugin code stays TypeScript, in plugin processes |
 | Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust`, TypeScript with `typescript` (the default); `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
