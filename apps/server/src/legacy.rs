@@ -20,6 +20,7 @@ use tokio::sync::Notify;
 
 use crate::config::{Config, LegacyConfig};
 use crate::domain::worker_hub::LINK_TOKEN_ENV;
+use crate::plugin_host::{PluginLink, PLUGIN_LINK_TOKEN_ENV, PLUGIN_LINK_URL_ENV};
 
 /// The schema boot of a large install can take a while; a stuck one should still fail.
 const START_TIMEOUT: Duration = Duration::from_secs(180);
@@ -89,7 +90,9 @@ impl Legacy {
     /// Start (or attach to) the TypeScript API and wait until it answers.
     /// `hub_link` is the secret its worker hub accepts this server's link with
     /// (`AUTOPILOT_WORKER_HUB=rust`); without one it serves `/api/worker` itself.
-    pub async fn start(config: &Config, database_url: &str, hub_link: Option<&str>) -> Result<Arc<Legacy>> {
+    /// `plugin_link` is where its copy of the plugin runtime reaches the
+    /// installed plugins' processes this server runs (`AUTOPILOT_PLUGIN_HOST=rust`).
+    pub async fn start(config: &Config, database_url: &str, hub_link: Option<&str>, plugin_link: Option<&PluginLink>) -> Result<Arc<Legacy>> {
         let port = match &config.legacy {
             LegacyConfig::External { url } => {
                 let authority = url.trim_start_matches("http://").to_string();
@@ -118,6 +121,10 @@ impl Legacy {
         match hub_link {
             Some(token) => command.env(LINK_TOKEN_ENV, token),
             None => command.env_remove(LINK_TOKEN_ENV),
+        };
+        match plugin_link {
+            Some(link) => command.env(PLUGIN_LINK_URL_ENV, &link.url).env(PLUGIN_LINK_TOKEN_ENV, &link.token),
+            None => command.env_remove(PLUGIN_LINK_URL_ENV).env_remove(PLUGIN_LINK_TOKEN_ENV),
         };
         let launch = Launch { command: std::sync::Mutex::new(command), port };
         let legacy = Arc::new(Legacy::new(launch.port));

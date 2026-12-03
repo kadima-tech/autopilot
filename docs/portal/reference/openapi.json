@@ -27262,8 +27262,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/plugins/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/plugin_tools.rs"
       }
     },
     "/api/agent/tools/desktop/{op}": {
@@ -33067,6 +33067,34 @@
         ]
       }
     },
+    "/api/internal/plugin-host": {
+      "post": {
+        "summary": "Call an installed plugin (internal)",
+        "description": "With `AUTOPILOT_PLUGIN_HOST=rust` the Rust server runs each installed\nplugin in one process, and the TypeScript API it started calls that\nprocess here (`tool`, `tracker.list`, `workflow.event`,\n`turns.result`) instead of starting a second one. It proves itself\nwith `x-autopilot-plugin-host`, a secret the server gave it, so the\nroute is outside operator auth. Answers `{ result }`, or 502 with\n`{ error }` when the plugin refused. See \"The plugin host\" in\n`docs/server.md`.\n\nAny other caller, and every caller with `AUTOPILOT_PLUGIN_HOST=typescript`, is refused.\n",
+        "security": [],
+        "responses": {
+          "401": {
+            "description": "Not the server's own TypeScript API.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "ok": false,
+                  "error": "Only the control plane's own TypeScript API may call its plugins here"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Commands, stream and snapshot"
+        ],
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/plugin_tools.rs"
+      }
+    },
     "/api/internal/worker-hub": {
       "get": {
         "summary": "Link the worker hub (internal)",
@@ -36245,8 +36273,8 @@
         "tags": [
           "Projects"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43318,8 +43346,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43410,8 +43438,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43506,8 +43534,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []
@@ -43630,8 +43658,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/forge.rs",
         "security": [
           {
             "operatorToken": []

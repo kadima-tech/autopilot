@@ -26,7 +26,7 @@ use crate::proxy;
 use crate::state::AppState;
 
 /// The body as `(req.body ?? {})` reads it.
-fn object(body: Value) -> Map<String, Value> {
+pub(super) fn object(body: Value) -> Map<String, Value> {
     match body {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -40,7 +40,7 @@ pub(super) fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 /// The run token: a bearer header, or `token` in the body for simple clients.
-fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
+pub(super) fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
     bearer(headers).unwrap_or_else(|| body.get("token").and_then(Value::as_str).map(|token| js::trim(token).to_string()).unwrap_or_default())
 }
 

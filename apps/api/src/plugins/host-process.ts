@@ -18,6 +18,7 @@ import {
   type WorkflowDelivery,
 } from "@autopilot/contracts";
 import { connectPg } from "../db";
+import { notifyBranchCiFailed } from "../domain/ci-observation";
 import { setNodeTurnHandlers } from "../domain/chat/node-turns";
 import { publishIntegrationViews } from "../domain/project-integrations";
 import { setForges, type RepoProvider } from "../domain/providers";
@@ -81,6 +82,7 @@ function forgeDescriptor(forge: RepoProvider) {
     ciLabel: forge.ciLabel ?? null,
     changeNoun: forge.changeNoun ?? null,
     ci: Boolean(forge.ci),
+    ciDefaultTarget: typeof forge.ci?.defaultTarget === "function",
     owners: typeof forge.repositories?.owners === "function",
     repositories: Boolean(forge.repositories),
   };
@@ -168,6 +170,9 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       // A driver that reads its connection (`ticketImages`, `claim`) takes the database first.
       return callPath(tracker, String(params.method ?? ""), params.db === true ? [db, ...args] : args);
     }
+    case "ci.branchFailed":
+      await notifyBranchCiFailed(String(params.workstreamId ?? ""));
+      return null;
     case "tool": {
       const tool = tools.get(String(params.key ?? ""));
       if (!tool) throw new Error("This tool's plugin is not running.");
@@ -216,7 +221,13 @@ process.on("message", (raw) => {
         id: message.id,
         error: error instanceof Error ? error.message : String(error),
         errorName: error instanceof Error ? error.name : null,
-        errorState: error && typeof error === "object" && "state" in error ? (error as { state: unknown }).state : null,
+        // A forge's `RepositoryCatalogError` has a `state`, a `CiError` a `failure`: both say why to a client.
+        errorState:
+          error && typeof error === "object" && "state" in error
+            ? (error as { state: unknown }).state
+            : error && typeof error === "object" && "failure" in error
+              ? (error as { failure: unknown }).failure
+              : null,
       }),
   );
 });

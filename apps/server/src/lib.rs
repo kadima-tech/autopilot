@@ -41,6 +41,7 @@ pub fn app(state: AppState) -> Router {
         .route_layer(from_fn_with_state(state.clone(), proxy::cors))
         .route_layer(axum::middleware::from_fn(proxy::served_by_rust))
         .merge(routes::workers())
+        .merge(routes::plugin_link())
         .fallback(proxy::forward)
         .method_not_allowed_fallback(proxy::forward)
         .layer(from_fn_with_state(state.clone(), proxy::parity))

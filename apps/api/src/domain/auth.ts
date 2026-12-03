@@ -98,6 +98,8 @@ export function isPublicRoute(method: string, url: string): boolean {
   if (pathname.startsWith("/api/git/")) return true;
   // Forge CI hooks sign the body (CI_RESPONDER_WEBHOOK_SECRET). They do not carry the operator token.
   if (pathname === "/api/hooks/ci" && method === "POST") return true;
+  // The Rust server's plugin host link checks a secret of its own (apps/server/src/routes/plugin_tools.rs).
+  if (pathname === "/api/internal/plugin-host" && method === "POST") return true;
   return false;
 }
 
