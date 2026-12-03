@@ -1,0 +1,1386 @@
+[
+  {
+    "step": "POST /api/agent/tools/approval as nobody",
+    "request": {
+      "input": {
+        "command": "ls",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-nobody",
+    "request": {
+      "input": {
+        "command": "ls",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve-done",
+    "request": {
+      "input": {
+        "command": "ls",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot run tools",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-design-done",
+    "request": {
+      "input": {
+        "command": "ls",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot run tools",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {},
+      "tool": "   "
+    },
+    "status": 400,
+    "response": {
+      "error": "A tool name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as nobody",
+    "request": {
+      "token": " tok-approve ",
+      "tool": 7.0
+    },
+    "status": 400,
+    "response": {
+      "error": "A tool name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "git status && pnpm test --run 2>&1",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "make build",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "cargo build --release",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "terraform plan -out plan",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "bazel build //app",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "docker compose up -d",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "docker compose ps",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "The user denied this in Autopilot. Their note: not on this machine Missing grant: `docker compose` for this project. To allow it, choose \"Always allow docker compose\" on its approval in the run's activity; every later run of this project then has it. Do not retry it in this run; find another way or say what still needs to run.",
+        "note": "  not on this machine "
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "docker compose down",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Already denied earlier in this run; Autopilot did not ask again. Their note: not on this machine Missing grant: `docker compose` for this project. To allow it, choose \"Always allow docker compose\" on its approval in the run's activity; every later run of this project then has it. Do not retry it in this run; find another way or say what still needs to run."
+      }
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "note": ""
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "terraform plan",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "terraform plan -destroy",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "echo $(whoami) > out.txt",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-approve",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "The user denied this in Autopilot. Missing grant: this exact command; no rule can cover it, so only a one-off approval in the run's activity allows it. Do not retry it in this run; find another way or say what still needs to run."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "prompt": "read",
+        "url": "https://example.test/docs"
+      },
+      "tool": "WebFetch"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": [
+        "not",
+        "an",
+        "object"
+      ],
+      "tool": "Read"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "gh pr create --title Fix --body Done",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Autopilot does not let a run perform `gh pr create`: The platform opens the workstream's pull request and tracks it from then on. Instead: `autopilot pr open --title … --body …`; the platform opens the pull request when the run ends. Do not retry it another way."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "gh repo delete acme/app --yes",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "helm install app ./chart",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-approve",
+    "request": {
+      "input": {
+        "command": "git push --force origin main",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-plan",
+    "request": {
+      "input": {
+        "command": "kubectl get pods",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/approval as tok-design",
+    "request": {
+      "input": {
+        "command": "kubectl get pods",
+        "description": "Check"
+      },
+      "tool": "Bash"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-plan",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/apv_missing as tok-approve",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown approval",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-plan",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown approval",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as nobody",
+    "request": null,
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/agent/tools/approval/<generated> as tok-approve-done",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "The run has already finished",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/agent/tools",
+    "request": null,
+    "status": 200,
+    "response": {
+      "tools": [
+        {
+          "description": "Provide the title and description for the pull request that Autopilot opens when this run finishes.",
+          "endpoint": "/api/agent/tools/open-change",
+          "input": {
+            "properties": {
+              "body": {
+                "description": "What changed and why.",
+                "type": "string"
+              },
+              "draft": {
+                "description": "Open as a draft PR.",
+                "type": "boolean"
+              },
+              "followUps": {
+                "description": "Optional recommendations beyond this change (not blockers). Shown on the task as Follow-ups.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reproduced": {
+                "description": "When discovery recorded a reproduction: the same reproduction's output after the change. Required then; the description gains its before and after.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Concise pull request title.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "open_pull_request"
+        },
+        {
+          "description": "Publish a screenshot or image produced by this run. It appears in the activity and on the completed task.",
+          "endpoint": "/api/agent/tools/attach-image",
+          "input": {
+            "properties": {
+              "caption": {
+                "description": "What this image shows, e.g. 'after' or 'mobile checkout'.",
+                "type": "string"
+              },
+              "data": {
+                "description": "Base64 payload, optionally as a data URL.",
+                "type": "string"
+              },
+              "mimeType": {
+                "description": "image/png, image/jpeg, image/gif, image/webp, or image/avif.",
+                "type": "string"
+              },
+              "name": {
+                "description": "File name, e.g. checkout-after.png.",
+                "type": "string"
+              },
+              "unavailable": {
+                "description": "Instead of data: why a screenshot of the visual change could not be captured. Reported as missing visual evidence.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "publish_image"
+        },
+        {
+          "description": "Surface one reusable candidate learning for the PM to assess. This never writes durable memory; the PM decides at the end of its session.",
+          "endpoint": "/api/agent/tools/memory-candidate",
+          "input": {
+            "properties": {
+              "evidence": {
+                "description": "What showed this to be true.",
+                "type": "string"
+              },
+              "statement": {
+                "description": "One concise, reusable project claim. No transcript, ticket text, repository content, code or secret.",
+                "type": "string"
+              },
+              "tags": {
+                "description": "Optional retrieval tags.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "statement"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "propose_memory"
+        },
+        {
+          "description": "Work out how an external environment's access is managed today, then propose an identity of your own for it. The user approves the exact environment and identity once; read access is then retained for later runs. Never use the user's own login.",
+          "endpoint": "/api/agent/tools/access/propose",
+          "input": {
+            "properties": {
+              "discovery": {
+                "description": "What you found about how access is managed today.",
+                "type": "string"
+              },
+              "environment": {
+                "description": "The environment's name, e.g. 'Org / project / Production'.",
+                "type": "string"
+              },
+              "identity": {
+                "description": "The agent identity to create in that environment.",
+                "type": "string"
+              },
+              "kind": {
+                "description": "What it is, in your words (a cloud project, a database, an API).",
+                "type": "string"
+              },
+              "setupMode": {
+                "description": "How setup happens: a PR you open, exact steps the user performs, or both.",
+                "enum": [
+                  "pull_request",
+                  "manual",
+                  "both"
+                ],
+                "type": "string"
+              },
+              "steps": {
+                "description": "Exact steps the user still owes. The credential's vault step is added for you.",
+                "items": {
+                  "properties": {
+                    "owner": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "environment",
+              "kind",
+              "identity",
+              "setupMode"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "propose_environment_access"
+        },
+        {
+          "description": "Read through a retained, approved grant. The credential is delivered only to this run. If setup is not finished you stop and the user is told the exact remaining step; do not fall back to any other credential.",
+          "endpoint": "/api/agent/tools/access/read",
+          "input": {
+            "properties": {
+              "environment": {
+                "description": "The environment name, when you have no grant id.",
+                "type": "string"
+              },
+              "grantId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "read_environment_access"
+        },
+        {
+          "description": "Ask the user to approve one write to an environment. Poll /api/agent/tools/access/write/:id/status until it is approved or declined; call /authorize once immediately before performing the write and /complete afterwards. A declined write is not performed. Every write needs its own approval.",
+          "endpoint": "/api/agent/tools/access/write",
+          "input": {
+            "properties": {
+              "environment": {
+                "type": "string"
+              },
+              "grantId": {
+                "type": "string"
+              },
+              "operation": {
+                "description": "Exactly what the write does.",
+                "type": "string"
+              },
+              "target": {
+                "description": "What will be changed.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "operation"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "request_environment_write"
+        },
+        {
+          "description": "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket or chooses among options itself.",
+          "endpoint": "/api/agent/tools/discovery",
+          "input": {
+            "properties": {
+              "couldNotInspect": {
+                "description": "What could not be inspected.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "inspected": {
+                "description": "What was inspected.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "missingAccess": {
+                "description": "For blocked: exactly what access is missing.",
+                "type": "string"
+              },
+              "options": {
+                "description": "For options: two or more materially different approaches. Each says what it changes, every manual step left for a person, the repositories it touches, its size (small, medium, large), its risk, and the user's constraints it breaks, quoted exactly.",
+                "items": {
+                  "properties": {
+                    "changes": {
+                      "type": "string"
+                    },
+                    "manualSteps": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "repositories": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "risk": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "enum": [
+                        "small",
+                        "medium",
+                        "large"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "violates": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "packages": {
+                "description": "For split: at least two work packages and the risk each removes.",
+                "items": {
+                  "properties": {
+                    "risk": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommendation": {
+                "enum": [
+                  "proceed",
+                  "split",
+                  "options",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              "reproduction": {
+                "description": "For a bug: how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.",
+                "properties": {
+                  "command": {
+                    "description": "What was run.",
+                    "type": "string"
+                  },
+                  "how": {
+                    "enum": [
+                      "investigate",
+                      "tool",
+                      "test"
+                    ],
+                    "type": "string"
+                  },
+                  "observed": {
+                    "description": "The output that shows the failure.",
+                    "type": "string"
+                  },
+                  "target": {
+                    "description": "The investigation target or computer it ran on.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "how",
+                  "command",
+                  "observed"
+                ],
+                "type": "object"
+              },
+              "risks": {
+                "description": "The risks found.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "description": "What was found.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "recommendation"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "record_discovery"
+        },
+        {
+          "description": "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",
+          "endpoint": "/api/agent/tools/playbook",
+          "input": {
+            "properties": {
+              "command": {
+                "description": "Run without a shell in the checkout. A capture command contains {out}.",
+                "type": "string"
+              },
+              "field": {
+                "enum": [
+                  "toolchains",
+                  "run",
+                  "runFake",
+                  "runReal",
+                  "build",
+                  "test",
+                  "capture"
+                ],
+                "type": "string"
+              },
+              "note": {
+                "description": "Caveats, such as what a capture does not show.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "command"
+            ],
+            "type": "object"
+          },
+          "method": "POST",
+          "name": "record_playbook_entry"
+        }
+      ]
+    }
+  },
+  {
+    "step": "approval rows",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "tool",
+          "note": "auto-approved",
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "command": "terraform plan -out plan",
+              "description": "Check"
+            },
+            "rule": "bash:terraform plan",
+            "tool": "Bash"
+          },
+          "status": "approved",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "command": "bazel build //app",
+              "description": "Check"
+            },
+            "rule": "bash:bazel build",
+            "tool": "Bash"
+          },
+          "status": "pending",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": "  not on this machine ",
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "command": "docker compose up -d",
+              "description": "Check"
+            },
+            "rule": "bash:docker compose",
+            "tool": "Bash"
+          },
+          "status": "denied",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "command": "terraform plan -destroy",
+              "description": "Check"
+            },
+            "rule": "bash:terraform plan",
+            "tool": "Bash"
+          },
+          "status": "pending",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "command": "echo $(whoami) > out.txt",
+              "description": "Check"
+            },
+            "rule": null,
+            "tool": "Bash"
+          },
+          "status": "denied",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {
+              "prompt": "read",
+              "url": "https://example.test/docs"
+            },
+            "rule": "tool:WebFetch",
+            "tool": "WebFetch"
+          },
+          "status": "pending",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "input": {},
+            "rule": "tool:Read",
+            "tool": "Read"
+          },
+          "status": "pending",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "alwaysAsk": true,
+            "input": {
+              "command": "gh repo delete acme/app --yes",
+              "description": "Check"
+            },
+            "operation": "gh … delete",
+            "rule": null,
+            "tool": "Bash"
+          },
+          "status": "pending",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "run_approve",
+          "scope": {
+            "alwaysAsk": true,
+            "input": {
+              "command": "git push --force origin main",
+              "description": "Check"
+            },
+            "operation": "git push --force",
+            "rule": null,
+            "tool": "Bash"
+          },
+          "status": "pending",
+          "task_id": "task_approve",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": null,
+          "run_id": "turn_plan",
+          "scope": {
+            "chat": {
+              "id": "pconv_approve",
+              "projectId": "proj_approve",
+              "surface": "planning"
+            },
+            "input": {
+              "command": "kubectl get pods",
+              "description": "Check"
+            },
+            "rule": "bash:kubectl get",
+            "tool": "Bash"
+          },
+          "status": "pending",
+          "task_id": null,
+          "workstream_id": null
+        },
+        {
+          "action": "tool",
+          "note": null,
+          "review_id": "rev_approve",
+          "run_id": "turn_design",
+          "scope": {
+            "input": {
+              "command": "kubectl get pods",
+              "description": "Check"
+            },
+            "rule": "bash:kubectl get",
+            "tool": "Bash"
+          },
+          "status": "pending",
+          "task_id": null,
+          "workstream_id": null
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\nterraform plan -out plan\n\nApprove allows `terraform plan` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {
+                "command": "terraform plan -out plan",
+                "description": "Check"
+              },
+              "rule": "bash:terraform plan",
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `terraform plan -out plan`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\nbazel build //app\n\nApprove allows `bazel build` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {
+                "command": "bazel build //app",
+                "description": "Check"
+              },
+              "rule": "bash:bazel build",
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `bazel build //app`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\ndocker compose up -d\n\nApprove allows `docker compose` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {
+                "command": "docker compose up -d",
+                "description": "Check"
+              },
+              "rule": "bash:docker compose",
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `docker compose up -d`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\nterraform plan -destroy\n\nApprove allows `terraform plan` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {
+                "command": "terraform plan -destroy",
+                "description": "Check"
+              },
+              "rule": "bash:terraform plan",
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `terraform plan -destroy`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\necho $(whoami) > out.txt\n\nNo rule can cover this command (it uses substitution, a file redirect or several programs), so approving allows this one call.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {
+                "command": "echo $(whoami) > out.txt",
+                "description": "Check"
+              },
+              "rule": null,
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `echo $(whoami) > out.txt`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "{\n  \"url\": \"https://example.test/docs\",\n  \"prompt\": \"read\"\n}\n\nApprove allows `WebFetch` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {
+                "prompt": "read",
+                "url": "https://example.test/docs"
+              },
+              "rule": "tool:WebFetch",
+              "tool": "WebFetch"
+            },
+            "severity": "normal",
+            "title": "Use WebFetch on https://example.test/docs"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "{}\n\nApprove allows `Read` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "run_approve",
+            "scope": {
+              "input": {},
+              "rule": "tool:Read",
+              "tool": "Read"
+            },
+            "severity": "normal",
+            "title": "Use Read"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\ngh repo delete acme/app --yes\n\nThis GitHub operation always asks (Deleting a repository, release, branch, issue, run, cache, label, key or gist is irreversible.) Approve allows this one call; Always allow and auto-approve do not apply.",
+            "runId": "run_approve",
+            "scope": {
+              "alwaysAsk": true,
+              "input": {
+                "command": "gh repo delete acme/app --yes",
+                "description": "Check"
+              },
+              "operation": "gh … delete",
+              "rule": null,
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `gh repo delete acme/app --yes`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "ws_approve",
+          "chat_surface": "workstream",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\ngit push --force origin main\n\nThis GitHub operation always asks (A force push rewrites published history, which cannot be undone from the run.) Approve allows this one call; Always allow and auto-approve do not apply.",
+            "runId": "run_approve",
+            "scope": {
+              "alwaysAsk": true,
+              "input": {
+                "command": "git push --force origin main",
+                "description": "Check"
+              },
+              "operation": "git push --force",
+              "rule": null,
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `git push --force origin main`"
+          },
+          "run_id": "run_approve",
+          "turn_id": "run_approve",
+          "type": "approval.requested",
+          "workstream_id": "ws_approve"
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "pconv_approve",
+          "chat_surface": "planning",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\nkubectl get pods\n\nApprove allows `kubectl get` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "turn_plan",
+            "scope": {
+              "input": {
+                "command": "kubectl get pods",
+                "description": "Check"
+              },
+              "rule": "bash:kubectl get",
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `kubectl get pods`"
+          },
+          "run_id": null,
+          "turn_id": "turn_plan",
+          "type": "approval.requested",
+          "workstream_id": null
+        },
+        {
+          "actor_id": "worker",
+          "chat_id": "rev_approve",
+          "chat_surface": "design",
+          "payload": {
+            "action": "tool",
+            "approvalId": "<generated>",
+            "detail": "Check\n\nkubectl get pods\n\nApprove allows `kubectl get` for the rest of this run. Always allow keeps it for every run of this project.",
+            "runId": "turn_design",
+            "scope": {
+              "input": {
+                "command": "kubectl get pods",
+                "description": "Check"
+              },
+              "rule": "bash:kubectl get",
+              "tool": "Bash"
+            },
+            "severity": "normal",
+            "title": "Run `kubectl get pods`"
+          },
+          "run_id": null,
+          "turn_id": "turn_design",
+          "type": "approval.requested",
+          "workstream_id": null
+        }
+      ]
+    }
+  }
+]

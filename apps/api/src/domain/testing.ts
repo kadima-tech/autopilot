@@ -17,6 +17,7 @@ import { latestTurn } from "./chat/turn-store";
 import { newId } from "./ids";
 import { getProjectNoteView } from "./project-notes";
 import type { RepoManager } from "./repo-manager";
+import type { EventStore } from "./store";
 
 /** A stored chat message as a test reads it. */
 export interface StoredChatMessage {
@@ -334,4 +335,50 @@ export async function revokeBrokerAccount(db: Db, id: string): Promise<void> {
     `update broker_refresh_attempts set outcome = 'abandoned', committed_at = now() where account_id = $1 and outcome = 'in_flight'`,
     [id],
   );
+}
+
+/**
+ * A pending tool approval as the Rust server's `POST /api/agent/tools/approval`
+ * stores it: the row, and its card in the asking conversation (a workstream,
+ * a design review or a planning chat).
+ */
+export async function storePendingToolApproval(
+  db: Db,
+  store: EventStore,
+  input: {
+    runId: string;
+    command: string;
+    rule: string | null;
+    workstreamId?: string;
+    reviewId?: string;
+    taskId?: string;
+    chat?: { surface: "planning" | "breakout" | "canvas"; id: string; projectId: string };
+    alwaysAsk?: boolean;
+    operation?: string;
+  },
+): Promise<string> {
+  const approvalId = newId("apv");
+  const scope: Record<string, unknown> = {
+    tool: "Bash",
+    rule: input.rule,
+    input: { command: input.command },
+    ...(input.alwaysAsk ? { alwaysAsk: true, operation: input.operation } : {}),
+  };
+  await db.rows(
+    `insert into approvals (id, workstream_id, review_id, task_id, run_id, action, scope, status)
+     values ($1,$2,$3,$4,$5,'tool',$6::jsonb,'pending')`,
+    [approvalId, input.workstreamId ?? null, input.reviewId ?? null, input.taskId ?? null, input.runId, JSON.stringify(input.chat ? { ...scope, chat: input.chat } : scope)],
+  );
+  const payload = { approvalId, runId: input.runId, action: "tool", title: `Run \`${input.command}\``, detail: input.command, severity: "normal" as const, scope };
+  if (input.workstreamId) await store.append(input.workstreamId, [{ type: "approval.requested", payload }], "worker");
+  else if (input.chat) await store.appendChat({ surface: input.chat.surface, id: input.chat.id }, input.runId, "approval.requested", payload, { actorId: "worker" });
+  else if (input.reviewId) await store.appendChat({ surface: "design", id: input.reviewId }, input.runId, "approval.requested", payload, { actorId: "worker" });
+  return approvalId;
+}
+
+/** A tool approval's decision as the harness hook reads it from the Rust server. */
+export async function toolApprovalDecision(db: Db, approvalId: string): Promise<{ decision: "allow" | "deny" | "pending"; note: string | null }> {
+  const row = await db.one<{ status: string; note: string | null }>(`select status, note from approvals where id = $1`, [approvalId]);
+  const decision = row?.status === "approved" ? "allow" : row?.status === "denied" ? "deny" : "pending";
+  return { decision, note: row?.note ?? null };
 }

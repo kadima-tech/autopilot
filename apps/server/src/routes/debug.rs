@@ -1,7 +1,6 @@
 //! `GET /api/debug/leases`, `…/runs/:id` and `…/projection/:id`: the stored
 //! evidence of leases, a run's recovery and a workstream's projection, as the
-//! rows are. `GET /api/debug/memory` reports the TypeScript process and stays
-//! there.
+//! rows are.
 
 use axum::extract::{Path, State};
 use axum::routing::get;

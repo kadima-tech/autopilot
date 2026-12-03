@@ -183,7 +183,6 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
     store: f.store,
     commands: f.commands,
     repos: {} as any,
-    updates: {} as any,
     changes: {} as any,
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });

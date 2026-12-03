@@ -107,6 +107,17 @@ test("a granted value resumes the project's blocked tickets, never reaching clie
   assert.deepEqual(published, []);
 });
 
+test("the Rust plugin host's reload reloads this API's copy of the plugins, never reaching clients", async (t) => {
+  const { db, store, published } = await harness();
+  t.after(() => db.close());
+  let reloads = 0;
+  const payload = JSON.stringify({ kind: "plugins-changed" });
+  assert.equal(await publishBridged(store, payload), false, "without a runtime copy there is nothing to reload");
+  assert.equal(await publishBridged(store, payload, undefined, async () => void reloads++), true);
+  assert.equal(reloads, 1);
+  assert.deepEqual(published, []);
+});
+
 test("with the Rust stream, this API's messages go to it in order, whole when they fit and as pointers otherwise", async (t) => {
   const { db, store, published } = await harness();
   t.after(() => db.close());

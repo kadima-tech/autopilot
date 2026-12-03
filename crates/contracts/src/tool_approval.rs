@@ -425,6 +425,39 @@ pub fn tool_approval_rule_label(rule: &str) -> String {
     patterns().rule_prefix.replace(rule, "").into_owned()
 }
 
+/// Where a missing grant is given: the one place, named the same in every message.
+fn grant_place(rule: &str) -> String {
+    format!("choose \"Always allow {}\" on its approval in the run's activity; every later run of this project then has it", tool_approval_rule_label(rule))
+}
+
+/// How far a decision on a tool approval reaches, shown on the approval itself.
+pub fn tool_approval_reach(rule: Option<&str>) -> String {
+    match rule {
+        Some(rule) => format!(
+            "Approve allows `{}` for the rest of this run. Always allow keeps it for every run of this project.",
+            tool_approval_rule_label(rule)
+        ),
+        None => "No rule can cover this command (it uses substitution, a file redirect or several programs), so approving allows this one call.".to_string(),
+    }
+}
+
+/// What the run is told when a tool call is denied: the missing grant, its
+/// scope and where to give it. `repeated` is a call the run already had denied,
+/// answered without asking the user again.
+pub fn tool_denial_message(rule: Option<&str>, note: Option<&str>, repeated: bool) -> String {
+    let note = note.map(crate::js::trim).filter(|note| !note.is_empty());
+    let parts = [
+        if repeated { "Already denied earlier in this run; Autopilot did not ask again." } else { "The user denied this in Autopilot." }.to_string(),
+        note.map(|note| format!("Their note: {note}")).unwrap_or_default(),
+        match rule {
+            Some(rule) => format!("Missing grant: `{}` for this project. To allow it, {}.", tool_approval_rule_label(rule), grant_place(rule)),
+            None => "Missing grant: this exact command; no rule can cover it, so only a one-off approval in the run's activity allows it.".to_string(),
+        },
+        "Do not retry it in this run; find another way or say what still needs to run.".to_string(),
+    ];
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

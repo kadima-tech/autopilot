@@ -1566,7 +1566,7 @@ export function createBaseCheckoutScreenshotCapture(
           input,
         );
       } finally {
-        plan.release();
+        await plan.release();
       }
     },
   };

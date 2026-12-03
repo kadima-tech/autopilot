@@ -57,8 +57,8 @@ logs=$(docker logs "$RUN-api" 2>&1)
 grep -q "\[server\] listening" <<<"$logs" || fail "the Rust server did not start"
 grep -q "\[api\] listening" <<<"$logs" || fail "the TypeScript API behind it did not start"
 [ "$(served_by http://127.0.0.1:3001/api/health)" = rust ] || fail "/api/health was not answered by the Rust server"
-[ "$(served_by -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3001/api/version)" = typescript ] \
-  || fail "/api/version was not forwarded to the TypeScript API"
+[ "$(served_by -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3001/api/providers)" = typescript ] \
+  || fail "/api/providers was not forwarded to the TypeScript API"
 
 echo "== every built-in plugin's module loads"
 if docker logs "$RUN-api" 2>&1 | grep -E "routes not served|failed to start"; then fail "a built-in plugin did not load"; fi

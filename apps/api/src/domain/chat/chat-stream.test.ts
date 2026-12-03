@@ -27,7 +27,6 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     store,
     commands,
     repos: {} as any,
-    updates: {} as any,
     changes: {} as any,
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });

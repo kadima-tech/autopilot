@@ -18,8 +18,11 @@
  * Workers are clients. Nothing here proxies inference: a worker still calls the
  * vendor directly with the minted access token.
  *
- * The Settings read and the account and sealed-key writes are the Rust
- * server's (apps/server/src/domain/credential_broker.rs).
+ * The Settings read, the account and sealed-key writes and minting for a
+ * lease's capability (`POST /api/broker/mint`) are the Rust server's
+ * (apps/server/src/domain/credential_broker.rs). This copy of the mint path
+ * serves `mintUsageToken`, which the worker hub calls over a runtime's socket;
+ * both share the rows and the durable refresh lease.
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -64,7 +67,7 @@ import {
   openSealedVaultKey,
 } from "@autopilot/contracts";
 import { newId } from "./ids";
-import { recordAudit, SETTINGS_ACTOR } from "./settings-audit";
+import { recordAudit } from "./settings-audit";
 
 type Row = Record<string, any>;
 
@@ -508,70 +511,6 @@ interface LeaseAccess {
   generation: number;
 }
 
-async function leaseForCapability(db: Db, token: string): Promise<LeaseAccess | null> {
-  const row = await db.one<Row>(
-    `select l.id, l.run_id, l.runtime_id, l.broker_account_id, l.broker_generation,
-            r.status as run_status, rt.approval_state
-       from leases l
-       join runs r on r.id = l.run_id
-       join runtimes rt on rt.id = l.runtime_id
-      where l.broker_token = $1 and l.status = 'active' and l.expires_at > now()
-      limit 1`,
-    [token],
-  );
-  if (!row) return turnForCapability(db, token);
-  if (row.approval_state !== "approved") return null;
-  if (!["leased", "running"].includes(String(row.run_status))) return null;
-  return {
-    leaseId: String(row.id),
-    runId: String(row.run_id),
-    runtimeId: String(row.runtime_id),
-    accountId: String(row.broker_account_id ?? ""),
-    generation: Number(row.broker_generation ?? 0),
-  };
-}
-
-/** The running chat turn a capability was issued to, on the same terms as a run. */
-async function turnForCapability(db: Db, token: string): Promise<LeaseAccess | null> {
-  const row = await db.one<Row>(
-    `select t.id, t.lease_id, t.runtime_id, t.broker_account_id, t.broker_generation, rt.approval_state
-       from chat_turns t
-       join runtimes rt on rt.id = t.runtime_id
-      where t.broker_token = $1 and t.status = 'running' and t.expires_at > now()
-      limit 1`,
-    [token],
-  );
-  if (!row) return nodeTurnForCapability(db, token);
-  if (row.approval_state !== "approved") return null;
-  return {
-    leaseId: String(row.lease_id),
-    runId: String(row.id),
-    runtimeId: String(row.runtime_id),
-    accountId: String(row.broker_account_id ?? ""),
-    generation: Number(row.broker_generation ?? 0),
-  };
-}
-
-/** The running node turn (Review, Discovery) a capability was issued to, on the same terms. */
-async function nodeTurnForCapability(db: Db, token: string): Promise<LeaseAccess | null> {
-  const row = await db.one<Row>(
-    `select t.id, t.lease_id, t.runtime_id, t.broker_account_id, t.broker_generation, rt.approval_state
-       from node_turns t
-       join runtimes rt on rt.id = t.runtime_id
-      where t.broker_token = $1 and t.status = 'running' and t.lease_expires_at > now()
-      limit 1`,
-    [token],
-  );
-  if (!row || row.approval_state !== "approved") return null;
-  return {
-    leaseId: String(row.lease_id),
-    runId: String(row.id),
-    runtimeId: String(row.runtime_id),
-    accountId: String(row.broker_account_id ?? ""),
-    generation: Number(row.broker_generation ?? 0),
-  };
-}
-
 async function readCachedToken(
   db: Db,
   vaultKey: string,
@@ -631,30 +570,6 @@ async function markNeedsReconnect(db: Db, accountId: string, code: string): Prom
       where id = $1 and status <> 'revoked'`,
     [accountId, code],
   );
-}
-
-/**
- * Mint one access token for a lease.
- *
- * The capability is the only authority: it names the run, the runtime and the
- * account. A revoked runtime, a stale lease, a revoked account or a generation
- * bump all fail before any vendor call.
- */
-export async function mintBrokerToken(
-  db: Db,
-  capability: string,
-  deps: BrokerDeps = {},
-): Promise<BrokerResult<{ token: BrokerMintedToken }>> {
-  const token = typeof capability === "string" ? capability.trim() : "";
-  if (!token || token.length > 200) {
-    return { ok: false, code: "capability_invalid", error: brokerErrorMessage("capability_invalid") };
-  }
-  const access = await leaseForCapability(db, token);
-  if (!access) {
-    return { ok: false, code: "capability_invalid", error: brokerErrorMessage("capability_invalid") };
-  }
-  const account = await db.one<Row>(`select * from broker_accounts where id = $1`, [access.accountId]);
-  return mintFor(db, access, account, deps);
 }
 
 /**
@@ -967,31 +882,6 @@ async function refreshAndMint(
   } finally {
     await releaseRefreshLease(db, accountId);
   }
-}
-
-/**
- * Force one account to refresh on behalf of a run.
- *
- * Kept for a control-plane health check and tests; a normal lease uses
- * `mintBrokerToken` so the run/worker is audited.
- */
-export async function refreshAccountNow(
-  db: Db,
-  accountId: string,
-  deps: BrokerDeps = {},
-): Promise<BrokerResult<{ token: BrokerMintedToken }>> {
-  const row = await db.one<Row>(`select * from broker_accounts where id = $1`, [accountId]);
-  if (!row) return { ok: false, code: "account_missing", error: brokerErrorMessage("account_missing") };
-  const vault = await openBrokerVaultKey(db, deps.env ?? process.env);
-  if (!vault.ok) return vault;
-  const access: LeaseAccess = {
-    leaseId: "manual",
-    runId: "manual",
-    runtimeId: SETTINGS_ACTOR,
-    accountId,
-    generation: Number(row.generation ?? 0),
-  };
-  return refreshAndMint(db, access, row, vault.vaultKey, deps);
 }
 
 /* ------------------------------------------------------------------ */

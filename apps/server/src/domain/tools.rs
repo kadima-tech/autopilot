@@ -3,9 +3,9 @@
 //! `apps/api/src/domain/tools.ts`.
 //!
 //! Checking a run's access (`checkToolAccess`, `leaseHasPinnedTools`) is
-//! here too, for the agent tool routes. Still in the TypeScript API, with the
-//! runs that use them: seeding the catalog, registering plugin tools, and
-//! resolving and pinning a lease's tools.
+//! here too, for the agent tool routes, and registering plugin tools, for
+//! the plugin host. Still in the TypeScript API, with the runs that use
+//! them: seeding the catalog, and resolving and pinning a lease's tools.
 
 use std::collections::{HashMap, HashSet};
 
@@ -575,6 +575,107 @@ pub async fn resolve_tool_secret(db: &PgPool, project_id: Option<&str>, referenc
                 .filter(|value| !value.is_empty()))
         }
     }
+}
+
+/// A tool a plugin in effect registered, as the plugin host collects it.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginToolEntry {
+    pub key: String,
+    pub plugin_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Value,
+    #[serde(default)]
+    pub usage: Value,
+    #[serde(default)]
+    pub permission: Value,
+    #[serde(default)]
+    pub parameters: Value,
+    #[serde(default)]
+    pub roles: Vec<String>,
+}
+
+/// `registerPluginTools`: add each plugin tool to the library, granted to the
+/// roles it asks for the first time it is seen. After that the library row is
+/// the operator's: a role that never had a grant row is granted, a revoked
+/// grant keeps its row and stays revoked.
+pub async fn register_plugin_tools(db: &PgPool, tools: &[PluginToolEntry]) -> Result<()> {
+    for tool in tools {
+        let input = json!({
+            "key": tool.key,
+            "name": tool.name,
+            "description": tool.description,
+            "permission": tool.permission,
+            "parameters": tool.parameters,
+        });
+        let value = autopilot_contracts::parse::<ToolDefinitionInput>(&input)
+            .map_err(|err| anyhow::anyhow!("Tool \"{}\": {}", tool.key, err.message()))?;
+        let author = format!("plugin:{}", tool.plugin_id);
+        if let Some(existing) = load_tool_definition_by_key(db, &tool.key).await? {
+            let id: String = existing.get("id");
+            if existing.get::<Option<String>, _>("handler").unwrap_or_default() != tool.key {
+                sqlx::query("update tool_definitions set handler = $2 where id = $1").bind(&id).bind(&tool.key).execute(db).await?;
+            }
+            for role in &tool.roles {
+                sqlx::query(
+                    "insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
+                     select $1,$2,1,'role',$3,$4
+                      where not exists (select 1 from tool_grants where tool_id = $2 and scope_kind = 'role' and scope_id = $3)",
+                )
+                .bind(new_id("toolg"))
+                .bind(&id)
+                .bind(role)
+                .bind(&author)
+                .execute(db)
+                .await?;
+            }
+            continue;
+        }
+        let id = definition_id_for_key(&tool.key);
+        let parameters = parameters_json(&value.parameters);
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "insert into tool_definitions (id, key, name, description, permission, parameters, handler, current_version, created_by)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7,1,$8)",
+        )
+        .bind(&id)
+        .bind(&value.key)
+        .bind(&value.name)
+        .bind(&value.description)
+        .bind(&value.permission)
+        .bind(&parameters)
+        .bind(&tool.key)
+        .bind(&author)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "insert into tool_versions (id, tool_id, version, name, description, permission, parameters, created_by)
+             values ($1,$2,1,$3,$4,$5,$6::jsonb,$7)",
+        )
+        .bind(new_id("toolv"))
+        .bind(&id)
+        .bind(&value.name)
+        .bind(&value.description)
+        .bind(&value.permission)
+        .bind(&parameters)
+        .bind(&author)
+        .execute(&mut *tx)
+        .await?;
+        for role in &tool.roles {
+            sqlx::query(
+                "insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by) values ($1,$2,1,'role',$3,$4)",
+            )
+            .bind(new_id("toolg"))
+            .bind(&id)
+            .bind(role)
+            .bind(&author)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ import { CommandService } from "./commands";
 import { connectComputers } from "./agent-slots.fixture";
 import { MemoryService } from "./memory";
 import { PlanningChatHandler } from "./chat/handlers/planning";
+import { storePendingToolApproval, toolApprovalDecision } from "./testing";
 
 async function fixture() {
   const db = await seedAccounts(await openMemoryDb());
@@ -22,7 +23,7 @@ async function fixture() {
   await service.message(conversation.id,{text:'Help me plan',requestId:'first'});
   const lease=(await service.lease('rt',['codex']))!;
   const token=lease.tools!.token;
-  return {db,service,commands,conversation,lease,token,close:()=>db.close()};
+  return {db,store,service,commands,conversation,lease,token,close:()=>db.close()};
 }
 const focus=(input:unknown)=>({tool:'focus',input});
 const action=(requestKey:string,input:unknown)=>({tool:'action',input:{requestKey,reason:'Keep scope manageable',action:input}});
@@ -866,20 +867,13 @@ test('a fresh turn carries at most the last ten messages, and always everything 
  assert.match(message,/Message 8/);assert.doesNotMatch(message,/Help me plan/,'the oldest fall out');
 });
 
-test('a PM reads a page the user links: its fetch goes through the project tool approvals and the card is in the PM chat',async t=>{
+test('a PM turn carries the approval endpoint, and its approval card is decided in the PM chat',async t=>{
  // Issue #624: the PM lease carried no approval endpoint, so headless Claude
  // refused WebFetch with nobody to ask and the PM could not open the link.
  const f=await fixture();t.after(f.close);
  assert.equal(f.lease.tools?.approvalUrl,'http://localhost/api/agent/tools/approval');
- const url='https://claude.com/resources/articles/introducing-claude-ship';
- const fetchPage=()=>f.commands.requestToolApproval({token:f.token,tool:'WebFetch',input:{url,prompt:'What is Claude Ship?'}});
- const asked=await fetchPage();
- assert.equal(asked.ok,true,asked.error);
- const {decision,approvalId}=asked.result as {decision:string;approvalId:string};
- assert.equal(decision,'pending');
- const row=await f.db.one<any>(`select workstream_id,review_id,run_id,scope from approvals where id=$1`,[approvalId]);
- assert.equal(row?.workstream_id,null);assert.equal(row?.review_id,null);assert.equal(row?.run_id,f.lease.runId);
- assert.deepEqual(row?.scope.chat,{surface:'planning',id:f.conversation.id,projectId:'p1'});
+ // Asking is the Rust server's route (tests/parity_leftovers.rs); this is the card it stores in the PM chat.
+ const approvalId=await storePendingToolApproval(f.db,f.store,{runId:f.lease.runId,chat:{surface:'planning',id:f.conversation.id,projectId:'p1'},command:'curl https://claude.com',rule:'tool:WebFetch'});
 
  // The card is in the PM conversation and decided there.
  const handler=new PlanningChatHandler(f.db,f.service,()=>null,f.commands);
@@ -887,19 +881,7 @@ test('a PM reads a page the user links: its fetch goes through the project tool 
  const card=await f.db.one<any>(`select payload from events where chat_surface='planning' and chat_id=$1 and type='approval.requested'`,[f.conversation.id]);
  assert.equal(card?.payload.approvalId,approvalId);
  await handler.decide(ref,{widget:'approval',targetId:approvalId,decision:'approved'} as any);
- assert.deepEqual((await f.commands.toolApprovalStatus({token:f.token,approvalId})).result,{decision:'allow',note:undefined});
- assert.deepEqual((await fetchPage()).result,{decision:'allow'},'approved once, the rule holds for the rest of the turn');
-
- // A project that auto-approves lets the next turn fetch at once.
- await f.service.cancel(f.conversation.id);
- await f.db.rows(`update projects set configuration=$1::jsonb where id='p1'`,[JSON.stringify({autoApproveTools:true})]);
- await f.service.message(f.conversation.id,{text:url,requestId:'link'});
- const next=(await f.service.lease('rt',['codex']))!;
- assert.deepEqual((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).result,{decision:'allow'});
-
- // A finished PM turn cannot ask any more.
- await f.service.cancel(f.conversation.id);
- assert.equal((await f.commands.requestToolApproval({token:next.tools!.token,tool:'WebFetch',input:{url}})).ok,false);
+ assert.equal((await toolApprovalDecision(f.db,approvalId)).decision,'allow');
 });
 
 test('the PM finds any ticket by search, however many tickets the brief leaves out',async t=>{

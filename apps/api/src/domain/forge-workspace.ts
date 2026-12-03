@@ -124,12 +124,6 @@ export function workspaceWaitReason(mode: WorkspaceMode): string {
     : "This workstream's branch lives on the forge. It is waiting for a computer that keeps its own checkout; the connected ones share the control plane's disk.";
 }
 
-/** Why a terminal cannot open on the control plane for a `forge` workstream. */
-export function forgeTerminalMessage(runtimeName: string | null): string {
-  const where = runtimeName ? `on ${runtimeName}, the computer that last ran it` : "on the computer that runs it";
-  return `This workstream's checkout lives ${where}, not on the control plane, so a terminal cannot open here.`;
-}
-
 /** A forge comparison in the shape the diff routes answer with. */
 export function comparisonDiff(forgeLabel: string, comparison: BranchComparison, base: string, head: string) {
   const sum = (pick: (file: BranchComparison["files"][number]) => number) =>

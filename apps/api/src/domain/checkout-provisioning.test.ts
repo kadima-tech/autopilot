@@ -58,8 +58,22 @@ function request(overrides: Partial<CheckoutRequest> = {}): CheckoutRequest {
   };
 }
 
-function provisioner(sealed: boolean) {
-  const leases = new CheckoutLeases();
+type Db = Awaited<ReturnType<typeof openMemoryDb>>;
+
+/** How many checkout leases a runtime holds. */
+async function held(db: Db, runtimeId: string): Promise<number> {
+  return Number((await db.one<{ n: number }>(`select count(*)::int as n from checkout_leases where runtime_id = $1`, [runtimeId]))?.n ?? 0);
+}
+
+/** The Verify activity row the Rust server answers `verify-status` from. */
+async function activity(db: Db, workstreamId: string) {
+  return db.one<{ state: string; detail: string | null }>(`select state, detail from verify_activity where workstream_id = $1`, [workstreamId]);
+}
+
+async function provisioner(t: { after(fn: () => unknown): void }, sealed: boolean) {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  const leases = new CheckoutLeases(db);
   const sealedFor: Array<string | null> = [];
   const local = new LocalCheckoutProvisioner({
     leases,
@@ -68,20 +82,20 @@ function provisioner(sealed: boolean) {
       return sealed ? { v: 1 as const, alg: SEALED_BOX_ALGORITHM, ephemeralPublicKey: "x25519:e", ciphertext: "c" } : null;
     },
   });
-  return { local, leases, sealedFor };
+  return { db, local, leases, sealedFor };
 }
 
-test("the computer that ran the work keeps running its Verify steps, with no lease", async () => {
-  const { local, leases } = provisioner(true);
+test("the computer that ran the work keeps running its Verify steps, with no lease", async (t) => {
+  const { db, local } = await provisioner(t, true);
   const plan = await local.plan(request(), [runtime("rt_b"), runtime("rt_a")], 60_000);
   assert.ok(plan.ok);
   assert.equal(plan.runtimeId, "rt_a");
   assert.equal(plan.checkout, undefined);
-  assert.equal(leases.heldBy("rt_a").length, 0);
+  assert.equal(await held(db, "rt_a"), 0);
 });
 
-test("another computer prepares a forge checkout under a lease that carries the sealed credential and cannot renew it", async () => {
-  const { local, leases, sealedFor } = provisioner(true);
+test("another computer prepares a forge checkout under a lease that carries the sealed credential and cannot renew it", async (t) => {
+  const { db, local, sealedFor } = await provisioner(t, true);
   const plan = await local.plan(request(), [runtime("rt_b", { publicKey: "x25519:b" })], 60_000);
   assert.ok(plan.ok);
   assert.equal(plan.runtimeId, "rt_b");
@@ -94,13 +108,13 @@ test("another computer prepares a forge checkout under a lease that carries the 
   assert.equal(git.expectedHead, TIP);
   assert.equal(git.forge.refreshUrl, undefined, "no way to renew the credential outside the lease");
   assert.deepEqual(sealedFor, ["x25519:b"], "sealed to the preparing computer's key only");
-  assert.equal(leases.heldBy("rt_b").length, 1);
-  plan.release();
-  assert.equal(leases.heldBy("rt_b").length, 0);
+  assert.equal(await held(db, "rt_b"), 1);
+  await plan.release();
+  assert.equal(await held(db, "rt_b"), 0);
 });
 
-test("a mirror checkout is fetched from the control plane with a read-only token, and no forge credential is sealed", async () => {
-  const { local, leases, sealedFor } = provisioner(true);
+test("a mirror checkout is fetched from the control plane with a read-only token, and no forge credential is sealed", async (t) => {
+  const { db, local, leases, sealedFor } = await provisioner(t, true);
   const plan = await local.plan(
     request({ mode: "mirror", mirrorBaseRef: "refs/remotes/origin/main" }),
     [runtime("rt_b", { forgeWorkspace: false })],
@@ -112,22 +126,27 @@ test("a mirror checkout is fetched from the control plane with a read-only token
   assert.equal(git.headSha, TIP);
   assert.equal(git.forge, undefined);
   assert.deepEqual(sealedFor, []);
-  const grant = leases.authorizeGit(git.token, "repo1");
+  const grant = await leases.authorizeGit(git.token, "repo1");
   assert.ok(grant);
   assert.equal(grant.readOnly, true);
   assert.deepEqual(grant.readRefs, ["refs/heads/agent/w", "refs/remotes/origin/main"]);
-  assert.equal(leases.authorizeGit(git.token, "other-repo"), null, "scoped to one repository");
-  assert.equal(leases.authorizeGit(git.token, "repo1", Date.now() + 60_001), null, "and to the lease's lifetime");
-  plan.release();
-  assert.equal(leases.authorizeGit(git.token, "repo1"), null, "and ends with the step");
+  assert.equal(await leases.authorizeGit(git.token, "other-repo"), null, "scoped to one repository");
+  await db.exec(`update checkout_leases set expires_at = now() - interval '1 second'`);
+  assert.equal(await leases.authorizeGit(git.token, "repo1"), null, "and to the lease's lifetime");
+  await db.exec(`update checkout_leases set expires_at = now() + interval '1 minute'`);
+  assert.ok(await leases.authorizeGit(git.token, "repo1"));
+  await plan.release();
+  assert.equal(await leases.authorizeGit(git.token, "repo1"), null, "and ends with the step");
 });
 
-test("each refusal is named: no credential, an older worker, unpushed commits elsewhere, no recorded tip, nobody online", async () => {
-  const noCredential = await provisioner(false).local.plan(request(), [runtime("rt_b")], 60_000);
+test("each refusal is named: no credential, an older worker, unpushed commits elsewhere, no recorded tip, nobody online", async (t) => {
+  const refusing = await provisioner(t, false);
+  const noCredential = await refusing.local.plan(request(), [runtime("rt_b")], 60_000);
   assert.equal(noCredential.ok, false);
   if (!noCredential.ok) assert.equal(noCredential.state, "credential_unavailable");
+  assert.equal(await held(refusing.db, "rt_b"), 0, "a refused credential ends its lease");
 
-  const { local, leases } = provisioner(true);
+  const { db, local } = await provisioner(t, true);
   const older = await local.plan(request(), [runtime("rt_b", { checkoutOnDemand: false })], 60_000);
   assert.equal(older.ok, false);
   if (!older.ok) {
@@ -157,7 +176,7 @@ test("each refusal is named: no credential, an older worker, unpushed commits el
   const sharedOnly = await local.plan(request({ lastRuntimeId: "rt_local" }), [runtime("rt_local", { transport: "shared" })], 60_000);
   assert.equal(sharedOnly.ok, false);
   if (!sharedOnly.ok) assert.equal(sharedOnly.state, "no_checkout");
-  assert.equal(leases.heldBy("rt_b").length, 0, "no refusal leaves a lease behind");
+  assert.equal(await held(db, "rt_b"), 0, "no refusal leaves a lease behind");
 });
 
 /** A workstream on the forge whose last run was on rt_a, and a hub with rt_b online. */
@@ -174,7 +193,7 @@ async function verifyFixture(t: { after(fn: () => unknown): void }, runtimes: Ve
     insert into runs (id, task_id, workstream_id, adapter, runtime_id, status) values ('r1','t1','ws1','claude','rt_a','completed');
   `);
   const asked: any[] = [];
-  const leases = new CheckoutLeases();
+  const leases = new CheckoutLeases(db);
   const commands = new CommandService(db, new EventStore(db), { homePath: (id: string) => `/data/${id}/home` } as any, {} as any);
   commands.attachHub({
     cancelRun() {},
@@ -200,7 +219,7 @@ test("the setting chooses the provisioner, so another kind of runtime needs no c
     kind: "microvm",
     async plan(req) {
       planned.push(req);
-      return { ok: true, runtimeId: "vm_1", runtimeName: "MicroVM 1", workspace: "/vm/checkout", release: () => undefined };
+      return { ok: true, runtimeId: "vm_1", runtimeName: "MicroVM 1", workspace: "/vm/checkout", release: async () => undefined };
     },
   };
   const unregister = registerCheckoutProvisioner("microvm", () => microvm);
@@ -228,16 +247,19 @@ test("the setting chooses the provisioner, so another kind of runtime needs no c
 
 test("a step sent to a computer that never ran the work names it, reports progress, and ends its lease", async (t) => {
   const progress: string[] = [];
-  let commandsRef: CommandService | null = null;
-  const { commands, asked, leases } = await verifyFixture(t, [runtime("rt_b", { name: "Mac mini", publicKey: runtimeKey() })], (input) => {
+  let dbRef: Db | null = null;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const { db, commands, asked } = await verifyFixture(t, [runtime("rt_b", { name: "Mac mini", publicKey: runtimeKey() })], async (input) => {
     input.onProgress("Fetching agent/w: 40%");
-    progress.push(JSON.stringify(commandsRef!.verifyActivity.view("ws1")));
+    await settle();
+    progress.push(JSON.stringify(await activity(dbRef!, "ws1")));
     input.onProgress(`Prepared agent/w at ${TIP.slice(0, 7)}`);
-    progress.push(JSON.stringify(commandsRef!.verifyActivity.view("ws1")));
-    assert.equal(leases.heldBy("rt_b").length, 1, "the lease is held while the step runs");
+    await settle();
+    progress.push(JSON.stringify(await activity(dbRef!, "ws1")));
+    assert.equal(await held(dbRef!, "rt_b"), 1, "the lease is held while the step runs");
     return { ok: true, detail: "Finished successfully.", output: "12 passing", checkout: "prepared" };
   });
-  commandsRef = commands;
+  dbRef = db;
   fakeForge(t);
   const result = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -250,8 +272,8 @@ test("a step sent to a computer that never ran the work names it, reports progre
   assert.equal((result as any).result.runtimeName, "Mac mini");
   assert.match(progress[0]!, /"state":"preparing".*Fetching agent\/w: 40%/);
   assert.match(progress[1]!, /"state":"running"/);
-  assert.equal(leases.heldBy("rt_b").length, 0, "the lease ended with the step");
-  assert.deepEqual(commands.verifyActivity.view("ws1"), { state: "idle" });
+  assert.equal(await held(db, "rt_b"), 0, "the lease ended with the step");
+  assert.equal(await activity(db, "ws1"), null, "and the activity with it");
 });
 
 test("a stale checkout, a busy workstream and a second request come back as their own states", async (t) => {

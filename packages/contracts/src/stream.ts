@@ -17,7 +17,9 @@
  * A `runtime-control` message is not for clients: it tells the TypeScript
  * worker hub about a decision the Rust server made about one runtime, or
  * that a run was cancelled and the worker holding its lease must stop. A `ticket-access` message
- * tells its planning service that a project was granted a value.
+ * tells its planning service that a project was granted a value. A
+ * `plugins-changed` message says the Rust plugin host reloaded the plugins in
+ * effect (`AUTOPILOT_PLUGIN_HOST=rust`), so the API reloads its own copy.
  */
 
 export const STREAM_NOTIFY_CHANNEL = "autopilot_stream";
@@ -76,9 +78,15 @@ export interface TicketAccessMessage {
   projectId: string;
 }
 
+/** The Rust plugin host reloaded the plugins in effect: reload the API's copy of their registries. */
+export interface PluginsChangedMessage {
+  kind: "plugins-changed";
+}
+
 export type BridgedStreamMessage =
   | RuntimeControlMessage
   | TicketAccessMessage
+  | PluginsChangedMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
   /** A stored workstream row: read it back by `seq` and publish it as `kind: "event"`. */
@@ -123,6 +131,7 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
   if (message.kind === "ticket-access") {
     return typeof message.projectId === "string" && message.projectId ? { kind: "ticket-access", projectId: message.projectId } : null;
   }
+  if (message.kind === "plugins-changed") return { kind: "plugins-changed" };
   if (message.kind === "event") return isSeq(message.seq) ? { kind: "event-row", seq: message.seq } : null;
   if (message.kind === "workstream") {
     return typeof message.workstreamId === "string" && message.workstreamId

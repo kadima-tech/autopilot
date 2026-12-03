@@ -106,7 +106,7 @@ async fn relay(mut listener: PgListener, db: PgPool, sender: broadcast::Sender<O
 /// message not meant for them or a row that is gone.
 async fn resolve(db: &PgPool, payload: &str) -> Option<Outgoing> {
     let message: anyhow::Result<Option<Value>> = match read_bridged_message(payload)? {
-        BridgedMessage::RuntimeControl(_) | BridgedMessage::TicketAccess { .. } => return None,
+        BridgedMessage::RuntimeControl(_) | BridgedMessage::TicketAccess { .. } | BridgedMessage::PluginsChanged => return None,
         BridgedMessage::ChatRow(seq) => store::chat_message_at(db, seq).await.map_err(Into::into),
         BridgedMessage::EventRow(seq) => store::event_message_at(db, seq).await.map_err(Into::into),
         BridgedMessage::WorkstreamView(id) => views::load_workstream_view(db, &id).await.map(|view| view.map(workstream_message)).map_err(Into::into),

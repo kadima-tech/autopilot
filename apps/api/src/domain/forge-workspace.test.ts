@@ -22,7 +22,6 @@ import {
   decideWorkspaceClaim,
   fixedWorkspaceMode,
   FORGE_ACCESS_PATH,
-  forgeTerminalMessage,
   unpushedAfterRun,
   unpushedDiscardedMessage,
   unpushedRefusedWaitReason,
@@ -518,7 +517,6 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
     store: stub,
     commands: f.commands,
     repos: f.repos,
-    updates: stub,
     changes: stub,
     hub: stub,
   });
@@ -566,7 +564,6 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
   // (here the fixture's repo manager refuses to run git, which proves it tried).
   assert.equal(terminal.statusCode, 400);
   assert.match(terminal.json().error, /ensureHomeCheckout/);
-  assert.match(forgeTerminalMessage("Studio"), /lives on Studio, the computer that last ran it/);
   assert.deepEqual(f.used, ["ensureHomeCheckout"]);
 });
 
@@ -583,7 +580,6 @@ test("a merged forge workstream shows its pull request's diff when the branch co
     store: stub,
     commands: f.commands,
     repos: f.repos,
-    updates: stub,
     changes: stub,
     hub: stub,
   });
@@ -804,7 +800,7 @@ test("a live lease renews the forge credential of its own repository, sealed to 
   const app = Fastify({ logger: false });
   t.after(() => app.close());
   const stub = {} as any;
-  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, updates: stub, changes: stub, hub: stub });
+  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, changes: stub, hub: stub });
   const renew = (token: string | null, payload: Record<string, unknown> = {}) =>
     app.inject({ method: "POST", url: FORGE_ACCESS_PATH, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
