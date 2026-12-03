@@ -25,6 +25,8 @@ pub mod commands;
 pub mod conductor;
 pub mod configuration;
 pub mod credential_broker;
+pub mod design_agent;
+pub mod design_grounding;
 pub mod design_handoff;
 pub mod design_review;
 pub mod design_tickets;

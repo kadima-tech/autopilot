@@ -144,8 +144,9 @@ async function main() {
   stage("reconcile in-flight runs");
   const hubLinkToken = process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined;
   if (hubLinkToken) hub.useServerLeases();
-  // With the plugin host too, the Rust server runs PM, breakout and canvas turns and delivers their pending messages.
+  // With the plugin host too, the Rust server runs design, PM, breakout and canvas turns and delivers the planning chats' pending messages.
   if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") {
+    hub.useServerDesignTurns();
     hub.useServerChatTurns();
     chat.useServerSurfaces(PLANNING_SURFACES);
     setAgentWaker((ref) => planning.threads.wake(ref));

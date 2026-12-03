@@ -46,7 +46,8 @@ use crate::domain::project_playbook::project_playbook;
 use crate::domain::providers::remote_host;
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, TOOL_APPROVAL_PATH};
-use crate::domain::turn_store::{self, id, text, Row};
+use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
+use crate::domain::lease_fence::Fence;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::{accounts, agent_stream, agent_threads, applications, note_refinement, planning, store, views};
 use crate::stream::{publish, publish_hint, publish_planning};
@@ -375,7 +376,7 @@ fn started_session(plan: &SessionPlan, chars: usize, through_seq: i64, profile_i
 
 /// `recordHarnessSession`: the session the harness reported, so the next turn can resume it.
 async fn record_harness_session(db: &PgPool, turn_id: &str, session_id: &str, resumed: bool) -> Result<()> {
-    let row = turn_store::row_of(db, "select data from chat_turns where id=$1", turn_id).await?;
+    let row = turn_store::row(db, "select data from chat_turns where id=$1", turn_id).await?;
     let Some(mut state) = row.as_ref().and_then(session_state) else { return Ok(()) };
     if state.get("mode").and_then(Value::as_str) == Some("resumed") && !resumed {
         state.shift_remove("resumedFrom");
@@ -590,7 +591,7 @@ pub async fn message(hub: &WorkerHub, id: &str, mut input: MessageInput, deliver
 
 /// The harness of a conversation's latest turn, as a continuation keeps it.
 async fn latest_harness(db: &PgPool, c: &Conversation) -> Result<Option<Row>> {
-    Ok(turn_store::row_of(
+    Ok(turn_store::row(
         db,
         &format!("select adapter, model, profile_id, status, data from chat_turns where surface='{}' and chat_id=$1 order by created_at desc, id desc limit 1", c.surface().as_str()),
         &c.id,
@@ -685,7 +686,8 @@ async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
 /// the next pending message, a breakout's continuation, a thread's answer.
 pub async fn finish(hub: &WorkerHub, turn_id: &str, status: &str, summary: &str, error: Option<&str>) -> Result<Option<Row>> {
     let db = hub.db();
-    let Some(turn) = turn_store::finish_turn(db, turn_id, status, error, Some(summary).filter(|summary| !summary.is_empty())).await? else { return Ok(None) };
+    let ending = Finish { status, error, summary: Some(summary).filter(|summary| !summary.is_empty()), progress: None };
+    let Some(turn) = turn_store::finish_turn(&mut *db.acquire().await?, turn_id, &ending).await? else { return Ok(None) };
     let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
     let c = conversation(db, &conversation_id).await?;
     let surface = c.surface();
@@ -752,19 +754,24 @@ pub async fn cancel(hub: &WorkerHub, conversation_id: &str, reason: &str) -> Res
 
 /// At boot: end the turns no worker can still be running (`recover`).
 pub async fn recover(hub: &WorkerHub) -> Result<usize> {
-    let running = turn_store::running_turns(hub.db(), SURFACES).await?;
-    for turn in &running {
-        finish(hub, turn, "failed", "", Some(RECOVERED)).await?;
+    let mut ended = 0;
+    for surface in SURFACES {
+        for turn in turn_store::running_turns(hub.db(), surface).await? {
+            finish(hub, &turn.id, "failed", "", Some(RECOVERED)).await?;
+            ended += 1;
+        }
     }
-    Ok(running.len())
+    Ok(ended)
 }
 
 /// End the turns whose lease ran out (`expireTurns`): each runtime that freed a slot, and its chat.
 pub async fn expire(hub: &WorkerHub) -> Result<Vec<(String, String, String)>> {
     let mut ended = Vec::new();
-    for (turn, runtime, surface, chat) in turn_store::expired_turns(hub.db(), SURFACES).await? {
-        finish(hub, &turn, "failed", "", Some(EXPIRED)).await?;
-        ended.push((runtime.unwrap_or_default(), surface, chat));
+    for surface in SURFACES {
+        for turn in turn_store::expired_turns(hub.db(), surface).await? {
+            finish(hub, &turn.id, "failed", "", Some(EXPIRED)).await?;
+            ended.push((turn.runtime_id.unwrap_or_default(), surface.to_string(), turn.chat_id));
+        }
     }
     Ok(ended)
 }
@@ -781,10 +788,8 @@ pub enum Handled {
 /// `handle`: a heartbeat, event or completion for a planning lease, fenced first.
 pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Value) -> Result<Handled> {
     let db = hub.db();
-    let run_id = js::to_string(message.get("runId")).unwrap_or_default();
-    let lease_id = js::to_string(message.get("leaseId")).unwrap_or_default();
-    let epoch = message.get("epoch").and_then(Value::as_f64).unwrap_or(-1.0) as i64;
-    let Some(turn) = turn_store::fence_turn(db, SURFACES, runtime_id, &run_id, &lease_id, epoch).await? else { return Ok(Handled::Stale) };
+    let fenced = turn_store::fence_turn_in(&mut *db.acquire().await?, SURFACES, runtime_id, &Fence::of(message)).await?;
+    let Some(turn) = fenced else { return Ok(Handled::Stale) };
     let turn_id = text(&turn, "id").unwrap_or_default();
     let conversation_id = text(&turn, "conversation_id").unwrap_or_default();
     let surface = ChatSurface::from_wire(&text(&turn, "surface").unwrap_or_default()).unwrap_or(ChatSurface::Planning);
@@ -851,7 +856,7 @@ struct Claimed {
     c: Conversation,
     lease_id: String,
     token: String,
-    epoch: i32,
+    epoch: i64,
     profile: Option<Value>,
     profile_id: Option<String>,
     credential: Value,
@@ -863,7 +868,7 @@ struct Claimed {
 /// this runtime waits for another; one that cannot run at all fails.
 pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
     let db = hub.db();
-    for turn in turn_store::queued_turns(db, SURFACES, 30).await? {
+    for turn in turn_store::queued_turn_rows(db, SURFACES, 30).await? {
         let adapter = text(&turn, "adapter").unwrap_or_default();
         if !slot.adapters.iter().any(|offered| offered.as_str() == Some(adapter.as_str())) {
             continue;
@@ -1023,7 +1028,7 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
         transcript(db, surface, &c.id, 80, &["user.message", "agent.message", "action.proposed", "action.result", PM_REPORT_EVENT, AGENT_REPLY_EVENT]).await?.into_iter().rev().collect();
     let all: Vec<&Event> = events.iter().collect();
     let conversation: Vec<&Event> = events.iter().filter(|event| event.kind != PM_REPORT_EVENT).collect();
-    let previous = turn_store::row_of(
+    let previous = turn_store::row(
         db,
         &format!(
             "select id, adapter, runtime_id, data from chat_turns where surface='{}' and chat_id='{}' and id<>$1 and status in ('completed','cancelled')

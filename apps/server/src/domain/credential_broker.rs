@@ -571,7 +571,7 @@ pub async fn issue_turn_broker_capability(db: &PgPool, turn_id: &str, billing: &
     issue_capability(db, "chat_turns", turn_id, billing, account).await
 }
 
-async fn issue_capability(db: &PgPool, table: &str, lease_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
+async fn issue_capability(db: &PgPool, table: &str, id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
     if billing.get("mode").and_then(Value::as_str) != Some("subscription") || !account.is_object() {
         return Ok(None);
     }
@@ -581,7 +581,7 @@ async fn issue_capability(db: &PgPool, table: &str, lease_id: &str, billing: &Va
     let generation = generation_of(account);
     let account_id = js::to_string(account.get("id")).unwrap_or_default();
     sqlx::query(&format!("update {table} set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1"))
-        .bind(lease_id)
+        .bind(id)
         .bind(&token)
         .bind(&account_id)
         .bind(generation as i32)

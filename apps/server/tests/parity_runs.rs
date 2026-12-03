@@ -13,50 +13,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, normalize, rows_json};
-use support::worker::{admit, wait_for, Worker, KEY, RUNTIME, SETTLE};
+use support::parity::{command, rows_json};
+use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Side};
-
-/// Values that differ between two runs by design: lease ids and tokens, and
-/// whatever names the server's port or data directory.
-fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| {
-                    let lower = key.to_ascii_lowercase();
-                    let generated = key == "leaseId" || key == "id" && value.as_str().is_some_and(|id| id.starts_with("lease_"))
-                        || lower.ends_with("token") && value.is_string();
-                    (key.clone(), if generated { json!("<generated>") } else { mask(value, base, data_dir) })
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(|item| mask(item, base, data_dir)).collect()),
-        Value::String(text) => json!(wall_clock(&text.replace(base, "<server>").replace(data_dir, "<data>"))),
-        other => other.clone(),
-    }
-}
-
-/// A pause's wording names the minute it continues at, which moves with the clock.
-fn wall_clock(text: &str) -> String {
-    static MINUTE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC").unwrap());
-    MINUTE.replace_all(text, "<minute> UTC").into_owned()
-}
-
-struct Transcript {
-    base: String,
-    data_dir: String,
-    steps: Vec<Value>,
-}
-
-impl Transcript {
-    fn step(&mut self, name: &str, worker: &mut Worker, rows: Value) {
-        let received: Vec<Value> = worker.received.drain(..).map(|frame| normalize(&mask(&frame, &self.base, &self.data_dir), true)).collect();
-        let rows = normalize(&mask(&rows, &self.base, &self.data_dir), true);
-        self.steps.push(json!({ "step": name, "received": received, "rows": rows }));
-    }
-}
 
 async fn runtime_row(db: &PgPool) -> Value {
     rows_json(
@@ -92,16 +51,6 @@ async fn queue_run(db: &PgPool, id: &str) {
         sqlx::query(&statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
     sqlx::query("select pg_notify('autopilot_stream', '{\"kind\":\"board\"}')").execute(db).await.unwrap();
-}
-
-fn fence(lease: &Value) -> Value {
-    json!({ "runId": lease["runId"], "leaseId": lease["leaseId"], "epoch": lease["epoch"], "surface": "workstream" })
-}
-
-fn with(base: &Value, extra: Value) -> Value {
-    let mut merged = base.clone();
-    merged.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    merged
 }
 
 /// One worker's whole life against one hub.

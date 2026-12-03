@@ -305,9 +305,14 @@ pub async fn run_input_attachment_ids(db: &PgPool, task_id: &str) -> sqlx::Resul
     Ok(earlier)
 }
 
-/// The images a chat turn's user message recorded, as base64 for its lease (`attachmentPayloadsForTurn`).
-pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
-    let raw: Option<Option<Value>> = sqlx::query_scalar(
+fn attachment_ref(value: &Value) -> Option<Value> {
+    use autopilot_contracts::schema::Contract;
+    autopilot_contracts::attachments::AttachmentRef::schema().parse(value).ok()
+}
+
+/// `attachmentRefsForTurn`: the images a turn's user message recorded.
+pub async fn attachment_refs_for_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let attachments: Option<Option<Value>> = sqlx::query_scalar(
         "select payload->'attachments' from events
           where chat_surface = $1 and chat_id = $2 and turn_id = $3 and type = 'user.message'
           order by seq desc limit 1",
@@ -317,14 +322,45 @@ pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface:
     .bind(turn_id)
     .fetch_optional(db)
     .await?;
-    let ids: Vec<String> = match raw.flatten() {
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(autopilot_contracts::schema::parse_opt::<autopilot_contracts::attachments::AttachmentRef>)
-            .map(|reference| reference.id)
-            .collect(),
+    Ok(match attachments.flatten() {
+        Some(Value::Array(items)) => items.iter().filter_map(attachment_ref).collect(),
         _ => Vec::new(),
-    };
+    })
+}
+
+/// `attachmentRefsBeforeTurn`: the images sent in a chat's other turns, oldest first, each once.
+pub async fn attachment_refs_before_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let rows: Vec<Option<Value>> = sqlx::query_scalar(
+        "select payload->'attachments' from events
+          where chat_surface = $1 and chat_id = $2 and turn_id <> $3 and type = 'user.message'
+          order by seq asc",
+    )
+    .bind(surface)
+    .bind(chat_id)
+    .bind(turn_id)
+    .fetch_all(db)
+    .await?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(rows
+        .into_iter()
+        .flatten()
+        .filter_map(|value| match value {
+            Value::Array(items) => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|value| attachment_ref(&value))
+        .filter(|reference| seen.insert(reference["id"].as_str().unwrap_or_default().to_string()))
+        .collect())
+}
+
+/// The images a chat turn's user message recorded, as base64 for its lease (`attachmentPayloadsForTurn`).
+pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let ids: Vec<String> = attachment_refs_for_turn(db, surface, chat_id, turn_id)
+        .await?
+        .iter()
+        .filter_map(|reference| reference["id"].as_str().map(str::to_string))
+        .collect();
     attachment_payloads(db, data_dir, &ids).await
 }
 
