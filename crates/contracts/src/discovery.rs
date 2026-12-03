@@ -380,6 +380,48 @@ pub fn reproduction_source(reproduction: &ProjectTaskReproduction) -> String {
     }
 }
 
+/// `reproductionAfterProblem`: why the reproduction's output passed with a pull
+/// request does not prove the failure gone, or `None` when it does.
+pub fn reproduction_after_problem(reproduction: &ProjectTaskReproduction, after: Option<&str>) -> Option<String> {
+    let output = crate::js::trim(after.unwrap_or_default());
+    if output.is_empty() {
+        return Some(format!(
+            "Discovery reproduced the failure with `{}`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+            reproduction.command
+        ));
+    }
+    if output == crate::js::trim(&reproduction.before) {
+        return Some("The reproduction's output is the same as when it failed, so it does not show the failure gone. Fix it, run the reproduction again and pass the new output.".into());
+    }
+    None
+}
+
+/// A code fence longer than any backtick run inside the text, so output never breaks out of it.
+fn fenced(text: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for c in text.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}\n{}\n{fence}", crate::js::trim(text))
+}
+
+/// `reproductionHandoff`: the pull request's Reproduction section, the same reproduction failing before and passing after.
+pub fn reproduction_handoff(reproduction: &ProjectTaskReproduction, after: &str) -> String {
+    [
+        "## Reproduction".to_string(),
+        format!("Reproduced with {}:", reproduction_source(reproduction)),
+        fenced(&reproduction.command),
+        "**Before the change**".into(),
+        fenced(&reproduction.before),
+        "**After the change**".into(),
+        fenced(after),
+    ]
+    .join("\n\n")
+}
+
 /// The conversation's account of a recorded discovery (`discoveryMessage`).
 pub fn discovery_message(discovery: &ProjectTaskDiscovery) -> String {
     let status = discovery.status.as_str();
@@ -862,6 +904,18 @@ mod tests {
 
     fn vectors() -> Value {
         serde_json::from_str(include_str!("../../../packages/contracts/src/fixtures/discovery.json")).expect("discovery.json parses")
+    }
+
+    #[test]
+    fn handoffs_prove_the_reproduction_as_typescript_does() {
+        for case in vectors()["handoffs"].as_array().unwrap() {
+            let reproduction: ProjectTaskReproduction = serde_json::from_value(case["reproduction"].clone()).unwrap();
+            let after = case["after"].as_str();
+            let problem = reproduction_after_problem(&reproduction, after);
+            assert_eq!(json!(problem), case["problem"], "{case}");
+            let section = problem.is_none().then(|| reproduction_handoff(&reproduction, crate::js::trim(after.unwrap_or("null"))));
+            assert_eq!(json!(section), case["section"], "{case}");
+        }
     }
 
     #[test]

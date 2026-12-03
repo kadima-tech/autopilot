@@ -2487,5 +2487,280 @@
       },
       "bug": false
     }
+  ],
+  "handoffs": [
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": null,
+      "problem": "Discovery reproduced the failure with `autopilot tool capture '{}'`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "",
+      "problem": "Discovery reproduced the failure with `autopilot tool capture '{}'`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  ",
+      "problem": "Discovery reproduced the failure with `autopilot tool capture '{}'`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": " error: no checkout\n",
+      "problem": "The reproduction's output is the same as when it failed, so it does not show the failure gone. Fix it, run the reproduction again and pass the new output.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "captured 1 frame",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a tool call:\n\n```\nautopilot tool capture '{}'\n```\n\n**Before the change**\n\n```\nerror: no checkout\n```\n\n**After the change**\n\n```\ncaptured 1 frame\n```"
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "fine ```` ok",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a tool call:\n\n```\nautopilot tool capture '{}'\n```\n\n**Before the change**\n\n```\nerror: no checkout\n```\n\n**After the change**\n\n`````\nfine ```` ok\n`````"
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  Ünïcode 🚀  ",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a tool call:\n\n```\nautopilot tool capture '{}'\n```\n\n**Before the change**\n\n```\nerror: no checkout\n```\n\n**After the change**\n\n```\nÜnïcode 🚀\n```"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": null,
+      "problem": "Discovery reproduced the failure with `cat out.md`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "",
+      "problem": "Discovery reproduced the failure with `cat out.md`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  ",
+      "problem": "Discovery reproduced the failure with `cat out.md`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": " error: no checkout\n",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n```\nerror: no checkout\n```"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "captured 1 frame",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n```\ncaptured 1 frame\n```"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "fine ```` ok",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n`````\nfine ```` ok\n`````"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  Ünïcode 🚀  ",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n```\nÜnïcode 🚀\n```"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": null,
+      "problem": "Discovery reproduced the failure with `pnpm test`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "",
+      "problem": "Discovery reproduced the failure with `pnpm test`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  ",
+      "problem": "Discovery reproduced the failure with `pnpm test`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": " error: no checkout\n",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n```\nerror: no checkout\n```"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "captured 1 frame",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n```\ncaptured 1 frame\n```"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "fine ```` ok",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n`````\nfine ```` ok\n`````"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  Ünïcode 🚀  ",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n```\nÜnïcode 🚀\n```"
+    }
   ]
 }

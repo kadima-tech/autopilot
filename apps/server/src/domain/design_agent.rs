@@ -23,7 +23,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::domain::app_settings::effective_configuration;
 use crate::domain::attachments::{attachment_payloads, attachment_refs_before_turn, attachment_refs_for_turn};
-use crate::domain::credential_broker::{issue_turn_broker_capability, resolve_billing, ResolveBillingInput};
+use crate::domain::credential_broker::{bill_turn, ResolveBillingInput};
 use crate::domain::design_grounding::{deliver_design_grounding, normalize_design_grounding};
 use crate::domain::harness_credentials::lease_credential_for;
 use crate::domain::harness_profiles::profile_payload;
@@ -152,7 +152,7 @@ async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, 
     };
     let delivered = lease_credential_for(db, runtime_id, profile_id.as_deref()).await?;
     if !delivered.ok {
-        let reason = format!("Waiting for a computer that can open this account's credential ({}).", delivered.error.unwrap_or_default());
+        let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
         let mut tx = db.begin().await?;
         if note_waiting(&mut *tx, turn_id, &reason).await? {
             let mut status = Map::new();
@@ -198,11 +198,10 @@ async fn grant(
     let harness = text(job, "harness");
     let settings = profile.as_ref().map_or(Value::Null, |profile| profile["settings"].clone());
     let billing_input = ResolveBillingInput { adapter: &harness, profile_id, profile_settings: &settings, project_configuration: configuration };
-    let resolved = match resolve_billing(db, &billing_input).await? {
-        Ok(resolved) => resolved,
+    let (billing, broker) = match bill_turn(db, "chat_turns", &turn_id, &billing_input).await? {
+        Ok(billed) => billed,
         Err(error) => return Ok(Err(error)),
     };
-    let broker = issue_turn_broker_capability(db, &turn_id, &resolved.billing, &resolved.account).await?;
     let mut tx = db.begin().await?;
     changed(&mut tx).await?;
     tx.commit().await?;
@@ -232,7 +231,6 @@ async fn grant(
     };
     let playbook = playbook_prompt(&project_playbook(configuration), &Map::new());
     let stage = job.get("stage").and_then(Value::as_str).unwrap_or("null");
-    let billing = resolved.billing;
     let mut lease = json!({
         "type": "lease",
         "purpose": "design",

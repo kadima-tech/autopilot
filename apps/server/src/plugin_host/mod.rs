@@ -150,6 +150,9 @@ pub struct Forge {
     /// Whether it reads deployments, releases and tags (`RepoProvider.deployments`).
     #[serde(default)]
     pub deployments: bool,
+    /// The state a merged change request reads as (`mergedState`): GitHub's is `closed`.
+    #[serde(default)]
+    pub merged_state: Option<String>,
 }
 
 /// What one plugin's `setup` registered, as its process reported it.

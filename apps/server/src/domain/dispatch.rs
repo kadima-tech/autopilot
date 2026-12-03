@@ -222,7 +222,7 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
         let claimed = match (source.as_str(), hub.run_context()) {
             (WORKSTREAM, _) => claim_workstream(hub, slot, fleet).await,
             (DESIGN, Some(context)) => claim_design(hub, slot, context).await,
-            (NODE, Some(_)) => claim_node(hub, slot, fleet).await,
+            (NODE, Some(_)) => claim_node(hub, slot).await,
             (PLANNING, Some(_)) => claim_planning(hub, slot).await,
             _ => grant(hub, slot, fleet, source, None).await,
         };
@@ -279,8 +279,8 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
 
 /// The node half of `claimNext`: the oldest queued turn this runtime's
 /// adapters run, whose container a plugin in effect handles and whose
-/// workstream has no turn in flight, granted by the TypeScript hub.
-async fn claim_node(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
+/// workstream has no turn in flight, granted here (`node_turns::claim_turn`).
+async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     let Some(context) = hub.run_context() else { return Ok(None) };
     let (candidates, mut busy) = node_turns::candidates(hub.db()).await?;
     for turn in candidates {
@@ -290,9 +290,12 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Optio
         if turn.workstream_id.as_ref().is_some_and(|id| busy.contains(id)) {
             continue;
         }
-        let lease = grant(hub, slot, fleet, NODE, Some(&turn.id)).await?;
-        if lease.is_some() {
-            return Ok(lease);
+        if let Some(mut lease) = node_turns::claim_turn(hub.db(), &context.plugin_host, &context.data_dir, &slot.runtime_id, &turn.id).await? {
+            if slot.git {
+                lease["workspace"]["transport"] = json!("git");
+            }
+            hub.leased(&slot.runtime_id, lease["workstreamId"].as_str().unwrap_or_default());
+            return Ok(Some(lease));
         }
         // A turn claimed and then failed still holds its workstream for this pass, as in `claimNext`.
         if let Some(id) = turn.workstream_id {

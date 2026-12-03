@@ -270,7 +270,8 @@ async function main() {
 
   // Mergeability is forge state. Poll it after listening so startup is never
   // blocked on a slow provider, and let the broadcast refresh every client.
-  changes.start();
+  // With the hub link and the plugin host the server polls (apps/server/src/domain/integration.rs).
+  if (!(hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust")) changes.start();
   ciWatch.start();
 
   // Tracker sync is per-project configuration, so it is polled centrally and

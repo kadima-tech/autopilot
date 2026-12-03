@@ -10,8 +10,8 @@
 //! is allowed, and one denied is answered again without a new card. An
 //! intercepted GitHub operation is decided first: a platform-tracked one is
 //! refused, and an approval-gated one always asks, whatever auto-approve and
-//! the rules say. Resolving an approval stays with `approval.resolve` in the
-//! TypeScript API, which resumes the runs waiting on it.
+//! the rules say. Resolving one is `approval_resolution.rs`'s (with both
+//! switches at `rust`) or the TypeScript `approval.resolve`.
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
@@ -30,15 +30,44 @@ use crate::domain::tool_approval_policy::tool_approval_policy;
 use crate::stream;
 
 /// The note `approval.resolve` leaves on a call auto-approve released.
-const AUTO_APPROVED_NOTE: &str = "auto-approved";
+pub(crate) const AUTO_APPROVED_NOTE: &str = "auto-approved";
 /// The chats a PM, breakout or canvas turn asks from (`PLANNING_SURFACES`).
-const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
+pub(crate) const PLANNING_SURFACES: &[&str] = &["planning", "breakout", "canvas"];
 
 /// Where an asking run's conversation is: a workstream, a design review, or a planning chat.
-enum Conversation {
+pub(crate) enum Conversation {
     Workstream(String),
     Review(String),
     Chat { surface: String, id: String, project_id: String },
+}
+
+/// `appendApprovalEvents`: approval events go where the asking run's conversation is, with that page's hint.
+pub(crate) async fn append_approval_events(
+    tx: &mut sqlx::PgConnection,
+    conversation: &Conversation,
+    run_id: Option<&str>,
+    events: &[(&str, Value)],
+    actor_id: &str,
+) -> Result<()> {
+    match conversation {
+        Conversation::Workstream(id) => {
+            append_workstream(tx, id, events, actor_id).await?;
+        }
+        Conversation::Chat { surface, id, project_id } => {
+            let surface = ChatSurface::from_wire(surface).unwrap_or(ChatSurface::Planning);
+            for (kind, payload) in events {
+                append_chat(tx, surface, id, run_id, kind, payload.as_object().expect("an object"), actor_id).await?;
+            }
+            stream::publish_planning(tx, project_id, id).await?;
+        }
+        Conversation::Review(id) => {
+            for (kind, payload) in events {
+                append_chat(tx, ChatSurface::Design, id, run_id, kind, payload.as_object().expect("an object"), actor_id).await?;
+            }
+            stream::publish_hint(tx, StreamHintKind::Design).await?;
+        }
+    }
+    Ok(())
 }
 
 struct Requester {
@@ -198,20 +227,7 @@ async fn ask(db: &PgPool, requester: &Requester, scope: Value, title: &str, deta
         "severity": "normal",
         "scope": scope,
     });
-    match &requester.conversation {
-        Conversation::Workstream(id) => {
-            append_workstream(&mut tx, id, &[("approval.requested", payload)], "worker").await?;
-        }
-        Conversation::Chat { surface, id, project_id } => {
-            let surface = ChatSurface::from_wire(surface).unwrap_or(ChatSurface::Planning);
-            append_chat(&mut tx, surface, id, Some(&requester.run_id), "approval.requested", payload.as_object().expect("an object"), "worker").await?;
-            stream::publish_planning(&mut tx, project_id, id).await?;
-        }
-        Conversation::Review(id) => {
-            append_chat(&mut tx, ChatSurface::Design, id, Some(&requester.run_id), "approval.requested", payload.as_object().expect("an object"), "worker").await?;
-            stream::publish_hint(&mut tx, StreamHintKind::Design).await?;
-        }
-    }
+    append_approval_events(&mut tx, &requester.conversation, Some(&requester.run_id), &[("approval.requested", payload)], "worker").await?;
     tx.commit().await?;
     Ok(json!({ "decision": "pending", "approvalId": approval_id }))
 }

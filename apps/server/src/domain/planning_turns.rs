@@ -34,7 +34,7 @@ use crate::db::stored_json;
 use crate::domain::app_settings::{effective_configuration, load_app_settings};
 use crate::domain::attachments::{attachment_payloads_for_turn, insert_chat_attachment, prepare_attachments, ImageInput, PreparedAttachment};
 use crate::domain::chat::{planning_surface, ChatError};
-use crate::domain::credential_broker::{issue_turn_broker_capability, resolve_billing, ResolveBillingInput};
+use crate::domain::credential_broker::ResolveBillingInput;
 use crate::domain::forge_workspace::FORGE_ACCESS_PATH;
 use crate::domain::harness_credentials::lease_credential_for;
 use crate::domain::harness_resolver::{check_planning_access, harness_availability, resolve_planning_harness, PlanningHarnessRequest};
@@ -893,7 +893,7 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
         };
         let delivered = lease_credential_for(db, slot.runtime_id, profile_id.as_deref()).await?;
         if !delivered.ok {
-            let reason = format!("Waiting for a computer that can open this account's credential ({}).", delivered.error.unwrap_or_default());
+            let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
             if turn_store::note_waiting(db, &turn_id, &reason).await? {
                 event(db, c.surface(), &c.id, Some(&turn_id), "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
             }
@@ -945,14 +945,7 @@ async fn tools_for(hub: &WorkerHub, project_id: &str, role: &str, surface: ChatS
 async fn bill(db: &PgPool, claimed: &Claimed, adapter: &str) -> Result<std::result::Result<(Value, Option<Value>), String>> {
     let settings = claimed.profile.as_ref().and_then(|profile| profile.get("settings")).cloned().unwrap_or(Value::Null);
     let input = ResolveBillingInput { adapter, profile_id: claimed.profile_id.as_deref(), profile_settings: &settings, project_configuration: &claimed.configuration };
-    match resolve_billing(db, &input).await? {
-        Ok(resolved) => {
-            let turn_id = text(&claimed.turn, "id").unwrap_or_default();
-            let broker = issue_turn_broker_capability(db, &turn_id, &resolved.billing, &resolved.account).await?;
-            Ok(Ok((resolved.billing, broker)))
-        }
-        Err(error) => Ok(Err(error)),
-    }
+    crate::domain::credential_broker::bill_turn(db, "chat_turns", &text(&claimed.turn, "id").unwrap_or_default(), &input).await
 }
 
 struct LeaseParts<'a> {

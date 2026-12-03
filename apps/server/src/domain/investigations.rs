@@ -1,7 +1,8 @@
 //! Settings › Access: the investigation targets agents asked for, the rules
 //! that decide what they may run or read, and each project's mode. Every
 //! change is audited. The run brief's section on the tool
-//! (`investigatePrompt`) is here too. The agent's own tool, the approvals and the watches a
+//! (`investigatePrompt`) is here too, and deciding an investigation approval
+//! (`resolve_approval`). The agent's own tool and the watches a
 //! run holds open are still the TypeScript API's
 //! (`apps/api/src/domain/investigate.ts`): they run commands on a worker
 //! through its live connection.
@@ -9,7 +10,7 @@
 use std::collections::HashMap;
 
 use autopilot_contracts::investigate::{
-    investigation_reach, investigation_target_kind, parse_investigation_rule, project_investigation_mode,
+    investigation_reach, investigation_target_kind, parse_investigation_rule, project_investigation_mode, InvestigationReach,
     InvestigationMode, InvestigationRuleLevel, InvestigationRuleView, InvestigationTargetView, INVESTIGATION_BEHAVIORS,
     INVESTIGATION_MODES, INVESTIGATION_MODE_KEY, INVESTIGATION_REACHES, INVESTIGATION_RULE_LEVELS,
 };
@@ -355,4 +356,71 @@ mod tests {
         assert_eq!(autopilot_contracts::investigate::InvestigationBehavior::Allow.as_str(), "allow");
         assert_eq!(InvestigationRuleLevel::Computer.as_str(), "computer");
     }
+}
+
+/// `Investigations.resolveApproval`: a target's approval records its reach;
+/// a command approved with "don't ask again" becomes the user's rule at that
+/// reach. Answers the rule it stored.
+pub async fn resolve_approval(
+    db: &PgPool,
+    approval: &serde_json::Map<String, Value>,
+    approved: bool,
+    actor: &str,
+    reach: Option<&str>,
+    remember: bool,
+) -> sqlx::Result<Result<Option<String>, String>> {
+    let scope = object(approval.get("scope").cloned());
+    let reach = investigation_reach(reach);
+    let field = |key: &str| scope.get(key).filter(|value| !value.is_null()).and_then(|value| js::to_string(Some(value))).unwrap_or_default();
+    if approval.get("action").and_then(Value::as_str) == Some("investigate_target") {
+        let target_id = field("targetId");
+        let target: Option<(String, String)> = sqlx::query_as("select kind, name from investigation_targets where id = $1").bind(&target_id).fetch_optional(db).await?;
+        let Some((kind, name)) = target else { return Ok(Err("The target no longer exists".into())) };
+        // The control plane runs on no computer: its approval covers the project.
+        let target_reach = if kind == "control_plane" || kind == "system" { "project" } else { reach.as_str() };
+        if approved {
+            sqlx::query("update investigation_targets set state = 'approved', reach = $2, approved_by = $3, approved_at = now(), revoked_at = null where id = $1")
+                .bind(&target_id)
+                .bind(target_reach)
+                .bind(actor)
+                .execute(db)
+                .await?;
+        } else {
+            sqlx::query("update investigation_targets set state = 'declined' where id = $1").bind(&target_id).execute(db).await?;
+        }
+        let action = if approved { "investigation.target.approve" } else { "investigation.target.decline" };
+        audit(db, action, "investigation_target", &target_id, &name, actor, json!({ "reach": target_reach })).await;
+        return Ok(Ok(None));
+    }
+    if !remember || !approved {
+        return Ok(Ok(None));
+    }
+    if scope.get("write") == Some(&Value::Bool(true)) {
+        return Ok(Err("A write to a live system is approved once and never remembered".into()));
+    }
+    let prefix = scope.get("prefix").and_then(Value::as_str).unwrap_or_default().to_string();
+    if prefix.is_empty() || parse_investigation_rule(&prefix).is_none() {
+        return Ok(Err("This approval cannot be remembered".into()));
+    }
+    let workstream_id = approval.get("workstream_id").and_then(Value::as_str).unwrap_or_default();
+    let project: Option<Option<String>> = sqlx::query_scalar("select project_id from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await?;
+    let Some(project_id) = project.flatten().filter(|id| !id.is_empty()) else { return Ok(Err("Unknown workstream".into())) };
+    let runtime_id = Some(field("computerId")).filter(|id| !id.is_empty());
+    let approval_id = approval.get("id").and_then(Value::as_str).unwrap_or_default();
+    let id = new_id("irl");
+    sqlx::query(
+        "insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id, source, created_by)
+         values ($1, 'user', 'allow', $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(&id)
+    .bind(&prefix)
+    .bind(&project_id)
+    .bind(if reach == InvestigationReach::Computer { runtime_id.clone() } else { None })
+    .bind(&runtime_id)
+    .bind(approval_id)
+    .bind(actor)
+    .execute(db)
+    .await?;
+    audit(db, "investigation.rule.add", "investigation_rule", &id, &format!("allow {prefix}"), actor, json!({ "reach": reach.as_str(), "from": approval_id })).await;
+    Ok(Ok(Some(prefix)))
 }
