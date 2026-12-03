@@ -670,7 +670,7 @@ test("with no checkout anywhere, an online computer prepares one of the base bra
   await db.rows(`update projects set configuration = $1::jsonb where id = 'proj_1'`, [
     JSON.stringify({ playbook: { capture: "pnpm native -- --capture {out} --screen {route}" } }),
   ]);
-  const leases = new CheckoutLeases();
+  const leases = new CheckoutLeases(db);
   const studio = { runtimeId: "rt_1", name: "Mac Studio", transport: "git" as const, forgeWorkspace: true, checkoutOnDemand: true, publicKey: null };
   const calls: Array<Record<string, unknown>> = [];
   const runtimes: CaptureRuntimes = {
@@ -691,7 +691,7 @@ test("with no checkout anywhere, an online computer prepares one of the base bra
   t.after(() => rm(dir, { recursive: true, force: true }));
   await assert.rejects(found.capture.capture({ url: "canvas", outFile: path.join(dir, "s.png") }), /no forge credential it can seal to Mac Studio/);
   assert.equal(calls.length, 0);
-  assert.equal(leases.heldBy("rt_1").length, 0);
+  assert.equal((await db.one<{ n: number }>(`select count(*)::int as n from checkout_leases`))?.n, 0);
 
   // No computer can prepare a checkout: the agent is told what is missing.
   const unable = await playbookScreenCapture(db, "proj_1", null, { ...runtimes, verifyRuntimes: async () => [{ ...studio, checkoutOnDemand: false }] });

@@ -1,0 +1,129 @@
+//! A scripted worker on `/api/worker`, for the tests that hold the hub to
+//! the same frames whichever side holds its socket.
+
+#![allow(dead_code)]
+
+use std::time::Duration;
+
+use autopilot_contracts::runtime_identity::runtime_fingerprint;
+use autopilot_server::ws::{self, Message, Socket};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use super::{Server, Side, TOKEN};
+
+pub const RUNTIME: &str = "rt_parity";
+pub const KEY: &str = "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+/// Frames that arrive after the one a step waits for still belong to it.
+pub const SETTLE: Duration = Duration::from_millis(400);
+
+pub struct Worker {
+    pub runtime: &'static str,
+    pub key: &'static str,
+    pub capabilities: Value,
+    /// Dropped once the server closed it, as a worker drops its connection.
+    pub socket: Option<Socket>,
+    /// What a step received, in order.
+    pub received: Vec<Value>,
+    pub closed: Option<(u16, String)>,
+}
+
+impl Worker {
+    pub async fn connect(server: &Server) -> Worker {
+        Worker::connect_as(server, RUNTIME, KEY, json!({ "protocol": 2, "adapters": ["scripted"], "maxConcurrent": 2, "workspaces": ["shared"] })).await
+    }
+
+    pub async fn connect_as(server: &Server, runtime: &'static str, key: &'static str, capabilities: Value) -> Worker {
+        let authority = server.base.trim_start_matches("http://");
+        let socket = ws::connect(authority, "/api/worker", &[]).await.expect("connecting to /api/worker");
+        Worker { runtime, key, capabilities, socket: Some(socket), received: Vec::new(), closed: None }
+    }
+
+    pub async fn send(&mut self, message: Value) {
+        self.socket.as_mut().expect("an open socket").send(Message::text(message.to_string())).await.unwrap();
+    }
+
+    pub async fn hello(&mut self, incarnation: &str) {
+        self.hello_running(incarnation, None).await;
+    }
+
+    /// A hello that names the runs the worker is still executing.
+    pub async fn hello_running(&mut self, incarnation: &str, active_runs: Option<&[&str]>) {
+        let mut hello = json!({
+            "type": "hello", "runtimeId": self.runtime, "token": TOKEN, "name": "Parity worker",
+            "host": "parity-host", "os": "linux", "arch": "x64", "incarnation": incarnation,
+            "publicKey": self.key, "fingerprint": runtime_fingerprint(self.key).unwrap(), "machineId": "machine-parity",
+            "capabilities": self.capabilities,
+        });
+        if let Some(runs) = active_runs {
+            hello["activeRuns"] = json!(runs);
+        }
+        self.send(hello).await;
+    }
+
+    /// Read (and so answer pings) for a while.
+    pub async fn listen(&mut self, duration: Duration) {
+        let socket = self.socket.as_mut().expect("an open socket");
+        while let Ok(Some(Ok(message))) = tokio::time::timeout(duration, socket.next()).await {
+            if let Message::Text(text) = message {
+                self.received.push(serde_json::from_str(text.as_str()).unwrap());
+            }
+        }
+    }
+
+    /// Read until a frame of `kind` arrives (and `SETTLE` after it); `None` waits for the socket to close.
+    pub async fn until(&mut self, kind: Option<&str>) -> Value {
+        let mut found = Value::Null;
+        let mut deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let next = tokio::time::timeout_at(deadline, self.socket.as_mut().expect("an open socket").next()).await;
+            let Ok(next) = next else {
+                assert!(!found.is_null() || kind.is_none() && self.closed.is_some(), "timed out waiting for {kind:?}; got {:?}", self.received);
+                return found;
+            };
+            match next {
+                Some(Ok(Message::Text(text))) => {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    if found.is_null() && kind.is_some_and(|kind| frame["type"] == kind) {
+                        found = frame.clone();
+                        deadline = tokio::time::Instant::now() + SETTLE;
+                    }
+                    self.received.push(frame);
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    self.closed = frame.map(|frame| (u16::from(frame.code), frame.reason.to_string()));
+                }
+                Some(Ok(_)) => {}
+                None | Some(Err(_)) => {
+                    assert!(kind.is_none(), "the socket closed while waiting for {kind:?}");
+                    self.socket = None;
+                    return found;
+                }
+            }
+        }
+    }
+}
+
+/// Enrol, approve and answer the workspace probe, so the worker takes leases on the shared disk.
+pub async fn admit(server: &Server, worker: &mut Worker) {
+    worker.hello("inc_dispatch").await;
+    let ok = worker.until(Some("hello.ok")).await;
+    let (status, answer) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
+    assert_eq!(status, 200, "{answer}");
+    worker.until(Some("plugins.update")).await;
+    let install_id = std::fs::read_to_string(ok["workspaceProbe"].as_str().expect("a workspace probe path")).unwrap().trim().to_string();
+    worker.send(json!({ "type": "workspace.probe", "installId": install_id })).await;
+    worker.listen(SETTLE).await;
+    worker.received.clear();
+}
+
+pub async fn wait_for(db: &PgPool, sql: &str) {
+    for _ in 0..200 {
+        if sqlx::query_scalar::<_, bool>(sql).fetch_one(db).await.unwrap() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("timed out waiting for {sql}");
+}

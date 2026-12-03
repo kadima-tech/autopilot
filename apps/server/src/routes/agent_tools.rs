@@ -6,7 +6,8 @@
 //! Still the TypeScript API's, and forwarded: recording discovery, the
 //! pull-request tools (`open-change` and its aliases, and those names on
 //! `POST /api/agent/tools`), which ask the forge plugin for the provider,
-//! `desktop/:op` (the run's virtual desktop through the worker hub), every
+//! `desktop/:op` while the TypeScript hub holds the workers' sockets
+//! (`AUTOPILOT_WORKER_HUB=typescript`; with `rust` it is answered here), every
 //! investigation operation but `status` (targets read the hub's live
 //! connections, the rest run on a worker or hold watches in memory), and
 //! `GET /api/agent/tools`.
@@ -20,6 +21,7 @@ use autopilot_contracts::js;
 use serde_json::{json, Map, Value};
 
 use crate::domain::agent_tools::{self, tool_body, ImageInput, ToolAnswer};
+use crate::domain::virtual_desktop::{desktop_tool, DesktopCaller};
 use crate::http::{json_response, ApiResult, JsonBody};
 use crate::proxy;
 use crate::state::AppState;
@@ -131,6 +133,26 @@ async fn investigate(State(state): State<AppState>, Path(op): Path<String>, requ
     answer(agent_tools::investigate_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await).unwrap_or_else(IntoResponse::into_response)
 }
 
+/// `autopilot desktop <op>`: the run's virtual desktop, through the worker hub that holds its computer's socket.
+async fn desktop(State(state): State<AppState>, Path(op): Path<String>, request: Request) -> Response {
+    let Some(hub) = state.hub.clone() else { return proxy::forward(State(state), request).await };
+    let headers = request.headers().clone();
+    let body = match JsonBody::from_request(request, &state).await {
+        Ok(JsonBody(body)) => object(body),
+        Err(rejection) => return rejection,
+    };
+    let result = async {
+        let finished = "The run has already finished; its virtual desktop was deleted with it";
+        let run = match agent_tools::tool_run(&state.db, &run_token(&headers, &body), finished, Some("desktop")).await? {
+            Ok(run) => run,
+            Err(refusal) => return anyhow::Ok(Err(refusal)),
+        };
+        let caller = DesktopCaller { project_id: &run.project_id, run_id: &run.run_id, runtime_id: run.runtime_id.as_deref() };
+        Ok(desktop_tool(&state.db, &hub, caller, &op, &body).await?)
+    };
+    answer(result.await).unwrap_or_else(IntoResponse::into_response)
+}
+
 /// One dispatcher for clients that model tools as a name and arguments.
 async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
@@ -171,4 +193,5 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/access/write/{id}/complete", post(access_write_complete))
         .route("/api/agent/tools/discovery/status", post(discovery_status))
         .route("/api/agent/tools/investigate/{op}", post(investigate))
+        .route("/api/agent/tools/desktop/{op}", post(desktop))
 }

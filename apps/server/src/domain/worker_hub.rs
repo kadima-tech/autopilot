@@ -4,10 +4,12 @@
 //! with the vault copy, acts on the operator's decisions and pushes the
 //! vault. It owns the workstream leases' fence, renewal, heartbeats, expiry,
 //! adoption and rebuild at boot (`domain/lease_fence.rs`), and dispatch
-//! (`domain/dispatch.rs`). Building a grant, the turn sources, a run's events
-//! and completion and the requests that wait for an answer are still the
-//! TypeScript `WorkerHub`'s, which it reaches over the link; see "The worker
-//! hub" in `docs/server.md`.
+//! (`domain/dispatch.rs`), and sends `desktop.exec` for the virtual desktop
+//! routes (`domain/virtual_desktop.rs`), taking each answer before the link
+//! sees it. Building a grant, the turn sources, a run's events and completion
+//! and the other requests that wait for an answer are still the TypeScript
+//! `WorkerHub`'s, which it reaches over the link; see "The worker hub" in
+//! `docs/server.md`.
 //! With `AUTOPILOT_WORKER_HUB=typescript` none of this runs and
 //! `apps/api/src/domain/worker-hub.ts` answers hellos itself.
 
@@ -17,6 +19,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use autopilot_contracts::js;
+use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
 use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
@@ -76,6 +79,8 @@ struct Live {
     incarnation: Option<String>,
     /// The first connection under this id since it was last free: dispatch visits runtimes in this order, as the TypeScript hub visits its map.
     since: u64,
+    /// The kinds of virtual desktop it runs `desktop.exec` for; empty when it runs none.
+    desktop_kinds: Vec<String>,
 }
 
 struct LinkConfig {
@@ -98,6 +103,8 @@ struct State {
     cursor: usize,
     /// Link requests waiting for the TypeScript hub's answer.
     requests: HashMap<u64, oneshot::Sender<Value>>,
+    /// Requests this server sent a worker (`desktop.exec`), by request id, until its result arrives.
+    runtime_requests: HashMap<String, RuntimeWaiter>,
 }
 
 pub struct WorkerHub {
@@ -174,6 +181,62 @@ pub fn preserve_last_known_catalogs(previous: &Value, next: &Value) -> Value {
     }
     incoming.insert("harnesses".into(), Value::Array(harnesses));
     Value::Object(incoming)
+}
+
+struct RuntimeWaiter {
+    runtime_id: String,
+    doing: String,
+    done: oneshot::Sender<ExecAnswer>,
+}
+
+/// A worker's `workspace.exec.result`, as `RuntimeRequestResult` reads it.
+#[derive(Debug, Clone, Default)]
+pub struct ExecAnswer {
+    pub ok: bool,
+    pub detail: String,
+    pub output: Option<String>,
+    pub screenshot: Option<Value>,
+    pub exit_code: Option<Value>,
+}
+
+impl ExecAnswer {
+    fn failed(detail: String) -> ExecAnswer {
+        ExecAnswer { detail, ..ExecAnswer::default() }
+    }
+
+    fn of(message: &Value) -> ExecAnswer {
+        ExecAnswer {
+            ok: js::truthy(message.get("ok")),
+            detail: js::to_string(message.get("detail").filter(|detail| !detail.is_null())).unwrap_or_default(),
+            output: message.get("output").and_then(Value::as_str).map(str::to_string),
+            screenshot: message.get("screenshot").filter(|shot| js::truthy(Some(shot))).cloned(),
+            exit_code: message.get("exitCode").filter(|code| code.is_number()).cloned(),
+        }
+    }
+}
+
+/// One `desktop.exec` for [`WorkerHub::desktop_exec`].
+pub struct DesktopRequest<'a> {
+    pub runtime_id: &'a str,
+    /// Empty for a viewer operation, which names the workstream instead.
+    pub run_id: &'a str,
+    pub workstream_id: &'a str,
+    pub op: &'a str,
+    pub kind: &'a str,
+    pub image: &'a str,
+    pub args: Value,
+    pub timeout_ms: u64,
+}
+
+/// `advertisedDesktopKinds`: a worker from before kinds advertised only `desktop` and runs macOS ones.
+fn advertised_desktop_kinds(capabilities: Option<&Value>) -> Vec<String> {
+    if capabilities.and_then(|caps| caps.get("desktop")) != Some(&Value::Bool(true)) {
+        return Vec::new();
+    }
+    match capabilities.and_then(|caps| caps.get("desktopKinds")).and_then(Value::as_array) {
+        None => vec!["macos".into()],
+        Some(kinds) => kinds.iter().filter_map(Value::as_str).filter(|kind| DesktopKind::parse(kind).is_some()).map(str::to_string).collect(),
+    }
 }
 
 /// `String(value ?? fallback)`.
@@ -294,6 +357,9 @@ impl WorkerHub {
             return;
         }
         let Some(runtime_id) = self.state().conns.get(&conn).and_then(|entry| entry.runtime_id.clone()) else { return };
+        if message.get("type").and_then(Value::as_str) == Some("workspace.exec.result") && self.answered(&runtime_id, &message) {
+            return;
+        }
         let lease = read_lease_message(message.get("type"), message.get("surface")).filter(|lease| lease.agent.as_deref() == Some("workstream"));
         if let Some(lease) = lease {
             if !self.fenced(conn, &runtime_id, lease.kind, &message).await {
@@ -448,7 +514,8 @@ impl WorkerHub {
             let mut state = self.state();
             let kept = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
             let since = state.live.get(id).map_or(conn, |live| live.since);
-            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since });
+            let desktop_kinds = advertised_desktop_kinds(message.get("capabilities"));
+            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since, desktop_kinds });
             let config = state.config.as_ref();
             (config.map_or(Value::Null, |config| config.heartbeat_ms.clone()), config.and_then(|config| config.workspace_probe.clone()))
         };
@@ -497,6 +564,7 @@ impl WorkerHub {
             (entry.runtime_id, entry.linked, current)
         };
         if let (Some(id), true) = (&runtime_id, current) {
+            self.fail_runtime_requests(id);
             if let Err(err) = sqlx::query("update runtimes set status='offline' where id = $1").bind(id).execute(&self.db).await {
                 eprintln!("[server] could not mark runtime {id} offline: {err}");
             }
@@ -597,6 +665,86 @@ impl WorkerHub {
         }
         self.to_link(json!({ "type": "approval", "conn": conn, "approved": false }));
         self.close(conn, code, reason);
+    }
+
+    /// `WorkerHub.desktopExec`: one operation on a virtual desktop, on the
+    /// computer the run (or the kept desktop) is on and nowhere else.
+    pub async fn desktop_exec(&self, request: DesktopRequest<'_>) -> ExecAnswer {
+        let target = {
+            let state = self.state();
+            state
+                .live
+                .get(request.runtime_id)
+                .filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|live| (live.conn, live.desktop_kinds.clone()))
+        };
+        let Some((conn, kinds)) = target else {
+            return ExecAnswer::failed(format!("The computer {} this run is on is not connected, so no virtual desktop can start.", request.runtime_id));
+        };
+        // A kept desktop is opened on the computer it was kept on, whatever kind the project asks for now.
+        let missing = if is_viewer_op(request.op) { kinds.is_empty() } else { !kinds.iter().any(|kind| kind == request.kind) };
+        if missing {
+            let what = if kinds.is_empty() { "a virtual desktop".to_string() } else { format!("a {} virtual desktop", request.kind) };
+            return ExecAnswer::failed(format!(
+                "The worker on {} is too old to run {what}; it updates itself to the latest main, or the user updates it. Nothing was started on the user's own screen.",
+                request.runtime_id
+            ));
+        }
+        let seconds = (request.timeout_ms as f64 / 1000.0).round().max(1.0);
+        let message = |request_id: &str| {
+            json!({
+                "type": "desktop.exec", "requestId": request_id, "runId": request.run_id, "workstreamId": request.workstream_id,
+                "op": request.op, "kind": request.kind, "image": request.image, "args": request.args, "timeoutMs": request.timeout_ms,
+            })
+        };
+        // A little longer than the worker's own limit, so its answer arrives first.
+        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let timeout_detail = format!("The computer did not answer desktop {} within {seconds} seconds.", request.op);
+        self.request_runtime(conn, request.runtime_id, &format!("running desktop {}", request.op), wait, timeout_detail, message).await
+    }
+
+    /// `requestRuntime`: send one request to a worker and wait for its result.
+    async fn request_runtime(&self, conn: u64, runtime_id: &str, doing: &str, wait: Duration, timeout_detail: String, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
+        let request_id = crate::domain::ids::random_uuid();
+        let (done, answer) = oneshot::channel();
+        self.state().runtime_requests.insert(request_id.clone(), RuntimeWaiter { runtime_id: runtime_id.to_string(), doing: doing.to_string(), done });
+        self.send(conn, &message(&request_id));
+        match tokio::time::timeout(wait, answer).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => ExecAnswer::failed(format!("The runtime disconnected while {doing}.")),
+            Err(_) => {
+                self.state().runtime_requests.remove(&request_id);
+                ExecAnswer::failed(timeout_detail)
+            }
+        }
+    }
+
+    /// Resolve this server's request a result answers; false when it is not one of them.
+    fn answered(&self, runtime_id: &str, message: &Value) -> bool {
+        let Some(request_id) = message.get("requestId").and_then(Value::as_str) else { return false };
+        let waiter = {
+            let mut state = self.state();
+            if state.runtime_requests.get(request_id).is_none_or(|waiter| waiter.runtime_id != runtime_id) {
+                return false;
+            }
+            state.runtime_requests.remove(request_id)
+        };
+        if let Some(waiter) = waiter {
+            let _ = waiter.done.send(ExecAnswer::of(message));
+        }
+        true
+    }
+
+    fn fail_runtime_requests(&self, runtime_id: &str) {
+        let failed: Vec<RuntimeWaiter> = {
+            let mut state = self.state();
+            let ids: Vec<String> = state.runtime_requests.iter().filter(|(_, waiter)| waiter.runtime_id == runtime_id).map(|(id, _)| id.clone()).collect();
+            ids.iter().filter_map(|id| state.runtime_requests.remove(id)).collect()
+        };
+        for waiter in failed {
+            let detail = format!("The runtime disconnected while {}.", waiter.doing);
+            let _ = waiter.done.send(ExecAnswer::failed(detail));
+        }
     }
 
     pub(crate) fn db(&self) -> &PgPool {

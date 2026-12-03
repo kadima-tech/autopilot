@@ -22,7 +22,6 @@ import {
   decideWorkspaceClaim,
   fixedWorkspaceMode,
   FORGE_ACCESS_PATH,
-  forgeTerminalMessage,
   unpushedAfterRun,
   unpushedDiscardedMessage,
   unpushedRefusedWaitReason,
@@ -567,7 +566,6 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
   // (here the fixture's repo manager refuses to run git, which proves it tried).
   assert.equal(terminal.statusCode, 400);
   assert.match(terminal.json().error, /ensureHomeCheckout/);
-  assert.match(forgeTerminalMessage("Studio"), /lives on Studio, the computer that last ran it/);
   assert.deepEqual(f.used, ["ensureHomeCheckout"]);
 });
 

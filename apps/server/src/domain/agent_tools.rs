@@ -5,7 +5,8 @@
 //! `attachImage`, `reportImageUnavailable`, `accessTool`,
 //! `discoveryAccessStatus` and the `status` operation of `investigateTool`).
 //! The TypeScript API keeps `activeRunForToken` for the tools still there
-//! (recording discovery, the pull-request and desktop tools, investigations,
+//! (recording discovery, the pull-request tools, the desktop tool with the
+//! TypeScript hub, investigations,
 //! tool approvals) and `publishRunImage` for a reviewer's capture.
 
 use std::path::Path;
@@ -137,7 +138,7 @@ pub async fn verify_run_tool_access(db: &PgPool, lease_id: &str, tool_key: &str,
 }
 
 /// The run behind a token that may use `tool_key`.
-async fn tool_run(db: &PgPool, token: &str, finished_error: &str, tool_key: Option<&str>) -> sqlx::Result<std::result::Result<AgentRun, Refusal>> {
+pub async fn tool_run(db: &PgPool, token: &str, finished_error: &str, tool_key: Option<&str>) -> sqlx::Result<std::result::Result<AgentRun, Refusal>> {
     let run = match active_run_for_token(db, token, finished_error).await? {
         Ok(run) => run,
         Err(refusal) => return Ok(Err(refusal)),

@@ -9,6 +9,7 @@ mod client_devices;
 mod commands;
 mod debug;
 mod design;
+mod desktop;
 mod diffs;
 mod git;
 mod harnesses;
@@ -31,6 +32,7 @@ mod stream;
 mod tools;
 mod usage;
 mod vault;
+mod verify;
 mod worker;
 mod workspace;
 mod workstreams;
@@ -50,6 +52,7 @@ pub fn router() -> Router<AppState> {
         .merge(commands::routes())
         .merge(debug::routes())
         .merge(design::routes())
+        .merge(desktop::routes())
         .merge(diffs::routes())
         .merge(git::routes())
         .merge(harnesses::routes())
@@ -71,6 +74,7 @@ pub fn router() -> Router<AppState> {
         .merge(tools::routes())
         .merge(usage::routes())
         .merge(vault::routes())
+        .merge(verify::routes())
         .merge(workspace::routes())
         .merge(workstreams::routes())
         .merge(worker::link_routes())

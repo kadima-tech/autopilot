@@ -9,6 +9,7 @@ use base64::Engine;
 
 use autopilot_server::config::{self, Config, StreamMode, WorkerHubMode};
 use autopilot_server::db::Database;
+use autopilot_server::domain::step_runs::StepRuns;
 use autopilot_server::domain::worker_hub::WorkerHub;
 use autopilot_server::legacy::Legacy;
 use autopilot_server::state::AppState;
@@ -67,6 +68,7 @@ async fn run() -> Result<()> {
         },
         StreamMode::TypeScript => None,
     };
+    let step_runs = Arc::new(StepRuns::default());
     let state = AppState {
         config: config.clone(),
         db: database.pool.clone(),
@@ -74,6 +76,7 @@ async fn run() -> Result<()> {
         memory_rebuilds: Default::default(),
         hub,
         stream,
+        step_runs: step_runs.clone(),
     };
     let address = format!("{}:{}", config.host, config.port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
@@ -110,6 +113,7 @@ async fn run() -> Result<()> {
     let _ = stop_tx.send(());
     // Clients hold `/api/stream` open; graceful shutdown would wait for them forever.
     let _ = tokio::time::timeout(Duration::from_secs(3), server).await;
+    step_runs.close_all();
     legacy.stop().await;
     database.close().await;
     Ok(())

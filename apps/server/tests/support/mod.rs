@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod parity;
+pub mod worker;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
