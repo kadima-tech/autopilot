@@ -51,8 +51,8 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server expired a workstream lease this runtime held. */
-  released(runtimeId: string, workstreamId: string): void;
+  /** A lease this runtime held ended on the server: an expired workstream lease, or a chat turn (`surface`) it ran. */
+  released(runtimeId: string, workstreamId: string, surface: string): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
@@ -158,6 +158,7 @@ export class HubLink {
         text?: string;
         runtimeId?: string;
         workstreamId?: string;
+        surface?: string;
         remoteUrl?: string | null;
       };
       try {
@@ -194,7 +195,7 @@ export class HubLink {
         return;
       }
       if (frame.type === "released") {
-        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), String(frame.surface ?? "workstream"));
         return;
       }
       if (frame.type === "connected") {

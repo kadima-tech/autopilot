@@ -151,3 +151,18 @@ pub async fn configured(db: &PgPool) -> sqlx::Result<BTreeMap<String, Vec<String
     }
     Ok(accounts)
 }
+
+/// Remember how a turn's account fared (`noteCredentialOutcome`): a refused
+/// credential marks the account, and a turn that completes on it clears the mark.
+pub async fn note_credential_outcome(db: &PgPool, profile_id: Option<&str>, status: &str, error: Option<&str>) -> sqlx::Result<()> {
+    let Some(profile_id) = profile_id.filter(|id| !id.is_empty()) else { return Ok(()) };
+    if status == "failed" && error.is_some_and(|error| error.to_lowercase().contains("credential rejected:")) {
+        sqlx::query("update harness_profiles set credential_rejected_at = now() where id = $1").bind(profile_id).execute(db).await?;
+    } else if status == "completed" {
+        sqlx::query("update harness_profiles set credential_rejected_at = null where id = $1 and credential_rejected_at is not null")
+            .bind(profile_id)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}

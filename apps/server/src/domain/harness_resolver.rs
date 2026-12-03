@@ -334,6 +334,106 @@ pub async fn check_harness_access(
     }
 }
 
+/* The planning surface (`HARNESS_SPECS.planning`): PM, breakout and canvas turns. */
+
+const PLANNING_ACCOUNT_ERROR: &str = "The project's PM harness account is missing or belongs to another harness. Update the project's Harnesses settings.";
+const PLANNING_OPENSHELL_REFUSED: &str = "PM conversations currently require a native harness account; the selected account requires OpenShell. Choose a native account in the project's Harnesses settings.";
+
+/// What a planning turn asks for: a per-turn harness and model, and the PM settings' own pin.
+pub struct PlanningHarnessRequest<'a> {
+    pub adapter: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub surface_adapter: Option<&'a str>,
+    pub surface_model: Option<&'a str>,
+}
+
+/// `resolveHarness` with the planning spec: the per-turn harness, else the
+/// PM settings' pin (a hard requirement), else the project default, else the
+/// fallback order; never the scripted double. `Ok` is the adapter and model.
+pub fn resolve_planning_harness(
+    policy: &ProjectHarnessPolicy,
+    request: &PlanningHarnessRequest<'_>,
+    availability: &HarnessAvailability,
+    fallback_order: &[String],
+) -> Result<(String, String), String> {
+    let candidates: Vec<&String> = availability.ready.keys().filter(|adapter| project_allows_harness(policy, adapter)).collect();
+    let find = |adapter: &str| candidates.iter().find(|candidate| candidate.as_str() == adapter).map(|adapter| adapter.to_string());
+    let requested = request.model.filter(|model| !js::trim(model).is_empty());
+    let pick = |adapter: String| -> Result<(String, String), String> {
+        let catalog = catalog_for_adapter(&availability.catalogs, &adapter);
+        let saved = match requested {
+            Some(_) => None,
+            None => match request.surface_model.filter(|model| !model.is_empty()) {
+                Some(model) if request.surface_adapter.is_none_or(|pinned| pinned.is_empty() || pinned == adapter) => Some(model.to_string()),
+                _ => project_harness_model(policy, &adapter),
+            },
+        };
+        let chosen = validate_model_choice(&adapter, Some(requested.or(saved.as_deref()).unwrap_or_default()), &catalog).map_err(|error| match requested {
+            Some(_) => format!("The chosen PM model cannot be used: {error}"),
+            None => format!("The model saved for this project's PM harness is no longer supported: {error}. Update it in Project manager settings."),
+        })?;
+        let model = chosen.unwrap_or_else(|| default_model_for(&adapter, &catalog));
+        Ok((adapter, model))
+    };
+    if let Some(adapter) = request.adapter.filter(|adapter| !adapter.is_empty()) {
+        return match find(adapter) {
+            Some(candidate) => pick(candidate),
+            None if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) => Err(account_required(adapter)),
+            None => Err(format!("The chosen PM harness ({adapter}) is not available on an online runtime or is not allowed by this project.")),
+        };
+    }
+    if let Some(pinned) = request.surface_adapter.filter(|adapter| !adapter.is_empty()) {
+        return match find(pinned) {
+            Some(candidate) => pick(candidate),
+            None if availability.without_account.contains(pinned) => Err(account_required(pinned)),
+            None => Err(format!("The configured PM harness ({pinned}) is not available on an online runtime.")),
+        };
+    }
+    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
+    if let Some(candidate) = preferred.and_then(find) {
+        return pick(candidate);
+    }
+    if let Some(candidate) = fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first().map(|adapter| adapter.to_string())) {
+        return pick(candidate);
+    }
+    Err("No supported PM harness is available. Connect a runtime and allow a harness in the project's Harnesses settings.".into())
+}
+
+/// `checkHarnessAccess` with the planning spec: the account a planning turn
+/// runs on (`None` only for the scripted double) and its `profilePayload`.
+pub async fn check_planning_access(
+    db: &PgPool,
+    policy: &ProjectHarnessPolicy,
+    adapter: &str,
+    profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<(Option<String>, Option<Value>), String>> {
+    if !project_allows_harness(policy, adapter) {
+        return Ok(Err("The queued PM harness is no longer allowed by this project.".into()));
+    }
+    let configured = accounts.get(adapter).map(Vec::as_slice).unwrap_or_default();
+    let Some(chosen) = profile_id.filter(|id| !id.is_empty()).map(str::to_string).or_else(|| configured.first().cloned()) else {
+        if adapter == "scripted" {
+            return Ok(Ok((None, None)));
+        }
+        return Ok(Err(account_required(adapter)));
+    };
+    let Some(profile) = crate::domain::harness_profiles::profile_payload(db, &chosen).await? else {
+        return Ok(Err(PLANNING_ACCOUNT_ERROR.into()));
+    };
+    if profile.get("harnessId").and_then(Value::as_str) != Some(adapter) {
+        return Ok(Err(PLANNING_ACCOUNT_ERROR.into()));
+    }
+    if adapter != "scripted" && !configured.contains(&chosen) {
+        return Ok(Err(account_not_configured(adapter)));
+    }
+    let openshell = profile.pointer("/settings/openshell");
+    if openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true") {
+        return Ok(Err(PLANNING_OPENSHELL_REFUSED.into()));
+    }
+    Ok(Ok((Some(chosen), Some(profile))))
+}
+
 /// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.
 pub fn queued_without_account(adapter: &str) -> String {
     format!("This run was queued without an account for \"{adapter}\". Send it again to run on a configured account.")

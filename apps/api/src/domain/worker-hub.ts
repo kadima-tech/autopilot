@@ -314,6 +314,15 @@ export class WorkerHub {
     this.workstream.serverOwnsLeases = true;
   }
 
+  /**
+   * With the plugin host there too, the Rust server leases, expires and
+   * recovers PM, breakout and canvas turns (`planning_turns.rs`); this hub
+   * keeps the source only for its name in the dispatch order. Set before `recover`.
+   */
+  useServerChatTurns() {
+    for (const source of this.sources) if (source instanceof PlanningTurnSource) source.serverOwned = true;
+  }
+
   /** Every turn one runtime holds, on every source. */
   private async activeOn(runtimeId: string): Promise<number> {
     let total = 0;
@@ -407,7 +416,9 @@ export class WorkerHub {
         closed: (socket) => {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
         },
-        released: (runtimeId, workstreamId) => this.turnEnded({ runtimeId, ref: { surface: "workstream", id: workstreamId } }),
+        // The server announces a chat turn's end itself; only the slot is freed here.
+        released: (runtimeId, workstreamId, surface) =>
+          this.turnEnded({ runtimeId, ref: surface === "workstream" ? { surface: "workstream", id: workstreamId } : null }),
         dispatchState: () => this.linkedDispatchState(),
         grant: (request) => this.grantLinked(request),
         leased: (runtimeId) => {

@@ -713,6 +713,62 @@ move with that service, not with the engine.
 | `chat.stop` | TypeScript: it cancels the in-memory turn (`cancelPlanningRun`, `cancelTurn`, the supervisor agent) or runs `run.cancel` / the steering interrupt |
 | `chat.decide` | TypeScript: each widget runs a TypeScript service (`approval.resolve`, `planning.applyAction`/`dismiss`/`decideRefinement`, `design.gate.decide`, `design.design.pick`) |
 
+With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`,
+`chat.send`, `chat.stop`, `chat.pending.deliver` and a steering
+`chat.pending.update` on a planning, breakout or canvas chat are Rust
+(below); `chat.decide` stays TypeScript there too.
+
+### Planning, breakout and canvas turns in Rust
+
+With both switches at `rust` this server runs those turns
+(`domain/planning_turns.rs`, `domain/chat_engine.rs`); with either at
+`typescript` nothing changes and `PlanningService` does it.
+
+- **Dispatch** leases them itself when the round-robin reaches the
+  `planning` source (`planning_turns::claim`, a port of `lease` and
+  `canvasLease`): the account check, the credential for this runtime (a turn
+  whose credential cannot travel here waits, `waiting` on the row), the claim
+  on the `chat_turns` row, the harness session to resume
+  (`planning-session.ts`), the memory selection, the project context and the
+  turn brief (`domain/planning_context.rs`, a port of `readContext` and
+  `planning-brief.ts`), the tool grants, billing and the broker capability,
+  the project's MCPs and the canvas agent's forge checkout. A slot counts the
+  runtime's `running` planning turns from their rows. The TypeScript hub is
+  sent `leased` and `released` (with the chat's `surface`) only so its agent
+  slots stay right, and its planning source grants, expires and recovers
+  nothing (`useServerChatTurns`).
+- **Lease messages** for those surfaces are fenced on the row
+  (`turn_store::fence_turn`) and handled here (`planning_turns::handle`):
+  events become the chat's rows (`agent_stream.rs`), and a completion ends the
+  turn (`finish`), closes a breakout's settled refinement sessions, delivers
+  the next pending message, continues an open breakout after an approval,
+  answers an agent thread's question and wakes the asking chat. A PM asking
+  chat is woken here; the Head of Product's turns are still TypeScript, so
+  for it the server sends `{ kind: "agent-wake", surface, id }` on the stream
+  bridge and the TypeScript agent threads start that turn. Expiry and the
+  recovery at boot run here too.
+- **The engine's writes** (`chat_engine.rs`): the request-key claim in
+  `chat_requests`, sending or queueing, steering (stopping the running turn
+  with the steer's reason) and delivering the next message. One delivery at
+  a time per chat is a session-level advisory lock on the chat
+  (`hashtextextended('chat-delivery:<surface>:<id>', 0)`) held for the whole
+  delivery; a crashed holder's connection releases it. `resumePending` runs at
+  boot for these surfaces, and the TypeScript engine's skips them. Steering a
+  planning turn needs no interrupt flag: it cancels the turn, which keeps
+  nothing.
+- **Still TypeScript**, writing the same rows (dispatch picks up a turn they
+  queue): `chat.decide`, the PM's tools (`POST /api/planning/tools`), the
+  planning routes that apply actions or open breakouts and refinement
+  sessions, an agent asking a PM (`askPm`), a reply's continuation started
+  by the TypeScript agent threads, and the Head of Product sending to a PM.
+
+`tests/parity_planning_turns.rs` drives one scripted worker through a PM turn
+under the TypeScript hub, the Rust hub with the TypeScript source, and the
+Rust source and engine, and requires the same frames and rows: a
+`chat.send` and its lease, the session, progress and answer events, a
+message queued meanwhile, the completion and the queued message's lease, a
+stale fence, a `chat.stop` and the stopped turn's stale completion.
+
 `tests/parity_chat.rs` holds the reads (paging, an activity burst kept whole,
 agent-thread lines and the answering run hidden, a queued run's reason, a
 design review's record merged with its stream, the PM's cards, breakouts and

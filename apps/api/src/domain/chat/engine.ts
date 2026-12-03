@@ -312,9 +312,16 @@ export class ChatEngine {
   }
 
   /** At boot: deliver what was waiting behind turns that completed. */
+  /** Surfaces whose pending messages the Rust server delivers, at boot and after every turn (`chat_engine.rs`). */
+  private serverSurfaces: readonly ChatSurface[] = [];
+
+  useServerSurfaces(surfaces: readonly ChatSurface[]) {
+    this.serverSurfaces = surfaces;
+  }
+
   async resumePending(): Promise<number> {
     let resumed = 0;
-    for (const ref of await this.pending.recover()) {
+    for (const ref of await this.pending.recover(this.serverSurfaces)) {
       const handler = this.handlers.get(ref.surface);
       if (!handler?.pendingMessages) continue;
       const latest = await latestTurn(this.db, ref.surface, ref.id);

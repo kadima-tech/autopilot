@@ -563,6 +563,15 @@ fn generation_of(account: &Value) -> i64 {
 /// `issueBrokerCapability` for a workstream lease: the mint capability bound
 /// to its `leases` row; none for a credits run.
 pub async fn issue_broker_capability(db: &PgPool, lease_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
+    issue_capability(db, "leases", lease_id, billing, account).await
+}
+
+/// `issueBrokerCapability` for a chat turn, which keeps its lease on its `chat_turns` row.
+pub async fn issue_turn_broker_capability(db: &PgPool, turn_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
+    issue_capability(db, "chat_turns", turn_id, billing, account).await
+}
+
+async fn issue_capability(db: &PgPool, table: &str, lease_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
     if billing.get("mode").and_then(Value::as_str) != Some("subscription") || !account.is_object() {
         return Ok(None);
     }
@@ -571,7 +580,7 @@ pub async fn issue_broker_capability(db: &PgPool, lease_id: &str, billing: &Valu
     let token = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret);
     let generation = generation_of(account);
     let account_id = js::to_string(account.get("id")).unwrap_or_default();
-    sqlx::query("update leases set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1")
+    sqlx::query(&format!("update {table} set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1"))
         .bind(lease_id)
         .bind(&token)
         .bind(&account_id)

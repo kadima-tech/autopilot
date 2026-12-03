@@ -155,6 +155,23 @@ pub async fn insert_attachment(
     task_id: Option<&str>,
     run_id: &str,
 ) -> anyhow::Result<()> {
+    insert_scoped(tx, data_dir, attachment, Some(workstream_id), task_id, Some(run_id)).await
+}
+
+/// An image sent with a chat message that has no workstream: the event log's
+/// `user.message` names it, and the turn's lease reads it from there.
+pub async fn insert_chat_attachment(tx: &mut PgConnection, data_dir: &Path, attachment: &PreparedAttachment) -> anyhow::Result<()> {
+    insert_scoped(tx, data_dir, attachment, None, None, None).await
+}
+
+async fn insert_scoped(
+    tx: &mut PgConnection,
+    data_dir: &Path,
+    attachment: &PreparedAttachment,
+    workstream_id: Option<&str>,
+    task_id: Option<&str>,
+    run_id: Option<&str>,
+) -> anyhow::Result<()> {
     let sha256 = digest(&attachment.bytes);
     let target = blob_path(data_dir, &sha256);
     if tokio::fs::metadata(&target).await.is_err() {
@@ -286,6 +303,29 @@ pub async fn run_input_attachment_ids(db: &PgPool, task_id: &str) -> sqlx::Resul
     }
     earlier.extend(own);
     Ok(earlier)
+}
+
+/// The images a chat turn's user message recorded, as base64 for its lease (`attachmentPayloadsForTurn`).
+pub async fn attachment_payloads_for_turn(db: &PgPool, data_dir: &Path, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let raw: Option<Option<Value>> = sqlx::query_scalar(
+        "select payload->'attachments' from events
+          where chat_surface = $1 and chat_id = $2 and turn_id = $3 and type = 'user.message'
+          order by seq desc limit 1",
+    )
+    .bind(surface)
+    .bind(chat_id)
+    .bind(turn_id)
+    .fetch_optional(db)
+    .await?;
+    let ids: Vec<String> = match raw.flatten() {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(autopilot_contracts::schema::parse_opt::<autopilot_contracts::attachments::AttachmentRef>)
+            .map(|reference| reference.id)
+            .collect(),
+        _ => Vec::new(),
+    };
+    attachment_payloads(db, data_dir, &ids).await
 }
 
 /// `attachmentPayloads`: what a lease hands its worker, as base64; an unreadable one is left out.

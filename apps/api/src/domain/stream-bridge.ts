@@ -10,6 +10,7 @@ import {
   readBridgedMessage,
   wholeMessage,
   workstreamPointer,
+  type ChatRef,
   type RuntimeControlMessage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -27,6 +28,13 @@ import type { EventStore, StreamMessage } from "./store";
  * `packages/contracts/src/stream.ts`.
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
+
+/** Starts an asking agent's turn for its unread replies (`AgentThreads.wake`); set once the planning service exists. */
+let agentWaker: ((ref: ChatRef) => Promise<void>) | null = null;
+
+export function setAgentWaker(waker: (ref: ChatRef) => Promise<void>) {
+  agentWaker = waker;
+}
 
 export async function publishBridged(
   store: EventStore,
@@ -49,6 +57,10 @@ export async function publishBridged(
   if (message.kind === "runtime-control") {
     if (!runtimeControl) return false;
     await runtimeControl(message);
+    return true;
+  }
+  if (message.kind === "agent-wake") {
+    await agentWaker?.({ surface: message.surface, id: message.id } as ChatRef).catch(() => {});
     return true;
   }
   if (message.kind === "ticket-access") {
