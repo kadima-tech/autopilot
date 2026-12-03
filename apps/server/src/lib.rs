@@ -14,6 +14,7 @@ pub mod http;
 pub mod legacy;
 pub mod lock;
 pub mod pglite_runtime;
+pub mod plugin_host;
 pub mod plugins;
 pub mod proxy;
 pub mod routes;
@@ -34,6 +35,7 @@ pub fn app(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(routes::router())
         .merge(routes::stream(state.config.stream))
+        .merge(routes::plugin_host(state.plugin_host.is_some()))
         .route_layer(from_fn_with_state(state.clone(), auth::require_operator))
         // Outside auth, so a refusal carries the CORS headers too.
         .route_layer(from_fn_with_state(state.clone(), proxy::cors))

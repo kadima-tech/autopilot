@@ -250,7 +250,18 @@ async function main() {
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, new McpService(db, store, planning, commands));
   setCiResponderCommands(commands);
-  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, runtimes: hub, app, onReload: () => hub.pushWorkerPlugins() });
+  // Set by autopilot-server with AUTOPILOT_PLUGIN_HOST=rust: it hosts the plugins and publishes what they provide;
+  // this copy keeps the registries for the callers still here, and reloads when the server says it did.
+  const rustHostsPlugins = process.env.AUTOPILOT_PLUGIN_HOST === "rust";
+  const plugins = new PluginRuntime(db, {
+    dataDir: DATA_DIR,
+    store,
+    runtimes: hub,
+    app,
+    onReload: () => hub.pushWorkerPlugins(),
+    publish: !rustHostsPlugins,
+  });
+  if (rustHostsPlugins) bridge?.onPluginsChanged(() => plugins.reload());
   hub.setWorkerPlugins(() => plugins.workerPackages());
   commands.attachPlugins(plugins);
   registerPluginRoutes(app, { db, runtime: plugins, commands, planning });

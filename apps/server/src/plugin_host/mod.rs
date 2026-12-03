@@ -1,0 +1,727 @@
+//! The plugin host (`AUTOPILOT_PLUGIN_HOST=rust`): this server starts the
+//! plugins' server halves as processes, decides which are in effect,
+//! publishes what they provide and calls them. Port of `PluginRuntime`
+//! (`apps/api/src/plugins/runtime.ts`); "The plugin host" in docs/server.md
+//! is the design.
+//!
+//! Two kinds of process, one protocol (`process`):
+//!
+//! - **The built-in host**: one Node process running
+//!   `apps/api/src/plugins/host-process.ts`, where every built-in (trusted)
+//!   plugin's `setup` runs with the trusted host, as it did in the API.
+//! - **One process per installed plugin**: `plugin-process.mjs` under Node's
+//!   permission model with an empty environment, exactly as
+//!   `isolated.ts` started it. Its storage requests are answered here.
+//!
+//! The TypeScript API keeps a copy of the registries for the callers still
+//! in it (forge and tracker calls, plugin tool calls, workflow handlers,
+//! the worker halves sent to workers); this server tells it to reload
+//! through the stream bridge (`plugins-changed`) after every reload.
+
+pub mod process;
+pub mod source;
+pub mod storage;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use autopilot_contracts::commands::CommandInput;
+use autopilot_contracts::harnesses::{harness_definitions_problem, HarnessDefinition};
+use autopilot_contracts::stream::{plugins_changed, StreamHintKind};
+use autopilot_contracts::tools::ToolRole;
+use autopilot_contracts::workspace::{
+    active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PERMISSION_AGENTS_EXTEND,
+    PERMISSION_WORKER_EXECUTE,
+};
+use futures_util::future::{join_all, FutureExt};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use sqlx::PgPool;
+use tokio::sync::OnceCell;
+
+use self::process::{CallError, Launch, PluginProcess, Serve};
+use crate::config::{Config, LegacyConfig};
+use crate::domain::commands::{done, refused};
+use crate::domain::tools::{register_plugin_tools, PluginToolEntry};
+use crate::domain::workspace;
+use crate::plugins::builtin_server_plugins;
+
+const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
+const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// The built-in host loads every built-in plugin through tsx before it answers.
+const HOST_START_TIMEOUT: Duration = Duration::from_secs(120);
+const DETECT_CACHE: Duration = Duration::from_secs(15);
+const AGENT_INSTRUCTIONS_MAX: usize = 4000;
+const PERMISSION_TASKS_WRITE: &str = "tasks:write";
+
+/// The commands this server runs with `AUTOPILOT_PLUGIN_HOST=rust`.
+pub const COMMANDS: &[&str] = &["plugin.install", "plugin.enable", "plugin.disable", "plugin.uninstall"];
+
+/// A forge as the built-in host describes it, without calling it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Forge {
+    id: String,
+    label: String,
+    #[serde(default)]
+    remote_hosts_containing: Vec<String>,
+    #[serde(default)]
+    owners: bool,
+}
+
+/// What one plugin's `setup` registered, as its process reported it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Setup {
+    tools: Vec<Value>,
+    trackers: Vec<Value>,
+    forges: Vec<Value>,
+    harnesses: Vec<Value>,
+    agents: Vec<Value>,
+}
+
+/// What a reload kept from one plugin.
+#[derive(Default)]
+struct Provided {
+    tools: Vec<PluginToolEntry>,
+    trackers: Vec<(String, String)>,
+    /// An installed plugin's trackers: the registry key and the plugin's own id for it.
+    isolated_trackers: Vec<(String, String, String)>,
+    forges: Vec<Forge>,
+    harnesses: Vec<HarnessDefinition>,
+}
+
+struct Isolated {
+    version: String,
+    dir: PathBuf,
+    entry: String,
+    process: PluginProcess,
+}
+
+#[derive(Default)]
+struct InEffect {
+    forges: Vec<Forge>,
+    /// Installed plugins' trackers by registry key: (plugin id, tracker id).
+    isolated_trackers: HashMap<String, (String, String)>,
+}
+
+pub struct PluginHost {
+    db: PgPool,
+    data_dir: PathBuf,
+    node: PathBuf,
+    repo_root: PathBuf,
+    trusted: PluginProcess,
+    isolated: tokio::sync::Mutex<HashMap<String, Arc<Isolated>>>,
+    in_effect: std::sync::RwLock<InEffect>,
+    reloading: tokio::sync::Mutex<()>,
+    detected: std::sync::Mutex<Option<(Instant, Value)>>,
+    permission_flag: OnceCell<Option<String>>,
+}
+
+fn message_of(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+impl PluginHost {
+    /// `None` when this server does not start the TypeScript programs from a checkout.
+    pub fn new(config: &Config, db: PgPool, database_url: &str) -> Option<Arc<PluginHost>> {
+        let LegacyConfig::Spawn { node, .. } = &config.legacy else { return None };
+        let repo_root = config.repo_root.clone()?;
+        crate::legacy::typescript_command(config, "plugins/host-process.ts")?;
+        let data_dir = config.data_dir.clone();
+        let config = config.clone();
+        let database_url = database_url.to_string();
+        Some(Arc::new_cyclic(|host: &Weak<PluginHost>| {
+            let command = move || {
+                let mut command = crate::legacy::typescript_command(&config, "plugins/host-process.ts")
+                    .ok_or_else(|| "the plugin host needs its checkout".to_string())?;
+                command
+                    .env("DATABASE_URL", &database_url)
+                    .env("DATA_DIR", config.data_dir.display().to_string())
+                    .env("AUTOPILOT_API_URL", &config.public_url)
+                    // The TypeScript API's copy of the plugins still polls CI; two pollers would open two fixes.
+                    .env("CI_RESPONDER_POLL_MS", "0")
+                    .process_group(0);
+                Ok(command)
+            };
+            let weak = host.clone();
+            let serve: Serve = Arc::new(move |method, params| {
+                let weak = weak.clone();
+                async move {
+                    let host = weak.upgrade().ok_or("The control plane is stopping")?;
+                    host.serve_trusted(&method, &params).await
+                }
+                .boxed()
+            });
+            PluginHost {
+                db,
+                data_dir,
+                node: on_path(node),
+                repo_root,
+                trusted: PluginProcess::new(
+                    Launch { name: "host".into(), command: Box::new(command), inherit_output: true, announces_ready: true },
+                    serve,
+                ),
+                isolated: Default::default(),
+                in_effect: Default::default(),
+                reloading: Default::default(),
+                detected: Default::default(),
+                permission_flag: OnceCell::new(),
+            }
+        }))
+    }
+
+    /// What the built-in host may ask of this server.
+    async fn serve_trusted(&self, method: &str, params: &Value) -> Result<Value, String> {
+        match method {
+            "tracker.list" => {
+                let key = params.get("key").and_then(Value::as_str).unwrap_or_default();
+                let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).isolated_trackers.get(key).cloned();
+                let (plugin_id, tracker_id) = owner.ok_or_else(|| format!("No installed plugin provides the tracker \"{key}\""))?;
+                let plugin = self.isolated.lock().await.get(&plugin_id).cloned().ok_or("The plugin is not running")?;
+                if !plugin.process.running().await {
+                    self.isolated_setup(&plugin).await.map_err(message_of)?;
+                }
+                plugin
+                    .process
+                    .request(
+                        "tracker.list",
+                        json!({ "id": tracker_id, "projectId": params["projectId"], "config": params.get("config").cloned().unwrap_or(json!({})) }),
+                        CALL_TIMEOUT,
+                    )
+                    .await
+                    .map_err(message_of)
+            }
+            other => Err(format!("The plugin host cannot call \"{other}\"")),
+        }
+    }
+
+    /// `--permission` from Node 23.5, `--experimental-permission` before; none means no isolation.
+    async fn permission_flag(&self) -> Option<String> {
+        self.permission_flag
+            .get_or_init(|| async {
+                let probe = "const f=process.allowedNodeEnvironmentFlags;process.stdout.write(f.has('--permission')?'--permission':f.has('--experimental-permission')?'--experimental-permission':'')";
+                let output = tokio::process::Command::new(&self.node).arg("-e").arg(probe).output().await.ok()?;
+                Some(String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|flag| !flag.is_empty())
+            })
+            .await
+            .clone()
+    }
+
+    fn process_entry(&self) -> PathBuf {
+        let entry = self.repo_root.join("apps/api/src/plugins/plugin-process.mjs");
+        std::fs::canonicalize(&entry).unwrap_or(entry)
+    }
+
+    /// The process an installed plugin runs in, reused while it still describes the installed version.
+    async fn isolated_for(&self, manifest: &PluginManifest) -> Result<Arc<Isolated>, String> {
+        let server = manifest.server.as_ref();
+        let dir = source::plugin_dir(&self.data_dir, &manifest.id, &manifest.source);
+        let (Some(dir), Some(server)) = (dir, server) else {
+            return Err("Its source cannot be run by this Autopilot".into());
+        };
+        let mut isolated = self.isolated.lock().await;
+        if let Some(existing) = isolated.get(&manifest.id) {
+            if existing.version == manifest.version && existing.dir == dir && existing.entry == server.entry {
+                return Ok(existing.clone());
+            }
+            existing.process.stop().await;
+        }
+        let flag = self.permission_flag().await;
+        let (node, process_entry, db, plugin_id) = (self.node.clone(), self.process_entry(), self.db.clone(), manifest.id.clone());
+        let folder = dir.clone();
+        let command = move || {
+            let flag = flag.clone().ok_or("This Node version cannot isolate plugins (it has no permission model)")?;
+            let real = std::fs::canonicalize(&folder).map_err(|err| format!("ENOENT: no such file or directory, realpath '{}' ({err})", folder.display()))?;
+            let mut command = tokio::process::Command::new(&node);
+            command
+                .arg(flag)
+                .arg(format!("--allow-fs-read={}", process_entry.display()))
+                .arg(format!("--allow-fs-read={}{}*", real.display(), std::path::MAIN_SEPARATOR))
+                .arg(&process_entry)
+                .current_dir(&real)
+                .env_clear();
+            Ok(command)
+        };
+        let serve: Serve = Arc::new(move |method, params| {
+            let (db, plugin_id) = (db.clone(), plugin_id.clone());
+            async move {
+                if method == "turns.enqueue" {
+                    let agent = params.get("agent").and_then(Value::as_str).unwrap_or_default();
+                    if !agent.starts_with(&format!("{plugin_id}/")) {
+                        return Err("A plugin can only queue a turn for its own node.".to_string());
+                    }
+                    return crate::domain::node_turns::enqueue_node_turn(&db, &params).await;
+                }
+                storage::serve(&db, &plugin_id, &method, &params).await
+            }
+            .boxed()
+        });
+        let plugin = Arc::new(Isolated {
+            version: manifest.version.clone(),
+            dir,
+            entry: server.entry.clone(),
+            process: PluginProcess::new(
+                Launch { name: manifest.id.clone(), command: Box::new(command), inherit_output: false, announces_ready: false },
+                serve,
+            ),
+        });
+        isolated.insert(manifest.id.clone(), plugin.clone());
+        Ok(plugin)
+    }
+
+    /// Start an installed plugin's process (again) and run its `setup`.
+    async fn isolated_setup(&self, plugin: &Isolated) -> Result<Setup, CallError> {
+        plugin.process.stop().await;
+        let real = std::fs::canonicalize(&plugin.dir).map_err(|err| CallError::new(err.to_string()))?;
+        let entry = normalize(&real.join(&plugin.entry));
+        if entry != real && !entry.starts_with(&real) {
+            return Err(CallError::new("The plugin's entry module is outside its folder"));
+        }
+        let id = plugin.process.name().to_string();
+        let answer = plugin
+            .process
+            .request("setup", json!({ "entry": entry.display().to_string(), "plugin": { "id": id, "version": plugin.version } }), SETUP_TIMEOUT)
+            .await?;
+        serde_json::from_value(answer).map_err(|err| CallError::new(err.to_string()))
+    }
+
+    /// `setupIsolated`: an installed plugin's registrations, checked against what its manifest asks for.
+    async fn setup_isolated(&self, manifest: &PluginManifest) -> Result<Provided, String> {
+        let plugin = self.isolated_for(manifest).await?;
+        let setup = self.isolated_setup(&plugin).await.map_err(message_of)?;
+        let asks = |permission: &str| manifest.permissions.iter().any(|asked| asked == permission);
+        if !setup.agents.is_empty() && !asks(PERMISSION_AGENTS_EXTEND) {
+            return Err(format!(
+                "It adds to an agent's instructions but its manifest does not ask for the \"{PERMISSION_AGENTS_EXTEND}\" permission"
+            ));
+        }
+        for agent in &setup.agents {
+            agent_extension(agent)?;
+        }
+        let harnesses = setup.harnesses.iter().map(plugin_harness).collect::<Result<Vec<_>, _>>()?;
+        if !harnesses.is_empty() && (manifest.worker.is_none() || !asks(PERMISSION_WORKER_EXECUTE)) {
+            return Err(format!(
+                "It provides a harness but its manifest has no worker code approved with \"{PERMISSION_WORKER_EXECUTE}\""
+            ));
+        }
+        if !setup.trackers.is_empty() && !asks(PERMISSION_TASKS_WRITE) {
+            return Err(format!("It provides a tracker but its manifest does not ask for the \"{PERMISSION_TASKS_WRITE}\" permission"));
+        }
+        let tools = setup.tools.iter().map(|tool| tool_entry(&manifest.id, tool)).collect();
+        let isolated_trackers = setup
+            .trackers
+            .iter()
+            .map(|tracker| {
+                let id = tracker.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+                let label = tracker.get("label").and_then(Value::as_str).unwrap_or(&id).to_string();
+                (format!("{}.{id}", manifest.id), label, id)
+            })
+            .collect::<Vec<_>>();
+        Ok(Provided {
+            tools,
+            trackers: isolated_trackers.iter().map(|(key, label, _)| (key.clone(), label.clone())).collect(),
+            isolated_trackers,
+            forges: Vec::new(),
+            harnesses,
+        })
+    }
+
+    /// A built-in plugin's registrations, from the built-in host.
+    async fn setup_builtin(&self, manifest: &PluginManifest) -> Result<Provided, String> {
+        let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
+        let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
+        let harnesses = builtin_server_plugins()
+            .iter()
+            .find(|plugin| plugin.manifest.id == manifest.id)
+            .map(|plugin| plugin.harnesses.clone())
+            .unwrap_or_default();
+        Ok(Provided {
+            tools: setup.tools.iter().map(|tool| serde_json::from_value(tool.clone())).collect::<Result<_, _>>().map_err(message_of)?,
+            trackers: setup
+                .trackers
+                .iter()
+                .map(|tracker| {
+                    let text = |name: &str| tracker.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+                    (text("id"), text("label"))
+                })
+                .collect(),
+            isolated_trackers: Vec::new(),
+            forges: setup.forges.iter().map(|forge| serde_json::from_value(forge.clone())).collect::<Result<_, _>>().map_err(message_of)?,
+            harnesses,
+        })
+    }
+
+    /// Run `setup` for every plugin in effect, swap in what they register and
+    /// publish it (`plugin_runtime`, the tool library, each connection's
+    /// published view). One reload runs at a time.
+    pub async fn reload(&self) -> Result<()> {
+        let _one = self.reloading.lock().await;
+        let installed = workspace::list_plugins(&self.db).await?;
+        let active: HashSet<String> = active_plugins(&installed).iter().map(|plugin| plugin.manifest.id.clone()).collect();
+        let mut status: HashMap<String, Value> = HashMap::new();
+        let mut provides: HashMap<String, Value> = HashMap::new();
+        let mut tools: Vec<PluginToolEntry> = Vec::new();
+        let mut trackers: Vec<(String, String)> = Vec::new();
+        let mut isolated_trackers: HashMap<String, (String, String)> = HashMap::new();
+        let mut forges: Vec<Forge> = Vec::new();
+        let mut harnesses: Vec<HarnessDefinition> = Vec::new();
+        let mut builtins_in_effect: Vec<String> = Vec::new();
+
+        for plugin in &installed {
+            let manifest = &plugin.manifest;
+            if manifest.server.is_none() {
+                continue;
+            }
+            if !active.contains(&manifest.id) {
+                if let Some(process) = self.isolated.lock().await.remove(&manifest.id) {
+                    process.process.stop().await;
+                }
+                status.insert(manifest.id.clone(), json!({ "state": "off" }));
+                continue;
+            }
+            let outcome = if plugin.builtin { self.setup_builtin(manifest).await } else { self.setup_isolated(manifest).await };
+            let outcome = outcome.and_then(|provided| {
+                let mut next = harnesses.clone();
+                next.extend(provided.harnesses.iter().cloned());
+                match harness_definitions_problem(&next) {
+                    Some(clash) => Err(clash),
+                    None => Ok(provided),
+                }
+            });
+            match outcome {
+                Ok(provided) => {
+                    if !provided.trackers.is_empty() {
+                        provides.insert(
+                            manifest.id.clone(),
+                            json!({ "trackers": provided.trackers.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>() }),
+                        );
+                    }
+                    tools.extend(provided.tools);
+                    trackers.extend(provided.trackers);
+                    for (key, _, tracker_id) in provided.isolated_trackers {
+                        isolated_trackers.insert(key, (manifest.id.clone(), tracker_id));
+                    }
+                    forges.extend(provided.forges);
+                    harnesses.extend(provided.harnesses);
+                    if plugin.builtin {
+                        builtins_in_effect.push(manifest.id.clone());
+                    }
+                    status.insert(manifest.id.clone(), json!({ "state": "running" }));
+                }
+                Err(error) => {
+                    println!("[plugin {}] failed to start: {error}", manifest.id);
+                    status.insert(manifest.id.clone(), json!({ "state": "failed", "error": error }));
+                }
+            }
+        }
+        let installed_ids: HashSet<&str> = installed.iter().map(|plugin| plugin.manifest.id.as_str()).collect();
+        let gone: Vec<Arc<Isolated>> = {
+            let mut isolated = self.isolated.lock().await;
+            let ids: Vec<String> = isolated.keys().filter(|id| !installed_ids.contains(id.as_str())).cloned().collect();
+            ids.iter().filter_map(|id| isolated.remove(id)).collect()
+        };
+        for plugin in gone {
+            plugin.process.stop().await;
+        }
+
+        let mut by_key: Vec<PluginToolEntry> = Vec::new();
+        for tool in tools {
+            match by_key.iter_mut().find(|entry| entry.key == tool.key) {
+                Some(entry) => *entry = tool,
+                None => by_key.push(tool),
+            }
+        }
+        register_plugin_tools(&self.db, &by_key).await?;
+        let mut tracker_registry: Vec<(String, String)> = Vec::new();
+        for (provider, label) in trackers {
+            match tracker_registry.iter_mut().find(|(known, _)| *known == provider) {
+                Some(entry) => entry.1 = label,
+                None => tracker_registry.push((provider, label)),
+            }
+        }
+        let forges: Vec<Forge> = forges.into_iter().filter(|forge| forge.id != "local").collect();
+        let isolated_list: Vec<Value> = isolated_trackers
+            .keys()
+            .filter_map(|key| tracker_registry.iter().find(|(provider, _)| provider == key))
+            .map(|(key, label)| json!({ "key": key, "label": label }))
+            .collect();
+        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect { forges: forges.clone(), isolated_trackers: isolated_trackers.clone() };
+        let activated = self
+            .trusted
+            .request(
+                "activate",
+                json!({ "plugins": builtins_in_effect, "isolatedTrackers": isolated_list, "harnesses": harnesses }),
+                HOST_START_TIMEOUT,
+            )
+            .await;
+        if let Err(error) = &activated {
+            eprintln!("[server] the plugin host could not put the plugins in effect: {error}");
+        }
+
+        let plugins: Map<String, Value> = installed
+            .iter()
+            .map(|InstalledPlugin { manifest, .. }| {
+                let mut state = Map::new();
+                if let Some(server) = status.get(&manifest.id) {
+                    state.insert("server".into(), server.clone());
+                }
+                if let Some(provided) = provides.get(&manifest.id) {
+                    state.insert("provides".into(), provided.clone());
+                }
+                (manifest.id.clone(), Value::Object(state))
+            })
+            .collect();
+        let published = json!({
+            "tools": by_key.iter().map(|tool| tool.key.clone()).collect::<Vec<_>>(),
+            "trackers": tracker_registry.iter().map(|(provider, label)| json!({ "provider": provider, "label": label })).collect::<Vec<_>>(),
+            "forges": forges.iter().map(|forge| json!({ "id": forge.id, "label": forge.label, "remoteHostsContaining": forge.remote_hosts_containing })).collect::<Vec<_>>(),
+            "plugins": plugins,
+        });
+        sqlx::query(
+            "insert into plugin_runtime (id, provides, updated_at) values ('current', $1::jsonb, now())
+             on conflict (id) do update set provides = excluded.provides, updated_at = now()",
+        )
+        .bind(&published)
+        .execute(&self.db)
+        .await?;
+        if activated.is_ok() {
+            if let Err(error) = self.trusted.request("integrations.publish", json!({}), CALL_TIMEOUT).await {
+                eprintln!("[server] could not publish the integrations' views: {error}");
+            }
+        }
+        *self.detected.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let mut conn = self.db.acquire().await?;
+        crate::stream::publish(&mut conn, &plugins_changed()).await?;
+        Ok(())
+    }
+
+    /// A call to the built-in host. A host that had stopped is started again
+    /// and the plugins are put back in effect first.
+    async fn trusted_call(&self, method: &str, params: Value) -> Result<Value, CallError> {
+        if !self.trusted.running().await {
+            self.reload().await.map_err(|err| CallError::new(format!("{err:#}")))?;
+        }
+        self.trusted.request(method, params, CALL_TIMEOUT).await
+    }
+
+    fn forges(&self) -> Vec<Forge> {
+        self.in_effect.read().unwrap_or_else(|p| p.into_inner()).forges.clone()
+    }
+
+    /// `detectProviders`: every forge's credential probe, then the local mirror. Cached for 15 s.
+    pub async fn providers(&self, refresh: bool) -> Value {
+        if !refresh {
+            if let Some((at, statuses)) = self.detected.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                if at.elapsed() < DETECT_CACHE {
+                    return statuses.clone();
+                }
+            }
+        }
+        let forges = self.forges();
+        let mut statuses: Vec<Value> = join_all(forges.iter().map(|forge| async move {
+            match self.trusted_call("forge.call", json!({ "forge": forge.id, "method": "detect", "args": [] })).await {
+                Ok(status) => status,
+                Err(error) => json!({
+                    "id": forge.id,
+                    "label": forge.label,
+                    "available": false,
+                    "account": null,
+                    "host": null,
+                    "detail": error.message,
+                    "capabilities": { "push": false, "changeRequests": false },
+                }),
+            }
+        }))
+        .await;
+        statuses.push(json!({
+            "id": "local",
+            "label": "Local mirror",
+            "available": true,
+            "account": null,
+            "host": null,
+            "detail": "integrates by fast-forward; no remote or review step",
+            "capabilities": { "push": false, "changeRequests": false },
+        }));
+        let statuses = Value::Array(statuses);
+        *self.detected.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), statuses.clone()));
+        statuses
+    }
+
+    /// `repositoryOwners`: the owners each forge that can create a repository offers.
+    pub async fn repository_owners(&self) -> Value {
+        let forges: Vec<Forge> = self.forges().into_iter().filter(|forge| forge.owners).collect();
+        let answers = join_all(forges.iter().map(|forge| async move {
+            match self.trusted_call("forge.call", json!({ "forge": forge.id, "method": "repositories.owners", "args": [] })).await {
+                Ok(owners) => json!({ "forge": forge.id, "label": forge.label, "owners": owners, "error": null }),
+                Err(error) => json!({ "forge": forge.id, "label": forge.label, "owners": [], "error": error.message }),
+            }
+        }))
+        .await;
+        json!({ "forges": answers })
+    }
+
+    /// Fetch a plugin's source and return its manifest, ready to be stored
+    /// (`PluginRuntime.prepare`). A pasted manifest that names server code is
+    /// fetched too, so what runs is what the source holds at that revision.
+    async fn prepare(&self, manifest: Option<&PluginManifest>, source: Option<&autopilot_contracts::workspace::PluginSource>) -> Result<PluginManifest, String> {
+        let fetch_from = source.or(manifest.filter(|m| m.server.is_some() && m.source.kind != "builtin").map(|m| &m.source));
+        let manifest = match fetch_from {
+            Some(source) => source::fetch_plugin(&self.data_dir, source).await?,
+            None => manifest.cloned().ok_or("Give a manifest or a source")?,
+        };
+        if let Some(problem) = manifest_problem(&manifest) {
+            return Err(problem);
+        }
+        Ok(manifest)
+    }
+
+    /// `plugin.install`, `plugin.enable`, `plugin.disable` and `plugin.uninstall`.
+    pub async fn execute(&self, command: &CommandInput) -> Result<Value> {
+        let outcome = match command {
+            CommandInput::PluginInstall(install) => {
+                let manifest = match self.prepare(install.manifest.as_deref(), install.source.as_deref()).await {
+                    Ok(manifest) => manifest,
+                    Err(error) => return Ok(refused(error)),
+                };
+                let approved = install.approve.clone().unwrap_or_default();
+                if unapproved_permissions(&manifest, &approved).iter().any(|permission| permission == PERMISSION_WORKER_EXECUTE) {
+                    return Ok(refused(format!(
+                        "\"{}\" runs its own programs on your worker computers. Install it again with that allowed if you trust where it comes from.",
+                        manifest.name
+                    )));
+                }
+                workspace::install_plugin(&self.db, &manifest).await?
+            }
+            CommandInput::PluginEnable(plugin) => workspace::set_plugin_enabled(&self.db, &plugin.plugin_id, true).await?,
+            CommandInput::PluginDisable(plugin) => workspace::set_plugin_enabled(&self.db, &plugin.plugin_id, false).await?,
+            CommandInput::PluginUninstall(plugin) => {
+                let outcome = workspace::uninstall_plugin(&self.db, &plugin.plugin_id).await?;
+                if outcome.is_ok() {
+                    self.forget(&plugin.plugin_id).await?;
+                }
+                outcome
+            }
+            _ => return Ok(refused("Not a plugin command")),
+        };
+        let workspace = match outcome {
+            Ok(workspace) => workspace,
+            Err(error) => return Ok(refused(error)),
+        };
+        self.reload().await?;
+        let mut conn = self.db.acquire().await?;
+        crate::stream::publish_hint(&mut conn, StreamHintKind::Workspace).await?;
+        Ok(done(json!({ "workspace": workspace })))
+    }
+
+    /// Remove what an uninstalled plugin left behind: its process and its data.
+    async fn forget(&self, plugin_id: &str) -> Result<()> {
+        if let Some(plugin) = self.isolated.lock().await.remove(plugin_id) {
+            plugin.process.stop().await;
+        }
+        storage::clear(&self.db, plugin_id).await?;
+        Ok(())
+    }
+
+    pub async fn stop(&self) {
+        for (_, plugin) in self.isolated.lock().await.drain() {
+            plugin.process.stop().await;
+        }
+        self.trusted.stop().await;
+    }
+}
+
+/// `node` as a path: an installed plugin's process starts with no `PATH` to look it up on.
+fn on_path(program: &Path) -> PathBuf {
+    if program.components().count() > 1 {
+        return program.to_path_buf();
+    }
+    std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join(program)).find(|candidate| candidate.is_file()))
+        .unwrap_or_else(|| program.to_path_buf())
+}
+
+/// `path.resolve` without touching the disk: `.` and `..` folded.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `toolEntry` for an installed plugin's tool descriptor.
+fn tool_entry(plugin_id: &str, tool: &Value) -> PluginToolEntry {
+    let id = tool.get("id").and_then(Value::as_str).unwrap_or_default();
+    PluginToolEntry {
+        key: format!("{plugin_id}.{id}"),
+        plugin_id: plugin_id.to_string(),
+        name: tool.get("name").and_then(Value::as_str).unwrap_or_default().to_string(),
+        description: tool.get("description").cloned().unwrap_or(Value::Null),
+        usage: tool.get("usage").cloned().unwrap_or(Value::Null),
+        permission: tool.get("permission").cloned().unwrap_or(Value::Null),
+        parameters: tool.get("parameters").cloned().filter(|value| !value.is_null()).unwrap_or(json!([])),
+        roles: tool.get("roles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
+    }
+}
+
+/// `agentExtension`: a known role and bounded, non-empty instructions.
+fn agent_extension(raw: &Value) -> Result<(), String> {
+    let role = raw.get("role").cloned().unwrap_or(Value::Null);
+    if serde_json::from_value::<ToolRole>(role.clone()).is_err() {
+        let shown = match &role {
+            Value::String(text) => text.clone(),
+            Value::Null => "undefined".into(),
+            other => other.to_string(),
+        };
+        return Err(format!("It extends an agent this Autopilot does not have: {shown}"));
+    }
+    let instructions = raw.get("instructions").and_then(Value::as_str).map(autopilot_contracts::js::trim).unwrap_or_default();
+    if instructions.is_empty() {
+        return Err("An agent extension needs instructions".into());
+    }
+    if instructions.encode_utf16().count() > AGENT_INSTRUCTIONS_MAX {
+        return Err(format!(
+            "Its instructions for the {} agent are over {AGENT_INSTRUCTIONS_MAX} characters",
+            role.as_str().unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
+/// `pluginHarness`: a harness an installed plugin described, run by its own worker module under its id.
+fn plugin_harness(raw: &Value) -> Result<HarnessDefinition, String> {
+    let empty = Map::new();
+    let given = raw.as_object().unwrap_or(&empty);
+    let id = given.get("id").and_then(Value::as_str).unwrap_or_default();
+    let valid_id = id.len() >= 2
+        && id.len() <= 40
+        && id.starts_with(|c: char| c.is_ascii_lowercase())
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !valid_id {
+        return Err("A harness id is 2 to 40 lowercase letters, digits or dashes".into());
+    }
+    let name = given.get("name").and_then(Value::as_str).map(autopilot_contracts::js::trim).unwrap_or_default();
+    if name.is_empty() {
+        return Err(format!("Harness {id} has no name"));
+    }
+    let strings = |key: &str| -> Value {
+        json!(given.get(key).and_then(Value::as_array).into_iter().flatten().filter(|entry| entry.is_string()).cloned().collect::<Vec<_>>())
+    };
+    let mut definition = given.clone();
+    definition.insert("name".into(), json!(autopilot_contracts::js::truncate(name, 80)));
+    definition.insert("binaries".into(), strings("binaries"));
+    definition.insert("adapter".into(), json!(id));
+    definition.insert("homepage".into(), given.get("homepage").filter(|value| value.is_string()).cloned().unwrap_or(json!("")));
+    definition.insert("versionArgs".into(), strings("versionArgs"));
+    serde_json::from_value(Value::Object(definition)).map_err(|err| format!("Harness {id} is not valid: {err}"))
+}

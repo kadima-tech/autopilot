@@ -1,0 +1,225 @@
+// The built-in plugin host: the process the Rust server (apps/server,
+// `AUTOPILOT_PLUGIN_HOST=rust`) runs the trusted plugins in. It speaks the
+// isolated-plugin protocol (`plugin-process.mjs`) over the IPC channel the
+// server opens (NODE_CHANNEL_FD): JSON requests and responses by id, and
+// `log` lines. See "The plugin host" in docs/server.md.
+//
+// Built-in plugins are trusted, so unlike an installed plugin's process this
+// one has the server's environment and a connection to the database, and
+// their `setup` gets the same `TrustedHost` the API's runtime gives them. The
+// server decides which plugins are in effect and publishes what they provide;
+// this process only runs their code.
+
+import {
+  STREAM_NOTIFY_CHANNEL,
+  setHarnessDefinitions,
+  type HarnessDefinition,
+  type NodeTurnResult,
+  type WorkflowDelivery,
+} from "@autopilot/contracts";
+import { connectPg } from "../db";
+import { setNodeTurnHandlers } from "../domain/chat/node-turns";
+import { publishIntegrationViews } from "../domain/project-integrations";
+import { setForges, type RepoProvider } from "../domain/providers";
+import { EventStore } from "../domain/store";
+import { forwardToStream } from "../domain/stream-bridge";
+import { setAgentExtensions, setPluginTools } from "../domain/tools";
+import { setTrackers, type TrackerDriver } from "../domain/trackers";
+import { setPluginWorkflowHandlers } from "../domain/workflow-hooks";
+import { builtinServerPlugins } from "./builtins";
+import { pluginTrackerDriver } from "./plugin-tracker";
+import { builtinModule, nothing, setupTrustedPlugin, type LiveTool, type Provided, type ToolCaller } from "./runtime";
+
+const url = process.env.DATABASE_URL?.trim();
+if (!url || typeof process.send !== "function") {
+  console.error("[plugin host] needs DATABASE_URL and an IPC channel from autopilot-server");
+  process.exit(1);
+}
+const db = connectPg(url);
+const store = new EventStore(db);
+// What a plugin publishes reaches open clients and the API's consumers the way the Rust server's writes do.
+store.forwardTo(forwardToStream(db, (message) => log("host", message), STREAM_NOTIFY_CHANNEL));
+
+let nextId = 1;
+const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+/** What each plugin's last `setup` registered, until `activate` puts it in effect or drops it. */
+const staged = new Map<string, Provided>();
+let tools = new Map<string, LiveTool>();
+let forges: RepoProvider[] = [];
+let trackers: TrackerDriver[] = [];
+let active = new Map<string, Provided>();
+
+function send(message: Record<string, unknown>): void {
+  process.send?.(message);
+}
+
+function log(pluginId: string, message: string): void {
+  send({ kind: "log", pluginId, message: String(message).slice(0, 2000) });
+}
+
+/** Ask the server something: today only the tickets of an installed plugin's tracker. */
+function request(method: string, params: unknown): Promise<unknown> {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, { resolve, reject });
+    send({ kind: "request", id, method, params });
+  });
+}
+
+function manifestOf(pluginId: string) {
+  const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === pluginId);
+  if (!builtin) throw new Error(`"${pluginId}" is not a built-in plugin`);
+  return builtin.manifest;
+}
+
+/** What the server needs to know about a forge without calling it. */
+function forgeDescriptor(forge: RepoProvider) {
+  return {
+    id: forge.id,
+    label: forge.label,
+    remoteHostsContaining: [...(forge.remoteHostsContaining ?? [])],
+    ciLabel: forge.ciLabel ?? null,
+    changeNoun: forge.changeNoun ?? null,
+    ci: Boolean(forge.ci),
+    owners: typeof forge.repositories?.owners === "function",
+  };
+}
+
+async function setup(pluginId: string) {
+  const manifest = manifestOf(pluginId);
+  const plugin = await builtinModule(manifest);
+  const provided = plugin
+    ? await setupTrustedPlugin(plugin, manifest, { db, core: { db, store }, log: (message) => log(pluginId, message) })
+    : nothing();
+  staged.set(pluginId, provided);
+  return {
+    tools: provided.tools.map(({ entry: { available: _available, ...entry } }) => entry),
+    trackers: provided.trackers.map((driver) => ({ id: driver.provider, label: driver.label })),
+    forges: provided.forges.map(forgeDescriptor),
+    harnesses: provided.harnesses,
+    agents: provided.agents.map(({ role, instructions }) => ({ role, instructions })),
+    workflow: provided.workflow.map(({ agent, capability, event }) => ({ agent, capability, event })),
+    turns: provided.turns.map(({ agent }) => ({ agent })),
+  };
+}
+
+/**
+ * Swap in what the plugins the server put in effect registered, in its order,
+ * plus a proxy for each installed plugin's tracker (its process is the
+ * server's), so code here that reads the registries sees every tracker.
+ */
+function activate(params: { plugins?: string[]; isolatedTrackers?: Array<{ key: string; label: string }>; harnesses?: HarnessDefinition[] }) {
+  const next = new Map<string, Provided>();
+  for (const id of params.plugins ?? []) {
+    const provided = staged.get(id) ?? active.get(id);
+    if (provided) next.set(id, provided);
+  }
+  staged.clear();
+  active = next;
+  const all = [...active.values()];
+  tools = new Map(all.flatMap((provided) => provided.tools.map((tool) => [tool.entry.key, tool] as const)));
+  forges = all.flatMap((provided) => provided.forges);
+  trackers = [
+    ...all.flatMap((provided) => provided.trackers),
+    ...(params.isolatedTrackers ?? []).map((tracker) =>
+      pluginTrackerDriver(tracker.key, tracker.label, (projectId, config) => request("tracker.list", { key: tracker.key, projectId, config })),
+    ),
+  ];
+  setPluginTools([...tools.values()].map((tool) => tool.entry));
+  setTrackers(trackers);
+  setForges(forges);
+  setHarnessDefinitions(params.harnesses ?? all.flatMap((provided) => provided.harnesses));
+  setAgentExtensions(all.flatMap((provided) => provided.agents));
+  setPluginWorkflowHandlers(all.flatMap((provided) => provided.workflow));
+  setNodeTurnHandlers(all.flatMap((provided) => provided.turns));
+  return null;
+}
+
+/** `method` on `target`, by a dotted path (`repositories.owners`), bound to the object that holds it. */
+async function callPath(target: object, method: string, args: unknown[]): Promise<unknown> {
+  const parts = method.split(".");
+  let holder: unknown = target;
+  for (const part of parts.slice(0, -1)) holder = (holder as Record<string, unknown> | undefined)?.[part];
+  const name = parts.at(-1) ?? "";
+  const fn = (holder as Record<string, unknown> | undefined)?.[name];
+  if (typeof fn !== "function") throw new Error(`It has no ${method}`);
+  return (await (fn as (...a: unknown[]) => unknown).apply(holder, args)) ?? null;
+}
+
+async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {
+  switch (method) {
+    case "setup":
+      return setup(String(params.pluginId ?? ""));
+    case "activate":
+      return activate(params);
+    case "integrations.publish":
+      await publishIntegrationViews(db);
+      return null;
+    case "forge.call": {
+      const forge = forges.find((entry) => entry.id === params.forge);
+      if (!forge) throw new Error(`No forge "${String(params.forge)}" is in effect`);
+      return callPath(forge, String(params.method ?? ""), Array.isArray(params.args) ? params.args : []);
+    }
+    case "tracker.call": {
+      const tracker = trackers.find((entry) => entry.provider === params.provider);
+      if (!tracker) throw new Error(`No tracker "${String(params.provider)}" is in effect`);
+      return callPath(tracker, String(params.method ?? ""), Array.isArray(params.args) ? params.args : []);
+    }
+    case "tool": {
+      const tool = tools.get(String(params.key ?? ""));
+      if (!tool) throw new Error("This tool's plugin is not running.");
+      return (await tool.call(params.input ?? {}, params.context as ToolCaller)) ?? null;
+    }
+    case "workflow.event": {
+      const handler = [...active.values()]
+        .flatMap((provided) => provided.workflow)
+        .find((entry) => entry.agent === params.agent && entry.event === params.event);
+      if (!handler) throw new Error(`No handler for ${String(params.event)} on ${String(params.agent)}`);
+      return (
+        (await handler.handle({
+          db,
+          projectId: String(params.projectId ?? ""),
+          payload: (params.payload ?? {}) as Record<string, unknown>,
+          delivery: params.delivery as WorkflowDelivery,
+        })) ?? null
+      );
+    }
+    case "turns.result": {
+      const handler = [...active.values()].flatMap((provided) => provided.turns).find((entry) => entry.agent === params.agent);
+      if (!handler) throw new Error(`No turn handler for ${String(params.agent)}`);
+      return (await handler.onResult(params.result as NodeTurnResult)) ?? null;
+    }
+    default:
+      throw new Error(`Unknown request: ${method}`);
+  }
+}
+
+process.on("message", (raw) => {
+  const message = raw as Record<string, unknown>;
+  if (message.kind === "response") {
+    const entry = waiting.get(Number(message.id));
+    if (!entry) return;
+    waiting.delete(Number(message.id));
+    if (message.error) entry.reject(new Error(String(message.error)));
+    else entry.resolve(message.result);
+    return;
+  }
+  if (message.kind !== "request") return;
+  handle(String(message.method), (message.params ?? {}) as Record<string, unknown>).then(
+    (result) => send({ kind: "response", id: message.id, result: result ?? null }),
+    (error: unknown) =>
+      send({
+        kind: "response",
+        id: message.id,
+        error: error instanceof Error ? error.message : String(error),
+        errorName: error instanceof Error ? error.name : null,
+        errorState: error && typeof error === "object" && "state" in error ? (error as { state: unknown }).state : null,
+      }),
+  );
+});
+
+process.on("disconnect", () => {
+  void db.close().finally(() => process.exit(0));
+});
+
+send({ kind: "ready" });

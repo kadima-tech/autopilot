@@ -113,6 +113,7 @@ impl Legacy {
                 // It stops itself when this server is gone, even after a SIGKILL.
                 ("AUTOPILOT_SUPERVISOR_PID".to_string(), std::process::id().to_string()),
                 ("AUTOPILOT_STREAM".to_string(), config.stream.as_str().to_string()),
+                ("AUTOPILOT_PLUGIN_HOST".to_string(), config.plugin_host.as_str().to_string()),
             ]);
         match hub_link {
             Some(token) => command.env(LINK_TOKEN_ENV, token),
@@ -203,7 +204,7 @@ mod tests {
 
     use super::*;
     use crate::auth::AuthConfig;
-    use crate::config::{StreamMode, WorkerHubMode};
+    use crate::config::{PluginHostMode, StreamMode, WorkerHubMode};
 
     #[test]
     fn the_typescript_api_runs_in_one_node_process() {
@@ -224,6 +225,7 @@ mod tests {
             parity: false,
             worker_hub: WorkerHubMode::TypeScript,
             stream: StreamMode::TypeScript,
+            plugin_host: PluginHostMode::TypeScript,
         };
         let command = typescript_command(&config, "maintenance.ts").unwrap();
         let args: Vec<String> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
