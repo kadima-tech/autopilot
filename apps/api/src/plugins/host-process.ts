@@ -102,6 +102,7 @@ function forgeDescriptor(forge: RepoProvider) {
     remoteHostsContaining: [...(forge.remoteHostsContaining ?? [])],
     ciLabel: forge.ciLabel ?? null,
     changeNoun: forge.changeNoun ?? null,
+    mergedState: forge.mergedState ?? null,
     ci: Boolean(forge.ci),
     ciDefaultTarget: typeof forge.ci?.defaultTarget === "function",
     owners: typeof forge.repositories?.owners === "function",

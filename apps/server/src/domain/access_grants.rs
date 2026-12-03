@@ -3,10 +3,10 @@
 //! access tools (propose an identity, read through a grant, ask for one write
 //! and use it). Port of `apps/api/src/domain/access-grants.ts`. Finishing
 //! setup closes the run's "Verify setup" approvals, appending
-//! `approval.resolved` with the workstream's projection. The approval
-//! decisions stay in TypeScript, with `settleSetup`, `requestFollowup`,
-//! `pickGrant`, `proposeAccess`, `authorizeWrite` and `requestWriteApproval`,
-//! which they and the investigation tool call too.
+//! `approval.resolved` with the workstream's projection. Deciding an access
+//! approval (`precheckAccessApproval`, `resolveAccessApproval`) is here too,
+//! for `approval_resolution.rs`; the TypeScript copy stays for the
+//! TypeScript hub and the investigation tool.
 
 use anyhow::Result;
 use autopilot_contracts::access_grants::{
@@ -47,6 +47,10 @@ pub async fn revoke_access(db: &PgPool, grant_id: &str) -> sqlx::Result<Option<A
 }
 
 async fn audit(tx: &mut PgConnection, action: &str, grant: &AccessGrantView) -> sqlx::Result<()> {
+    audit_by(tx, action, grant, SETTINGS_ACTOR, json!({})).await
+}
+
+async fn audit_by(tx: &mut PgConnection, action: &str, grant: &AccessGrantView, actor_id: &str, detail: Value) -> sqlx::Result<()> {
     settings_audit::record(
         &mut *tx,
         AuditInput {
@@ -54,8 +58,8 @@ async fn audit(tx: &mut PgConnection, action: &str, grant: &AccessGrantView) -> 
             subject_kind: "credential",
             subject_id: &grant.id,
             subject_label: &format!("{} · {}", grant.identity, grant.environment),
-            actor_id: SETTINGS_ACTOR,
-            detail: json!({}),
+            actor_id,
+            detail,
         },
     )
     .await
@@ -237,19 +241,75 @@ pub async fn request_approval(tx: &mut PgConnection, run: &AgentRun, action: &st
     Ok(approval_id)
 }
 
-/// The "Verify setup" card: it keeps a blocked setup visible with what remains.
-async fn request_verify_followup(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView) -> Result<String> {
-    let remaining = next_setup_step_text(&grant.setup).unwrap_or_else(|| "verification".into());
-    let scope = json!({
+/// A needs-you card with exactly one action (`requestFollowup`): a blocked
+/// setup or a declined request stays visible with what remains.
+async fn request_followup(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, next: &str, extra: Map<String, Value>) -> Result<String> {
+    let (title, approve, body) = match next {
+        "verify_setup" => (
+            "Waiting for access setup",
+            "Verify setup",
+            format!("{}\n\nRemaining: {}", fields(grant), next_setup_step_text(&grant.setup).unwrap_or_else(|| "verification".into())),
+        ),
+        "reconsider_identity" => (
+            "Identity declined · Needs you",
+            "Request a fresh identity review",
+            format!("{}\n\nSetup has not started. The run still needs an approved identity for {}.", fields(grant), grant.environment),
+        ),
+        _ => (
+            "Write declined · Needs you",
+            "Request a fresh write review",
+            format!("{}\n\nThe write remains unperformed. Retained read is still active.", fields(grant)),
+        ),
+    };
+    let mut scope = json!({
         "grantId": grant.id,
         "environment": grant.environment,
         "identity": grant.identity,
-        "next": "verify_setup",
-        "approveLabel": "Verify setup",
+        "next": next,
+        "approveLabel": approve,
         "declineLabel": null,
         "alwaysAsk": true,
     });
-    request_approval(tx, run, "access_followup", "Waiting for access setup", &format!("{}\n\nRemaining: {remaining}", fields(grant)), scope).await
+    scope.as_object_mut().expect("an object").extend(extra);
+    request_approval(tx, run, "access_followup", title, &body, scope).await
+}
+
+async fn request_verify_followup(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView) -> Result<String> {
+    request_followup(tx, run, grant, "verify_setup", Map::new()).await
+}
+
+fn identity_scope(grant: &AccessGrantView, explanation: &str) -> Value {
+    json!({
+        "grantId": grant.id,
+        "environment": grant.environment,
+        "identity": grant.identity,
+        "approveLabel": "Approve agent identity",
+        "declineLabel": "Decline identity",
+        "alwaysAsk": true,
+        "explanation": explanation,
+    })
+}
+
+/// `requestWriteApproval`: one write, approved once and never retained; `extra` binds an investigation command.
+async fn request_write_approval(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, target: &str, operation: &str, extra: Map<String, Value>) -> Result<String> {
+    let detail = [
+        fields(grant),
+        format!("Target: {target}\nOperation: {operation}"),
+        "One write. It is performed only if you approve it, and it is not retained.".into(),
+    ]
+    .join("\n\n");
+    let mut scope = json!({
+        "grantId": grant.id,
+        "environment": grant.environment,
+        "identity": grant.identity,
+        "target": target,
+        "operation": operation,
+        "approveLabel": "Approve one write",
+        "declineLabel": "Decline write",
+        "alwaysAsk": true,
+    });
+    scope.as_object_mut().expect("an object").extend(extra);
+    request_approval(tx, run, "access_write", "Approve one write", &detail, scope).await
 }
 
 /// Propose an identity for an environment. An environment that already has a
@@ -345,16 +405,7 @@ pub async fn propose_access(db: &PgPool, run: &AgentRun, input: &Map<String, Val
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
-    let scope = json!({
-        "grantId": grant.id,
-        "environment": grant.environment,
-        "identity": grant.identity,
-        "approveLabel": "Approve agent identity",
-        "declineLabel": "Decline identity",
-        "alwaysAsk": true,
-        "explanation": explanation,
-    });
-    let approval_id = request_approval(&mut tx, run, "access_identity", "Approve agent identity", &detail, scope).await?;
+    let approval_id = request_approval(&mut tx, run, "access_identity", "Approve agent identity", &detail, identity_scope(&grant, &explanation)).await?;
     tx.commit().await?;
     Ok(Ok(json!({ "grant": grant, "approvalId": approval_id })))
 }
@@ -440,23 +491,7 @@ pub async fn request_write(db: &PgPool, run: &AgentRun, input: &Map<String, Valu
         let needs = next_setup_step_text(&grant.setup).unwrap_or_else(|| "Finish the access setup".into());
         return Ok(Err(Refusal::needs(format!("{}. A write needs a ready grant.", grant.state_label), needs)));
     }
-    let detail = [
-        fields(&grant),
-        format!("Target: {target}\nOperation: {operation}"),
-        "One write. It is performed only if you approve it, and it is not retained.".into(),
-    ]
-    .join("\n\n");
-    let scope = json!({
-        "grantId": grant.id,
-        "environment": grant.environment,
-        "identity": grant.identity,
-        "target": target,
-        "operation": operation,
-        "approveLabel": "Approve one write",
-        "declineLabel": "Decline write",
-        "alwaysAsk": true,
-    });
-    let approval_id = request_approval(&mut tx, run, "access_write", "Approve one write", &detail, scope).await?;
+    let approval_id = request_write_approval(&mut tx, run, &grant, &target, &operation, Map::new()).await?;
     tx.commit().await?;
     Ok(Ok(json!({ "approvalId": approval_id })))
 }
@@ -533,4 +568,151 @@ pub async fn complete_write(db: &PgPool, run: &AgentRun, approval_id: &str, resu
     append_note(&mut tx, run, &format!("Write completed · {said} · {place} · {ACCESS_WRITE_NEVER_RETAINED}")).await?;
     tx.commit().await?;
     Ok(Ok(json!({})))
+}
+
+/* ------------------------------------------------------------------ */
+/* Deciding an access approval (`approval.resolve`)                    */
+/* ------------------------------------------------------------------ */
+
+/// What a write approval is bound to besides its grant: an investigation command's target and exact command.
+const WRITE_BINDING_KEYS: &[&str] = &["targetId", "op", "command", "computerId", "computer", "investigation"];
+
+fn write_binding(scope: &Map<String, Value>) -> Map<String, Value> {
+    WRITE_BINDING_KEYS.iter().filter_map(|key| scope.get(*key).map(|value| (key.to_string(), value.clone()))).collect()
+}
+
+fn scope_of(approval: &Map<String, Value>) -> Map<String, Value> {
+    match approval.get("scope").map(stored_json) {
+        Some(Value::Object(scope)) => scope,
+        _ => Map::new(),
+    }
+}
+
+/// `runOfApproval`: the run that asked, as its tool calls would name it; `None` once its workstream is gone.
+async fn run_of_approval(db: &PgPool, approval: &Map<String, Value>) -> sqlx::Result<Option<AgentRun>> {
+    let workstream_id = js_string(approval.get("workstream_id"));
+    let project: Option<Option<String>> = sqlx::query_scalar("select project_id from workstreams where id = $1").bind(&workstream_id).fetch_optional(db).await?;
+    let Some(project_id) = project else { return Ok(None) };
+    Ok(Some(AgentRun {
+        lease: Map::new(),
+        run: Map::new(),
+        ws: Map::new(),
+        workstream_id,
+        run_id: approval.get("run_id").and_then(Value::as_str).unwrap_or_default().to_string(),
+        task_id: approval.get("task_id").and_then(Value::as_str).map(str::to_string),
+        project_id: project_id.unwrap_or_else(|| "null".into()),
+        runtime_id: None,
+    }))
+}
+
+/// `precheckAccessApproval`: a follow-up is the user's own action, so it has
+/// no decline, and "Verify setup" resolves only once setup really is finished.
+pub async fn precheck_access_approval(db: &PgPool, approval: &Map<String, Value>, approved: bool) -> Result<Result<(), String>> {
+    if approval.get("action").and_then(Value::as_str) != Some("access_followup") {
+        return Ok(Ok(()));
+    }
+    if !approved {
+        return Ok(Err("This request has no decline; it waits for your action".into()));
+    }
+    let scope = scope_of(approval);
+    if scope.get("next").and_then(Value::as_str) != Some("verify_setup") {
+        return Ok(Ok(()));
+    }
+    let grant_id = js_string(scope.get("grantId"));
+    let mut tx = db.begin().await?;
+    if load_grant_row(&mut *tx, &grant_id).await?.is_none() {
+        return Ok(Err("Unknown access grant".into()));
+    }
+    let grant = settle_setup(&mut tx, &grant_id).await?;
+    tx.commit().await?;
+    if grant.state == "ready" {
+        return Ok(Ok(()));
+    }
+    Ok(Err(match next_setup_step_text(&grant.setup) {
+        Some(remaining) => format!("Setup is not finished. Remaining: {remaining}"),
+        None => "This grant is not waiting for setup".into(),
+    }))
+}
+
+/// `decideIdentity`: the user's decision on an identity proposal.
+async fn decide_identity(db: &PgPool, approval: &Map<String, Value>, scope: &Map<String, Value>, approved: bool, actor_id: &str) -> Result<()> {
+    let run = run_of_approval(db, approval).await?;
+    let grant_id = js_string(scope.get("grantId"));
+    let mut tx = db.begin().await?;
+    let Some(row) = load_grant_row(&mut *tx, &grant_id).await? else { return Ok(()) };
+    if row.try_get::<String, _>("state")? != "awaiting_identity" {
+        return Ok(());
+    }
+    if !approved {
+        sqlx::query("update access_grants set state = 'declined', updated_at = now() where id = $1").bind(&grant_id).execute(&mut *tx).await?;
+        if let Some(run) = &run {
+            let grant = load_grant(&mut tx, &grant_id).await?;
+            request_followup(&mut tx, run, &grant, "reconsider_identity", Map::new()).await?;
+        }
+        tx.commit().await?;
+        return Ok(());
+    }
+    sqlx::query("update access_grants set state = 'setup_pending', approved_by = $2, approved_at = now(), updated_at = now() where id = $1")
+        .bind(&grant_id)
+        .bind(actor_id)
+        .execute(&mut *tx)
+        .await?;
+    let before = map_grant(&row)?;
+    let detail = json!({ "environment": before.environment, "identity": before.identity, "approvalId": js_string(approval.get("id")) });
+    audit_by(&mut tx, "access.identity.approve", &before, actor_id, detail).await?;
+    let grant = settle_setup(&mut tx, &grant_id).await?;
+    if let Some(run) = run.filter(|_| grant.state != "ready") {
+        request_followup(&mut tx, &run, &grant, "verify_setup", Map::new()).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// `resolveAccessApproval`: what deciding an approval this module owns does
+/// once the decision is recorded. `None` when it is not an access approval.
+pub async fn resolve_access_approval(db: &PgPool, approval: &Map<String, Value>, approved: bool, actor_id: &str) -> Result<Option<Result<(), String>>> {
+    let action = js_string(approval.get("action"));
+    let scope = scope_of(approval);
+    match action.as_str() {
+        "access_identity" => {
+            decide_identity(db, approval, &scope, approved, actor_id).await?;
+            Ok(Some(Ok(())))
+        }
+        "access_write" => {
+            if let (false, Some(run)) = (approved, run_of_approval(db, approval).await?) {
+                let mut tx = db.begin().await?;
+                if let Some(row) = load_grant_row(&mut *tx, &js_string(scope.get("grantId"))).await? {
+                    let mut extra: Map<String, Value> =
+                        ["target", "operation"].iter().filter_map(|key| scope.get(*key).map(|value| (key.to_string(), value.clone()))).collect();
+                    extra.extend(write_binding(&scope));
+                    request_followup(&mut tx, &run, &map_grant(&row)?, "reconsider_write", extra).await?;
+                }
+                tx.commit().await?;
+            }
+            Ok(Some(Ok(())))
+        }
+        "access_followup" => {
+            let grant_id = js_string(scope.get("grantId"));
+            let next = scope.get("next").and_then(Value::as_str);
+            let reconsider = matches!(next, Some("reconsider_identity" | "reconsider_write"));
+            let Some(run) = run_of_approval(db, approval).await?.filter(|_| reconsider) else { return Ok(Some(Ok(()))) };
+            let mut tx = db.begin().await?;
+            let Some(row) = load_grant_row(&mut *tx, &grant_id).await? else { return Ok(Some(Err("Unknown access grant".into()))) };
+            let grant = map_grant(&row)?;
+            if next == Some("reconsider_identity") {
+                sqlx::query("update access_grants set state = 'awaiting_identity', updated_at = now() where id = $1").bind(&grant_id).execute(&mut *tx).await?;
+                let reopened = load_grant(&mut tx, &grant_id).await?;
+                let explanation = "A fresh identity review of the same proposal.";
+                let detail = format!("{}\n\n{explanation}\n\nProposed setup:\n{}", fields(&reopened), setup_summary(&grant.setup));
+                request_approval(&mut tx, &run, "access_identity", "Approve agent identity", &detail, identity_scope(&reopened, explanation)).await?;
+            } else {
+                let target = js_string(scope.get("target"));
+                let operation = js_string(scope.get("operation"));
+                request_write_approval(&mut tx, &run, &grant, &target, &operation, write_binding(&scope)).await?;
+            }
+            tx.commit().await?;
+            Ok(Some(Ok(())))
+        }
+        _ => Ok(None),
+    }
 }

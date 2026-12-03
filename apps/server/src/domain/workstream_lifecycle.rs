@@ -43,6 +43,8 @@ pub const COMMANDS: &[&str] = &[
     "workstream.unpushed.retry",
     "workstream.markReady",
     "workstream.fixConflicts",
+    "approval.resolve",
+    "workstream.integrate",
 ];
 
 /// A row as its columns in JSON, the way the TypeScript side reads it.
@@ -167,7 +169,7 @@ pub async fn discard_unpushed(reach: &Reach<'_>, workstream_id: &str, actor_id: 
 }
 
 /// A provider's `detect`, as `{ available, detail, capabilities }`; the local mirror answers for itself.
-async fn detect(host: &PluginHost, provider: &Provider) -> Result<Value, String> {
+pub(crate) async fn detect(host: &PluginHost, provider: &Provider) -> Result<Value, String> {
     match provider {
         Provider::Local => Ok(json!({ "available": true, "detail": "integrates by fast-forward; no remote or review step", "capabilities": { "push": false, "changeRequests": false } })),
         Provider::Forge(forge) => host.forge_call(&forge.id, "detect", json!([])).await.map_err(|error| error.message),
@@ -195,7 +197,7 @@ async fn commits_ahead_of_fetched_base(reach: &Reach<'_>, repo_id: &str, remote_
 }
 
 /// The provider a workstream's change request goes through.
-fn provider_of(host: &PluginHost, ws: &Row, repo: &Row, explicit: Option<&str>) -> Provider {
+pub(crate) fn provider_of(host: &PluginHost, ws: &Row, repo: &Row, explicit: Option<&str>) -> Provider {
     let explicit = explicit.or_else(|| present(ws, "pr_provider")).or_else(|| present(repo, "provider"));
     host.provider_for_remote(present(repo, "remote_url"), explicit)
 }
@@ -353,16 +355,7 @@ async fn publish_change_event(
     let delivered = async {
         let provider = provider_of(reach.host, ws, repo, None);
         let paths = changed_paths(reach.host, &provider, &remote_url, number, base.unwrap_or("main"), &branch).await;
-        let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(&project_id).fetch_optional(reach.db).await?.flatten();
-        let engineering = builtin_node_containers().iter().find(|container| container.capability == "engineering").map(|container| container.id.to_string());
-        let source_node_id = engineering.and_then(|agent| {
-            autopilot_contracts::project_workflow::project_workflow(&configuration.unwrap_or(Value::Null))
-                .workflow
-                .nodes
-                .into_iter()
-                .find(|node| node.agent.as_deref() == Some(agent.as_str()))
-                .map(|node| node.id)
-        });
+        let source_node_id = engineering_node_id(reach.db, &project_id).await?;
         let mut payload = Map::new();
         payload.insert("id".into(), json!(text(ws, "id")));
         payload.insert("workstreamId".into(), json!(text(ws, "id")));
@@ -385,6 +378,20 @@ async fn publish_change_event(
         append(reach.db, &text(ws, "id"), &[("change.failed", failed)], "worker").await?;
     }
     Ok(())
+}
+
+/// `workflowNodeIdForAgent(db, projectId, ENGINEERING_AGENT)`: the project's Engineering node, where its change events come from.
+pub(crate) async fn engineering_node_id(db: &PgPool, project_id: &str) -> sqlx::Result<Option<String>> {
+    let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?.flatten();
+    let engineering = builtin_node_containers().iter().find(|container| container.capability == "engineering").map(|container| container.id.to_string());
+    Ok(engineering.and_then(|agent| {
+        autopilot_contracts::project_workflow::project_workflow(&configuration.unwrap_or(Value::Null))
+            .workflow
+            .nodes
+            .into_iter()
+            .find(|node| node.agent.as_deref() == Some(agent.as_str()))
+            .map(|node| node.id)
+    }))
 }
 
 /// `recordChangeFailure`: the change request could not be opened or updated; the run's outcome stands.
@@ -468,7 +475,7 @@ async fn close_superseded_change_request(reach: &Reach<'_>, ws: &Row, comment: &
 }
 
 /// `releaseCheckouts`: remove a finished workstream's checkouts here and on the workers, unless a run is still in flight.
-async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Result<()> {
+pub(crate) async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Result<()> {
     let workstream_id = text(ws, "id");
     let active: Option<i32> = sqlx::query_scalar("select 1 from runs where workstream_id = $1 and status in ('leased','running','recovering') limit 1")
         .bind(&workstream_id)
@@ -540,6 +547,8 @@ pub async fn execute(reach: &Reach<'_>, command: &autopilot_contracts::commands:
             let payload = OpenChange { title: input.title.clone(), body: input.body.clone(), draft: input.draft, provider: input.provider.clone() };
             open_change(reach, &input.workstream_id, payload, actor_id).await?
         }
+        CommandInput::WorkstreamIntegrate(input) => crate::domain::integration::integrate(reach, &input.workstream_id, actor_id).await?,
+        CommandInput::ApprovalResolve(input) => return crate::domain::approval_resolution::execute(reach, input, actor_id).await,
         _ => anyhow::bail!("this command does not run in the workstream lifecycle"),
     };
     Ok(match outcome {
@@ -667,4 +676,120 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
         fields.insert("number".into(), json!(number));
     }
     Ok(Ok(result))
+}
+
+/// What the agent's `autopilot pr open` sends (`requestOpenChange`'s reading of the body).
+#[derive(Default)]
+pub struct ChangeRequestInput {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub description: Option<String>,
+    pub draft: bool,
+    pub reproduced: Option<String>,
+    pub follow_ups: Option<Value>,
+}
+
+impl ChangeRequestInput {
+    pub fn from_body(body: &Map<String, Value>) -> ChangeRequestInput {
+        let string = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_string);
+        ChangeRequestInput {
+            title: string("title"),
+            body: string("body"),
+            description: string("description"),
+            draft: body.get("draft") == Some(&Value::Bool(true)),
+            reproduced: string("reproduced"),
+            follow_ups: body.get("followUps").cloned(),
+        }
+    }
+}
+
+/// `investigationPullRequestBlock`: a ticket's investigation run never opens a pull request.
+fn investigation_pull_request_block(task: Option<&Row>, workstream_id: &str) -> Option<&'static str> {
+    let investigation = crate::domain::repeat_report::investigation_from_row(task?);
+    (investigation.get("workstreamId").and_then(Value::as_str) == Some(workstream_id)).then_some(
+        "This is the ticket's investigation run: it writes why the earlier fixes didn't hold and changes no code. The engineering run opens the pull request.",
+    )
+}
+
+/// `requestChange`: the agent's pull-request title and description, recorded
+/// for the completion to open once the platform has committed the run's work.
+/// A `CommandResult`: `Err` is the refusal.
+pub async fn request_change(reach: &Reach<'_>, token: &str, input: ChangeRequestInput) -> anyhow::Result<Result<Value, String>> {
+    let db = reach.db;
+    let finished = "The run has already finished; it cannot accept a pull request request";
+    let run = match crate::domain::agent_tools::tool_run(db, token, finished, Some("pr.open")).await? {
+        Ok(run) => run,
+        Err(refusal) => return Ok(Err(refusal.error)),
+    };
+    let ws = &run.ws;
+    let ticket = match present(ws, "project_task_id") {
+        Some(id) => row(db, "project_tasks", id).await?,
+        None => None,
+    };
+    if let Some(block) = investigation_pull_request_block(ticket.as_ref(), &run.workstream_id) {
+        return Ok(Err(block.into()));
+    }
+    if let Some(open) = ticket.as_ref().and_then(crate::domain::discovery::discovery_from_row).filter(|discovery| discovery.open) {
+        return Ok(Err(format!("Discovery is open on this ticket ({}). Nothing is implemented or delivered until the user decides.", open.label)));
+    }
+    if let Some(url) = ws.get("pr_url").filter(|url| js::truthy(Some(url))) {
+        let url = js::to_string(Some(url)).unwrap_or_default();
+        return Ok(Ok(json!({ "status": "already_open", "url": url, "message": format!("A change request is already open: {url}") })));
+    }
+    let Some(repo_id) = present(ws, "repo_id") else { return Ok(Err("No repository is linked to this workstream".into())) };
+    let repo = row(db, "repos", repo_id).await?.filter(|repo| present(repo, "remote_url").is_some());
+    let Some(repo) = repo else { return Ok(Err("This repository has no remote — there is nowhere to open a change request".into())) };
+    let provider = provider_of(reach.host, ws, &repo, None);
+    let label = provider.label().to_string();
+    let status = detect(reach.host, &provider).await.map_err(|error| anyhow::anyhow!(error))?;
+    if !js::truthy(status.get("available")) {
+        return Ok(Err(format!("{label} is unavailable: {}", js::to_string(status.get("detail")).unwrap_or_else(|| "undefined".into()))));
+    }
+    if !js::truthy(status.pointer("/capabilities/changeRequests")) {
+        return Ok(Err(format!("{label} does not support change requests")));
+    }
+    let title = js::trim(input.title.as_deref().unwrap_or_default()).to_string();
+    if title.is_empty() {
+        return Ok(Err("A pull request title is required".into()));
+    }
+    let section = match crate::domain::discovery::prove_reproduction(db, present(ws, "project_task_id"), input.reproduced.as_deref()).await? {
+        Ok(section) => section,
+        Err(problem) => return Ok(Err(problem)),
+    };
+    let described = js::trim(input.body.as_deref().or(input.description.as_deref()).unwrap_or_default()).to_string();
+    let body = match section {
+        Some(section) => [described, section].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        None => described,
+    };
+    let follow_ups: Vec<String> = match &input.follow_ups {
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+    let follow_ups = clean_follow_ups(&follow_ups);
+    let mut args = json!({ "title": title, "body": body, "draft": input.draft });
+    if !follow_ups.is_empty() {
+        args["followUps"] = json!(follow_ups);
+    }
+    let events = [
+        (
+            "tool.call",
+            json!({
+                "runId": run.run_id,
+                "name": "open_pull_request",
+                "args": args,
+                "ok": true,
+                "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            }),
+        ),
+        ("change.requested", json!({ "runId": run.run_id, "title": title, "body": body, "draft": input.draft, "followUps": follow_ups })),
+    ];
+    append(db, &run.workstream_id, &events, "worker").await?;
+    Ok(Ok(json!({
+        "status": "deferred",
+        "provider": provider.id(),
+        "title": title,
+        "draft": input.draft,
+        "followUps": follow_ups,
+        "message": "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
+    })))
 }

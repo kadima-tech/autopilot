@@ -1685,9 +1685,7 @@ export class WorkerHub {
       lease =
         source === this.workstream && request.runId
           ? await this.workstream.claimRun(request.runtimeId, request.runId, options)
-          : source === this.nodes && request.turnId
-            ? await this.nodes.claimTurn(request.runtimeId, request.turnId)
-            : await source.claimNext(request.runtimeId, request.adapters, options);
+          : await source.claimNext(request.runtimeId, request.adapters, options);
     } catch (err) {
       this.leaseFailed(source.surface, err);
       throw err;

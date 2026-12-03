@@ -14,8 +14,7 @@
 //! `chat.decide` runs here for every surface with both switches: a planning
 //! widget applies or dismisses through `planning_actions`, and an approval,
 //! a design gate or a design pick runs its command wherever that command
-//! runs (`approval.resolve` and the design commands are still the TypeScript
-//! API's, reached over the hub's link).
+//! runs (`board_start::execute_command`).
 
 
 use std::time::{Duration, Instant};
@@ -630,8 +629,6 @@ fn unwrap_command(result: Value) -> Result<Value> {
 }
 
 /// Approve or deny an approval card that belongs to this chat (`decideApproval`).
-/// `approval.resolve` is still the TypeScript `CommandService`'s, so it runs
-/// there over the hub's link (`board_start::execute_command`).
 async fn decide_approval(reach: &Reach<'_>, input: &ChatDecide, owner: &str) -> Result<Value> {
     let column = if owner == "conversation" { "scope->'chat'->>'id'" } else { owner };
     let found: Option<Option<String>> =

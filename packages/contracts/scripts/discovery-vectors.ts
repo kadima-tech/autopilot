@@ -18,6 +18,8 @@ import {
   discoveryWaiting,
   freshDiscovery,
   recordedDiscovery,
+  reproductionAfterProblem,
+  reproductionHandoff,
   ticketIsBug,
   type DiscoveryRecordContext,
   type ProjectTaskDiscovery,
@@ -177,5 +179,17 @@ export function renderDiscoveryVectors(): string {
     { objective: "Add a capture button", labels: ["Ünïcode-BUG"] },
     { objective: 5 },
   ].map((ticket) => ({ ticket, bug: ticketIsBug(ticket) }));
-  return `${JSON.stringify({ records, blocks, waiting, messages, bugs }, null, 2)}\n`;
+  const recorded = [
+    { how: "tool", target: null, command: "autopilot tool capture '{}'", before: "error: no checkout", after: null, provedAt: null },
+    { how: "investigate", target: "MyApp", command: "cat out.md", before: "```\nboom\n```", after: null, provedAt: null },
+    { how: "test", target: "", command: "pnpm test", before: "1 failing `x`", after: null, provedAt: null },
+  ] as const;
+  const afters = [null, "", "  ", " error: no checkout\n", "captured 1 frame", "fine ```` ok", "  Ünïcode 🚀  "];
+  const handoffs = recorded.flatMap((reproduction) =>
+    afters.map((after) => {
+      const problem = reproductionAfterProblem(reproduction, after);
+      return { reproduction, after, problem, section: problem ? null : reproductionHandoff(reproduction, String(after).trim()) };
+    }),
+  );
+  return `${JSON.stringify({ records, blocks, waiting, messages, bugs, handoffs }, null, 2)}\n`;
 }

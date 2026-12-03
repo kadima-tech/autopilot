@@ -434,3 +434,29 @@ pub async fn prepare_discovery_run(db: &PgPool, project_task_id: Option<&str>, w
     });
     Ok(DiscoveryRun { prompt: format!("\n\n{}", discovery_prompt(bug, &constraints)), superseded_workstream_id: superseded, ..none })
 }
+
+/// `proveReproduction`: when discovery reproduced the failure, the pull
+/// request carries the same reproduction passing. Keeps the after output on
+/// the ticket and answers the description's Reproduction section; a ticket
+/// without a recorded reproduction needs nothing (`None`).
+pub async fn prove_reproduction(db: &PgPool, project_task_id: Option<&str>, after: Option<&str>) -> sqlx::Result<Result<Option<String>, String>> {
+    let task = match project_task_id {
+        Some(id) => sqlx::query("select * from project_tasks where id = $1").bind(id).fetch_optional(db).await?.map(|row| node_row(&row)),
+        None => None,
+    };
+    let Some(task) = task else { return Ok(Ok(None)) };
+    let Some(mut discovery) = discovery_from_row(&task) else { return Ok(Ok(None)) };
+    let Some(reproduction) = discovery.reproduction.clone() else { return Ok(Ok(None)) };
+    if let Some(problem) = autopilot_contracts::discovery::reproduction_after_problem(&reproduction, after) {
+        return Ok(Err(problem));
+    }
+    let output = js::trim(after.unwrap_or_default()).to_string();
+    let mut proved = reproduction;
+    proved.after = Some(output.clone());
+    proved.proved_at = Some(js::now_iso());
+    let section = autopilot_contracts::discovery::reproduction_handoff(&proved, &output);
+    discovery.reproduction = Some(proved);
+    let task_id = task.get("id").and_then(Value::as_str).unwrap_or_default();
+    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(discovery.stored()).execute(db).await?;
+    Ok(Ok(Some(section)))
+}

@@ -12,7 +12,8 @@
 //!
 //! With the worker hub Rust too, the built-in Engineering container's
 //! `ticket.ready` (a package discovery judged ready, or a red default branch)
-//! and the Planning container's `work.state_changed` (a split or a block) run
+//! the Planning container's `work.state_changed` (a split or a block) and
+//! Engineering's `ci.failed` (`ci_responder.rs`) run
 //! here as well, through the board's start (`board_start`).
 //!
 //! The TypeScript dispatcher stays for the TypeScript callers that still run
@@ -108,6 +109,9 @@ pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgC
             if board_starts_here(reach) {
                 if event.kind == TICKET_READY && Some(agent) == builtin_agent("engineering") {
                     delivered.results.push(engineering_ticket_ready(reach, &event.payload).await?);
+                }
+                if event.kind == crate::domain::ci_responder::CI_FAILED_EVENT && Some(agent) == builtin_agent("engineering") {
+                    delivered.results.push(crate::domain::ci_responder::handle_branch_failed(reach, &event.payload).await?);
                 }
                 if event.kind == WORK_STATE_CHANGED && Some(agent) == builtin_agent("planning") {
                     delivered.results.push(planning_state_changed(reach, &event.project_id, &event.payload).await?);

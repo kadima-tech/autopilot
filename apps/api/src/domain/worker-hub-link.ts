@@ -80,8 +80,6 @@ export interface GrantRequest {
   runtimeId: string;
   source: string;
   runId?: string;
-  /** The queued node turn the server chose (`node_turns`), with the plugin host and the hub both Rust. */
-  turnId?: string;
   adapters: string[];
   transport: WorkspaceTransport;
   forgeWorkspace: boolean;

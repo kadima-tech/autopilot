@@ -3,9 +3,8 @@
 //! `turns.enqueue`) and, with the plugin host and the worker hub both Rust,
 //! what `NodeTurnSource` did with a leased turn: the slots it holds, its
 //! fence, heartbeat, events, completion, expiry and recovery, and handing the
-//! result to the plugin that registered the container (`turns.result`). The
-//! grant itself is still built by the TypeScript hub (`claimTurn`), since it
-//! bills the turn with `billChatTurn`.
+//! result to the plugin that registered the container (`turns.result`), and
+//! the grant (`claimTurn`, billed with `credential_broker::bill_turn`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -282,4 +281,137 @@ pub async fn recover(db: &PgPool, host: &PluginHost) -> sqlx::Result<usize> {
         finish(db, host, turn, "failed", Some("The platform restarted while this turn was in flight."), None, &Value::Null).await?;
     }
     Ok(turns.len())
+}
+
+/// `instructionsOf`: what the plugin added to the agent's instructions, its non-blank lines.
+fn instructions_of(value: Option<&Value>) -> Vec<String> {
+    let parsed = value.map(crate::db::stored_json).unwrap_or(Value::Null);
+    parsed.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|line| !js::trim(line).is_empty()).map(str::to_string).collect()
+}
+
+/// Fail a turn that could not be leased, as `finish` does for any end.
+async fn fail_claim(db: &PgPool, host: &PluginHost, turn: &serde_json::Map<String, Value>, error: &str) -> sqlx::Result<()> {
+    let turn = NodeTurn {
+        id: turn.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+        project_id: turn.get("project_id").and_then(Value::as_str).unwrap_or_default().to_string(),
+        agent: turn.get("agent").and_then(Value::as_str).unwrap_or_default().to_string(),
+        workstream_id: turn.get("workstream_id").and_then(Value::as_str).map(str::to_string),
+        runtime_id: turn.get("runtime_id").and_then(Value::as_str).map(str::to_string),
+    };
+    finish(db, host, &turn, "failed", Some(error), None, &Value::Null).await.map(drop)
+}
+
+/// `NodeTurnSource.claimTurn`: lease the queued turn dispatch chose for this
+/// runtime (its account, credential, billing and frame), or `None` when it
+/// waits or failed.
+pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Path, runtime_id: &str, turn_id: &str) -> anyhow::Result<Option<Value>> {
+    use crate::domain::harness_resolver::check_harness_access;
+    use autopilot_contracts::views::{project_harness_account, project_harness_policy};
+
+    let Some(row) = sqlx::query("select * from node_turns where id = $1 and status = 'queued'").bind(turn_id).fetch_optional(db).await? else {
+        return Ok(None);
+    };
+    let turn = crate::db::node_row(&row);
+    let field = |key: &str| turn.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let adapter = field("adapter");
+    let stored: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(field("project_id")).fetch_optional(db).await?;
+    let configuration = Value::Object(crate::domain::app_settings::effective_configuration(db, &stored.flatten().unwrap_or(Value::Null)).await?);
+    let policy = project_harness_policy(&configuration);
+    let profile_id = turn.get("profile_id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string);
+    let profile_id = profile_id.or_else(|| project_harness_account(&policy, &adapter).map(str::to_string));
+    let accounts = crate::domain::accounts::configured(db).await?;
+    let account = match check_harness_access(db, &policy, &adapter, profile_id.as_deref(), &accounts).await? {
+        Ok(account) => account,
+        Err(error) => {
+            fail_claim(db, host, &turn, &error).await?;
+            return Ok(None);
+        }
+    };
+    let profile_id = account.profile_id;
+    let delivered = crate::domain::harness_credentials::lease_credential_for(db, runtime_id, profile_id.as_deref()).await?;
+    if !delivered.ok {
+        let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
+        sqlx::query("update node_turns set waiting = $2 where id = $1 and status = 'queued'").bind(turn_id).bind(reason).execute(db).await?;
+        return Ok(None);
+    }
+    let lease_id = new_id("nlease");
+    let epoch: Option<i32> = sqlx::query_scalar(
+        "update node_turns
+            set status = 'running', runtime_id = $2, lease_id = $3, epoch = epoch + 1,
+                lease_expires_at = now() + interval '60 seconds', started_at = coalesce(started_at, now()), waiting = null
+          where id = $1 and status = 'queued'
+          returning epoch",
+    )
+    .bind(turn_id)
+    .bind(runtime_id)
+    .bind(&lease_id)
+    .fetch_optional(db)
+    .await?;
+    let Some(epoch) = epoch else { return Ok(None) };
+    let profile = match &profile_id {
+        Some(id) => crate::domain::harness_profiles::profile_payload(db, id).await?,
+        None => None,
+    };
+    let built = async {
+        let settings = profile.as_ref().map_or(Value::Null, |profile| profile["settings"].clone());
+        let input = crate::domain::credential_broker::ResolveBillingInput {
+            adapter: &adapter,
+            profile_id: profile_id.as_deref(),
+            profile_settings: &settings,
+            project_configuration: &configuration,
+        };
+        let (billing, broker) = match crate::domain::credential_broker::bill_turn(db, "node_turns", turn_id, &input).await? {
+            Ok(billed) => billed,
+            Err(error) => return Ok(Err(error)),
+        };
+        let options = autopilot_contracts::worker_protocol::LeaseChatOptions { instructions: Some(instructions_of(turn.get("instructions"))), ..Default::default() };
+        let chat = autopilot_contracts::worker_protocol::lease_chat_for(&field("agent"), &options);
+        let harness_resume = chat.as_ref().and_then(|chat| chat.session) == Some(autopilot_contracts::chat::ChatSession::HarnessResume);
+        let workstream_id = turn.get("workstream_id").and_then(Value::as_str).map(str::to_string);
+        let resume = match &workstream_id {
+            Some(workstream_id) => crate::domain::harness_session::resume_session_id(db, workstream_id, &adapter, runtime_id).await?,
+            None => None,
+        };
+        let workspace = match (&workstream_id, harness_resume) {
+            (Some(workstream_id), true) => data_dir.join("node-turns").join(workstream_id).join("session"),
+            _ => data_dir.join("node-turns").join(turn_id),
+        };
+        let public_key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+        let project_id = turn.get("project_id").and_then(Value::as_str);
+        let mcp = crate::domain::project_mcps::lease_project_mcp(db, project_id, &[adapter.as_str()], public_key.flatten().as_deref()).await?;
+        let mut lease = serde_json::Map::new();
+        lease.insert("type".into(), json!("lease"));
+        if let Some(mcp) = mcp {
+            lease.insert("mcp".into(), mcp);
+        }
+        lease.insert("chat".into(), serde_json::to_value(&chat)?);
+        lease.insert("leaseId".into(), json!(lease_id));
+        lease.insert("epoch".into(), json!(epoch));
+        lease.insert("runId".into(), json!(turn_id));
+        lease.insert("workstreamId".into(), json!(workstream_id.clone().unwrap_or_else(|| turn_id.to_string())));
+        lease.insert("adapter".into(), json!(adapter));
+        lease.insert("model".into(), json!(field("model")));
+        lease.insert("profile".into(), profile.clone().unwrap_or(Value::Null));
+        lease.insert("credential".into(), if billing["mode"] == "subscription" { Value::Null } else { delivered.credential.clone() });
+        lease.insert("billing".into(), billing);
+        if let Some(broker) = broker {
+            lease.insert("broker".into(), broker);
+        }
+        lease.insert("resumeSessionId".into(), json!(resume));
+        lease.insert("task".into(), json!({ "title": field("title"), "objective": field("objective"), "risk": "low" }));
+        lease.insert("workspace".into(), json!({ "path": workspace.to_string_lossy(), "branch": "", "baseBranch": "", "baseRef": "", "repoPath": "" }));
+        anyhow::Ok(Ok(Value::Object(lease)))
+    }
+    .await;
+    match built {
+        Ok(Ok(lease)) => Ok(Some(lease)),
+        Ok(Err(error)) => {
+            fail_claim(db, host, &turn, &error).await?;
+            Ok(None)
+        }
+        Err(err) => {
+            fail_claim(db, host, &turn, &format!("{err:#}")).await?;
+            Ok(None)
+        }
+    }
 }

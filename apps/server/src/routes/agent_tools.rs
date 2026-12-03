@@ -3,8 +3,11 @@
 //! of the routes in `apps/api/src/routes.ts`; the memory tool is in
 //! `routes/memory.rs`.
 //!
-//! Still the TypeScript API's, and forwarded: the pull-request tools (`open-change` and its aliases, and those names on
-//! `POST /api/agent/tools`), which ask the forge plugin for the provider,
+//! The pull-request tools (`open-change` and its aliases, and those names on
+//! `POST /api/agent/tools`) ask the forge plugin for the provider, so they
+//! are answered here with `AUTOPILOT_PLUGIN_HOST=rust` and forwarded otherwise.
+//!
+//! Still the TypeScript API's, and forwarded:
 //! `desktop/:op` while the TypeScript hub holds the workers' sockets
 //! (`AUTOPILOT_WORKER_HUB=typescript`; with `rust` it is answered here), every
 //! investigation operation but `status` (targets read the hub's live
@@ -199,7 +202,43 @@ async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     if !["open_pull_request", "open_change", "open_pr", "create_pull_request"].contains(&name.as_str()) {
         return json_response(StatusCode::BAD_REQUEST, &json!({ "ok": false, "error": format!("Unknown tool: {name}") }));
     }
-    proxy::forward(State(state), reread()).await
+    if state.plugin_host.is_none() {
+        return proxy::forward(State(state), reread()).await;
+    }
+    request_open_change(&state, &parts.headers, &body).await.unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `requestOpenChange`: the agent's pull-request request, recorded for the completion.
+async fn request_open_change(state: &AppState, headers: &HeaderMap, body: &Map<String, Value>) -> ApiResult {
+    let host = state.plugin_host.as_ref().expect("called only with the plugin host");
+    let reach = crate::domain::hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
+    let input = crate::domain::workstream_lifecycle::ChangeRequestInput::from_body(body);
+    let answer = crate::domain::workstream_lifecycle::request_change(&reach, &run_token(headers, body), input).await?;
+    answer_command(answer)
+}
+
+/// A `CommandResult` with `toolResultStatus`.
+fn answer_command(answer: Result<Value, String>) -> ApiResult {
+    Ok(match answer {
+        Ok(result) => json_response(StatusCode::OK, &json!({ "ok": true, "result": result })),
+        Err(error) => {
+            let status = if error.to_lowercase().contains("token") { StatusCode::UNAUTHORIZED } else { StatusCode::BAD_REQUEST };
+            json_response(status, &json!({ "ok": false, "error": error }))
+        }
+    })
+}
+
+/// `open-change` and its aliases: forwarded while the TypeScript API hosts the plugins.
+async fn open_change(State(state): State<AppState>, request: Request) -> Response {
+    if state.plugin_host.is_none() {
+        return proxy::forward(State(state), request).await;
+    }
+    let headers = request.headers().clone();
+    let body = match JsonBody::from_request(request, &state).await {
+        Ok(JsonBody(body)) => object(body),
+        Err(rejection) => return rejection,
+    };
+    request_open_change(&state, &headers, &body).await.unwrap_or_else(IntoResponse::into_response)
 }
 
 async fn approval(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
@@ -237,4 +276,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/investigate/{op}", post(investigate))
         .route("/api/agent/tools/desktop/{op}", post(desktop))
         .route("/api/agent/tools/forge-access", post(forge_access))
+        .route("/api/agent/tools/open-change", post(open_change))
+        .route("/api/agent/tools/open-pull-request", post(open_change))
+        .route("/api/agent/tools/open-pr", post(open_change))
+        .route("/api/agent/tools/pr", post(open_change))
 }

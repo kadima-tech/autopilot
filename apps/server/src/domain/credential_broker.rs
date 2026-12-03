@@ -566,9 +566,15 @@ pub async fn issue_broker_capability(db: &PgPool, lease_id: &str, billing: &Valu
     issue_capability(db, "leases", lease_id, billing, account).await
 }
 
-/// `issueBrokerCapability` for a chat turn, which keeps its lease on its `chat_turns` row.
-pub async fn issue_turn_broker_capability(db: &PgPool, turn_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
-    issue_capability(db, "chat_turns", turn_id, billing, account).await
+/// `billChatTurn`: a claimed turn's billing and mint capability, kept on its row in `table` (`chat_turns` or `node_turns`), or why it cannot be billed.
+pub async fn bill_turn(db: &PgPool, table: &str, turn_id: &str, input: &ResolveBillingInput<'_>) -> anyhow::Result<Result<(Value, Option<Value>), String>> {
+    match resolve_billing(db, input).await? {
+        Ok(resolved) => {
+            let broker = issue_capability(db, table, turn_id, &resolved.billing, &resolved.account).await?;
+            Ok(Ok((resolved.billing, broker)))
+        }
+        Err(error) => Ok(Err(error)),
+    }
 }
 
 async fn issue_capability(db: &PgPool, table: &str, id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {

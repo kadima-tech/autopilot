@@ -4,8 +4,8 @@
 //! `change.observed` (which projects onto the workstream and reaches every
 //! client) and every attempt is recorded in `repository_readings`.
 //!
-//! The poller (`ChangeRequestSync.start`) stays TypeScript, with the copy of
-//! the forges the TypeScript API keeps. Closing a superseded change request
+//! The poller is `integration::start_change_sync` when this server owns the
+//! run lifecycle, and the TypeScript `ChangeRequestSync` otherwise. Closing a superseded change request
 //! is `workstream_lifecycle.rs`'s, over [`linked_change_request`].
 
 use anyhow::Result;
