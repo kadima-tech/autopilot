@@ -1,27 +1,98 @@
-//! Attached images: validating and storing one a run publishes, and reading
-//! one back. Port of `prepareAttachments`, `insertAttachments` and
-//! `readAttachment` in `apps/api/src/domain/attachments.ts`. The bytes live
-//! in a content-addressed store under `DATA_DIR/attachments`. The TypeScript
-//! API keeps its copies for the commands that attach images there (tasks,
-//! messages, a reviewer's capture) and the backfill of legacy base64 rows.
+//! Attached images: validating and storing the ones a task starts with or a
+//! run publishes, and reading one back. Port of `prepareAttachments`,
+//! `insertAttachments` and `readAttachment` in
+//! `apps/api/src/domain/attachments.ts`, and `withTicketImages` from
+//! `ticket-images.ts`. The bytes live in a content-addressed store under
+//! `DATA_DIR/attachments`. The TypeScript API keeps its copies for the
+//! commands that attach images there (messages, a reviewer's capture, its
+//! in-process run starts) and the backfill of legacy base64 rows.
 
 use std::path::{Path, PathBuf};
 
-use autopilot_contracts::attachments::MAX_ATTACHMENT_BYTES;
+use autopilot_contracts::attachments::{MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_TOTAL_BYTES};
 use autopilot_contracts::js;
 use base64::Engine;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::ids::{new_id, random_uuid};
 
-/// One validated image: its metadata and decoded bytes.
+/// One validated image: its metadata, its base64 as given and its decoded bytes.
 pub struct PreparedAttachment {
     pub id: String,
     pub name: String,
     pub mime_type: String,
     pub size: usize,
+    pub data: String,
     pub bytes: Vec<u8>,
+}
+
+/// An image as a client or a tracker hands it over: a name, a type and base64.
+#[derive(Clone)]
+pub struct ImageInput {
+    pub name: String,
+    pub mime_type: String,
+    pub data: String,
+}
+
+impl PreparedAttachment {
+    /// `AttachmentRef`: what the event log may carry.
+    pub fn reference(&self) -> Value {
+        json!({ "id": self.id, "name": self.name, "mimeType": self.mime_type, "size": self.size })
+    }
+
+    fn input(&self) -> ImageInput {
+        ImageInput { name: self.name.clone(), mime_type: self.mime_type.clone(), data: self.data.clone() }
+    }
+}
+
+/// `prepareAttachments`: every image valid, at most `MAX_ATTACHMENTS` and `MAX_ATTACHMENT_TOTAL_BYTES` in all.
+pub fn prepare_attachments(inputs: &[ImageInput]) -> Result<Vec<PreparedAttachment>, String> {
+    if inputs.len() > MAX_ATTACHMENTS {
+        return Err(format!("At most {MAX_ATTACHMENTS} images can be attached"));
+    }
+    let mut total = 0;
+    let mut prepared = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let attachment = prepare_attachment(&input.name, &input.mime_type, &input.data, index)?;
+        total += attachment.size;
+        if total > MAX_ATTACHMENT_TOTAL_BYTES {
+            return Err(format!("Attachments are limited to {} MB in total", MAX_ATTACHMENT_TOTAL_BYTES / (1024 * 1024)));
+        }
+        prepared.push(attachment);
+    }
+    Ok(prepared)
+}
+
+fn base64_size(data: &str) -> usize {
+    let padding = if data.ends_with("==") { 2 } else { usize::from(data.ends_with('=')) };
+    (data.len() * 3 / 4).saturating_sub(padding)
+}
+
+/// `withTicketImages`: a ticket's images after the user's own, within the
+/// count and total size, skipping one already attached under its name.
+pub fn with_ticket_images(attachments: &[PreparedAttachment], images: &[ImageInput]) -> Vec<ImageInput> {
+    let mut merged: Vec<ImageInput> = attachments.iter().map(PreparedAttachment::input).collect();
+    let key = |image: &ImageInput| format!("{}\n{}", image.name, image.data);
+    let mut present: std::collections::HashSet<String> = merged.iter().map(key).collect();
+    let mut total: usize = merged.iter().map(|image| base64_size(&image.data)).sum();
+    for image in images {
+        if merged.len() >= MAX_ATTACHMENTS {
+            break;
+        }
+        if present.contains(&key(image)) {
+            continue;
+        }
+        let size = base64_size(&image.data);
+        if total + size > MAX_ATTACHMENT_TOTAL_BYTES {
+            continue;
+        }
+        total += size;
+        present.insert(key(image));
+        merged.push(image.clone());
+    }
+    merged
 }
 
 fn is_image_mime(mime_type: &str) -> bool {
@@ -51,15 +122,15 @@ pub fn prepare_attachment(name: &str, mime_type: &str, data: &str, index: usize)
     if !is_base64(&data) {
         return Err(format!("\"{name}\" is not valid image data"));
     }
-    let padding = if data.ends_with("==") { 2 } else { usize::from(data.ends_with('=')) };
-    let size = (data.len() * 3 / 4).saturating_sub(padding);
+    let size = base64_size(&data);
     if size == 0 {
         return Err(format!("\"{name}\" is empty"));
     }
     if size > MAX_ATTACHMENT_BYTES {
         return Err(format!("\"{name}\" is larger than {} MB", MAX_ATTACHMENT_BYTES / (1024 * 1024)));
     }
-    Ok(PreparedAttachment { id: new_id("att"), name, mime_type, size, bytes: decode_base64_leniently(&data) })
+    let bytes = decode_base64_leniently(&data);
+    Ok(PreparedAttachment { id: new_id("att"), name, mime_type, size, data, bytes })
 }
 
 /// The content digest a blob is stored under.
@@ -73,9 +144,16 @@ pub fn attachment_url(id: &str) -> String {
 }
 
 /// Write the bytes to the store (once per content) and the row linking them
-/// to the run. Not linked to the task: a retry's lease reads the task's
-/// attachments as input, and an output image must not come back as one.
-pub async fn insert_attachment(tx: &mut PgConnection, data_dir: &Path, attachment: &PreparedAttachment, workstream_id: &str, run_id: &str) -> anyhow::Result<()> {
+/// to the run. An image a run publishes has no `task_id`: a retry's lease
+/// reads the task's attachments as input, and an output must not come back as one.
+pub async fn insert_attachment(
+    tx: &mut PgConnection,
+    data_dir: &Path,
+    attachment: &PreparedAttachment,
+    workstream_id: &str,
+    task_id: Option<&str>,
+    run_id: &str,
+) -> anyhow::Result<()> {
     let sha256 = digest(&attachment.bytes);
     let target = blob_path(data_dir, &sha256);
     if tokio::fs::metadata(&target).await.is_err() {
@@ -88,10 +166,11 @@ pub async fn insert_attachment(tx: &mut PgConnection, data_dir: &Path, attachmen
     }
     sqlx::query(
         "insert into attachments (id, workstream_id, task_id, run_id, name, mime_type, size, storage, sha256)
-         values ($1,$2,null,$3,$4,$5,$6,'file',$7)",
+         values ($1,$2,$3,$4,$5,$6,$7,'file',$8)",
     )
     .bind(&attachment.id)
     .bind(workstream_id)
+    .bind(task_id)
     .bind(run_id)
     .bind(&attachment.name)
     .bind(&attachment.mime_type)

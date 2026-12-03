@@ -29,7 +29,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use autopilot_contracts::commands::CommandInput;
+use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_env};
 use autopilot_contracts::harnesses::{harness_definitions_problem, HarnessDefinition};
+use autopilot_contracts::views::ForgeInEffect;
+use indexmap::IndexMap;
 use autopilot_contracts::stream::{plugins_changed, StreamHintKind};
 use autopilot_contracts::tools::ToolRole;
 use autopilot_contracts::workspace::{
@@ -70,6 +73,9 @@ struct Forge {
     remote_hosts_containing: Vec<String>,
     #[serde(default)]
     owners: bool,
+    /// It has a repository catalog (`repositories`), so it can create a repository.
+    #[serde(default)]
+    repositories: bool,
 }
 
 /// What one plugin's `setup` registered, as its process reported it.
@@ -510,6 +516,64 @@ impl PluginHost {
 
     fn forges(&self) -> Vec<Forge> {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).forges.clone()
+    }
+
+    /// `forge.method(...args)` on a forge in effect, by its dotted path.
+    pub async fn forge_call(&self, forge: &str, method: &str, args: Vec<Value>) -> Result<Value, CallError> {
+        self.trusted_call("forge.call", json!({ "forge": forge, "method": method, "args": args })).await
+    }
+
+    /// `tracker.method(...args)` on a tracker in effect. With `db` the call
+    /// gets the built-in host's database first, as the drivers that read
+    /// their connection (`ticketImages`, `claim`) take it.
+    pub async fn tracker_call(&self, provider: &str, method: &str, args: Vec<Value>, db: bool) -> Result<Value, CallError> {
+        self.trusted_call("tracker.call", json!({ "provider": provider, "method": method, "args": args, "db": db })).await
+    }
+
+    /// `providerForRemote`: the forge in effect that owns `remote_url`, or `local`.
+    pub fn provider_for_remote(&self, remote_url: Option<&str>) -> String {
+        let forges: Vec<ForgeInEffect> = self
+            .forges()
+            .into_iter()
+            .map(|forge| ForgeInEffect { id: forge.id, label: forge.label, remote_hosts_containing: forge.remote_hosts_containing })
+            .collect();
+        crate::domain::providers::provider_for_remote(&forges, remote_url, None)
+    }
+
+    /// Whether `forge` is in effect and offers a repository catalog (`getProvider(id)?.repositories`).
+    pub fn creates_repositories(&self, forge: &str) -> bool {
+        self.forges().iter().any(|entry| entry.id == forge && entry.repositories)
+    }
+
+    /// `forgeGitEnv`: the environment git needs to reach `remote_url`, from its forge's `gitEnv`; none for the local fallback.
+    pub async fn forge_git_env(&self, remote_url: &str) -> Result<IndexMap<String, String>, CallError> {
+        let provider = self.provider_for_remote(Some(remote_url));
+        if provider == crate::domain::providers::LOCAL_PROVIDER {
+            return Ok(IndexMap::new());
+        }
+        let env = match self.forge_call(&provider, "gitEnv", vec![json!(remote_url)]).await {
+            Ok(env) => env,
+            Err(error) if error.message == "It has no gitEnv" => return Ok(IndexMap::new()),
+            Err(error) => return Err(error),
+        };
+        Ok(env
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_string())))
+            .collect())
+    }
+
+    /// `sealedForgeAccess`: the forge's git credential for `remote_url`, sealed
+    /// to one approved public key; null without a key or a credential.
+    pub async fn sealed_forge_access(&self, remote_url: &str, public_key: Option<&str>) -> Value {
+        let env = self.forge_git_env(remote_url).await.unwrap_or_default();
+        let access = split_git_config_env(&env);
+        let has_credential = !access.env.is_empty() || !access.config.is_empty();
+        match public_key {
+            Some(key) if has_credential => seal_forge_git_access(&access, key).ok().and_then(|sealed| serde_json::to_value(sealed).ok()).unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
     }
 
     /// `detectProviders`: every forge's credential probe, then the local mirror. Cached for 15 s.

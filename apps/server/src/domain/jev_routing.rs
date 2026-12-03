@@ -1,13 +1,14 @@
-//! The Jev routing key and a project's routing settings. Port of the
-//! credential and settings half of `apps/api/src/domain/jev-routing.ts`;
-//! routing a task through Jev is still in the TypeScript API.
+//! The Jev routing key, a project's routing settings and choosing a task's
+//! model with Jev. Port of `apps/api/src/domain/jev-routing.ts` but the voice
+//! decisions, which stay with the voice endpoint.
 
 use autopilot_contracts::commands::ProjectRoutingSave;
+use autopilot_contracts::harness::HarnessModel;
 use autopilot_contracts::js;
 use autopilot_contracts::schema::js_string_to_number;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::views::{project_harness_policy, InstallJevView, JevKeySource, JevRoutingView, ProjectRoutingView};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::domain::app_settings::effective_configuration;
@@ -174,6 +175,183 @@ pub async fn install_jev_view(db: &PgPool) -> InstallJevView {
         configured: credential.is_some(),
         source: credential.map(|credential| credential.source).filter(|source| *source != JevKeySource::Project),
     }
+}
+
+const JEV_MAX_CANDIDATES: usize = 60;
+const MAX_PROMPT_CHARS: usize = 6_000;
+const MAX_TEXT_CHARS: usize = 400;
+const HARNESS_DEFAULT: &str = "; using the harness default.";
+const TASK_KINDS: [&str; 7] = ["implementation", "debugging", "review", "refactor", "documentation", "investigation", "other"];
+
+/// What a task's model is chosen for.
+pub struct JevChoiceInput<'a> {
+    pub credential: Option<&'a JevCredential>,
+    pub adapter: &'a str,
+    pub harness_name: &'a str,
+    pub title: &'a str,
+    pub objective: &'a str,
+    pub prompt: &'a str,
+    pub risk: &'a str,
+    pub models: &'a [HarnessModel],
+    pub stale: bool,
+}
+
+/// Jev's pick: the native model id, how sure it is and why, or why it gave none.
+pub enum JevChoice {
+    Chosen { model: String, confidence: Option<f64>, reason: String },
+    Failed { reason: String },
+}
+
+fn clip(text: &str, max: usize) -> String {
+    js::truncate(js::trim(text), max)
+}
+
+/// `askJev`: one decision request, the answers by question id, or a key-free reason.
+async fn ask_jev(api_key: &str, state: &Value, questions: &Value) -> Result<Map<String, Value>, String> {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(reqwest::Client::new);
+    let (endpoint, model, timeout_ms) = resolve_jev_config();
+    let body = json!({ "model": model, "state": state, "questions": questions });
+    let sent = CLIENT
+        .post(&endpoint)
+        .bearer_auth(api_key)
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .body(body.to_string())
+        .timeout(std::time::Duration::from_millis(timeout_ms as u64))
+        .send()
+        .await;
+    let (status, text) = match sent {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            match response.text().await {
+                Ok(text) => (status, text),
+                Err(err) if err.is_timeout() => return Err(format!("Jev did not answer within {timeout_ms}ms")),
+                Err(_) => return Err("Jev could not be reached".into()),
+            }
+        }
+        Err(err) if err.is_timeout() => return Err(format!("Jev did not answer within {timeout_ms}ms")),
+        Err(_) => return Err("Jev could not be reached".into()),
+    };
+    if !(200..300).contains(&status) {
+        return Err(match status {
+            401 | 403 => "Jev rejected the saved API key".into(),
+            429 | 529 => format!("Jev is rate limiting this install (HTTP {status})"),
+            _ => format!("Jev returned HTTP {status}"),
+        });
+    }
+    let root = if text.is_empty() { None } else { serde_json::from_str::<Value>(&text).ok() };
+    let Some(root) = root.and_then(|root| root.as_object().cloned()) else { return Err("Jev returned an unreadable decision".into()) };
+    let invalid = || "Jev returned an invalid decision".to_string();
+    if root.get("code").and_then(Value::as_f64).is_some_and(|code| code != 0.0) {
+        return Err(invalid());
+    }
+    root.get("data")
+        .and_then(|data| data.get("result"))
+        .and_then(|result| result.get("answers"))
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(invalid)
+}
+
+/// One answer's choice and confidence; `None` when it is not a usable choice.
+fn choice_of(answers: &Map<String, Value>, question: &str, max: usize) -> Option<(String, Option<f64>)> {
+    let answer = answers.get(question)?.as_object()?;
+    let choice = clip(answer.get("choice").and_then(Value::as_str).unwrap_or_default(), max);
+    if answer.get("type").and_then(Value::as_str) != Some("choice") || choice.is_empty() {
+        return None;
+    }
+    let confidence = answer.get("confidence").and_then(Value::as_f64).filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 1.0));
+    Some((choice, confidence))
+}
+
+/// `chooseModelWithJev`: Jev picks one model from the harness's live
+/// catalog. Every failure is a readable reason, so the run records its fallback.
+pub async fn choose_model_with_jev(input: &JevChoiceInput<'_>) -> JevChoice {
+    let failed = |reason: String| JevChoice::Failed { reason };
+    let Some(credential) = input.credential.filter(|credential| !credential.api_key.is_empty()) else {
+        return failed("Jev is not configured for this project; using the harness default.".into());
+    };
+    if input.models.is_empty() {
+        return failed(format!("Jev cannot choose a model because {} has no live model list; using the harness default.", input.adapter));
+    }
+    let default = input.models.iter().find(|model| model.default == Some(true));
+    let ordered: Vec<&HarnessModel> = match default {
+        Some(default) => std::iter::once(default).chain(input.models.iter().filter(|model| model.id != default.id)).collect(),
+        None => input.models.iter().collect(),
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut candidates: Vec<(String, String, Option<String>)> = Vec::new();
+    for model in ordered {
+        let id = clip(&model.id, 240);
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let label = clip(if model.label.is_empty() { &id } else { &model.label }, 160);
+        let description = model.description.clone().flatten().filter(|text| !text.is_empty());
+        candidates.push((id, label, description));
+        if candidates.len() >= JEV_MAX_CANDIDATES {
+            break;
+        }
+    }
+    if candidates.is_empty() {
+        return failed(format!("Jev cannot choose a model because {} has no usable model ids; using the harness default.", input.adapter));
+    }
+    let criteria: Map<String, Value> = candidates
+        .iter()
+        .map(|(id, label, description)| {
+            let label = clip(label, 160);
+            let description = description.as_deref().map(|text| clip(text, MAX_TEXT_CHARS)).unwrap_or_default();
+            (id.clone(), json!(if description.is_empty() { label } else { format!("{label} — {description}") }))
+        })
+        .collect();
+    let prompt = [input.prompt, input.objective, input.title].iter().map(|text| clip(text, MAX_PROMPT_CHARS)).find(|text| !text.is_empty()).unwrap_or_default();
+    let state = json!({
+        "prompt": prompt,
+        "task": { "title": clip(input.title, MAX_TEXT_CHARS), "objective": clip(input.objective, MAX_PROMPT_CHARS), "risk": clip(input.risk, 40) },
+        "harness": { "adapter": clip(input.adapter, 80), "name": clip(if input.harness_name.is_empty() { input.adapter } else { input.harness_name }, 120) },
+        "candidates": candidates.iter().map(|(id, label, description)| {
+            let mut candidate = json!({ "id": id, "label": label });
+            if let Some(description) = description {
+                candidate["description"] = json!(clip(description, MAX_TEXT_CHARS));
+            }
+            candidate
+        }).collect::<Vec<_>>(),
+    });
+    let questions = json!({
+        "model": {
+            "type": "choice",
+            "instructions": "Choose the one model best suited to complete this task on the active harness. The candidate keys are the only models the harness currently reports; pick exactly one key. Optimize for quality first, then context capacity and cost. Do not invent a model.",
+            "criteria": criteria,
+        },
+        "task_kind": {
+            "type": "choice",
+            "instructions": "Classify the task so the routing record can explain the model choice. Pick exactly one kind.",
+            "criteria": TASK_KINDS.iter().map(|kind| (kind.to_string(), json!(kind))).collect::<Map<_, _>>(),
+        },
+    });
+    let answers = match ask_jev(&credential.api_key, &state, &questions).await {
+        Ok(answers) => answers,
+        Err(reason) => return failed(format!("{reason}{HARNESS_DEFAULT}")),
+    };
+    let Some((choice, confidence)) = choice_of(&answers, "model", 240) else {
+        return failed(format!("Jev returned an invalid decision{HARNESS_DEFAULT}"));
+    };
+    let lower = choice.to_lowercase();
+    let matched = candidates
+        .iter()
+        .find(|(id, _, _)| *id == choice)
+        .or_else(|| candidates.iter().find(|(id, _, _)| id.to_lowercase() == lower))
+        .or_else(|| candidates.iter().find(|(_, label, _)| label.to_lowercase() == lower));
+    let Some((id, label, _)) = matched else {
+        return failed(format!("Jev chose a model {} does not currently report; using the harness default.", input.adapter));
+    };
+    let kind = choice_of(&answers, "task_kind", 60).map(|(kind, _)| kind).filter(|kind| TASK_KINDS.contains(&kind.as_str())).unwrap_or_else(|| "other".into());
+    let percent = confidence.map(|confidence| format!(" (confidence {}%)", (confidence * 100.0).round())).unwrap_or_default();
+    let stale = if input.stale { " from a live list that may be stale" } else { "" };
+    let label = if label.is_empty() { id } else { label };
+    let displayed = if label == id { id.clone() } else { format!("{label} ({id})") };
+    let kind = if kind == "other" { "general".to_string() } else { kind };
+    JevChoice::Chosen { model: id.clone(), confidence, reason: format!("Jev chose {displayed} for a {kind} task{percent}{stale}.") }
 }
 
 #[cfg(test)]

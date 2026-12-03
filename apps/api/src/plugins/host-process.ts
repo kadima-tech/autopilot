@@ -82,6 +82,7 @@ function forgeDescriptor(forge: RepoProvider) {
     changeNoun: forge.changeNoun ?? null,
     ci: Boolean(forge.ci),
     owners: typeof forge.repositories?.owners === "function",
+    repositories: Boolean(forge.repositories),
   };
 }
 
@@ -163,7 +164,9 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case "tracker.call": {
       const tracker = trackers.find((entry) => entry.provider === params.provider);
       if (!tracker) throw new Error(`No tracker "${String(params.provider)}" is in effect`);
-      return callPath(tracker, String(params.method ?? ""), Array.isArray(params.args) ? params.args : []);
+      const args = Array.isArray(params.args) ? params.args : [];
+      // A driver that reads its connection (`ticketImages`, `claim`) takes the database first.
+      return callPath(tracker, String(params.method ?? ""), params.db === true ? [db, ...args] : args);
     }
     case "tool": {
       const tool = tools.get(String(params.key ?? ""));
