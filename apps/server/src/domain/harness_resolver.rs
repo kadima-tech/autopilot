@@ -357,6 +357,7 @@ mod tests {
     }
 
     fn fleet() -> HarnessAvailability {
+        crate::plugins::register_builtin_harnesses();
         let accounts: HarnessAccounts = [("claude".to_string(), vec!["prof_a".to_string()]), ("codex".to_string(), vec!["prof_b".to_string()])].into();
         harness_availability(
             &[(
