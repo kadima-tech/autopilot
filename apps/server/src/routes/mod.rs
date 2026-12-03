@@ -13,6 +13,7 @@ mod debug;
 mod design;
 mod desktop;
 mod diffs;
+mod forge;
 mod git;
 mod harnesses;
 mod health;
@@ -24,6 +25,7 @@ mod project_mcps;
 mod project_notes;
 mod project_tasks;
 mod project_workflow;
+mod plugin_tools;
 mod projects;
 mod providers;
 mod references;
@@ -98,10 +100,15 @@ pub fn stream(mode: StreamMode) -> Router<AppState> {
 /// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
 pub fn plugin_host(hosted: bool) -> Router<AppState> {
     if hosted {
-        providers::routes()
+        providers::routes().merge(plugin_tools::routes()).merge(forge::routes())
     } else {
         Router::new()
     }
+}
+
+/// The TypeScript API's way to the installed plugins' processes, outside operator auth: it shows a secret of its own.
+pub fn plugin_link() -> Router<AppState> {
+    plugin_tools::link_routes()
 }
 
 /// The workers' socket, outside operator auth: a worker proves itself in its `hello`.

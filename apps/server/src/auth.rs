@@ -87,6 +87,13 @@ pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     )
 }
 
+/// A fresh 256-bit secret, URL-safe, for a link between this server and a process it starts.
+pub fn random_secret() -> String {
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret).expect("the OS random source is available");
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
+}
+
 /// Constant time for equal lengths, like `crypto.timingSafeEqual`.
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -163,6 +170,8 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         || pathname.starts_with("/api/git/")
         // Forge CI hooks sign the body. They do not carry the operator token.
         || (pathname == "/api/hooks/ci" && method == Method::POST)
+        // The plugin host's link checks a secret of its own (`routes/plugin_tools.rs`).
+        || (pathname == "/api/internal/plugin-host" && method == Method::POST)
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

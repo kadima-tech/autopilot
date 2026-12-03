@@ -45,6 +45,7 @@ import { listPlugins } from "../domain/workspace";
 import { enqueueNodeTurn, setNodeTurnHandlers, type NodeTurnHandler } from "../domain/chat/node-turns";
 import { setPluginWorkflowHandlers, type WorkflowHandler } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
+import { HostedPlugin, type PluginHostLink } from "./hosted";
 import { IsolatedPlugin, type ToolDescriptor } from "./isolated";
 import { pluginTrackerDriver } from "./plugin-tracker";
 import { fetchPlugin, pluginDir, readPluginFiles } from "./source";
@@ -123,7 +124,7 @@ function pluginHarness(raw: unknown): HarnessDefinition {
  * removes everything it provided.
  */
 export class PluginRuntime {
-  private isolated = new Map<string, IsolatedPlugin>();
+  private isolated = new Map<string, IsolatedPlugin | HostedPlugin>();
   private tools = new Map<string, LiveTool>();
   private status = new Map<string, PluginServerStatus>();
   private packages: WorkerPluginPackage[] = [];
@@ -153,6 +154,8 @@ export class PluginRuntime {
        * this runtime then only keeps the registries for in-process callers.
        */
       publish?: boolean;
+      /** The Rust server that runs the installed plugins' processes, which this runtime then calls instead of starting its own. */
+      hosted?: PluginHostLink | null;
     },
   ) {}
 
@@ -344,7 +347,8 @@ export class PluginRuntime {
     let plugin = this.isolated.get(manifest.id);
     if (!plugin || !plugin.matches(manifest.version, dir, manifest.server.entry)) {
       plugin?.stop();
-      plugin = new IsolatedPlugin({
+      const hosted = this.options.hosted;
+      plugin = hosted ? new HostedPlugin(this.db, hosted, { id: manifest.id, version: manifest.version, dir, entry: manifest.server.entry }) : new IsolatedPlugin({
         id: manifest.id,
         version: manifest.version,
         dir,

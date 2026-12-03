@@ -1,0 +1,179 @@
+[
+  {
+    "step": "installing Hello",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.remember as nobody",
+    "request": {
+      "input": {
+        "text": "no token"
+      }
+    },
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.nothing as tok-pinned",
+    "request": {},
+    "status": 404,
+    "response": {
+      "error": "There is no tool \"example.hello.nothing\" on this control plane",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.remember as tok-unknown",
+    "request": {
+      "input": {
+        "text": "x"
+      }
+    },
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.remember as tok-live",
+    "request": {
+      "input": {
+        "text": "x"
+      }
+    },
+    "status": 403,
+    "response": {
+      "error": "This tool was not granted to this run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.remember as tok-pinned",
+    "request": {
+      "input": {
+        "text": "keep the cache warm"
+      }
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "saved": 1.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.remember as tok-pinned",
+    "request": {
+      "input": {
+        "text": "  "
+      }
+    },
+    "status": 502,
+    "response": {
+      "error": "A note needs text",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.remember as nobody",
+    "request": {
+      "input": {
+        "text": "from the PM"
+      },
+      "token": " tok-pm "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "saved": 2.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.recall as tok-pm",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "notes": [
+          {
+            "role": "engineering",
+            "text": "keep the cache warm"
+          },
+          {
+            "role": "pm",
+            "text": "from the PM"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.recall as tok-pinned",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "notes": [
+          {
+            "role": "engineering",
+            "text": "keep the cache warm"
+          },
+          {
+            "role": "pm",
+            "text": "from the PM"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/call/example.hello.recall as tok-pinned",
+    "request": {},
+    "status": 403,
+    "response": {
+      "error": "This tool's access has been revoked.",
+      "ok": false
+    }
+  },
+  {
+    "step": "plugin storage",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "collection": "notes",
+        "key": "proj_forge",
+        "plugin_id": "example.hello",
+        "value": [
+          {
+            "role": "engineering",
+            "text": "keep the cache warm"
+          },
+          {
+            "role": "pm",
+            "text": "from the PM"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "step": "processes running Hello",
+    "request": null,
+    "status": 200,
+    "response": 1.0
+  }
+]

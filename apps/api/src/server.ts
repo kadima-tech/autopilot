@@ -40,6 +40,7 @@ import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerPluginRoutes } from "./plugins/routes";
 import { setCiResponderCommands } from "./domain/ci-responder";
+import { pluginHostLink } from "./plugins/hosted";
 import { PluginRuntime } from "./plugins/runtime";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
@@ -257,6 +258,7 @@ async function main() {
     app,
     onReload: () => hub.pushWorkerPlugins(),
     publish: !rustHostsPlugins,
+    hosted: rustHostsPlugins ? pluginHostLink() : null,
   });
   if (rustHostsPlugins) bridge?.onPluginsChanged(() => plugins.reload());
   hub.setWorkerPlugins(() => plugins.workerPackages());
