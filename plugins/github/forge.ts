@@ -21,9 +21,8 @@ import { parseJson } from "../../apps/api/src/domain/project-integrations";
 import { githubCi } from "./ci";
 import { githubDeployments } from "./deployments";
 import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
+import { GITHUB_REST_API as API } from "./github-account";
 import { markGithubNeedsReauthorization, redactGithubSecrets } from "./github";
-
-const API = "https://api.github.com";
 
 type Row = Record<string, any>;
 

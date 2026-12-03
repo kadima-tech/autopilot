@@ -153,7 +153,7 @@ pub async fn insert_attachment(
     attachment: &PreparedAttachment,
     workstream_id: &str,
     task_id: Option<&str>,
-    run_id: &str,
+    run_id: Option<&str>,
 ) -> anyhow::Result<()> {
     let sha256 = digest(&attachment.bytes);
     let target = blob_path(data_dir, &sha256);

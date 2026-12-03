@@ -11,8 +11,3 @@ export function slugify(input: string): string {
       .slice(0, 40) || "work"
   );
 }
-
-/** Deterministic, unique-enough slug for an imported repository. */
-export function projectSlug(name: string, organization: string | null): string {
-  return slugify(organization ? `${name}-${organization}` : name);
-}

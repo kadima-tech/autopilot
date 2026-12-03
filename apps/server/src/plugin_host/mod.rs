@@ -135,6 +135,9 @@ pub struct Forge {
     /// Whether its CI names a repository's default target (`ci.defaultTarget`).
     #[serde(default)]
     pub ci_default_target: bool,
+    /// Whether it reads deployments, releases and tags (`RepoProvider.deployments`).
+    #[serde(default)]
+    pub deployments: bool,
 }
 
 /// What one plugin's `setup` registered, as its process reported it.

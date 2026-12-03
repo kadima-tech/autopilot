@@ -38,17 +38,27 @@ fn affects_projection(kind: &str, payload: &Map<String, Value>) -> bool {
 /// lock when one projects, refresh its projection, and announce the rows and
 /// the refresh. Their `seq`s.
 pub async fn append_workstream(tx: &mut PgConnection, workstream_id: &str, inputs: &[(&str, Value)], actor_id: &str) -> Result<Vec<i64>> {
-    let events = inputs.iter().map(|(kind, payload)| Ok((*kind, bounded_payload(kind, payload)?))).collect::<Result<Vec<_>>>()?;
-    let projects = events.iter().any(|(kind, payload)| affects_projection(kind, payload));
+    let dated: Vec<(&str, Value, Option<String>)> = inputs.iter().map(|(kind, payload)| (*kind, payload.clone(), None)).collect();
+    append_workstream_at(tx, workstream_id, &dated, actor_id).await
+}
+
+/// As [`append_workstream`], each event stored at its own time when it has
+/// one (imported history keeps when it happened).
+pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, inputs: &[(&str, Value, Option<String>)], actor_id: &str) -> Result<Vec<i64>> {
+    let events = inputs
+        .iter()
+        .map(|(kind, payload, created_at)| Ok((*kind, bounded_payload(kind, payload)?, created_at.as_deref())))
+        .collect::<Result<Vec<_>>>()?;
+    let projects = events.iter().any(|(kind, payload, _)| affects_projection(kind, payload));
     if projects {
         crate::domain::projector::lock_workstream(tx, workstream_id).await?;
     }
     let mut seqs = Vec::with_capacity(events.len());
-    for (kind, payload) in &events {
+    for (kind, payload, created_at) in &events {
         let run_id = payload.get("runId").and_then(Value::as_str);
         let seq: i64 = sqlx::query_scalar(
             "insert into events (workstream_id, run_id, type, payload, actor_id, created_at, chat_surface, chat_id, turn_id)
-             values ($1, $2, $3, $4::jsonb, $5, now(), 'workstream', $1, $2)
+             values ($1, $2, $3, $4::jsonb, $5, coalesce($6::timestamptz, now()), 'workstream', $1, $2)
              returning seq",
         )
         .bind(workstream_id)
@@ -56,6 +66,7 @@ pub async fn append_workstream(tx: &mut PgConnection, workstream_id: &str, input
         .bind(kind)
         .bind(Value::Object(payload.clone()))
         .bind(actor_id)
+        .bind(created_at)
         .fetch_one(&mut *tx)
         .await?;
         seqs.push(seq);

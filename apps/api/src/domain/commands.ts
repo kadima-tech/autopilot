@@ -66,12 +66,7 @@ import {
   type PreparedAttachment,
 } from "./attachments";
 import { withTicketImages } from "./ticket-images";
-import {
-  loadConductorImportStatus,
-  normalizeRemoteUrl,
-  organizationFromRemote,
-  syncConductorWorkspaces,
-} from "./conductor";
+import { normalizeRemoteUrl, organizationFromRemote } from "./conductor";
 import { approvalGatesRun, continuationRequiresApproval, requiresExecutionApproval } from "./approvals";
 import { archivedChangeComment, resolveChangeRequest, type ChangeRequestSource } from "./change-request";
 import { closeSupersededChangeRequest } from "./change-sync";
@@ -221,7 +216,7 @@ import {
 } from "./checkout-provisioning";
 import { blankPngReason, pngInfo, pngProblem } from "./png-evidence";
 import { AUTO_CAPTURE_TIMEOUT_MS, automaticCaption, captureFailureNote, capturePlan } from "./run-capture";
-import { projectSlug, slugify } from "./slug";
+import { slugify } from "./slug";
 import type { EventStore } from "./store";
 import { listProjectViews, loadProjectView, parseImportedSession, projectStageFrom } from "./views";
 import type { EnvironmentService } from "./environments";
@@ -914,9 +909,8 @@ export class CommandService {
         case "project.mcp.oauth.disconnect":
           return await this.disconnectProjectMcpOAuth(input.payload);
         case "project.importConductor":
-          return await this.importConductorProjects(input.payload);
         case "project.syncConductor":
-          return await this.resyncConductorWorkspaces(input.payload);
+          return { ok: false, error: "Importing from Conductor is answered by the Rust server." };
         case "design.ticket.start": {
           const startedTicket = await startDesignTicket(this.db, input.payload, this.designStageExecution());
           if (!startedTicket.ok) return { ok: false, error: startedTicket.error };
@@ -4578,24 +4572,6 @@ export class CommandService {
   }
 
   /**
-   * Re-read the Conductor catalog and reconcile every imported project.
-   *
-   * This is the explicit form of the boot sync: refresh counts, repair the
-   * placeholder state/history of workspaces imported by an older build, and
-   * pick up Conductor workspaces opened since. No restart required.
-   */
-  private async resyncConductorWorkspaces(payload: { projectIds?: string[] }): Promise<CommandResult> {
-    const result = await syncConductorWorkspaces(
-      this.db,
-      async (workstreamId, events) => {
-        await this.store.append(workstreamId, events, "system:conductor");
-      },
-      { projectIds: payload.projectIds },
-    );
-    return { ok: true, result: { ...result } };
-  }
-
-  /**
    * Persist the complete tab order. A filtered UI never gives us a partial
    * list: it computes one in terms of the full project set, so hidden tabs keep
    * their relative position instead of jumping around when the filter clears.
@@ -6147,174 +6123,6 @@ export class CommandService {
               noteProjectId: String((reverted as Row).project_id),
             }
           : {}),
-      },
-    };
-  }
-
-  /**
-   * Import repositories from the local Conductor catalog.
-   *
-   * The import is registration, not a clone: Conductor has already checked out
-   * these repositories, so `source_path` lets the first task seed its mirror
-   * locally. That keeps a 30-project import fast and offline. Projects with no
-   * usable local checkout fall back to their remote URL.
-   */
-  private async importConductorProjects(payload: CommandPayload<"project.importConductor">): Promise<CommandResult> {
-    const status = await loadConductorImportStatus(this.db);
-    if (!status.available) return { ok: false, error: status.detail };
-
-    const requested = Array.isArray(payload.externalIds) ? new Set<string>(payload.externalIds.map(String)) : null;
-    const includeHidden = payload.includeHidden === true;
-    const eligible = status.candidates.filter((candidate) => {
-      if (requested) return requested.has(candidate.externalId) && !candidate.alreadyImported;
-      if (candidate.alreadyImported) return false;
-      if (candidate.hidden && !includeHidden) return false;
-      return candidate.available;
-    });
-
-    if (eligible.length === 0) {
-      const reason = requested
-        ? "The selected repositories are already imported or unavailable."
-        : "No new Conductor repositories are available to import.";
-      return { ok: false, error: reason };
-    }
-
-    const [slugRows, orderRow] = await Promise.all([
-      this.db.rows<Row>(`select slug from projects`),
-      this.db.one<Row>(`select coalesce(max(sort_order), -1) + 1 as next from projects`),
-    ]);
-    const usedSlugs = new Set(slugRows.map((row) => String(row.slug)));
-    let sortOrder = Number(orderRow?.next ?? 0);
-    const skipped: Array<{ externalId: string; name: string; reason: string }> = [];
-    const planned: Array<{
-      projectId: string;
-      repoId: string;
-      candidate: (typeof status.candidates)[number];
-      slug: string;
-    }> = [];
-
-    for (const candidate of status.candidates) {
-      if (requested && requested.has(candidate.externalId)) {
-        if (candidate.alreadyImported) {
-          skipped.push({ externalId: candidate.externalId, name: candidate.name, reason: "Already imported" });
-          continue;
-        }
-        if (!candidate.available) {
-          skipped.push({
-            externalId: candidate.externalId,
-            name: candidate.name,
-            reason: candidate.reason ?? "Repository is unavailable",
-          });
-          continue;
-        }
-      }
-      if (!eligible.includes(candidate)) continue;
-
-      let slug = slugify(candidate.name);
-      if (usedSlugs.has(slug)) slug = projectSlug(candidate.name, candidate.organization);
-      if (usedSlugs.has(slug)) {
-        let suffix = 2;
-        while (usedSlugs.has(`${slug}-${suffix}`)) suffix += 1;
-        slug = `${slug}-${suffix}`;
-      }
-      usedSlugs.add(slug);
-      planned.push({ projectId: newId("proj"), repoId: newId("repo"), candidate, slug });
-    }
-
-    if (planned.length === 0) {
-      return { ok: false, error: "Nothing was imported. The selected repositories are already present." };
-    }
-
-    if (requested) {
-      const known = new Set(status.candidates.map((candidate) => candidate.externalId));
-      for (const id of requested) {
-        if (!known.has(id)) {
-          skipped.push({ externalId: id, name: id, reason: "Not found in the Conductor catalog" });
-        }
-      }
-    }
-
-    await this.db.tx(async (tx) => {
-      for (const item of planned) {
-        const { candidate } = item;
-        await tx.rows(
-          `insert into projects
-             (id, name, slug, organization, sort_order, external_source, external_id,
-              workspace_count, open_workspace_count, last_active_at)
-           values ($1,$2,$3,$4,$5,'conductor',$6,$7,$8,$9)`,
-          [
-            item.projectId,
-            candidate.name,
-            item.slug,
-            candidate.organization,
-            sortOrder,
-            candidate.externalId,
-            candidate.workspaceCount,
-            candidate.openWorkspaceCount,
-            candidate.lastActiveAt,
-          ],
-        );
-        await tx.rows(
-          `insert into repos (id, project_id, name, mirror_path, remote_url, source_path, default_branch)
-           values ($1,$2,$3,$4,$5,$6,$7)`,
-          [
-            item.repoId,
-            item.projectId,
-            candidate.name,
-            this.repos.mirrorPath(item.repoId),
-            candidate.remoteUrl,
-            candidate.rootPath,
-            candidate.defaultBranch,
-          ],
-        );
-        sortOrder += 1;
-      }
-    });
-
-    // Projects and their repository rows are committed; workspace rows are a
-    // separate, idempotent projection of the Conductor catalog. A failure here
-    // must not turn a successful registration into an error, because the next
-    // boot sync can finish the job.
-    let importedWorkspaces = 0;
-    let importedHistory = 0;
-    let importedMessages = 0;
-    try {
-      const synced = await syncConductorWorkspaces(
-        this.db,
-        async (workstreamId, events) => {
-          await this.store.append(workstreamId, events, "system:conductor");
-        },
-        {
-          candidates: status.candidates,
-          projectIds: planned.map((item) => item.projectId),
-        },
-      );
-      importedWorkspaces = synced.workstreams;
-      importedHistory = synced.history;
-      importedMessages = synced.messages;
-    } catch (err) {
-      console.warn(
-        `[api] imported Conductor projects but could not import their workspaces: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-
-    this.projectsChanged();
-    return {
-      ok: true,
-      result: {
-        imported: planned.map((item) => ({
-          projectId: item.projectId,
-          externalId: item.candidate.externalId,
-          name: item.candidate.name,
-          organization: item.candidate.organization,
-        })),
-        workstreams: importedWorkspaces,
-        history: importedHistory,
-        messages: importedMessages,
-        skipped,
-        projects: await listProjectViews(this.db),
       },
     };
   }

@@ -29,6 +29,8 @@ pub mod design_tickets;
 pub mod diffs;
 pub mod discovery;
 pub mod dispatch;
+pub mod environment_detection;
+pub mod environments;
 pub mod forge_workspace;
 pub mod git_http;
 pub mod harness_credentials;
