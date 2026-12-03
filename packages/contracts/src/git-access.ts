@@ -88,6 +88,9 @@ export function repositoryNameFromRemote(remoteUrl: string | null | undefined): 
   return parts.at(-1) ?? null;
 }
 
+/** The advisory lock both control-plane processes hold while writing a mirror; `$1` is the mirror's directory name. */
+export const MIRROR_LOCK_KEY = "hashtextextended('autopilot-mirror:' || $1, 0)";
+
 /**
  * Rejects every ref update except the lease's push ref, and every deletion.
  *

@@ -76,7 +76,7 @@ export type CheckoutPlan =
       /** Present when the runtime must prepare the checkout first. */
       checkout?: WorkspaceCheckout;
       /** End the checkout lease; called once the step has an answer. */
-      release(): void;
+      release(): Promise<void>;
     }
   | { ok: false; state: VerifyState; detail: string };
 
@@ -112,52 +112,67 @@ export interface CheckoutLease {
   expiresAt: number;
 }
 
+/**
+ * The leases are `checkout_leases` rows, so the Rust server's git endpoint
+ * (`apps/server/src/domain/checkout_provisioning.rs`) authorizes their tokens
+ * too. They belong to Verify steps in flight in this process: `clear` ends
+ * them all when it starts.
+ */
 export class CheckoutLeases {
-  private leases = new Map<string, CheckoutLease>();
+  constructor(private readonly db: Db) {}
 
-  open(input: { runtimeId: string; workstreamId: string; repoId: string; readRefs: string[]; ttlMs: number }, now = Date.now()): CheckoutLease {
-    this.prune(now);
-    const lease: CheckoutLease = {
-      id: `co_${randomUUID()}`,
-      token: randomUUID(),
+  async open(input: { runtimeId: string; workstreamId: string; repoId: string; readRefs: string[]; ttlMs: number }): Promise<CheckoutLease> {
+    await this.db.rows(`delete from checkout_leases where expires_at <= now()`);
+    const id = `co_${randomUUID()}`;
+    const token = randomUUID();
+    const row = await this.db.one<{ expires_at: Date | string }>(
+      `insert into checkout_leases (id, token, runtime_id, workstream_id, repo_id, read_refs, expires_at)
+       values ($1, $2, $3, $4, $5, $6::jsonb, now() + make_interval(secs => $7::double precision / 1000))
+       returning expires_at`,
+      [id, token, input.runtimeId, input.workstreamId, input.repoId, JSON.stringify(input.readRefs), input.ttlMs],
+    );
+    return {
+      id,
+      token,
       runtimeId: input.runtimeId,
       workstreamId: input.workstreamId,
       repoId: input.repoId,
       readRefs: input.readRefs,
-      expiresAt: now + input.ttlMs,
+      expiresAt: new Date(row?.expires_at ?? Date.now()).getTime(),
     };
-    this.leases.set(lease.id, lease);
-    return lease;
   }
 
-  end(id: string) {
-    this.leases.delete(id);
+  async end(id: string): Promise<void> {
+    await this.db.rows(`delete from checkout_leases where id = $1`, [id]);
   }
 
-  /** Every lease a runtime holds now; a disconnected runtime's are ended with it. */
-  heldBy(runtimeId: string): CheckoutLease[] {
-    return [...this.leases.values()].filter((lease) => lease.runtimeId === runtimeId);
+  /** A disconnected runtime's leases end with it. */
+  async endHeldBy(runtimeId: string): Promise<void> {
+    await this.db.rows(`delete from checkout_leases where runtime_id = $1`, [runtimeId]);
+  }
+
+  /** Every lease ends when this process starts: none of their Verify steps survived it. */
+  async clear(): Promise<void> {
+    await this.db.rows(`delete from checkout_leases`);
   }
 
   /** A read-only grant for a held, unexpired checkout lease's token; null otherwise. */
-  authorizeGit(token: string, repoId: string, now = Date.now()): GitGrant | null {
-    for (const lease of this.leases.values()) {
-      if (!sameToken(lease.token, token)) continue;
-      if (lease.repoId !== repoId || lease.expiresAt <= now) return null;
-      return {
-        repoId,
-        runId: lease.id,
-        branchRef: lease.readRefs[0] ?? "",
-        readRefs: lease.readRefs,
-        pushRef: verifyPushRef(lease.id),
-        readOnly: true,
-      };
-    }
-    return null;
-  }
-
-  private prune(now: number) {
-    for (const [id, lease] of this.leases) if (lease.expiresAt <= now) this.leases.delete(id);
+  async authorizeGit(token: string, repoId: string): Promise<GitGrant | null> {
+    const lease = await this.db.one<{ id: string; token: string; repo_id: string; read_refs: unknown; live: boolean }>(
+      `select id, token, repo_id, read_refs, expires_at > now() as live from checkout_leases where token = $1`,
+      [token],
+    );
+    if (!lease || !sameToken(lease.token, token)) return null;
+    if (lease.repo_id !== repoId || !lease.live) return null;
+    const readRefs = (Array.isArray(lease.read_refs) ? lease.read_refs : []).filter((ref): ref is string => typeof ref === "string");
+    return {
+      repoId,
+      runId: lease.id,
+      branchRef: readRefs[0] ?? "",
+      readRefs,
+      pushRef: verifyPushRef(lease.id),
+      readOnly: true,
+    };
   }
 }
 
@@ -205,7 +220,7 @@ export class LocalCheckoutProvisioner implements CheckoutProvisioner {
       runtimeId: runtime.runtimeId,
       runtimeName: runtime.name,
       ...(runtime.transport === "shared" ? { workspace: request.sharedPath } : {}),
-      release: () => undefined,
+      release: async () => undefined,
     });
 
     // Commits only one computer has: run there, or not at all.
@@ -253,7 +268,7 @@ export class LocalCheckoutProvisioner implements CheckoutProvisioner {
     }
     const repo = request.repo;
     const branchRef = `refs/heads/${request.branch}`;
-    const lease = this.ctx.leases.open({
+    const lease = await this.ctx.leases.open({
       runtimeId: runtime.runtimeId,
       workstreamId: request.workstreamId,
       repoId: repo.id,
@@ -265,7 +280,7 @@ export class LocalCheckoutProvisioner implements CheckoutProvisioner {
       const url = repo.remoteUrl?.trim() ?? "";
       const access = url ? await this.ctx.sealForgeAccess(url, runtime.publicKey) : null;
       if (!access) {
-        this.ctx.leases.end(lease.id);
+        await this.ctx.leases.end(lease.id);
         return { ok: false, state: "credential_unavailable", detail: credentialUnavailableDetail(runtime.name, url || "this repository") };
       }
       // No refresh URL: the credential cannot be renewed outside this lease.
@@ -398,27 +413,58 @@ export interface VerifyActivityView {
   since?: string;
 }
 
-/** One Verify step at a time per workstream, and what it is doing. */
+/**
+ * One Verify step at a time per workstream, and what it is doing: a
+ * `verify_activity` row, which the Rust server answers `…/verify-status` from
+ * (`apps/server/src/domain/checkout_provisioning.rs`). Progress arrives as
+ * callbacks, so each workstream's writes are queued in order.
+ */
 export class VerifyActivity {
-  private current = new Map<string, VerifyActivityView>();
+  private queues = new Map<string, Promise<unknown>>();
+
+  constructor(private readonly db: Db) {}
+
+  private queued<T>(workstreamId: string, write: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(workstreamId) ?? Promise.resolve()).then(write, write);
+    const settled = next.catch(() => undefined);
+    this.queues.set(workstreamId, settled);
+    void settled.then(() => {
+      if (this.queues.get(workstreamId) === settled) this.queues.delete(workstreamId);
+    });
+    return next;
+  }
 
   /** False when a step already runs for this workstream. */
-  begin(workstreamId: string, action: string): boolean {
-    if (this.current.has(workstreamId)) return false;
-    this.current.set(workstreamId, { state: "running", action, since: new Date().toISOString() });
-    return true;
+  begin(workstreamId: string, action: string): Promise<boolean> {
+    return this.queued(workstreamId, async () =>
+      Boolean(
+        await this.db.one(
+          `insert into verify_activity (workstream_id, state, action) values ($1, 'running', $2)
+           on conflict (workstream_id) do nothing returning workstream_id`,
+          [workstreamId, action],
+        ),
+      ),
+    );
   }
 
-  update(workstreamId: string, patch: Partial<VerifyActivityView>) {
-    const now = this.current.get(workstreamId);
-    if (now) this.current.set(workstreamId, { ...now, ...patch });
+  update(workstreamId: string, patch: Partial<Pick<VerifyActivityView, "state" | "runtimeName" | "detail">>): Promise<void> {
+    return this.queued(workstreamId, async () => {
+      await this.db.rows(
+        `update verify_activity set state = coalesce($2, state), runtime_name = coalesce($3, runtime_name), detail = coalesce($4, detail)
+          where workstream_id = $1`,
+        [workstreamId, patch.state ?? null, patch.runtimeName ?? null, patch.detail ?? null],
+      );
+    });
   }
 
-  end(workstreamId: string) {
-    this.current.delete(workstreamId);
+  end(workstreamId: string): Promise<void> {
+    return this.queued(workstreamId, async () => {
+      await this.db.rows(`delete from verify_activity where workstream_id = $1`, [workstreamId]);
+    });
   }
 
-  view(workstreamId: string): VerifyActivityView {
-    return this.current.get(workstreamId) ?? { state: "idle" };
+  /** Every row ends when this process starts: none of their steps survived it. */
+  async clear(): Promise<void> {
+    await this.db.rows(`delete from verify_activity`);
   }
 }

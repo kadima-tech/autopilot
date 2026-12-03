@@ -1,9 +1,8 @@
 //! Smart-HTTP access to the control plane's bare mirrors for `git` transport
 //! workers, through `git http-backend`: a port of `apps/api/src/domain/git-http.ts`
-//! for workstream lease tokens, which are `leases` rows. A checkout lease's
-//! token (a Verify step's read-only fetch) lives in the TypeScript hub's memory
-//! (`CheckoutLeases`), so a token that is no workstream lease's is answered
-//! there (`routes/git.rs`).
+//! for workstream lease tokens, which are `leases` rows, and a Verify step's
+//! checkout lease tokens (`checkout_leases`, read-only; `domain/checkout_provisioning.rs`).
+//! Any other token is answered by the TypeScript API (`routes/git.rs`).
 //!
 //! Fetches see only the lease's refs, pushes may write only its push ref (the
 //! pre-receive hook, `GIT_PRE_RECEIVE_HOOK`), and the token stops working when
@@ -34,6 +33,8 @@ pub struct GitGrant {
     pub read_refs: Vec<String>,
     /// The only ref a push may create or move.
     pub push_ref: String,
+    /// A checkout lease: it may only fetch.
+    pub read_only: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -173,7 +174,7 @@ pub async fn authorize_workstream(db: &PgPool, token: &str, repo_id: &str) -> sq
         read_refs.push(base.to_string());
     }
     read_refs.push(push_ref.clone());
-    Ok(Some(GitGrant { run_id: row.try_get("run_id")?, branch_ref, read_refs, push_ref }))
+    Ok(Some(GitGrant { run_id: row.try_get("run_id")?, branch_ref, read_refs, push_ref, read_only: false }))
 }
 
 fn backend_config(service: GitService, grant: &GitGrant, hooks_dir: &Path) -> Vec<GitConfigEntry> {

@@ -183,9 +183,7 @@ test("routes: chat.* commands, the view and the legacy aliases all reach the eng
     store: f.store,
     commands: f.commands,
     repos: {} as any,
-    updates: {} as any,
     changes: {} as any,
-    terminals: {} as any,
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });
   registerPlanningRoutes(app, f.planning, f.engine);

@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex};
 use sqlx::PgPool;
 
 use crate::config::Config;
+use crate::domain::terminals::TerminalManager;
+use crate::domain::step_runs::StepRuns;
 use crate::domain::worker_hub::WorkerHub;
 use crate::legacy::Legacy;
+use crate::plugin_host::PluginHost;
 use crate::stream::StreamHub;
 
 #[derive(Clone)]
@@ -21,6 +24,11 @@ pub struct AppState {
     pub hub: Option<Arc<WorkerHub>>,
     /// Hears every announcement with `AUTOPILOT_STREAM=rust`; `None` forwards `/api/stream` to the TypeScript API.
     pub stream: Option<Arc<StreamHub>>,
+    pub terminals: Arc<TerminalManager>,
+    /// The playbook steps this server runs for a workstream's Verify panel.
+    pub step_runs: Arc<StepRuns>,
+    /// Runs the plugins with `AUTOPILOT_PLUGIN_HOST=rust`; `None` leaves them, their commands and their routes to the TypeScript API.
+    pub plugin_host: Option<Arc<PluginHost>>,
 }
 
 impl AppState {

@@ -6,7 +6,7 @@ import "./env-bootstrap";
 import path from "node:path";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import { openDb } from "./db";
+import { mirrorLocks, openDb } from "./db";
 import { backfillAttachmentBlobs, configureAttachmentStore } from "./domain/attachments";
 import { AppUpdater } from "./domain/app-update";
 import { ChangeRequestSync } from "./domain/change-sync";
@@ -25,9 +25,6 @@ import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
 import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
-import { TerminalManager } from "./domain/terminals";
-import { StepRunManager } from "./domain/step-runs";
-import { registerVerifyRoutes } from "./verify-routes";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
@@ -105,8 +102,8 @@ async function main() {
   const bridge = databaseUrl ? listenForBridgedMessages(databaseUrl, store) : null;
   // Set by autopilot-server with AUTOPILOT_STREAM=rust: it serves /api/stream, so this API's messages go to it.
   if (databaseUrl && process.env.AUTOPILOT_STREAM === "rust") store.forwardTo(forwardToStream(db));
-  const repos = new RepoManager(DATA_DIR);
-  const updates = await AppUpdater.create(DATA_DIR);
+  const repos = new RepoManager(DATA_DIR, undefined, databaseUrl ? mirrorLocks(databaseUrl) : null);
+  const updates = await AppUpdater.create();
   const commands = new CommandService(db, store, repos, updates);
   const environments = new EnvironmentService(db, { repositories: new RepositoryEnvironments(db) });
   commands.attachEnvironments(environments);
@@ -149,6 +146,9 @@ async function main() {
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
+  // A Verify step in flight ended with the process that ran it.
+  await hub.checkoutLeases.clear();
+  await commands.verifyActivity.clear();
 
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
@@ -224,8 +224,6 @@ async function main() {
 
   // Image attachments are sent inline as base64 with the command; the command
   // layer enforces the per-image and total limits.
-  const terminals = new TerminalManager(repos);
-  const stepRuns = new StepRunManager();
   // A client always holds an /api/stream connection open; without forcing
   // it closed, close() never resolves and the database is killed mid-write.
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
@@ -239,8 +237,7 @@ async function main() {
   registerAuth(app, auth);
   const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
   const ciWatch = new CiWatch(db, repositoryCi);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
-  registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
+  registerRoutes(app, { db, store, commands, repos, changes, hub, environments, repositoryCi });
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
@@ -250,7 +247,18 @@ async function main() {
   // the same project/ticket, note and delegation paths exposed to the PM.
   registerMcpRoutes(app, new McpService(db, store, planning, commands));
   setCiResponderCommands(commands);
-  const plugins = new PluginRuntime(db, { dataDir: DATA_DIR, store, runtimes: hub, app, onReload: () => hub.pushWorkerPlugins() });
+  // Set by autopilot-server with AUTOPILOT_PLUGIN_HOST=rust: it hosts the plugins and publishes what they provide;
+  // this copy keeps the registries for the callers still here, and reloads when the server says it did.
+  const rustHostsPlugins = process.env.AUTOPILOT_PLUGIN_HOST === "rust";
+  const plugins = new PluginRuntime(db, {
+    dataDir: DATA_DIR,
+    store,
+    runtimes: hub,
+    app,
+    onReload: () => hub.pushWorkerPlugins(),
+    publish: !rustHostsPlugins,
+  });
+  if (rustHostsPlugins) bridge?.onPluginsChanged(() => plugins.reload());
   hub.setWorkerPlugins(() => plugins.workerPackages());
   commands.attachPlugins(plugins);
   registerPluginRoutes(app, { db, runtime: plugins, commands, planning });
@@ -326,8 +334,6 @@ async function main() {
     ciWatch.stop();
     if (trackerSyncTimer) clearInterval(trackerSyncTimer);
     clearInterval(mcpOAuthTimer);
-    terminals.closeAll();
-    stepRuns.closeAll();
     hub.stop();
     plugins.stop();
     pmReports.stop();

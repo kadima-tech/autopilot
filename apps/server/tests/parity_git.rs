@@ -1,56 +1,25 @@
 //! The git-backed routes against real repositories in a throwaway `DATA_DIR`:
-//! the diff routes answer as recorded (`git-diffs`), and git's smart HTTP
+//! the diff routes answer as recorded (`git-diffs`, under both worker hubs),
+//! including the mirror writes a read makes first, and git's smart HTTP
 //! (`/api/git`) gives the same clone, fetch and push outcomes and leaves the
 //! same refs and lease rows (`git-transport`). In a verifying run each answer
 //! must also come from the side that owns it: Rust, or the TypeScript handler
-//! a request is forwarded to.
+//! a request is forwarded to. A mirror write waits for the mirror's advisory
+//! lock in both processes (`mirror_writes_wait_for_the_advisory_lock`).
 
 mod support;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{json, Value};
 
+use support::git::{commit, git, git_command, write};
 use support::parity::{rows_json, Check, Mode};
-use support::{start, Database, Server, Side, TOKEN};
+use autopilot_server::domain::repo_manager::with_mirror_lock;
+use support::{start_with, Database, Server, Side, TOKEN};
 
 const RUST: &str = "rust";
 const TS: &str = "typescript";
-
-fn git_command(cwd: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    command
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "Parity")
-        .env("GIT_AUTHOR_EMAIL", "parity@example.com")
-        .env("GIT_COMMITTER_NAME", "Parity")
-        .env("GIT_COMMITTER_EMAIL", "parity@example.com")
-        .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
-        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    command
-}
-
-fn git(cwd: &Path, args: &[&str]) -> String {
-    let output = git_command(cwd, args).output().unwrap();
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-fn write(path: &Path, text: &str) {
-    std::fs::write(path, text).unwrap();
-}
-
-fn commit(repo: &Path, file: &str, text: &str, message: &str) -> String {
-    write(&repo.join(file), text);
-    git(repo, &["add", file]);
-    git(repo, &["commit", "-q", "-m", message]);
-    git(repo, &["rev-parse", "HEAD"])
-}
 
 /// What `ensureMirrorConfig` leaves, so the mirror is answered without a write.
 fn configure_mirror(mirror: &Path) {
@@ -194,9 +163,16 @@ async fn seed(db: &sqlx::PgPool, data_dir: &Path, root: &Path, repos: &Repos) {
             .await
             .unwrap();
     }
+    // A remote with no mirror yet: the first read clones it.
+    sqlx::query("insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo_r', 'proj_git', 'repo_r', $1, $2)")
+        .bind(mirror("repo_r"))
+        .bind(repos.source.to_string_lossy().into_owned())
+        .execute(db)
+        .await
+        .unwrap();
     // id, repo, branch, base, status, repo_ready, mode, external, fork point
     type Ws<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, &'a str, bool, Option<&'a str>, Option<&'a str>, Option<&'a str>);
-    let workstreams: [Ws; 17] = [
+    let workstreams: [Ws; 19] = [
         ("ws_feature", Some("repo_m"), "ws/feature", "main", "queued", true, None, None, None),
         ("ws_nobranch", Some("repo_m"), "", "main", "queued", true, None, None, None),
         ("ws_missing", Some("repo_m"), "ws/missing", "main", "queued", true, None, None, None),
@@ -214,6 +190,8 @@ async fn seed(db: &sqlx::PgPool, data_dir: &Path, root: &Path, repos: &Repos) {
         ("ws_source", Some("repo_s"), "ws/feature", "main", "queued", true, None, None, None),
         ("ws_absent", Some("repo_x"), "ws/feature", "main", "queued", true, None, None, None),
         ("ws_tracking", Some("repo_m"), "ws/feature", "tracked", "queued", true, None, None, None),
+        ("ws_clone", Some("repo_r"), "ws/feature", "main", "queued", true, None, None, None),
+        ("ws_late", Some("repo_r"), "ws/late", "later-base", "queued", true, None, None, None),
     ];
     for (id, repo, branch, base, status, ready, mode, external, fork) in workstreams {
         sqlx::query(
@@ -263,7 +241,7 @@ async fn seed(db: &sqlx::PgPool, data_dir: &Path, root: &Path, repos: &Repos) {
     }
 }
 
-async fn diffs(server: &Server, masks: Vec<(String, String)>) -> Vec<String> {
+async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> Vec<String> {
     let mut steps = Steps { check: Check::new(server, "git-diffs"), masks, served: Vec::new() };
     for (id, owner) in [
         ("ws_feature", RUST),
@@ -280,15 +258,23 @@ async fn diffs(server: &Server, masks: Vec<(String, String)>) -> Vec<String> {
         ("ws_home", RUST),
         ("ws_external", RUST),
         ("ws_external_nobase", RUST),
-        // The first read rewrites the mirror's config in TypeScript; the second finds it current.
-        ("ws_stale_config", TS),
+        // The first read rewrites the mirror's config; the second finds it current.
         ("ws_stale_config", RUST),
-        ("ws_source", TS),
-        ("ws_absent", TS),
+        ("ws_stale_config", RUST),
+        ("ws_source", RUST),
+        ("ws_absent", RUST),
         ("ws_unknown", RUST),
+        ("ws_clone", RUST),
     ] {
         steps.read(&format!("/api/workstreams/{id}/diff"), owner).await;
     }
+    // Made after the clone, so the next read fetches the branch and its base from the remote.
+    git(source, &["checkout", "-q", "-b", "later-base", "main"]);
+    commit(source, "l.txt", "l\n", "a later base");
+    git(source, &["checkout", "-q", "-b", "ws/late"]);
+    commit(source, "late.txt", "late\n", "late work");
+    git(source, &["checkout", "-q", "main"]);
+    steps.read("/api/workstreams/ws_late/diff", RUST).await;
     for (id, owner) in [
         ("run_ok", RUST),
         ("run_nohead", RUST),
@@ -425,25 +411,94 @@ async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Pat
 
 #[tokio::test(flavor = "multi_thread")]
 async fn git_routes_answer_as_recorded() {
+    let mut failures = Vec::new();
+    for hub in ["typescript", "rust"] {
+        let Some(database) = Database::open().await else { return };
+        let data_dir = database.data_dir();
+        let root = data_dir.parent().unwrap().join("git");
+        std::fs::create_dir_all(&root).unwrap();
+        let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+        let db = database.pool().await;
+        let repos = build_repos(&root, &data_dir);
+        seed(&db, &data_dir, &root, &repos).await;
+
+        let masks = vec![
+            (data_dir.to_string_lossy().into_owned(), "<data>".to_string()),
+            (root.to_string_lossy().into_owned(), "<root>".to_string()),
+            (server.base.clone(), "<server>".to_string()),
+        ];
+        let found = diffs(&server, &repos.source, masks.clone()).await;
+        failures.extend(found.into_iter().map(|failure| format!("[{hub} hub] {failure}")));
+        if hub == "typescript" {
+            failures.extend(transport(&server, &db, &repos, &root, masks).await);
+        }
+
+        drop(server);
+        db.close().await;
+        database.close().await;
+    }
+    assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Whether a mirror still has the config `ensureMirrorConfig` replaces.
+fn config_stale(mirror: &Path) -> bool {
+    git_command(mirror, &["config", "--get", "gc.auto"]).output().unwrap().stdout.is_empty()
+}
+
+/// A lock held elsewhere holds back the mirror writes of both processes; once it is released, both make them.
+#[tokio::test(flavor = "multi_thread")]
+async fn mirror_writes_wait_for_the_advisory_lock() {
     let Some(database) = Database::open().await else { return };
     let data_dir = database.data_dir();
     let root = data_dir.parent().unwrap().join("git");
     std::fs::create_dir_all(&root).unwrap();
-    let server = start(&data_dir, &database.url).await;
+    let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", "rust")]).await;
     let db = database.pool().await;
     let repos = build_repos(&root, &data_dir);
     seed(&db, &data_dir, &root, &repos).await;
+    let mirror = data_dir.join("repos/repo_c.git");
+    assert!(config_stale(&mirror));
 
-    let masks = vec![
-        (data_dir.to_string_lossy().into_owned(), "<data>".to_string()),
-        (root.to_string_lossy().into_owned(), "<root>".to_string()),
-        (server.base.clone(), "<server>".to_string()),
-    ];
-    let mut failures = diffs(&server, masks.clone()).await;
-    failures.extend(transport(&server, &db, &repos, &root, masks).await);
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let (held, holding) = tokio::sync::oneshot::channel::<()>();
+    let holder = {
+        let (db, mirror) = (db.clone(), mirror.clone());
+        tokio::spawn(async move {
+            with_mirror_lock(&db, &mirror, async {
+                held.send(()).unwrap();
+                released.await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+    };
+    holding.await.unwrap();
+    let read = |side: Side| {
+        let (http, url) = (server.http.clone(), format!("{}/api/workstreams/ws_stale_config/diff", server.base));
+        tokio::spawn(async move {
+            let mut request = http.get(url).bearer_auth(TOKEN);
+            if side == Side::TypeScript {
+                request = request.header("x-autopilot-legacy", "1");
+            }
+            let response = request.send().await.unwrap();
+            let served = response.headers().get("x-autopilot-served-by").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+            (served, response.json::<Value>().await.unwrap())
+        })
+    };
+    let (rust, typescript) = (read(Side::Rust), read(Side::TypeScript));
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let waited = !rust.is_finished() && !typescript.is_finished() && config_stale(&mirror);
+    release.send(()).unwrap();
+    holder.await.unwrap();
+    let (rust, typescript) = (rust.await.unwrap(), typescript.await.unwrap());
+    let written = !config_stale(&mirror);
 
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
+    assert!(waited, "a mirror write went ahead while another process held the mirror's lock");
+    assert!(written, "the writes did not happen once the lock was released");
+    assert_eq!((rust.0.as_str(), typescript.0.as_str()), ("rust", "typescript"));
+    assert_eq!(rust.1, typescript.1);
+    assert_eq!(rust.1["state"], json!("changed"));
 }

@@ -36,6 +36,7 @@ import {
   CONTROL_PLANE_TARGET_NAME,
   CONTROL_PLANE_VIEWS,
   CONTROL_PLANE_VIEW_LABELS,
+  PROPOSE_ACCESS_COMMAND,
   INVESTIGATION_BEHAVIORS,
   INVESTIGATION_CREDENTIAL_ENV,
   INVESTIGATION_LOGINS,
@@ -130,13 +131,6 @@ const WATCH_LINES = 5_000;
 const READ_DEFAULT_LINES = 400;
 
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.trim().slice(0, max) : "");
-
-/**
- * How a run asks for access to an environment no grant covers yet: it
- * proposes an agent identity of its own, which the user approves and sets up.
- */
-export const PROPOSE_ACCESS_COMMAND =
-  'autopilot investigate propose --environment "<org / project / environment>" --kind "<a database, an API, a cloud project>" --identity "<agent identity to create>" --setup <manual|pull_request|both> [--step "<owner>: <what they do>"]... [--found "<how access is managed today>"]';
 
 /** The `runtime_id` the control-plane target keeps: it runs on no computer. */
 export const CONTROL_PLANE_RUNTIME = "control-plane";

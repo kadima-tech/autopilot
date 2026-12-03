@@ -8,6 +8,11 @@ use std::sync::LazyLock;
 
 use autopilot_contracts::views::ForgeInEffect;
 use regex::Regex;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+
+use crate::domain::repo_manager::WriteError;
+use crate::domain::worker_hub::{Answered, WorkerHub};
 
 /// The platform's own fallback, for a repository no forge owns.
 pub const LOCAL_PROVIDER: &str = "local";
@@ -44,6 +49,28 @@ pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, e
         .iter()
         .find(|forge| forge.remote_hosts_containing.iter().any(|part| host.contains(part.as_str())))
         .map_or_else(|| LOCAL_PROVIDER.to_string(), |forge| forge.id.clone())
+}
+
+/// `forgeGitEnv`: what git needs to reach `remote_url`. The local fallback has
+/// no credential; a forge's comes from its plugin in the TypeScript API, asked
+/// over the hub's link for each operation and never stored.
+pub async fn forge_git_env(db: &PgPool, hub: Option<&WorkerHub>, remote_url: &str) -> Result<Vec<(String, String)>, WriteError> {
+    let forges = crate::plugins::plugins_in_effect(db).await.map_err(|err| WriteError::Failed(err.to_string()))?.forges;
+    if provider_for_remote(&forges, Some(remote_url), None) == LOCAL_PROVIDER {
+        return Ok(Vec::new());
+    }
+    let Some(hub) = hub else { return Err(WriteError::Unlinked) };
+    match hub.ask(json!({ "type": "git-env", "remoteUrl": remote_url })).await {
+        Ok(answer) => Ok(answer
+            .get("env")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_string())))
+            .collect()),
+        Err(err) if err.is::<Answered>() => Err(WriteError::Failed(err.to_string())),
+        Err(_) => Err(WriteError::Unlinked),
+    }
 }
 
 #[cfg(test)]

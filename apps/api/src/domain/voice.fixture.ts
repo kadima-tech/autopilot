@@ -8,7 +8,7 @@ import { ensurePmConversation } from "./pm-reports";
 import { EventStore } from "./store";
 import { SupervisorService } from "./supervisor";
 import { createChatEngine } from "./chat/create-engine";
-import { fakeRepos } from "./testing";
+import { fakeRepos, storePendingToolApproval } from "./testing";
 import { VOICE_OBJECTIVE, VoiceService } from "./voice";
 
 /** The JSON context a voice lease's objective carries after its instruction. */
@@ -70,8 +70,13 @@ export async function voiceFixture(
   await db.rows(
     `insert into configuration_requests(id,project_id,conversation_id,request_key,name,purpose,secret,required)
      values('creq_1','atlas',$1,'stripe','STRIPE_SECRET_KEY','charging cards',true,true)`, [conversation]);
-  const asked = await commands.requestToolApproval({ token: "run-token", tool: "Bash", input: { command: "pnpm add left-pad --save-dev" } });
-  const approvalId = String((asked.result as { approvalId: string }).approvalId);
+  const approvalId = await storePendingToolApproval(db, store, {
+    workstreamId: "ws_run",
+    runId: "run_1",
+    taskId: "task_run",
+    command: "pnpm add left-pad --save-dev",
+    rule: "bash:pnpm add",
+  });
 
   let n = 0;
   /** Send a message and lease its turn, as a worker would. */

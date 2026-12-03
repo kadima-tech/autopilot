@@ -240,7 +240,7 @@ export class WorkerHub {
   /** Requests to one runtime (installs, model refreshes) by request id. */
   private runtimeRequests = new Map<string, RuntimeRequestWaiter>();
   /** Checkout leases for Verify steps prepared on a runtime that never ran the work. */
-  readonly checkoutLeases = new CheckoutLeases();
+  readonly checkoutLeases: CheckoutLeases;
   private timer: NodeJS.Timeout | null = null;
   private sweepTimer: NodeJS.Timeout | null = null;
   private ticking = false;
@@ -269,6 +269,7 @@ export class WorkerHub {
     memory?: MemoryService,
     supervisor?: SupervisorAgent,
   ) {
+    this.checkoutLeases = new CheckoutLeases(db);
     this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
     this.nodes = new NodeTurnSource(db);
     this.sources = [
@@ -1132,7 +1133,7 @@ export class WorkerHub {
       clearTimeout(pending.timer);
       pending.resolve({ ok: false, detail: `The runtime disconnected while ${pending.doing}.` });
     }
-    for (const lease of this.checkoutLeases.heldBy(runtimeId)) this.checkoutLeases.end(lease.id);
+    await this.checkoutLeases.endHeldBy(runtimeId).catch(() => undefined);
     if (markOffline) await this.db.rows(`update runtimes set status='offline' where id = $1`, [runtimeId]);
     // A dropped socket is not a dead worker: sockets blip, and a reconnecting
     // worker is usually still running its adapters. Keep the leases and let the

@@ -3,17 +3,68 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parseCommand } from "@autopilot/contracts";
+import {
+  checkDiscoveryRecord,
+  discoveryMessage,
+  discoveryRecordBlock,
+  discoveryRecordNext,
+  discoveryRequest,
+  discoveryWaiting,
+  recordedDiscovery,
+} from "@autopilot/contracts/discovery";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { discoveryChoiceAnswer, discoveryFromRow, discoveryStartBlock, prepareDiscoveryRun } from "./discovery";
+import { discoveryApplies, discoveryChoiceAnswer, discoveryFromRow, discoveryStartBlock, prepareDiscoveryRun, taskIsBug } from "./discovery";
+import { newId } from "./ids";
 import { getProjectTaskView } from "./project-tasks";
 import { project } from "./projector";
 import { setForges, type RepoProvider } from "./providers";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
+import type { Db } from "../db";
 import { openMemoryDb, seedAccounts } from "../db/testing";
 
 type Row = Record<string, any>;
+
+/**
+ * The rows `POST /api/agent/tools/discovery` leaves for run_1 on ptask_1. The
+ * route is the Rust server's (`apps/server/src/domain/discovery.rs`), so the
+ * behaviour still here is set up the way it stores a record.
+ */
+async function recordAsServer(db: Db, store: EventStore, raw: unknown): Promise<{ ok: boolean; error?: string; result?: Record<string, unknown> }> {
+  const task = (await db.one<Row>(`select * from project_tasks where id = 'ptask_1'`))!;
+  const current = discoveryFromRow(task);
+  const block = discoveryRecordBlock(discoveryApplies(task), current);
+  if (block) return { ok: false, error: block };
+  const context = { constraints: current!.constraints, asked: current!.asked, bug: current!.bug || taskIsBug(task), canAsk: true };
+  const checked = checkDiscoveryRecord(raw, context);
+  if (!checked.ok) return { ok: false, error: checked.error };
+  const discovery = recordedDiscovery(checked.input, context, "ws_1", new Date().toISOString());
+  const { label: _label, open: _open, ...stored } = discovery;
+  await db.rows(`update project_tasks set discovery = $1::jsonb where id = 'ptask_1'`, [JSON.stringify(stored)]);
+  const request = discoveryRequest("ptask_1", discovery);
+  const approvalId = request ? newId("apv") : null;
+  const recorded = {
+    type: "discovery.recorded" as const,
+    payload: { projectTaskId: "ptask_1", status: discovery.status, message: discoveryMessage(discovery), ...(approvalId ? { approvalId } : {}) },
+  };
+  if (!request || !approvalId) {
+    await store.append("ws_1", [recorded], "worker");
+    return { ok: true, result: { status: discovery.status, message: discoveryRecordNext(discovery.status) } };
+  }
+  await db.rows(
+    `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status) values ($1,'ws_1','task_1','run_1',$2,$3::jsonb,'pending')`,
+    [approvalId, request.action, JSON.stringify(request.scope)],
+  );
+  const { action, title, detail, scope } = request;
+  await store.append(
+    "ws_1",
+    [recorded, { type: "approval.requested" as const, payload: { approvalId, runId: "run_1", action, title, detail, severity: "normal" as const, scope } }],
+    "worker",
+  );
+  const message = `${discoveryRecordNext(discovery.status)} ${discoveryWaiting(action, approvalId)}`;
+  return { ok: true, result: { status: discovery.status, decision: "pending", approvalId, message } };
+}
 
 /** An engineering ticket with one leased run on it, the way the agent's tool sees it. */
 async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feature", metadata: Record<string, unknown> = {}) {
@@ -37,7 +88,7 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feat
   );
   const store = new EventStore(db);
   const commands = new CommandService(db, store, new RepoManager(path.join(os.tmpdir(), "autopilot-discovery")), {} as AppUpdater);
-  const record = (input: Record<string, unknown>) => commands.recordDiscoveryTool({ token: "run-token", input });
+  const record = (input: Record<string, unknown>) => recordAsServer(db, store, input);
   const decide = (payload: Record<string, unknown>, actor = "Sam Rivera") =>
     commands.execute(parseCommand({ type: "projectTask.decideDiscovery", payload: { taskId: "ptask_1", ...payload } } as any), actor);
   const stored = async () => discoveryFromRow((await db.one<Row>(`select * from project_tasks where id = 'ptask_1'`))!);
@@ -129,23 +180,6 @@ test("proceed records the findings and continues with no decision to wait for", 
   const again = await f.record({ recommendation: "proceed", inspected });
   assert.equal(again.ok, false);
   assert.match(again.error ?? "", /already recorded/);
-});
-
-test("proceed or split on a picture the agent could not verify is refused", async (t) => {
-  const f = await fixture(t);
-  await f.begin();
-
-  const unverified = await f.record({ recommendation: "proceed", inspected, couldNotInspect: ["Staging queue configuration"] });
-  assert.equal(unverified.ok, false);
-  assert.match(unverified.error ?? "", /blocked/);
-  const empty = await f.record({ recommendation: "proceed" });
-  assert.equal(empty.ok, false);
-  const oneSplit = await f.record({ recommendation: "split", inspected, packages: packages.slice(0, 1) });
-  assert.equal(oneSplit.ok, false);
-  assert.match(oneSplit.error ?? "", /at least two/);
-  // Nothing was recorded by any refusal.
-  assert.equal((await f.stored())?.status, "discovering");
-  assert.equal((await f.stored())?.recommendation, null);
 });
 
 test("missing access asks the user in a needs-you state and records no recommendation", async (t) => {
@@ -689,32 +723,6 @@ test("materially different approaches are recorded as options, and the run waits
   assert.equal((await f.projection()).attentions.length, 0);
   // Discovery is settled: the agent does not record it again.
   assert.equal((await f.record({ recommendation: "proceed", inspected })).ok, false);
-});
-
-test("options need two approaches, and a constraint an option breaks must be one the user stated", async (t) => {
-  const f = await fixture(t);
-  await prepareDiscoveryRun(f.db, "ptask_1", "ws_1", brief);
-
-  const one = await f.record({ recommendation: "options", inspected, options: [approaches[1]] });
-  assert.equal(one.ok, false);
-  assert.match(one.error ?? "", /record proceed/);
-  const invented = await f.record({
-    recommendation: "options",
-    inspected,
-    options: [{ ...approaches[0], violates: ["No downtime"] }, approaches[1]],
-  });
-  assert.equal(invented.ok, false);
-  assert.match(invented.error ?? "", /not one of the user's constraints.*"No database operations by hand"/);
-  const unverified = await f.record({ recommendation: "options", inspected, couldNotInspect: ["Dev database"], options: approaches });
-  assert.equal(unverified.ok, false, "options are never offered on an unverified picture");
-  // Quoting the constraint with different case still names the one the user stated.
-  const quoted = await f.record({
-    recommendation: "options",
-    inspected,
-    options: [{ ...approaches[0], violates: ["no database operations by hand"] }, approaches[1]],
-  });
-  assert.equal(quoted.ok, true, quoted.error);
-  assert.deepEqual((await f.stored())?.options[0]?.violates, [NO_HAND_OPS]);
 });
 
 test("the user writes their own approach; a choice made after the run ended continues the work on it", async (t) => {

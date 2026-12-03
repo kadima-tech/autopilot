@@ -22,11 +22,11 @@ use sqlx::{PgPool, Row};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::memory::{MemoryCandidateInput, MemoryCorrection};
 use autopilot_contracts::memory_content::{sanitize_memory_statement, MEMORY_SEARCH_VECTOR_SQL};
 
 use crate::db::{iso, iso_opt};
+use crate::domain::chat::planning_surface;
 use crate::domain::ids::new_id;
 use crate::domain::store::append_chat;
 use crate::stream;
@@ -517,15 +517,6 @@ pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_projec
     .execute(db)
     .await?;
     get(db, project_id, memory_id).await
-}
-
-/// The chat a planning conversation's turns are written to.
-fn planning_surface(kind: Option<&str>) -> ChatSurface {
-    match kind {
-        Some("breakout") => ChatSurface::Breakout,
-        Some("canvas") => ChatSurface::Canvas,
-        _ => ChatSurface::Planning,
-    }
 }
 
 /// Note a change to a memory in the conversation whose turn created it, and

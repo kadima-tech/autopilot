@@ -44,7 +44,7 @@ test("workstream.verify runs the playbook command on the runtime and keeps a scr
     pushVault: async () => {},
     releaseWorkspaces: () => undefined,
     wake: () => undefined,
-    checkoutLeases: new CheckoutLeases(),
+    checkoutLeases: new CheckoutLeases(db),
     verifyRuntimes: async () => [
       { runtimeId: "rt_a", name: "Studio", transport: "shared", forgeWorkspace: false, checkoutOnDemand: true, publicKey: null },
     ],

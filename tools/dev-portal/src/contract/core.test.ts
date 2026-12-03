@@ -67,6 +67,12 @@ test("core routes answer as documented", async (t) => {
   // The worker hub's link is never reachable on the public port.
   assert.equal((await call("get", "/api/internal/worker-hub")).status, 404);
   assert.equal((await api.call("get", "/api/internal/worker-hub")).status, 401);
+  // Nor is preparing a terminal's checkout, which only the server asks the TypeScript API for.
+  for (const area of ["workstreams", "repositories"]) {
+    const route = `/api/internal/checkouts/${area}/{id}`;
+    assert.equal((await call("post", route, { params: { id: "ws_1" } })).status, 404);
+    assert.equal((await api.call("post", route, { params: { id: "ws_1" } })).status, 401);
+  }
 
   api.done();
 });

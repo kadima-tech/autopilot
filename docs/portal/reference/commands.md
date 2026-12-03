@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-104 command types, 44 of them served by Rust.
+104 command types, 48 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -1199,7 +1199,7 @@ Served by the Rust server.
 
 ### app.update
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 No payload fields.
 
@@ -1372,7 +1372,7 @@ Served by the TypeScript API.
 
 Choose the harness, account and model for a chat that has a harness picker. It is kept for that chat until changed and applies to every turn sent without one. No `adapter` returns the chat to its default routing.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1385,7 +1385,7 @@ Served by the TypeScript API.
 
 ### chat.pending.update
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1400,7 +1400,7 @@ Served by the TypeScript API.
 
 Remove a message that is still pending. Refused once delivery has started.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

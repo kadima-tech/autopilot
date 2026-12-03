@@ -57,7 +57,6 @@ test("system and session routes answer as documented", async (t) => {
 
   // Diagnostics.
   assert.equal((await call("get", "/api/debug/leases")).status, 200);
-  assert.equal((await call("get", "/api/debug/memory")).status, 200);
   const projection = await call("get", "/api/debug/projection/{id}", { params: { id: workstreamId } });
   assert.equal(projection.body.workstream.id, workstreamId);
   assert.deepEqual((await call("get", "/api/debug/projection/{id}", { params: { id: "ws_missing" } })).body, { workstream: null, eventCount: 0 });

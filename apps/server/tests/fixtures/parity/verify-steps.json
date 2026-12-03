@@ -1,0 +1,269 @@
+[
+  {
+    "step": "GET /api/workstreams/ws_verify/verify-steps",
+    "request": null,
+    "status": 200,
+    "response": {
+      "checkout": "<data>/worktrees/ws_verify/home",
+      "steps": [
+        {
+          "command": "sleep 30",
+          "confirm": "Start app keeps running until you stop it.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Run",
+          "id": "run",
+          "name": "Start app",
+          "service": true,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "autopilot-no-such-program --flag",
+          "confirm": "Start app (real data) keeps running until you stop it.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Run",
+          "id": "real",
+          "name": "Start app (real data)",
+          "service": true,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "echo built",
+          "confirm": "A build can take several minutes.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Worker passed · exit 0",
+            "exitCode": 0.0,
+            "state": "passed"
+          },
+          "group": "Build",
+          "id": "build",
+          "name": "Build",
+          "service": false,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "sh -c \"echo seven; exit 3\"",
+          "confirm": null,
+          "directory": ".",
+          "evidence": {
+            "detail": "Worker failed · exit 3",
+            "exitCode": 3.0,
+            "state": "failed"
+          },
+          "group": "Test",
+          "id": "test",
+          "name": "Test",
+          "service": false,
+          "source": "Launch configuration"
+        }
+      ],
+      "unavailable": null
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_gone/verify-steps",
+    "request": null,
+    "status": 200,
+    "response": {
+      "checkout": "<data>/worktrees/ws_gone/home",
+      "steps": [
+        {
+          "command": "sleep 30",
+          "confirm": "Start app keeps running until you stop it.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Run",
+          "id": "run",
+          "name": "Start app",
+          "service": true,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "autopilot-no-such-program --flag",
+          "confirm": "Start app (real data) keeps running until you stop it.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Run",
+          "id": "real",
+          "name": "Start app (real data)",
+          "service": true,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "echo built",
+          "confirm": "A build can take several minutes.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Build",
+          "id": "build",
+          "name": "Build",
+          "service": false,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "sh -c \"echo seven; exit 3\"",
+          "confirm": null,
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Test",
+          "id": "test",
+          "name": "Test",
+          "service": false,
+          "source": "Launch configuration"
+        }
+      ],
+      "unavailable": "The checkout for this run could not be located. Local execution is unavailable."
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_forge/verify-steps",
+    "request": null,
+    "status": 200,
+    "response": {
+      "checkout": "<data>/worktrees/ws_forge/home",
+      "steps": [
+        {
+          "command": "sleep 30",
+          "confirm": "Start app keeps running until you stop it.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Run",
+          "id": "run",
+          "name": "Start app",
+          "service": true,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "autopilot-no-such-program --flag",
+          "confirm": "Start app (real data) keeps running until you stop it.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Run",
+          "id": "real",
+          "name": "Start app (real data)",
+          "service": true,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "echo built",
+          "confirm": "A build can take several minutes.",
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Build",
+          "id": "build",
+          "name": "Build",
+          "service": false,
+          "source": "Launch configuration"
+        },
+        {
+          "command": "sh -c \"echo seven; exit 3\"",
+          "confirm": null,
+          "directory": ".",
+          "evidence": {
+            "detail": "Unverified · the worker did not run this",
+            "state": "unverified"
+          },
+          "group": "Test",
+          "id": "test",
+          "name": "Test",
+          "service": false,
+          "source": "Launch configuration"
+        }
+      ],
+      "unavailable": "This workstream's checkout lives on Named computer, the computer that last ran it, not on the control plane, so a terminal cannot open here."
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_missing/verify-steps",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_verify/verify-steps/nope/run",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This run has no such step."
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_verify/verify-steps/fake/run",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This run has no such step."
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_gone/verify-steps/test/run",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "The checkout for this run could not be located. Local execution is unavailable."
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_forge/verify-steps/test/run",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This workstream's checkout lives on Named computer, the computer that last ran it, not on the control plane, so a terminal cannot open here."
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_missing/verify-steps/test/run",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "GET /api/step-runs/<step>",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "DELETE /api/step-runs/<step>",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  }
+]

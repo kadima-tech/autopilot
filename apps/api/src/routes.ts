@@ -2,22 +2,16 @@ import { existsSync } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { workstreamDesktop, type DesktopHub, type ViewerRequest } from "./domain/virtual-desktop";
 import { changeRequestNumber, parseCommand } from "@autopilot/contracts";
-import { REPRODUCTION_HOWS } from "@autopilot/contracts/discovery";
 import type { Db } from "./db";
-import { countActiveRuns, type AppUpdater } from "./domain/app-update";
-import { loadAppSettings, resolveUpdateAction } from "./domain/app-settings";
 import type { ChangeRequestSync } from "./domain/change-sync";
 import type { CommandService } from "./domain/commands";
 import type { EnvironmentService } from "./domain/environments";
 import { loadConductorImportStatus } from "./domain/conductor";
 import type { WorkerHub } from "./domain/worker-hub";
 import { MCP_OAUTH_CALLBACK_PATH, callbackPage, finishMcpOAuth } from "./domain/mcp-oauth";
-import { mintBrokerToken } from "./domain/credential-broker";
 import type { RepoManager } from "./domain/repo-manager";
 import type { EventStore, StreamMessage } from "./domain/store";
-import type { TerminalManager } from "./domain/terminals";
 import { comparisonDiff, FORGE_ACCESS_PATH } from "./domain/forge-workspace";
-import { TOOL_APPROVAL_PATH } from "./domain/tools";
 import { detectProviders, providerForRemote, repositoryOwners, type BranchComparison } from "./domain/providers";
 import { RepositoryCi } from "./domain/repository-ci";
 import {
@@ -32,9 +26,7 @@ interface Deps {
   store: EventStore;
   commands: CommandService;
   repos: RepoManager;
-  updates: AppUpdater;
   changes: ChangeRequestSync;
-  terminals: TerminalManager;
   hub: WorkerHub;
   environments?: EnvironmentService;
   /** Live CI; the server builds it with the observer that records each reading. */
@@ -54,51 +46,10 @@ function sseWrite(reply: FastifyReply, payload: string) {
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps) {
-  const { db, store, commands, repos, updates, changes, terminals, hub, environments } = deps;
+  const { db, store, commands, repos, changes, hub, environments } = deps;
   const repositoryCi = deps.repositoryCi ?? new RepositoryCi(db);
 
   app.get("/api/health", async () => ({ ok: true, now: new Date().toISOString() }));
-
-  app.get("/api/version", async () => updates.snapshot());
-
-  /**
-   * The update poll doubles as the automatic-update tick. Applying here keeps
-   * the decision on the server, where it can see active runs, and means an
-   * automatic update never fires as a side effect of a run finishing.
-   */
-  app.get("/api/updates", async () => {
-    const settings = await loadAppSettings(db);
-    let activeRuns = await countActiveRuns(db);
-    const status = await updates.check();
-    const decision = resolveUpdateAction({
-      autoUpdate: settings.autoUpdate,
-      behind: status.behind,
-      activeRuns,
-    });
-
-    let applied = false;
-    let autoUpdateError: string | undefined;
-
-    if (decision.action === "apply") {
-      const result = await commands.execute({ type: "app.update", payload: {} }, "system:auto-update");
-      applied = result.ok;
-      if (!result.ok) {
-        autoUpdateError = result.error;
-        // A run can be queued between the count and the command's own guard.
-        activeRuns = await countActiveRuns(db);
-      }
-    }
-
-    return {
-      ...status,
-      behind: applied ? false : status.behind,
-      autoUpdate: settings.autoUpdate,
-      activeRuns,
-      waitingForRun: !applied && settings.autoUpdate && status.behind && activeRuns > 0,
-      applied,
-      ...(autoUpdateError ? { autoUpdateError } : {}),
-    };
-  });
 
   /**
    * A project's environment inventory, current state and production candidate.
@@ -161,37 +112,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   // the user can keep working in Conductor while Autopilot is open.
   app.get("/api/import/conductor", async () => loadConductorImportStatus(db));
 
-  /**
-   * The mint endpoint workers call. It is public at the auth layer because the
-   * bearer capability minted for one lease is the authority, not the operator
-   * session: a Grok helper runs as a child of the harness and has no session.
-   * The capability is checked against the active lease, the runtime's approval
-   * state and the account generation on every call.
-   */
-  app.post("/api/broker/mint", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const header = String(req.headers.authorization ?? "");
-    const token = header.startsWith("Bearer ")
-      ? header.slice("Bearer ".length).trim()
-      : typeof body.token === "string"
-        ? body.token.trim()
-        : "";
-    const result = await mintBrokerToken(db, token, { forceRefresh: body.forceRefresh === true });
-    if (!result.ok) {
-      const status =
-        result.code === "capability_invalid"
-          ? 401
-          : result.code === "broker_unavailable"
-            ? 503
-            : result.code === "account_needs_reconnect" || result.code === "account_revoked"
-              ? 409
-              : 400;
-      return reply.code(status).send({ ok: false, code: result.code, error: result.error });
-    }
-    // The response carries a short-lived access token. It is never logged or
-    // written to the event stream; the worker keeps it in memory only.
-    return { ok: true, ...result.token };
-  });
 
 
   // Where changes can go: GitHub, GitLab, or the local mirror. Absence of
@@ -218,184 +138,52 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * Terminals are live shells in the workstream's checkout, not domain events.
-   * They are listed and created here; output streams over SSE and input is
-   * POSTed (see `/api/terminals/:id/output` and `/api/terminals/:id/input`).
+   * The checkout a terminal opens in, prepared for the Rust server, which owns
+   * the terminals (`apps/server/src/routes/terminals.rs`). Reachable only on
+   * this API's loopback port: the server never forwards `/api/internal/…`.
    */
-  const workstreamExists = async (id: string) =>
-    Boolean(await db.one(`select id from workstreams where id = $1`, [id]));
-
-  app.get("/api/workstreams/:id/terminals", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!(await workstreamExists(req.params.id))) return reply.code(404).send({ error: "not found" });
-    return { terminals: terminals.list(req.params.id) };
-  });
-
-  app.post(
-    "/api/workstreams/:id/terminals",
-    async (
-      req: FastifyRequest<{
-        Params: { id: string };
-        Body: { name?: string; cols?: number; rows?: number };
-      }>,
-      reply,
-    ) => {
-      const ws = await db.one<Row>(
-        `select w.id, w.repo_id, w.branch, w.base_branch,
-                r.mirror_path, r.remote_url, r.default_branch
-           from workstreams w left join repos r on r.id = w.repo_id where w.id = $1`,
-        [req.params.id],
-      );
-      if (!ws) return reply.code(404).send({ error: "not found" });
-      const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
-      const name = body && typeof body.name === "string" ? body.name : undefined;
-      const cols = body && typeof body.cols === "number" && Number.isFinite(body.cols) ? body.cols : undefined;
-      const rows = body && typeof body.rows === "number" && Number.isFinite(body.rows) ? body.rows : undefined;
-      try {
-        // A workstream that ran on another computer, or whose checkout was
-        // released, has no checkout here: Autopilot makes one from its branch.
-        if (ws.repo_id && ws.mirror_path) {
-          await repos.ensureHomeCheckout(
-            req.params.id,
-            String(ws.repo_id),
-            String(ws.mirror_path),
-            ws.remote_url ? String(ws.remote_url) : null,
-            String(ws.branch),
-            String(ws.base_branch || ws.default_branch || "main"),
-          );
-        }
-        const terminal = await terminals.create(req.params.id, { name, cols, rows });
-        return { terminal };
-      } catch (err) {
-        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-      }
-    },
-  );
-
-  /**
-   * Output is a resumable SSE stream so it can share HTTP with the rest of the
-   * app. Input is POSTed in small batches by the pane; keeping it out of the
-   * output connection means a dropped stream never eats a keystroke.
-   */
-  app.get("/api/terminals/:id/output", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    reply.hijack();
-    const res = reply.raw;
-    const opened = terminals.subscribe(req.params.id, (message) => {
-      if (res.writableEnded || res.destroyed) return;
-      res.write(`data: ${JSON.stringify(message)}\n\n`);
-      if (message.type === "exit") {
-        // Let the event flush before closing; EventSource would otherwise
-        // reconnect to a terminal that no longer exists.
-        setTimeout(() => {
-          try {
-            res.end();
-          } catch {
-            /* already closed */
-          }
-        }, 0);
-      }
-    });
-
-    if (!opened) {
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "not found" }));
-      return;
-    }
-
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-    res.write(
-      `data: ${JSON.stringify({ type: "snapshot", terminal: opened.terminal, data: opened.data })}\n\n`,
+  app.post("/api/internal/checkouts/workstreams/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ws = await db.one<Row>(
+      `select w.id, w.repo_id, w.branch, w.base_branch,
+              r.mirror_path, r.remote_url, r.default_branch
+         from workstreams w left join repos r on r.id = w.repo_id where w.id = $1`,
+      [req.params.id],
     );
-
-    // The shell may have exited before this client attached; there will be no
-    // further message, so replay the terminal state and close immediately.
-    if (opened.terminal.status === "exited") {
-      res.write(`data: ${JSON.stringify({ type: "exit", code: opened.terminal.exitCode })}\n\n`);
-      res.end();
-      opened.unsubscribe();
-      return;
-    }
-
-    const ping = setInterval(() => {
-      if (!res.writableEnded && !res.destroyed) res.write(": ping\n\n");
-    }, 20_000);
-
-    req.raw.on("close", () => {
-      clearInterval(ping);
-      opened.unsubscribe();
-    });
-  });
-
-  app.post(
-    "/api/terminals/:id/input",
-    async (
-      req: FastifyRequest<{ Params: { id: string }; Body: { data?: string } }>,
-      reply,
-    ) => {
-      const body = req.body as { data?: string } | undefined;
-      const data = body && typeof body.data === "string" ? body.data : "";
-      if (!data) return reply.code(400).send({ error: "data is required" });
-      if (data.length > 64_000) return reply.code(400).send({ error: "input is too large" });
-      if (!terminals.write(req.params.id, data)) return reply.code(404).send({ error: "not found" });
-      return { ok: true };
-    },
-  );
-
-  app.delete("/api/terminals/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!terminals.close(req.params.id)) return reply.code(404).send({ error: "not found" });
-    return { ok: true };
-  });
-
-  app.post(
-    "/api/terminals/:id/resize",
-    async (req: FastifyRequest<{ Params: { id: string }; Body: { cols?: number; rows?: number } }>, reply) => {
-      const body = req.body as { cols?: number; rows?: number } | undefined;
-      if (!terminals.resize(req.params.id, body?.cols, body?.rows)) return reply.code(404).send({ error: "not found" });
-      return { ok: true };
-    },
-  );
-
-  /**
-   * Planning-view shells: one or more per repository (application), working in
-   * that repository's main-branch checkout rather than any workstream's.
-   */
-  app.get("/api/repositories/:id/terminals", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    if (!(await db.one(`select id from repos where id = $1`, [req.params.id]))) return reply.code(404).send({ error: "not found" });
-    return { terminals: terminals.listForRepository(req.params.id) };
-  });
-
-  app.post(
-    "/api/repositories/:id/terminals",
-    async (
-      req: FastifyRequest<{ Params: { id: string }; Body: { name?: string; cols?: number; rows?: number } }>,
-      reply,
-    ) => {
-      const repo = await db.one<Row>(`select id, mirror_path, remote_url, default_branch from repos where id = $1`, [req.params.id]);
-      if (!repo) return reply.code(404).send({ error: "not found" });
-      const body = req.body as { name?: string; cols?: number; rows?: number } | undefined;
-      try {
-        const cwd = await repos.ensureMainCheckout(
-          String(repo.id),
-          String(repo.mirror_path),
-          repo.remote_url ? String(repo.remote_url) : null,
-          String(repo.default_branch || "main"),
+    if (!ws) return reply.code(404).send({ error: "not found" });
+    try {
+      // A workstream that ran on another computer, or whose checkout was
+      // released, has no checkout here: Autopilot makes one from its branch.
+      if (ws.repo_id && ws.mirror_path) {
+        await repos.ensureHomeCheckout(
+          req.params.id,
+          String(ws.repo_id),
+          String(ws.mirror_path),
+          ws.remote_url ? String(ws.remote_url) : null,
+          String(ws.branch),
+          String(ws.base_branch || ws.default_branch || "main"),
         );
-        const terminal = await terminals.createForRepository(String(repo.id), cwd, {
-          name: typeof body?.name === "string" ? body.name : undefined,
-          cols: typeof body?.cols === "number" ? body.cols : undefined,
-          rows: typeof body?.rows === "number" ? body.rows : undefined,
-        });
-        return { terminal };
-      } catch (err) {
-        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
-    },
-  );
+      return { cwd: repos.homePath(req.params.id) };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
+  app.post("/api/internal/checkouts/repositories/:id", async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const repo = await db.one<Row>(`select id, mirror_path, remote_url, default_branch from repos where id = $1`, [req.params.id]);
+    if (!repo) return reply.code(404).send({ error: "not found" });
+    try {
+      const cwd = await repos.ensureMainCheckout(
+        String(repo.id),
+        String(repo.mirror_path),
+        repo.remote_url ? String(repo.remote_url) : null,
+        String(repo.default_branch || "main"),
+      );
+      return { cwd };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   /**
    * Live CI for the repository a workstream works in, read through whichever
@@ -894,206 +682,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return result;
   });
 
-  /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
-  app.post("/api/agent/tools/discovery", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.recordDiscoveryTool({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      input: body,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
-  app.get("/api/agent/tools", async () => ({
-    tools: [
-      {
-        name: "open_pull_request",
-        description: "Provide the title and description for the pull request that Autopilot opens when this run finishes.",
-        method: "POST",
-        endpoint: "/api/agent/tools/open-change",
-        input: {
-          type: "object",
-          required: ["title"],
-          properties: {
-            title: { type: "string", description: "Concise pull request title." },
-            body: { type: "string", description: "What changed and why." },
-            draft: { type: "boolean", description: "Open as a draft PR." },
-            followUps: {
-              type: "array",
-              items: { type: "string" },
-              description:
-                "Optional recommendations beyond this change (not blockers). Shown on the task as Follow-ups.",
-            },
-            reproduced: {
-              type: "string",
-              description:
-                "When discovery recorded a reproduction: the same reproduction's output after the change. Required then; the description gains its before and after.",
-            },
-          },
-        },
-      },
-      {
-        name: "publish_image",
-        description:
-          "Publish a screenshot or image produced by this run. It appears in the activity and on the completed task.",
-        method: "POST",
-        endpoint: "/api/agent/tools/attach-image",
-        input: {
-          type: "object",
-          // Either `data` (an image) or `unavailable` (why none was captured).
-          properties: {
-            name: { type: "string", description: "File name, e.g. checkout-after.png." },
-            mimeType: { type: "string", description: "image/png, image/jpeg, image/gif, image/webp, or image/avif." },
-            data: { type: "string", description: "Base64 payload, optionally as a data URL." },
-            caption: { type: "string", description: "What this image shows, e.g. 'after' or 'mobile checkout'." },
-            unavailable: {
-              type: "string",
-              description: "Instead of data: why a screenshot of the visual change could not be captured. Reported as missing visual evidence.",
-            },
-          },
-        },
-      },
-      {
-        name: "propose_memory",
-        description:
-          "Surface one reusable candidate learning for the PM to assess. This never writes durable memory; the PM decides at the end of its session.",
-        method: "POST",
-        endpoint: "/api/agent/tools/memory-candidate",
-        input: {
-          type: "object",
-          required: ["statement"],
-          properties: {
-            statement: { type: "string", description: "One concise, reusable project claim. No transcript, ticket text, repository content, code or secret." },
-            evidence: { type: "string", description: "What showed this to be true." },
-            tags: { type: "array", items: { type: "string" }, description: "Optional retrieval tags." },
-          },
-        },
-      },
-      {
-        name: "propose_environment_access",
-        description:
-          "Work out how an external environment's access is managed today, then propose an identity of your own for it. The user approves the exact environment and identity once; read access is then retained for later runs. Never use the user's own login.",
-        method: "POST",
-        endpoint: "/api/agent/tools/access/propose",
-        input: {
-          type: "object",
-          required: ["environment", "kind", "identity", "setupMode"],
-          properties: {
-            environment: { type: "string", description: "The environment's name, e.g. 'Org / project / Production'." },
-            kind: { type: "string", description: "What it is, in your words (a cloud project, a database, an API)." },
-            identity: { type: "string", description: "The agent identity to create in that environment." },
-            setupMode: { type: "string", enum: ["pull_request", "manual", "both"], description: "How setup happens: a PR you open, exact steps the user performs, or both." },
-            steps: {
-              type: "array",
-              description: "Exact steps the user still owes. The credential's vault step is added for you.",
-              items: { type: "object", properties: { owner: { type: "string" }, text: { type: "string" } } },
-            },
-            discovery: { type: "string", description: "What you found about how access is managed today." },
-          },
-        },
-      },
-      {
-        name: "read_environment_access",
-        description:
-          "Read through a retained, approved grant. The credential is delivered only to this run. If setup is not finished you stop and the user is told the exact remaining step; do not fall back to any other credential.",
-        method: "POST",
-        endpoint: "/api/agent/tools/access/read",
-        input: {
-          type: "object",
-          properties: {
-            grantId: { type: "string" },
-            environment: { type: "string", description: "The environment name, when you have no grant id." },
-          },
-        },
-      },
-      {
-        name: "request_environment_write",
-        description:
-          "Ask the user to approve one write to an environment. Poll /api/agent/tools/access/write/:id/status until it is approved or declined; call /authorize once immediately before performing the write and /complete afterwards. A declined write is not performed. Every write needs its own approval.",
-        method: "POST",
-        endpoint: "/api/agent/tools/access/write",
-        input: {
-          type: "object",
-          required: ["target", "operation"],
-          properties: {
-            grantId: { type: "string" },
-            environment: { type: "string" },
-            target: { type: "string", description: "What will be changed." },
-            operation: { type: "string", description: "Exactly what the write does." },
-          },
-        },
-      },
-      {
-        name: "record_discovery",
-        description:
-          "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket or chooses among options itself.",
-        method: "POST",
-        endpoint: "/api/agent/tools/discovery",
-        input: {
-          type: "object",
-          required: ["recommendation"],
-          properties: {
-            recommendation: { type: "string", enum: ["proceed", "split", "options", "blocked"] },
-            summary: { type: "string", description: "What was found." },
-            inspected: { type: "array", items: { type: "string" }, description: "What was inspected." },
-            couldNotInspect: { type: "array", items: { type: "string" }, description: "What could not be inspected." },
-            risks: { type: "array", items: { type: "string" }, description: "The risks found." },
-            missingAccess: { type: "string", description: "For blocked: exactly what access is missing." },
-            packages: {
-              type: "array",
-              description: "For split: at least two work packages and the risk each removes.",
-              items: { type: "object", properties: { title: { type: "string" }, risk: { type: "string" } } },
-            },
-            options: {
-              type: "array",
-              description:
-                "For options: two or more materially different approaches. Each says what it changes, every manual step left for a person, the repositories it touches, its size (small, medium, large), its risk, and the user's constraints it breaks, quoted exactly.",
-              items: {
-                type: "object",
-                properties: {
-                  title: { type: "string" },
-                  changes: { type: "string" },
-                  manualSteps: { type: "array", items: { type: "string" } },
-                  repositories: { type: "array", items: { type: "string" } },
-                  size: { type: "string", enum: ["small", "medium", "large"] },
-                  risk: { type: "string" },
-                  violates: { type: "array", items: { type: "string" } },
-                },
-              },
-            },
-            reproduction: {
-              type: "object",
-              description:
-                "For a bug: how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.",
-              required: ["how", "command", "observed"],
-              properties: {
-                how: { type: "string", enum: [...REPRODUCTION_HOWS] },
-                target: { type: "string", description: "The investigation target or computer it ran on." },
-                command: { type: "string", description: "What was run." },
-                observed: { type: "string", description: "The output that shows the failure." },
-              },
-            },
-          },
-        },
-      },
-      {
-        name: "record_playbook_entry",
-        description:
-          "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",
-        method: "POST",
-        endpoint: "/api/agent/tools/playbook",
-        input: {
-          type: "object",
-          required: ["field", "command"],
-          properties: {
-            field: { type: "string", enum: ["toolchains", "run", "runFake", "runReal", "build", "test", "capture"] },
-            command: { type: "string", description: "Run without a shell in the checkout. A capture command contains {out}." },
-            note: { type: "string", description: "Caveats, such as what a capture does not show." },
-          },
-        },
-      },
-    ],
-  }));
 
   // `autopilot investigate <op>`: targets, requests, reads, commands and watches.
   // `status` is the Rust server's (apps/server/src/routes/agent_tools.rs), with
@@ -1137,24 +725,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/investigations/watches/:id/stop", async (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) =>
     answer(reply, await investigations.stopWatch(req.params.id, "user")),
   );
-
-  app.post(TOOL_APPROVAL_PATH, async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.requestToolApproval({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      tool: body.tool,
-      input: body.input,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
-  app.get(`${TOOL_APPROVAL_PATH}/:id`, async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
-    const result = await commands.toolApprovalStatus({
-      token: runToken(req.headers as Record<string, unknown>, {}),
-      approvalId: req.params.id,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
 
   app.post("/api/agent/tools/open-change", openChangeTool);
   app.post("/api/agent/tools/open-pull-request", openChangeTool);
@@ -1202,21 +772,5 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     }
     if (!result.ok) return reply.code(400).send(result);
     return result;
-  });
-
-  /**
-   * The control plane's own memory, for answering "why is Autopilot using so
-   * much?" with a number instead of a guess. `busListeners` catches a leaked
-   * SSE connection: every open event stream owns one listener, so a count that
-   * keeps climbing while no tab is open is the signal. The other debug reads
-   * are the Rust server's (apps/server/src/routes/debug.rs).
-   */
-  app.get("/api/debug/memory", async () => {
-    const usage = process.memoryUsage();
-    return {
-      ...usage,
-      uptimeSeconds: Math.round(process.uptime()),
-      busListeners: store.bus.listenerCount("message"),
-    };
   });
 }

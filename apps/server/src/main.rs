@@ -7,10 +7,13 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use base64::Engine;
 
-use autopilot_server::config::{self, Config, StreamMode, WorkerHubMode};
+use autopilot_server::config::{self, Config, PluginHostMode, StreamMode, WorkerHubMode};
 use autopilot_server::db::Database;
+use autopilot_server::domain::terminals::TerminalManager;
+use autopilot_server::domain::step_runs::StepRuns;
 use autopilot_server::domain::worker_hub::WorkerHub;
 use autopilot_server::legacy::Legacy;
+use autopilot_server::plugin_host::PluginHost;
 use autopilot_server::state::AppState;
 use autopilot_server::stream::StreamHub;
 use autopilot_server::{app, auth, env};
@@ -30,6 +33,7 @@ async fn run() -> Result<()> {
 
     println!("[server] starting: open database");
     let database = Database::open(&config).await?;
+    autopilot_server::domain::app_update::init(&config.data_dir).await;
 
     println!("[server] starting: TypeScript API");
     let hub_link = (config.worker_hub == WorkerHubMode::Rust).then(|| {
@@ -67,6 +71,25 @@ async fn run() -> Result<()> {
         },
         StreamMode::TypeScript => None,
     };
+    let terminals = Arc::new(TerminalManager::default());
+    let step_runs = Arc::new(StepRuns::default());
+    let plugin_host = match config.plugin_host {
+        PluginHostMode::Rust => {
+            println!("[server] starting: plugins");
+            let host = PluginHost::new(&config, database.pool.clone(), &database.url);
+            if host.is_none() {
+                eprintln!("[server] AUTOPILOT_PLUGIN_HOST=rust needs the checkout's TypeScript; the TypeScript API runs the plugins");
+            }
+            if let Some(host) = &host {
+                // Before listening: a client would otherwise see every plugin as not running.
+                if let Err(err) = host.reload().await {
+                    eprintln!("[server] the plugins did not start: {err:#}");
+                }
+            }
+            host
+        }
+        PluginHostMode::TypeScript => None,
+    };
     let state = AppState {
         config: config.clone(),
         db: database.pool.clone(),
@@ -74,6 +97,9 @@ async fn run() -> Result<()> {
         memory_rebuilds: Default::default(),
         hub,
         stream,
+        terminals: terminals.clone(),
+        step_runs: step_runs.clone(),
+        plugin_host: plugin_host.clone(),
     };
     let address = format!("{}:{}", config.host, config.port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
@@ -92,6 +118,7 @@ async fn run() -> Result<()> {
     );
     println!("[server] worker hub {}", if config.worker_hub == WorkerHubMode::Rust { "rust" } else { "typescript" });
     println!("[server] stream {}", config.stream.as_str());
+    println!("[server] plugin host {}", if plugin_host.is_some() { "rust" } else { "typescript" });
     println!(
         "[server] auth {}",
         if config.auth.api_token.is_some() { "required (operator token)" } else { "off (loopback only)" }
@@ -110,6 +137,11 @@ async fn run() -> Result<()> {
     let _ = stop_tx.send(());
     // Clients hold `/api/stream` open; graceful shutdown would wait for them forever.
     let _ = tokio::time::timeout(Duration::from_secs(3), server).await;
+    terminals.close_all();
+    step_runs.close_all();
+    if let Some(host) = &plugin_host {
+        host.stop().await;
+    }
     legacy.stop().await;
     database.close().await;
     Ok(())

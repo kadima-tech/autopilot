@@ -1244,6 +1244,53 @@ components:
       schema: { type: string }
       example: step_3a73efc28ebb4402
   schemas:
+    VerifyStep:
+      type: object
+      description: A run, build or test step from the project's playbook, with what the worker itself established about it.
+      properties:
+        id: { type: string, enum: [run, fake, real, build, test] }
+        name: { type: string }
+        group: { $ref: "#/components/schemas/StepGroup" }
+        command: { type: string }
+        directory: { type: string, description: Relative to the checkout. }
+        source: { type: string, description: "Where the step's command comes from." }
+        service: { type: boolean, description: Keeps running until stopped (a service). }
+        confirm: { type: [string, "null"], description: What the confirmation says before a long-running or destructive step starts; null when it needs none. }
+        evidence: { $ref: "#/components/schemas/StepEvidence" }
+      required: [id, name, group, command, directory, source, service, confirm, evidence]
+    StepGroup:
+      type: string
+      enum: [Run, Build, Test]
+    StepEvidence:
+      description: "What the worker established: a step it never ran is `unverified`, never reported as working."
+      anyOf:
+        - type: object
+          properties:
+            state: { type: string, const: unverified }
+            detail: { type: string }
+          required: [state, detail]
+        - type: object
+          properties:
+            state: { type: string, enum: [passed, failed] }
+            detail: { type: string }
+            exitCode: { type: [number, "null"] }
+          required: [state, detail, exitCode]
+    StepRunView:
+      type: object
+      description: A playbook step running on the control plane's machine, in the workstream's checkout.
+      properties:
+        id: { type: string }
+        workstreamId: { type: string }
+        stepId: { type: string }
+        command: { type: string }
+        directory: { type: string }
+        status: { $ref: "#/components/schemas/StepRunStatus" }
+        exitCode: { type: [number, "null"] }
+        startedAt: { type: string }
+      required: [id, workstreamId, stepId, command, directory, status, exitCode, startedAt]
+    StepRunStatus:
+      type: string
+      enum: [running, stopping, passed, failed, stopped, error]
     KeptDesktopView:
       type: object
       properties:

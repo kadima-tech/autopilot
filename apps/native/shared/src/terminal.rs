@@ -2,7 +2,7 @@
 //! routes, the live output stream, a screen model for the shell's output and
 //! the keys a shell expects.
 //!
-//! A terminal is a real shell the control plane owns (`apps/api` terminals):
+//! A terminal is a real shell the control plane owns (`apps/server` `domain/terminals.rs`):
 //! in the Engineering view it works in the selected workstream's checkout, in
 //! the Planning view in a repository's main-branch checkout. Output arrives
 //! as Server-Sent Events, input and resizes are POSTed, so a dropped stream
@@ -20,7 +20,7 @@ use std::time::Duration;
 
 /// Scrollback the screen model keeps, in lines.
 pub const SCROLLBACK_LINES: usize = 5_000;
-/// The smallest grid the control plane accepts (`terminals.ts`).
+/// The smallest grid the control plane accepts (`domain/terminals.rs` in `apps/server`).
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 6;
 

@@ -43,7 +43,10 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
         Ok(command) => command,
         Err(err) => return Ok(json_response(StatusCode::BAD_REQUEST, &commands::refused(err.message()))),
     };
-    let result = commands::execute(&state.db, &command).await?;
+    let result = match &state.plugin_host {
+        Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
+        _ => commands::execute(&state.db, &command).await?,
+    };
     let succeeded = result["ok"] == Value::Bool(true);
     if succeeded && commands::pushes_vault(kind) {
         state.push_vault().await;
@@ -70,7 +73,9 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     };
     let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
     let kind = parsed.as_ref().and_then(|body| body.get("type")).and_then(Value::as_str);
-    match kind.filter(|kind| commands::is_ported(kind)) {
+    let payload = parsed.as_ref().and_then(|body| body.get("payload"));
+    let hosted = |kind: &str| state.plugin_host.is_some() && crate::plugin_host::COMMANDS.contains(&kind);
+    match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind)) {
         Some(kind) => {
             let key = parts
                 .headers
@@ -78,7 +83,6 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
                 .and_then(|value| value.to_str().ok())
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty());
-            let payload = parsed.as_ref().and_then(|body| body.get("payload"));
             run(&state, key, kind, payload).await.unwrap_or_else(axum::response::IntoResponse::into_response)
         }
         None => proxy::forward(State(state), Request::from_parts(parts, Body::from(bytes))).await,

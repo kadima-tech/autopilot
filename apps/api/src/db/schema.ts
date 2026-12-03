@@ -2684,6 +2684,28 @@ export const MIGRATIONS: string[] = [
 );`,
   // Both processes read and expire the active leases every second (lease-fence.ts).
   `create index if not exists leases_active_idx on leases (expires_at) where status = 'active'`,
+  // A Verify step's read-only checkout lease (checkout-provisioning.ts); the
+  // Rust server's git endpoint authorizes its token.
+  `create table if not exists checkout_leases (
+ id text primary key,
+ token text not null unique,
+ runtime_id text not null,
+ workstream_id text not null,
+ repo_id text not null,
+ read_refs jsonb not null default '[]'::jsonb,
+ expires_at timestamptz not null,
+ created_at timestamptz not null default now()
+);`,
+  // The Verify step running for a workstream (checkout-provisioning.ts); the
+  // Rust server answers verify-status from it.
+  `create table if not exists verify_activity (
+ workstream_id text primary key,
+ state text not null,
+ action text,
+ runtime_name text,
+ detail text,
+ since timestamptz not null default now()
+);`,
 ];
 
 /**

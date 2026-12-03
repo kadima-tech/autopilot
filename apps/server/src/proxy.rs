@@ -6,7 +6,7 @@
 //! (`/api/worker`) is joined end to end. The API checks its own auth, against
 //! the same configuration this server read.
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
 use axum::middleware::Next;
@@ -108,6 +108,28 @@ pub async fn forward(State(state): State<AppState>, request: Request) -> Respons
         }
         Err(err) => unavailable(err),
     }
+}
+
+/// A request of this server's own to the TypeScript API, carrying the caller's
+/// headers so it passes the same auth: its status and body, or the 502 a
+/// failed forward answers.
+pub async fn ask(state: &AppState, headers: &HeaderMap, method: http::Method, path: &str) -> Result<(StatusCode, Bytes), Box<Response>> {
+    let uri: http::Uri =
+        format!("{}{path}", state.legacy.base_url).parse().map_err(|err| Box::new(error(StatusCode::BAD_REQUEST, &format!("bad request target: {err}"))))?;
+    let mut headers = headers.clone();
+    strip_hop_by_hop(&mut headers, false);
+    for name in [header::CONTENT_LENGTH, header::CONTENT_TYPE] {
+        headers.remove(name);
+    }
+    headers.remove(PARITY_HEADER);
+    let mut request = http::Request::new(Body::empty());
+    *request.method_mut() = method;
+    *request.uri_mut() = uri;
+    *request.headers_mut() = headers;
+    let response = state.legacy.client.request(request).await.map_err(|err| Box::new(unavailable(err)))?;
+    let status = response.status();
+    let body = http_body_util::BodyExt::collect(response.into_body()).await.map_err(|err| Box::new(unavailable(err)))?.to_bytes();
+    Ok((status, body))
 }
 
 /// A WebSocket (or any HTTP/1.1 upgrade): send the handshake on a fresh

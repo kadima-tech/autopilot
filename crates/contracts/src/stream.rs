@@ -77,6 +77,11 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     Value::Object(message)
 }
 
+/// `{ kind: "chat", surface, id }`: one chat changed without a new row (`ChatEngine.changed`).
+pub fn chat_hint(surface: &str, id: &str) -> Value {
+    json!({ "kind": "chat", "surface": surface, "id": id })
+}
+
 /// What the worker hub does about one runtime after this server decided about it.
 #[contract(rename_all = "kebab-case")]
 pub enum RuntimeControlAction {
@@ -120,6 +125,13 @@ pub fn ticket_access(project_id: &str) -> Value {
     json!({ "kind": "ticket-access", "projectId": project_id })
 }
 
+/// The Rust plugin host reloaded the plugins in effect
+/// (`AUTOPILOT_PLUGIN_HOST=rust`): the TypeScript API reloads its copy of
+/// their registries for the callers still in that process.
+pub fn plugins_changed() -> Value {
+    json!({ "kind": "plugins-changed" })
+}
+
 /// A notification's payload as the listener reads it (`readBridgedMessage`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgedMessage {
@@ -127,6 +139,8 @@ pub enum BridgedMessage {
     RuntimeControl(Value),
     /// For the planning service, never for clients.
     TicketAccess { project_id: String },
+    /// For the TypeScript API's copy of the plugin registries, never for clients.
+    PluginsChanged,
     /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
     /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
@@ -178,6 +192,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
             Some(BridgedMessage::RuntimeControl(normalised))
         }
         Some("ticket-access") => id(message, "projectId").map(|project_id| BridgedMessage::TicketAccess { project_id }),
+        Some("plugins-changed") => Some(BridgedMessage::PluginsChanged),
         Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
         Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
         Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
@@ -190,7 +205,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
                 return Some(BridgedMessage::ChatRow(seq));
             }
             let (surface, id) = (text(message, "surface")?, text(message, "id")?);
-            Some(BridgedMessage::Publish(json!({ "kind": "chat", "surface": surface, "id": id })))
+            Some(BridgedMessage::Publish(chat_hint(surface, id)))
         }
         Some(kind) if STREAM_HINT_KINDS.contains(&kind) => Some(BridgedMessage::Publish(value.clone())),
         _ => None,
@@ -276,6 +291,7 @@ mod tests {
             Some(BridgedMessage::Publish(json!({ "kind": "planning", "projectId": "p1", "conversationId": "c1" })))
         );
         assert_eq!(read_bridged_message(r#"{"kind":"ticket-access","projectId":"p1"}"#), Some(BridgedMessage::TicketAccess { project_id: "p1".into() }));
+        assert_eq!(read_bridged_message(&plugins_changed().to_string()), Some(BridgedMessage::PluginsChanged));
         assert_eq!(
             read_bridged_message(r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r","x":1}"#),
             Some(BridgedMessage::RuntimeControl(runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "r")))))

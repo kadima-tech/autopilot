@@ -1,11 +1,15 @@
-//! The credential broker as Settings drives it: the read (accounts, each
-//! subscription harness's readiness and the broker's public key), connecting,
-//! reconnecting and revoking an account, recording live billing evidence, and
-//! sealing the vault key to the broker, and swapping its tokens in a vault
-//! rotation. Never a token or ciphertext in an
-//! answer. Minting, refreshing and billing resolution are still the
-//! TypeScript API's (`apps/api/src/domain/credential-broker.ts`): they spend
-//! the vendor refresh token over the network.
+//! The credential broker: the Settings read (accounts, each subscription
+//! harness's readiness and the broker's public key), connecting,
+//! reconnecting and revoking an account, recording live billing evidence,
+//! sealing the vault key to the broker, swapping its tokens in a vault
+//! rotation, and minting (`POST /api/broker/mint`): a lease's capability is
+//! checked, and the vendor's single-use refresh token is spent under a
+//! durable refresh lease with crash recovery and the access-token cache.
+//! Never a refresh token or ciphertext in an answer. The TypeScript API keeps
+//! its copy of the mint path (`mintFor` in `credential-broker.ts`) for
+//! `mintUsageToken`, which its worker hub calls over a runtime's socket, and
+//! billing resolution for grants; both share these rows and the refresh
+//! lease, so the two processes never spend one lineage at once.
 
 use autopilot_contracts::credential_broker::{
     broker_provider_defaults, is_subscription_harness, reconnect_instruction, reconnect_reason_label, subscription_harness_name,
@@ -27,18 +31,26 @@ use crate::domain::vault::INSTALL_VAULT_ID;
 use crate::plugins::refresh_harness_registry;
 use crate::stream;
 
+mod mint;
+pub use mint::{mint_broker_token, MintRefusal, Minted};
+
 /// The single sealed vault-key row.
 const BROKER_VAULT_ROW: &str = "broker_install";
 
 const ACCOUNT_COLUMNS: &str = "id, profile_id, harness_id, display_name, account_id, plan_type, status, status_reason, billing_evidence,
     access_expires_at, last_refresh_at, last_mint_at, revoked_at, created_at, updated_at";
 
-/// The broker's public key, or `None` when the install has not configured
-/// `AUTOPILOT_BROKER_SECRET_KEY` (or `_FILE`) as a 32-byte base64url key.
-fn broker_public_key() -> Option<String> {
+/// The X25519 secret that opens the sealed vault key: `AUTOPILOT_BROKER_SECRET_KEY`
+/// (or `_FILE`) as a 32-byte base64url key, never a database column.
+fn broker_secret_key() -> Option<String> {
     let secret = auth::secret(&|name| std::env::var(name).ok(), "AUTOPILOT_BROKER_SECRET_KEY").ok().flatten()?;
     let shaped = secret.len() == 43 && secret.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    shaped.then(|| sealed_box_public_key_for(&secret).ok()).flatten()
+    shaped.then_some(secret)
+}
+
+/// The broker's public key, or `None` when the install has not configured a broker.
+fn broker_public_key() -> Option<String> {
+    sealed_box_public_key_for(&broker_secret_key()?).ok()
 }
 
 fn account_view(row: &PgRow) -> sqlx::Result<BrokerAccountView> {

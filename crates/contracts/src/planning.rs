@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::commands::DiscoveryPackageInput;
+use crate::discovery::DiscoveryPackageInput;
 use crate::domain::{InitialTaskStatus, ProjectNoteStatus, ProjectTaskStatus, Risk};
 use crate::events::DiscoveryDecisionKind;
 use crate::schema::{Issue, PathSegment};

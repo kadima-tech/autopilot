@@ -3,12 +3,15 @@
 
 mod access_grants;
 mod agent_tools;
+mod app_update;
 mod attachments;
 mod broker;
+mod chat;
 mod client_devices;
 mod commands;
 mod debug;
 mod design;
+mod desktop;
 mod diffs;
 mod git;
 mod harnesses;
@@ -22,15 +25,18 @@ mod project_notes;
 mod project_tasks;
 mod project_workflow;
 mod projects;
+mod providers;
 mod references;
 mod routing;
 mod runtimes;
 mod settings;
 mod stages;
 mod stream;
+mod terminals;
 mod tools;
 mod usage;
 mod vault;
+mod verify;
 mod worker;
 mod workspace;
 mod workstreams;
@@ -44,12 +50,15 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(access_grants::routes())
         .merge(agent_tools::routes())
+        .merge(app_update::routes())
         .merge(attachments::routes())
         .merge(broker::routes())
+        .merge(chat::routes())
         .merge(client_devices::routes())
         .merge(commands::routes())
         .merge(debug::routes())
         .merge(design::routes())
+        .merge(desktop::routes())
         .merge(diffs::routes())
         .merge(git::routes())
         .merge(harnesses::routes())
@@ -68,9 +77,11 @@ pub fn router() -> Router<AppState> {
         .merge(runtimes::routes())
         .merge(settings::routes())
         .merge(stages::routes())
+        .merge(terminals::routes())
         .merge(tools::routes())
         .merge(usage::routes())
         .merge(vault::routes())
+        .merge(verify::routes())
         .merge(workspace::routes())
         .merge(workstreams::routes())
         .merge(worker::link_routes())
@@ -81,6 +92,15 @@ pub fn stream(mode: StreamMode) -> Router<AppState> {
     match mode {
         StreamMode::Rust => stream::routes(),
         StreamMode::TypeScript => Router::new(),
+    }
+}
+
+/// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
+pub fn plugin_host(hosted: bool) -> Router<AppState> {
+    if hosted {
+        providers::routes()
+    } else {
+        Router::new()
     }
 }
 

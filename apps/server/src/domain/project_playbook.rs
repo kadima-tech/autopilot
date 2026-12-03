@@ -1,7 +1,10 @@
-//! An agent's playbook entry (`autopilot playbook set`). Port of
-//! `recordPlaybookEntry` in `apps/api/src/domain/project-playbook.ts`, which
-//! keeps the rest of the playbook (reading it into a run's brief, keeping the
-//! agent marks on an operator's save, the Verify commands).
+//! A project's playbook: reading it (`projectPlaybook`, for the Verify steps)
+//! and an agent's entry (`autopilot playbook set`, `recordPlaybookEntry`).
+//! Port of those two in `apps/api/src/domain/project-playbook.ts`, which keeps
+//! the rest (reading it into a run's brief, keeping the agent marks on an
+//! operator's save, the reviewer's Verify command).
+
+use std::collections::HashMap;
 
 use autopilot_contracts::js;
 use serde_json::{json, Map, Value};
@@ -11,6 +14,33 @@ const RECORDED_KEY: &str = "recorded";
 const PLAYBOOK_COMMAND_FIELDS: &[&str] = &["toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture"];
 const MAX_RECORDED_COMMAND: usize = 2_000;
 const MAX_RECORDED_NOTE: usize = 1_000;
+const FIELDS: &[&str] = &[
+    "toolchains", "setup", "run", "runFake", "runReal", "build", "test", "capture", "captureFallback", "captureSurface", "captureRoute", "rules",
+];
+const MAX_FIELD: usize = 20_000;
+
+/// `projectPlaybook`: each entry the configuration sets, trimmed and capped; a blank one is absent.
+pub fn project_playbook(configuration: &Value) -> HashMap<&'static str, String> {
+    let parsed;
+    let value = match configuration {
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value) => {
+                parsed = value;
+                &parsed
+            }
+            Err(_) => return HashMap::new(),
+        },
+        other => other,
+    };
+    let Some(raw) = value.get(PLAYBOOK_KEY).and_then(Value::as_object) else { return HashMap::new() };
+    FIELDS
+        .iter()
+        .filter_map(|field| {
+            let text = js::trim(raw.get(*field)?.as_str()?);
+            (!text.is_empty()).then(|| (*field, js::truncate(text, MAX_FIELD)))
+        })
+        .collect()
+}
 
 pub struct RecordSource<'a> {
     pub run_id: &'a str,
@@ -87,5 +117,14 @@ mod tests {
         assert_eq!(refused(json!({ "field": "rules", "command": "x" })), "Unknown playbook entry \"rules\". An agent can record: toolchains, setup, run, runFake, runReal, build, test, capture.");
         assert_eq!(refused(json!({ "field": "capture", "command": "shot" })), "A capture command must contain {out}, the PNG it writes ({route} is the screen to show).");
         assert_eq!(refused(json!({ "field": "run" })), "Give the command to record (--command).");
+    }
+
+    #[test]
+    fn the_playbook_is_read_trimmed_and_blank_entries_are_absent() {
+        let read = project_playbook(&json!({ "playbook": { "test": "  pnpm test ", "run": "  ", "build": 3, "other": "x" } }));
+        assert_eq!(read, HashMap::from([("test", "pnpm test".to_string())]));
+        assert_eq!(project_playbook(&json!("{\"playbook\":{\"run\":\"go\"}}")).get("run").map(String::as_str), Some("go"));
+        assert!(project_playbook(&json!({ "playbook": ["run"] })).is_empty());
+        assert!(project_playbook(&json!("not json")).is_empty());
     }
 }

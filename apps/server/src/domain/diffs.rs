@@ -1,15 +1,13 @@
 //! `GET /api/workstreams/:id/diff` and `GET /api/runs/:id/diff`, ported from
-//! `apps/api/src/routes.ts` for the answers the mirror and the checkouts on
-//! this disk give as they are.
+//! `apps/api/src/routes.ts`, including the mirror writes a read makes first
+//! (`repo_manager::Mirrors`).
 //!
-//! The TypeScript handlers stay for the rest, and a request that needs one of
-//! them is forwarded before anything is written: a `forge` workstream (the
-//! forge plugin's comparison), a linked change request's own diff (the forge
-//! plugin), and every step that writes the mirror (cloning it, rewriting its
-//! config, fetching a branch or a base: the TypeScript `RepoManager`
-//! serialises those per mirror in its memory and fetches with the forge's
-//! credentials). Reads that fail unexpectedly are forwarded too, so the
-//! TypeScript handler gives its own answer.
+//! The TypeScript handlers stay for what needs the forge plugin, and such a
+//! request is forwarded: a `forge` workstream (the forge's comparison), a
+//! linked change request's own diff, and a fetch or clone from a forge's
+//! remote while the TypeScript API is not linked to lend its credential. A
+//! mirror write made before the forward is one the TypeScript handler would
+//! repeat as a no-op.
 
 use std::path::{Path, PathBuf};
 
@@ -19,9 +17,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
 
 use crate::domain::repo_manager::{
-    diff, diff_numstat, diff_numstat_worktree, diff_worktree, has_ref, home_path, is_ancestor, is_repository, log_range,
-    merge_base, mirror_config_current, mirror_path, rev_parse, DiffResult, NumstatEntry,
+    diff, diff_numstat, diff_numstat_worktree, diff_worktree, has_ref, home_path, is_ancestor, log_range, merge_base, rev_parse,
+    DiffResult, Mirrors, NumstatEntry, WriteError, GIT_NETWORK_TIMEOUT_MS,
 };
+use crate::domain::worker_hub::WorkerHub;
 
 pub enum DiffAnswer {
     Json(StatusCode, Value),
@@ -115,8 +114,26 @@ async fn mirror_payload(repo: &Path, base: &str, head: &str, base_json: Value, h
     Ok(read_payload(diff, numstat, commits, base_json, head_json))
 }
 
+/// Whether `readChangeRequestDiff` would ask the forge plugin: a remote and a linked change request.
+fn reads_change_request(ws: &PgRow, remote: &Option<String>) -> bool {
+    remote.is_some()
+        && (ws.try_get::<Option<i32>, _>("pr_number").ok().flatten().is_some()
+            || truthy(ws, "pr_url").is_some()
+            || ws.try_get::<Option<Value>, _>("pr_status").ok().flatten().is_some_and(|status| !status.is_null()))
+}
+
+/// A best-effort write, as the TypeScript handler's `.catch(() => undefined)`, unless only it can make it.
+macro_rules! unless_unlinked {
+    ($write:expr) => {
+        match $write {
+            Err(WriteError::Unlinked) => return Ok(DiffAnswer::Forward),
+            other => other,
+        }
+    };
+}
+
 /// The workstream's changes, from the fork point its branch recorded once merged.
-pub async fn workstream_diff(db: &PgPool, data_dir: &Path, id: &str) -> Result<DiffAnswer, sqlx::Error> {
+pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHub>, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(ws) = row(db, "workstreams", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown workstream" })));
     };
@@ -148,15 +165,27 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, id: &str) -> Result<D
 
     let remote = truthy(&repo, "remote_url");
     let local_source = truthy(&repo, "source_path").filter(|path| Path::new(path).exists());
-    let mirror = mirror_path(data_dir, &repo_id);
-    if local_source.is_some() || !is_repository(&mirror).await || !mirror_config_current(&mirror).await {
-        return Ok(DiffAnswer::Forward);
-    }
+    let source = local_source.clone().or_else(|| remote.clone());
+    let mirrors = Mirrors { db, data_dir, hub, network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
+    let mirror = match mirrors.prepare_mirror(&repo_id, local_source.as_deref(), remote.as_deref()).await {
+        Ok(mirror) => mirror,
+        Err(WriteError::Unlinked) => return Ok(DiffAnswer::Forward),
+        Err(WriteError::Failed(message)) => {
+            return answer(unavailable_diff(&format!("Could not prepare the repository mirror: {message}"), &base, &head));
+        }
+    };
 
     let no_change_request = "This workstream has no linked change request.";
     let branch_ref = format!("refs/heads/{head}");
+    if let Some(local_source) = &local_source {
+        let _ = unless_unlinked!(mirrors.fetch_branch(&mirror, local_source, &head).await);
+    } else if let Some(source) = &source {
+        if !has_ref(&mirror, &branch_ref).await {
+            let _ = unless_unlinked!(mirrors.fetch_branch(&mirror, source, &head).await);
+        }
+    }
     if !has_ref(&mirror, &branch_ref).await {
-        if remote.is_some() {
+        if reads_change_request(&ws, &remote) {
             return Ok(DiffAnswer::Forward);
         }
         return answer(unavailable_diff(&format!("The branch {head} is not available locally yet. {no_change_request}"), &base, &head));
@@ -167,8 +196,10 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, id: &str) -> Result<D
         let tracking = format!("refs/remotes/origin/{base}");
         if has_ref(&mirror, &tracking).await {
             base_ref = tracking;
-        } else if remote.is_some() {
-            return Ok(DiffAnswer::Forward);
+        } else if let Some(remote) = &remote {
+            if let Ok((_, fetched)) = unless_unlinked!(mirrors.fetch_base(&mirror, remote, &base).await) {
+                base_ref = fetched;
+            }
         }
     }
     if !has_ref(&mirror, &base_ref).await {
@@ -189,7 +220,7 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, id: &str) -> Result<D
         if text(&ws, "status").as_deref() != Some("done") {
             return answer(empty_diff("No changes on this branch.", &base, &head));
         }
-        if remote.is_some() {
+        if reads_change_request(&ws, &remote) {
             return Ok(DiffAnswer::Forward);
         }
         return answer(unavailable_diff(

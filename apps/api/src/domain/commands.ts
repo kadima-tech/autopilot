@@ -22,18 +22,11 @@ import {
   changeRequestNumber,
   changeRequestReadiness,
   emptyHarnessModelCatalog,
-  githubApprovalReach,
-  githubPlatformMessage,
   projectHarnessAccount,
   projectAutoApprovesTools,
   projectHarnessPolicy,
   refinementTicketObjective,
   routingSampleFromTask,
-  toolApprovalAllowed,
-  toolApprovalReach,
-  toolApprovalSubject,
-  toolDenialMessage,
-  type ToolApprovalDecision,
   type AttachmentRef,
   type ChangeRequestStatus,
   type ChatRef,
@@ -52,7 +45,7 @@ import type { CommandPayload, CommandPayloadInput } from "@autopilot/contracts/c
 import { ticketApplication } from "./applications";
 import type { Db } from "../db";
 import { toIso } from "../db";
-import { activeRunRefusal, countActiveRuns, type AppUpdater } from "./app-update";
+import type { AppUpdater } from "./app-update";
 import { cleanFollowUps, DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, isAccessApprovalAction, isInvestigateApprovalAction, keepProjectWorkflow } from "@autopilot/contracts";
 import { precheckAccessApproval, resolveAccessApproval } from "./access-grants";
 import { effectiveConfiguration, loadHarnessFallbackOrder, saveAppSettings } from "./app-settings";
@@ -159,17 +152,12 @@ import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesig
 import {
   decideDiscovery,
   chooseDiscoveryOption,
-  discoveryAccessRequest,
-  discoveryAccessWaiting,
   discoveryChoiceAnswer,
-  discoveryChoiceRequest,
-  discoveryChoiceWaiting,
   discoveryFromRow,
   accessRequestLine,
   discoveryStartBlock,
   noteAccessRequest,
   proveReproduction,
-  recordDiscovery,
   reopenDiscovery,
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
@@ -211,7 +199,6 @@ import { imagesFromEvents } from "./run-images";
 import { getProvider, parseRepoSlug, providerForRemote, sealedForgeAccess, type RepositoryChoice } from "./providers";
 import { isLocalPath, localPathRefusal, removeVaultFile, saveLocalSource, saveVaultFile } from "./project-vault";
 import { checkToolAccess, leaseHasPinnedTools } from "./tools";
-import { toolApprovalPolicy } from "./tool-approval-policy";
 import { baseRefFor, forgeRefused, GitTimeoutError, type RepoManager } from "./repo-manager";
 import { noteForgeAuthFailure } from "./forge-auth";
 import { failUnleasedRun } from "./chat/sources/workstream";
@@ -409,17 +396,6 @@ async function insertRepository(db: Db, repo: Row): Promise<void> {
   if (repo.local_checkout) await saveLocalSource(db, String(repo.id), repo.local_checkout);
 }
 
-/** The run asking for a tool approval and where its conversation is: a workstream, or a design review. */
-interface ToolApprovalRequester {
-  runId: string;
-  projectId: string;
-  workstreamId: string | null;
-  reviewId: string | null;
-  taskId: string | null;
-  /** A PM, breakout or canvas agent's conversation, which has neither a workstream nor a review. */
-  chat?: ApprovalChat | null;
-}
-
 /** A planning conversation's chat, where its turns' tool approvals are shown and decided. */
 type ApprovalChatSurface = (typeof PLANNING_SURFACES)[number];
 
@@ -493,7 +469,7 @@ export class CommandService {
 
   private hub: RuntimeSink | null = null;
   /** The Verify step running for each workstream, as its panel polls it. */
-  readonly verifyActivity = new VerifyActivity();
+  readonly verifyActivity: VerifyActivity;
   private designExecution: DesignStageExecution = {};
   /** Transport/env overrides for the Jev client; tests inject a fake fetch. */
   private routingDeps: JevDeps = {};
@@ -590,6 +566,7 @@ export class CommandService {
     private repos: RepoManager,
     private updates: AppUpdater,
   ) {
+    this.verifyActivity = new VerifyActivity(db);
     this.investigations = new Investigations(db, store, () => {
       const hub = this.hub as (RuntimeSink & Partial<InvestigateHub>) | null;
       return hub && typeof hub.investigateExec === "function" ? (hub as unknown as InvestigateHub) : null;
@@ -1027,8 +1004,6 @@ export class CommandService {
         }
         case "app.settings.update":
           return await this.saveSettings(input.payload);
-        case "app.update":
-          return await this.applyAppUpdate();
         case "plugin.install": {
           // With a runtime, the source is fetched first so the stored manifest
           // is the one the code at that revision carries.
@@ -1256,51 +1231,6 @@ export class CommandService {
     return { ok: true, lease, run, ws };
   }
 
-  /**
-   * Who a run token belongs to when a harness asks for a tool approval: an
-   * engineering run on its workstream, a design turn on its review, or a PM,
-   * breakout or canvas turn on its conversation (the token is on the turn).
-   * All read the same project policy and the same `approvals` rows; only where
-   * the card is shown differs.
-   */
-  private async toolApprovalRequester(
-    rawToken: string | undefined,
-    finishedError: string,
-  ): Promise<{ ok: true; requester: ToolApprovalRequester } | { ok: false; error: string }> {
-    const access = await this.activeRunForToken(rawToken, finishedError);
-    if (access.ok) {
-      const { run, ws } = access;
-      return {
-        ok: true,
-        requester: { runId: String(run.id), projectId: String(ws.project_id), workstreamId: String(ws.id), reviewId: null, taskId: run.task_id ?? null },
-      };
-    }
-    const token = String(rawToken ?? "").trim();
-    const turn = token
-      ? await this.db.one<Row>(
-          `select t.id, t.chat_id, t.surface, t.status, coalesce(r.project_id, c.project_id) as project_id from chat_turns t
-             left join design_reviews r on t.surface = 'design' and r.id = t.chat_id
-             left join planning_conversations c on t.surface <> 'design' and c.id = t.chat_id
-            where (t.surface = 'design' or t.surface = any($2::text[])) and t.token = $1 and coalesce(r.project_id, c.project_id) is not null
-            order by t.created_at desc limit 1`,
-          [token, PLANNING_SURFACES],
-        )
-      : null;
-    if (!turn) return access;
-    if (turn.status !== "running") return { ok: false, error: finishedError };
-    const projectId = String(turn.project_id);
-    if (isApprovalChatSurface(turn.surface)) {
-      return {
-        ok: true,
-        requester: { runId: String(turn.id), projectId, workstreamId: null, reviewId: null, taskId: null, chat: { surface: turn.surface, id: String(turn.chat_id), projectId } },
-      };
-    }
-    return {
-      ok: true,
-      requester: { runId: String(turn.id), projectId, workstreamId: null, reviewId: String(turn.chat_id), taskId: null },
-    };
-  }
-
   /** Record approval events where the asking run's conversation is: its workstream, its design review, or its canvas chat. */
   private async appendApprovalEvents(
     where: { workstreamId: string | null; reviewId: string | null; runId: string | null; chat?: ApprovalChat | null },
@@ -1323,129 +1253,6 @@ export class CommandService {
       await this.store.appendChat({ surface: "design", id: where.reviewId }, where.runId, event.type, event.payload as Record<string, unknown>, { actorId });
     }
     this.store.publish({ kind: "design" });
-  }
-
-  /**
-   * A harness asks whether it may run a tool call (a shell command, a fetch).
-   *
-   * Calls covered by the project's policy (`toolApprovalPolicy`: the default
-   * rules, the operator's playbook commands and "always allow"), and every call
-   * in a project that auto-approves, are allowed at once. Anything else becomes
-   * a `tool` approval the user decides in the app; the harness hook polls
-   * `toolApprovalStatus` meanwhile.
-   *
-   * A rule is decided once per run: a call whose rule is already waiting shares
-   * that approval, one the user approved in this run is allowed, and one they
-   * denied is answered again without a new card, naming the missing grant.
-   *
-   * An intercepted GitHub operation (`GITHUB_INTERCEPTS`) is decided before
-   * any of that: a platform-tracked one is refused with the platform's way to
-   * do it, and an approval-gated one always asks, whatever auto-approve and
-   * the project's rules say.
-   */
-  async requestToolApproval(input: {
-    token?: string;
-    tool?: unknown;
-    input?: unknown;
-  }): Promise<CommandResult> {
-    const access = await this.toolApprovalRequester(input.token, "The run has already finished; it cannot run tools");
-    if (!access.ok) return access;
-    const { requester } = access;
-
-    const tool = typeof input.tool === "string" ? input.tool.trim().slice(0, 120) : "";
-    if (!tool) return { ok: false, error: "A tool name is required" };
-    const toolInput =
-      input.input && typeof input.input === "object" && !Array.isArray(input.input)
-        ? (input.input as Record<string, unknown>)
-        : {};
-    const subject = toolApprovalSubject(tool, toolInput);
-    const allow = { ok: true, result: { decision: "allow" satisfies ToolApprovalDecision } } as const;
-
-    if (subject.intercept?.handling === "platform") {
-      return {
-        ok: true,
-        result: { decision: "deny" satisfies ToolApprovalDecision, message: githubPlatformMessage(subject.intercept) },
-      };
-    }
-    if (subject.intercept?.handling === "approval") {
-      return this.askToolApproval(
-        requester,
-        { tool, rule: null, input: toolInput, alwaysAsk: true, operation: subject.intercept.operation },
-        subject.summary,
-        `${subject.detail}\n\n${githubApprovalReach(subject.intercept)}`,
-      );
-    }
-
-    const project = await this.db.one<Row>(`select configuration from projects where id = $1`, [requester.projectId]);
-    const policy = await toolApprovalPolicy(this.db, requester.projectId, await effectiveConfiguration(this.db, project?.configuration));
-    if (policy.autoApprove) return allow;
-    if (toolApprovalAllowed(subject, policy.rules.map((entry) => entry.rule))) return allow;
-
-    if (subject.rule) {
-      // A call auto-approve released was never the user's decision, so it
-      // stops holding once auto-approve is off.
-      const earlier = await this.db.one<Row>(
-        `select id, status, note from approvals
-          where run_id = $1 and action = 'tool' and scope->>'rule' = $2
-            and not (status = 'approved' and note is not distinct from $3)
-          order by (status = 'pending') desc, requested_at desc limit 1`,
-        [requester.runId, subject.rule, AUTO_APPROVED_NOTE],
-      );
-      if (earlier?.status === "pending") {
-        return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId: String(earlier.id) } };
-      }
-      if (earlier?.status === "approved") return allow;
-      if (earlier?.status === "denied") {
-        return {
-          ok: true,
-          result: {
-            decision: "deny" satisfies ToolApprovalDecision,
-            message: toolDenialMessage(subject.rule, { note: earlier.note, repeated: true }),
-          },
-        };
-      }
-    }
-
-    return this.askToolApproval(
-      requester,
-      { tool, rule: subject.rule, input: toolInput },
-      subject.summary,
-      `${subject.detail}\n\n${toolApprovalReach(subject.rule)}`,
-    );
-  }
-
-  /** Record a pending `tool` approval and tell the workstream; the harness hook polls its status. */
-  private async askToolApproval(
-    requester: ToolApprovalRequester,
-    scope: Record<string, unknown>,
-    title: string,
-    detail: string,
-  ): Promise<CommandResult> {
-    const approvalId = newId("apv");
-    await this.db.rows(
-      `insert into approvals (id, workstream_id, review_id, task_id, run_id, action, scope, status)
-       values ($1,$2,$3,$4,$5,'tool',$6::jsonb,'pending')`,
-      [approvalId, requester.workstreamId, requester.reviewId, requester.taskId, requester.runId, JSON.stringify(requester.chat ? { ...scope, chat: requester.chat } : scope)],
-    );
-    await this.appendApprovalEvents(
-      requester,
-      [
-        {
-          type: "approval.requested",
-          payload: {
-            approvalId,
-            runId: requester.runId,
-            action: "tool",
-            title,
-            detail,
-            severity: "normal",
-            scope,
-          },
-        },
-      ],
-      "worker",
-    );
-    return { ok: true, result: { decision: "pending" satisfies ToolApprovalDecision, approvalId } };
   }
 
   /**
@@ -1568,21 +1375,6 @@ export class CommandService {
     this.boardChanged();
   }
 
-  /** The decision on a tool approval, for the harness hook that is waiting on it. */
-  async toolApprovalStatus(input: { token?: string; approvalId?: string }): Promise<CommandResult> {
-    const access = await this.toolApprovalRequester(input.token, "The run has already finished");
-    if (!access.ok) return access;
-    const approval = await this.db.one<Row>(
-      `select status, note, scope->>'rule' as rule from approvals where id = $1 and run_id = $2 and action = 'tool'`,
-      [String(input.approvalId ?? ""), access.requester.runId],
-    );
-    if (!approval) return { ok: false, error: "Unknown approval" };
-    const decision: ToolApprovalDecision =
-      approval.status === "approved" ? "allow" : approval.status === "denied" ? "deny" : "pending";
-    const message = decision === "deny" ? toolDenialMessage(approval.rule ?? null, { note: approval.note }) : undefined;
-    return { ok: true, result: { decision, note: approval.note ?? undefined, ...(message ? { message } : {}) } };
-  }
-
   /**
    * A run-scoped tool call is allowed only while the shared library still
    * grants it. The version is the lease pin, but revocation is live: taking
@@ -1591,82 +1383,6 @@ export class CommandService {
    * Leases created before the library have no pinned rows; they keep the old
    * token-only behaviour so an in-flight run is not cut off by an upgrade.
    */
-  /**
-   * The engineering agent's discovery record (`autopilot discovery record`).
-   *
-   * It lands on the ticket and in the run's conversation. A split leaves the
-   * ticket waiting on the user and the agent is told to stop; the
-   * pull-request tool refuses while the decision is open. A block asks the
-   * user for the access it names, and options ask them to choose an
-   * approach: either opens an approval on the run and answers "pending", and
-   * the agent's command waits on `discoveryAccessStatus` with the run still
-   * open.
-   */
-  async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "discovery.record", String(ws.project_id));
-    if (denied) return denied;
-    // A run that can request access must have asked before it records a block.
-    const canAsk = !(await this.verifyRunToolAccess(lease, "investigate", String(ws.project_id)));
-    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input, { canAsk });
-    if (!recorded.ok) return { ok: false, error: recorded.error };
-    const projectTaskId = String(ws.project_task_id);
-    const events: EventInput[] = [];
-    let approvalId: string | null = null;
-    const asks =
-      recorded.discovery.status === "blocked"
-        ? { action: DISCOVERY_ACCESS_ACTION, request: discoveryAccessRequest(projectTaskId, recorded.discovery), waiting: discoveryAccessWaiting }
-        : recorded.discovery.status === "options_proposed"
-          ? { action: DISCOVERY_CHOICE_ACTION, request: discoveryChoiceRequest(projectTaskId, recorded.discovery), waiting: discoveryChoiceWaiting }
-          : null;
-    if (asks) {
-      approvalId = newId("apv");
-      const { request } = asks;
-      await this.db.rows(
-        `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
-         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
-        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), asks.action, JSON.stringify(request.scope)],
-      );
-      events.push({
-        type: "approval.requested",
-        payload: {
-          approvalId,
-          runId: String(run.id),
-          action: asks.action,
-          title: request.title,
-          detail: request.detail,
-          severity: "normal",
-          scope: request.scope,
-        },
-      });
-    }
-    events.unshift({
-      type: "discovery.recorded",
-      payload: {
-        projectTaskId,
-        status: recorded.discovery.status,
-        message: recorded.message,
-        ...(approvalId ? { approvalId } : {}),
-      },
-    });
-    await this.store.append(String(ws.id), events, "worker");
-    this.boardChanged();
-    if (approvalId && asks) {
-      return {
-        ok: true,
-        result: {
-          status: recorded.discovery.status,
-          decision: "pending",
-          approvalId,
-          message: `${recorded.next} ${asks.waiting(approvalId)}`,
-        },
-      };
-    }
-    return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
-  }
-
   /**
    * The user chose among discovery's options (or wrote their own approach).
    * The choice settles discovery on the ticket; while the run waits, its
@@ -2091,10 +1807,10 @@ export class CommandService {
       [payload.workstreamId],
     );
     if (live) return refused("skipped", "An agent is working on this right now. Verify runs once its run ends.");
-    if (!this.verifyActivity.begin(payload.workstreamId, payload.action)) {
+    if (!(await this.verifyActivity.begin(payload.workstreamId, payload.action))) {
       return refused("skipped", "A Verify step is already running for this work. Wait for it to finish.");
     }
-    let release = () => undefined as void;
+    let release: () => Promise<void> = async () => undefined;
     try {
       const request = await loadCheckoutRequest(this.db, this.repos, payload.workstreamId);
       if (!request) return { ok: false, error: "Unknown workstream" };
@@ -2109,13 +1825,13 @@ export class CommandService {
       release = plan.release;
       const runtime = { runtimeId: plan.runtimeId, runtimeName: plan.runtimeName };
       if (plan.checkout) {
-        this.verifyActivity.update(payload.workstreamId, {
+        await this.verifyActivity.update(payload.workstreamId, {
           state: "preparing",
           runtimeName: plan.runtimeName,
           detail: `Preparing a checkout on ${plan.runtimeName}`,
         });
       } else {
-        this.verifyActivity.update(payload.workstreamId, { runtimeName: plan.runtimeName });
+        await this.verifyActivity.update(payload.workstreamId, { runtimeName: plan.runtimeName });
       }
       const run = await this.db.one<Row>(
         `select id, workstream_id, runtime_id from runs where workstream_id = $1 order by created_at desc limit 1`,
@@ -2132,15 +1848,15 @@ export class CommandService {
         onProgress: (detail) => {
           // The last line names the prepared commit; the command runs after it.
           const prepared = /^Prepared /.test(detail);
-          this.verifyActivity.update(payload.workstreamId, { state: prepared ? "running" : "preparing", detail });
+          void this.verifyActivity.update(payload.workstreamId, { state: prepared ? "running" : "preparing", detail }).catch(() => undefined);
         },
       });
       const state = verifyStateOf(result, Boolean(plan.checkout));
       if (state !== "existing" && state !== "prepared") return refused(state, result.detail, runtime);
       return await this.keepVerifyResult(payload, run, result, state, runtime);
     } finally {
-      release();
-      this.verifyActivity.end(payload.workstreamId);
+      await release();
+      await this.verifyActivity.end(payload.workstreamId);
     }
   }
 
@@ -7147,23 +6863,6 @@ export class CommandService {
     const saved = await saveAppSettings(this.db, payload);
     if (!saved.ok) return { ok: false, error: saved.error ?? "Could not save settings" };
     return { ok: true, result: { settings: saved.settings } };
-  }
-
-  /** Update the running checkout, but never underneath active work. */
-  private async applyAppUpdate(): Promise<CommandResult> {
-    const refusal = activeRunRefusal(await countActiveRuns(this.db));
-    if (refusal) return { ok: false, error: refusal };
-
-    const applied = await this.updates.apply();
-    if (!applied.ok) return { ok: false, error: applied.error ?? "The update could not be applied" };
-    return {
-      ok: true,
-      result: {
-        shaBefore: applied.shaBefore,
-        shaAfter: applied.shaAfter,
-        restarted: applied.restarted,
-      },
-    };
   }
 
   /** A steering interrupt cancelled this run; its partial work is kept. */

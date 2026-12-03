@@ -21,7 +21,7 @@ async fn respond(state: AppState, request: Request, answer: Result<DiffAnswer, s
 }
 
 async fn workstream(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
-    let answer = workstream_diff(&state.db, &state.config.data_dir, &id).await;
+    let answer = workstream_diff(&state.db, &state.config.data_dir, state.hub.as_deref(), &id).await;
     respond(state, request, answer).await
 }
 

@@ -20,7 +20,7 @@ use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::store::{append_chat, append_workstream};
 use crate::domain::project_tasks::{self, TicketWrite};
 use crate::domain::{
-    app_settings, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, note_capture, project_mcps,
+    app_settings, app_update, chat, client_devices, configuration, design_review, design_tickets, harness_credentials, harness_profiles, initiatives, jev_routing, note_capture, project_mcps,
     project_vault, projects, workspace,
 };
 use crate::stream;
@@ -28,6 +28,7 @@ use crate::stream;
 /// The command types this server runs.
 pub const PORTED: &[&str] = &[
     "app.settings.update",
+    "app.update",
     "device.register",
     "layout.save",
     "layout.reset",
@@ -71,6 +72,9 @@ pub const PORTED: &[&str] = &[
     "project.assignRepository",
     "project.removeRepository",
     "project.repository.linkCheckout",
+    "chat.harness.select",
+    "chat.pending.update",
+    "chat.pending.remove",
 ];
 
 /// The writes after which connected workers need a fresh vault copy.
@@ -78,6 +82,12 @@ const PUSHES_VAULT: &[&str] = &["harness.vault.save", "harness.vault.rewrap", "h
 
 pub fn is_ported(kind: &str) -> bool {
     PORTED.contains(&kind)
+}
+
+/// Whether this server runs one request: a ported type, except a pending
+/// message switched to steer, which stops the running turn and delivers it.
+pub fn runs_here(kind: &str, payload: Option<&Value>) -> bool {
+    is_ported(kind) && !(kind == "chat.pending.update" && chat::update_steers(payload))
 }
 
 pub fn pushes_vault(kind: &str) -> bool {
@@ -99,6 +109,11 @@ fn answer(outcome: Result<Value, String>) -> Value {
         Ok(result) => done(result),
         Err(error) => refused(error),
     }
+}
+
+/// A chat engine outcome as `viaChat` answers it: a refusal keeps only its message.
+fn chat_answer(outcome: Result<Value, chat::ChatError>) -> Value {
+    answer(outcome.map_err(|error| error.message))
 }
 
 /// Commit a project MCP write, telling open clients the projects changed when it succeeded.
@@ -175,6 +190,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Ok(settings) => done(json!({ "settings": settings })),
             Err(error) => refused(error),
         },
+        CommandInput::AppUpdate(_) => answer(app_update::apply_app_update(db).await?),
         CommandInput::DeviceRegister(input) => answer(client_devices::register(db, input).await?.map(|device| json!({ "device": device }))),
         CommandInput::LayoutSave(input) => match workspace::save_layout(db, &input.layout, input.revision).await? {
             Ok(config) => done(json!({ "workspace": config })),
@@ -294,6 +310,9 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
         CommandInput::ProjectVaultFileRemove(input) => {
             answer(project_vault::remove_vault_file(db, input).await?.map(|()| json!({ "fileId": input.file_id })))
         }
+        CommandInput::ChatHarnessSelect(input) => chat_answer(chat::select_harness(db, input).await?),
+        CommandInput::ChatPendingUpdate(input) => chat_answer(chat::update_pending(db, input).await?),
+        CommandInput::ChatPendingRemove(input) => chat_answer(chat::remove_pending(db, input).await?),
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
 }
@@ -308,5 +327,13 @@ mod tests {
             assert!(CommandInput::TYPES.contains(kind), "{kind}");
         }
         assert!(!is_ported("task.create"));
+    }
+
+    #[test]
+    fn a_steering_pending_update_is_left_to_the_typescript_engine() {
+        assert!(runs_here("chat.pending.update", Some(&json!({ "mode": "queue" }))));
+        assert!(runs_here("chat.pending.update", None));
+        assert!(!runs_here("chat.pending.update", Some(&json!({ "mode": "steer" }))));
+        assert!(!runs_here("chat.send", None));
     }
 }

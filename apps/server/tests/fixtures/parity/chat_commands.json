@@ -1,0 +1,725 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": " codex ",
+        "model": "gpt-5",
+        "profileId": "prof_chat",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "planning"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "harness": {
+          "adapter": "codex",
+          "model": "gpt-5",
+          "profileId": "prof_chat"
+        }
+      }
+    }
+  },
+  {
+    "step": "announced after command 0",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "pconv_chat",
+        "kind": "chat",
+        "surface": "planning"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "model": "  ",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "planning"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "harness": {
+          "adapter": "claude",
+          "model": null,
+          "profileId": null
+        }
+      }
+    }
+  },
+  {
+    "step": "announced after command 1",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "pconv_chat",
+        "kind": "chat",
+        "surface": "planning"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "ref": {
+          "id": "head-of-product",
+          "surface": "supervisor"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "harness": {
+          "adapter": "claude",
+          "model": null,
+          "profileId": null
+        }
+      }
+    }
+  },
+  {
+    "step": "announced after command 2",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "head-of-product",
+        "kind": "chat",
+        "surface": "supervisor"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": null,
+        "ref": {
+          "id": "dreview_chat",
+          "surface": "design"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "harness": null
+      }
+    }
+  },
+  {
+    "step": "announced after command 3",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "dreview_chat",
+        "kind": "chat",
+        "surface": "design"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "breakout"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 400,
+    "response": {
+      "error": "Conversation not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 4",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "profileId": "prof_chat",
+        "ref": {
+          "id": "pconv_break",
+          "surface": "breakout"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 400,
+    "response": {
+      "error": "Choose the harness for this account.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 5",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 400,
+    "response": {
+      "error": "This chat keeps its harness; it cannot be chosen here.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 6",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "ref": {
+          "id": "nobody",
+          "surface": "supervisor"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 400,
+    "response": {
+      "error": "Supervisor not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 7",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "planning"
+        }
+      },
+      "type": "chat.harness.select"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 8",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_queue",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        },
+        "text": "  Also check logout, please  "
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "pending": {
+          "attachments": [],
+          "error": null,
+          "id": "pmsg_queue",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "pending",
+          "text": "Also check logout, please",
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "announced after command 9",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "ws_chat",
+        "kind": "chat",
+        "surface": "workstream"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_failed",
+        "mode": "queue",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        }
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "pending": {
+          "attachments": [
+            {
+              "id": "att_x",
+              "name": "a.png"
+            }
+          ],
+          "error": "Could not start",
+          "id": "pmsg_failed",
+          "mode": "queue",
+          "sentAt": "<generated>",
+          "status": "failed",
+          "text": "Retry this",
+          "updatedAt": "<generated>"
+        }
+      }
+    }
+  },
+  {
+    "step": "announced after command 10",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "ws_chat",
+        "kind": "chat",
+        "surface": "workstream"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_done",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        },
+        "text": "Too late"
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This message has already been delivered, so it can no longer be changed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 11",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_gone",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        },
+        "text": "Too late"
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This message was removed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 12",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_missing",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        },
+        "text": "Nobody"
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Pending message not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 13",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_plan",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        },
+        "text": "Wrong chat"
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This message was removed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 14",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_queue",
+        "ref": {
+          "id": "dreview_chat",
+          "surface": "design"
+        },
+        "text": "x"
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "This chat does not keep pending messages.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 15",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_queue",
+        "ref": {
+          "id": "ws_missing",
+          "surface": "workstream"
+        },
+        "text": "x"
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 16",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_queue",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        },
+        "text": "   "
+      },
+      "type": "chat.pending.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 17",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_plan",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "planning"
+        }
+      },
+      "type": "chat.pending.remove"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "id": "pmsg_plan",
+        "removed": true
+      }
+    }
+  },
+  {
+    "step": "announced after command 18",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "pconv_chat",
+        "kind": "chat",
+        "surface": "planning"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_plan",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "planning"
+        }
+      },
+      "type": "chat.pending.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "This message was removed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 19",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_text",
+        "ref": {
+          "id": "pconv_chat",
+          "surface": "canvas"
+        }
+      },
+      "type": "chat.pending.remove"
+    },
+    "status": 400,
+    "response": {
+      "error": "Conversation not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after command 20",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "id": "pmsg_text",
+        "ref": {
+          "id": "ws_chat",
+          "surface": "workstream"
+        }
+      },
+      "type": "chat.pending.remove"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "id": "pmsg_text",
+        "removed": true
+      }
+    }
+  },
+  {
+    "step": "announced after command 21",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "ws_chat",
+        "kind": "chat",
+        "surface": "workstream"
+      }
+    ]
+  },
+  {
+    "step": "the harness choices",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "chat_id": "pconv_chat",
+        "model": null,
+        "profile_id": null,
+        "surface": "planning"
+      },
+      {
+        "adapter": "claude",
+        "chat_id": "head-of-product",
+        "model": null,
+        "profile_id": null,
+        "surface": "supervisor"
+      }
+    ]
+  },
+  {
+    "step": "the pending messages",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "chat_id": "ws_chat",
+        "error": null,
+        "id": "pmsg_done",
+        "mode": "queue",
+        "status": "delivered",
+        "surface": "workstream",
+        "text": "Delivered already"
+      },
+      {
+        "chat_id": "ws_chat",
+        "error": "Could not start",
+        "id": "pmsg_failed",
+        "mode": "queue",
+        "status": "failed",
+        "surface": "workstream",
+        "text": "Retry this"
+      },
+      {
+        "chat_id": "ws_chat",
+        "error": null,
+        "id": "pmsg_gone",
+        "mode": "queue",
+        "status": "removed",
+        "surface": "workstream",
+        "text": "Removed already"
+      },
+      {
+        "chat_id": "pconv_chat",
+        "error": null,
+        "id": "pmsg_plan",
+        "mode": "queue",
+        "status": "removed",
+        "surface": "planning",
+        "text": "For the PM"
+      },
+      {
+        "chat_id": "ws_chat",
+        "error": null,
+        "id": "pmsg_queue",
+        "mode": "queue",
+        "status": "pending",
+        "surface": "workstream",
+        "text": "Also check logout, please"
+      },
+      {
+        "chat_id": "ws_chat",
+        "error": null,
+        "id": "pmsg_text",
+        "mode": "queue",
+        "status": "removed",
+        "surface": "workstream",
+        "text": "Third"
+      }
+    ]
+  }
+]

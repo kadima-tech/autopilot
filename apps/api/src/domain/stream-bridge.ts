@@ -27,9 +27,19 @@ import type { EventStore, StreamMessage } from "./store";
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
 
-export async function publishBridged(store: EventStore, payload: string, runtimeControl?: RuntimeControlHandler): Promise<boolean> {
+export async function publishBridged(
+  store: EventStore,
+  payload: string,
+  runtimeControl?: RuntimeControlHandler,
+  pluginsChanged?: () => Promise<void>,
+): Promise<boolean> {
   const message = readBridgedMessage(payload);
   if (!message) return false;
+  if (message.kind === "plugins-changed") {
+    if (!pluginsChanged) return false;
+    await pluginsChanged();
+    return true;
+  }
   if (message.kind === "runtime-control") {
     if (!runtimeControl) return false;
     await runtimeControl(message);
@@ -57,11 +67,16 @@ export function listenForBridgedMessages(
   url: string,
   store: EventStore,
   log: (message: string) => void = (message) => console.warn(message),
-): { stop(): void; onRuntimeControl(handler: RuntimeControlHandler, reconcile: () => Promise<void>): void } {
+): {
+  stop(): void;
+  onRuntimeControl(handler: RuntimeControlHandler, reconcile: () => Promise<void>): void;
+  onPluginsChanged(handler: () => Promise<void>): void;
+} {
   let stopped = false;
   // Set once the worker hub exists; a runtime decision before then has no live connection to act on.
   let runtimeControl: RuntimeControlHandler | undefined;
   let reconcileRuntimes: (() => Promise<void>) | undefined;
+  let pluginsChanged: (() => Promise<void>) | undefined;
   let client: pg.Client | null = null;
   let retry: NodeJS.Timeout | null = null;
   let delay = 500;
@@ -97,7 +112,7 @@ export function listenForBridgedMessages(
     next.on("notification", (notification) => {
       const payload = notification.payload;
       if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
-      enqueue(() => publishBridged(store, payload, runtimeControl));
+      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged));
     });
     next.on("error", (error) => reconnect(error.message));
     next.on("end", () => reconnect("the connection closed"));
@@ -125,6 +140,9 @@ export function listenForBridgedMessages(
       runtimeControl = handler;
       reconcileRuntimes = reconcile;
       if (client) enqueue(reconcile);
+    },
+    onPluginsChanged(handler) {
+      pluginsChanged = handler;
     },
     stop() {
       stopped = true;
@@ -166,12 +184,16 @@ function pointer(message: StreamMessage): Record<string, unknown> {
  * the order they were published, so a hint never overtakes the row it
  * follows; each is sent after the write it announces committed.
  */
-export function forwardToStream(db: Db, log: (message: string) => void = (message) => console.warn(message)): (message: StreamMessage) => void {
+export function forwardToStream(
+  db: Db,
+  log: (message: string) => void = (message) => console.warn(message),
+  channel: string = STREAM_API_NOTIFY_CHANNEL,
+): (message: StreamMessage) => void {
   let queue: Promise<unknown> = Promise.resolve();
   return (message) => {
     const payload = bridgedPayload(message);
     queue = queue
-      .then(() => db.one(`select pg_notify($1, $2)`, [STREAM_API_NOTIFY_CHANNEL, payload]))
+      .then(() => db.one(`select pg_notify($1, $2)`, [channel, payload]))
       .catch((error) => log(`[api] stream: could not announce a ${message.kind} message: ${error instanceof Error ? error.message : String(error)}`));
   };
 }
