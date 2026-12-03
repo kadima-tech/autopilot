@@ -20299,6 +20299,22 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "canvas"
+              },
+              "projectId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "projectId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "ready"
               }
             },
@@ -26214,8 +26230,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/propose": {
@@ -26392,8 +26408,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/read": {
@@ -26521,8 +26537,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write": {
@@ -26634,8 +26650,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write/{id}/authorize": {
@@ -26698,8 +26714,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write/{id}/complete": {
@@ -26774,8 +26790,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/access/write/{id}/status": {
@@ -26869,8 +26885,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/approval": {
@@ -27108,8 +27124,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/call/{key}": {
@@ -27809,8 +27825,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/forge-access": {
@@ -27928,8 +27944,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/investigate/{op}": {
@@ -28042,8 +28058,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/memory": {
@@ -28072,8 +28088,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/memory-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs"
       }
     },
     "/api/agent/tools/memory-candidate": {
@@ -28102,8 +28118,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/memory-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/memory.rs"
       }
     },
     "/api/agent/tools/open-change": {
@@ -28313,8 +28329,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/pr": {
@@ -28450,8 +28466,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/screenshot": {
@@ -28480,8 +28496,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/status": {
@@ -28594,8 +28610,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/app-releases/assets/{id}": {
@@ -32572,8 +32588,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/git-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/git.rs"
       },
       "post": {
         "summary": "Fetch from or push to a mirror over git smart HTTP",
@@ -32657,8 +32673,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/git-routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/git.rs"
       }
     },
     "/api/harnesses": {
@@ -40298,8 +40314,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/diffs.rs",
         "security": [
           {
             "operatorToken": []
@@ -40927,8 +40943,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/stream.rs",
         "security": [
           {
             "operatorToken": []
@@ -44117,8 +44133,8 @@
         "tags": [
           "Workstreams and runs"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/diffs.rs",
         "security": [
           {
             "operatorToken": []

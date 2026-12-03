@@ -40,7 +40,7 @@ export class DesignAgentService {
   constructor(private db: Db, private store: EventStore, private dataDir: string, private apiUrl?: string) {}
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
-  private changed() { this.store.bus.emit("message", { kind: "design" }); this.store.bus.emit("message", { kind: "board" }); }
+  private changed() { this.store.publish({ kind: "design" }); this.store.publish({ kind: "board" }); }
 
   private async enqueue(request: DesignStageRequest) {
     const review = await this.db.one<Row>(`select project_id from design_reviews where id=$1`, [request.reviewId]);

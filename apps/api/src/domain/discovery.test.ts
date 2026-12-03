@@ -5,7 +5,7 @@ import test from "node:test";
 import { parseCommand } from "@autopilot/contracts";
 import type { AppUpdater } from "./app-update";
 import { CommandService } from "./commands";
-import { discoveryFromRow, discoveryStartBlock, prepareDiscoveryRun } from "./discovery";
+import { discoveryChoiceAnswer, discoveryFromRow, discoveryStartBlock, prepareDiscoveryRun } from "./discovery";
 import { getProjectTaskView } from "./project-tasks";
 import { project } from "./projector";
 import { setForges, type RepoProvider } from "./providers";
@@ -61,7 +61,10 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, kind = "feat
     }
     return asked;
   };
-  return { db, store, commands, record, decide, stored, projection, begin, ask };
+  /** The user's answer as `autopilot discovery wait` reads it (the Rust server's route). */
+  const answer = async (approvalId: unknown) =>
+    (await db.one<{ status: string; note: string | null }>(`select status, note from approvals where id = $1`, [String(approvalId)]))!;
+  return { db, store, commands, record, decide, stored, projection, begin, ask, answer };
 }
 
 const inspected = ["Webhook dispatcher", "Retry tests", "Queue configuration"];
@@ -360,8 +363,7 @@ test("an agent that asks for access holds the run until the user answers, then c
   assert.match(attention[0]!.detail, /staging queue configuration/);
 
   // While nobody has answered, the agent keeps waiting.
-  const waiting = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
-  assert.equal((waiting.result as any).decision, "pending");
+  assert.equal((await f.answer(result.approvalId)).status, "pending");
 
   // The user answers on the card; the run is still open, so the answer goes to the agent.
   const answered = await f.commands.execute(
@@ -372,10 +374,9 @@ test("an agent that asks for access holds the run until the user answers, then c
     "Sam Rivera",
   );
   assert.equal(answered.ok, true, answered.error);
-  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
-  assert.equal((status.result as any).decision, "allow");
-  assert.match(String((status.result as any).message), /The MacBook is online again/);
-  assert.match(String((status.result as any).message), /record discovery again/);
+  const status = await f.answer(result.approvalId);
+  assert.equal(status.status, "approved");
+  assert.match(String(status.note), /The MacBook is online again/);
 
   // Discovery is open again on the same run, so the agent can inspect and record its result.
   assert.equal((await f.stored())?.status, "discovering");
@@ -395,10 +396,9 @@ test("an access request declined by the user stops the run, and one answered aft
     parseCommand({ type: "approval.resolve", payload: { approvalId: first.approvalId, decision: "denied", note: "Not this week" } } as any),
     "Sam Rivera",
   );
-  const declined = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: first.approvalId });
-  assert.equal((declined.result as any).decision, "deny");
-  assert.match(String((declined.result as any).message), /Not this week/);
-  assert.match(String((declined.result as any).message), /Stop now/);
+  const declined = await f.answer(first.approvalId);
+  assert.equal(declined.status, "denied");
+  assert.equal(declined.note, "Not this week");
   assert.equal((await f.stored())?.status, "blocked");
 
   // A later run asks again, then ends before the user answers: the answer still reaches the work.
@@ -665,9 +665,7 @@ test("materially different approaches are recorded as options, and the run waits
   assert.match(message, /Repositories: iam-service, migration-runner, deploy-config/);
 
   // Nobody has chosen yet: the agent keeps waiting, and a worker may not start a second run on it.
-  const waiting = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
-  assert.equal((waiting.result as any).decision, "pending");
-  assert.match(String((waiting.result as any).message), /Nobody has chosen/);
+  assert.equal((await f.answer(result.approvalId)).status, "pending");
   const pr = await f.commands.requestChange({ token: "run-token", title: "Fix" });
   assert.equal(pr.ok, false, "nothing is delivered while the choice is open");
   assert.match(pr.error ?? "", /Choose an approach/);
@@ -678,10 +676,10 @@ test("materially different approaches are recorded as options, and the run waits
     "Sam Rivera",
   );
   assert.equal(chose.ok, true, chose.error);
-  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
-  assert.equal((status.result as any).decision, "allow");
-  assert.match(String((status.result as any).message), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
-  assert.match(String((status.result as any).message), /Implement this approach/);
+  assert.equal((await f.answer(result.approvalId)).status, "approved");
+  const told = discoveryChoiceAnswer(await f.stored(), "approved", null);
+  assert.match(told, /The user chose option 2:\n2\. Resolve mode in the migration runner/);
+  assert.match(told, /Implement this approach/);
 
   const chosen = await f.stored();
   assert.equal(chosen?.status, "option_chosen");
@@ -782,9 +780,8 @@ test("choosing on the ticket page reaches the run waiting on the choice, as the 
   );
   assert.equal(chose.ok, true, chose.error);
   // The waiting run hears it through its own approval, as from the workstream.
-  const status = await f.commands.discoveryAccessStatus({ token: "run-token", approvalId: result.approvalId });
-  assert.equal((status.result as any).decision, "allow");
-  assert.match(String((status.result as any).message), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
+  assert.equal((await f.answer(result.approvalId)).status, "approved");
+  assert.match(discoveryChoiceAnswer(await f.stored(), "approved", null), /The user chose option 2:\n2\. Resolve mode in the migration runner/);
   assert.equal((await f.projection()).attentions.length, 0);
   const after = await getProjectTaskView(f.db, "ptask_1");
   assert.equal(after?.discovery?.status, "option_chosen");

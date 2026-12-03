@@ -132,7 +132,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
       error: query.error,
       error_description: query.error_description,
     });
-    store.bus.emit("message", { kind: "projects" });
+    store.publish({ kind: "projects" });
     return reply
       .code(result.ok ? 200 : 400)
       .header("cache-control", "no-store")
@@ -882,34 +882,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   };
 
   /**
-   * Store a screenshot the agent published during the run.
-   *
-   * Unlike the pull-request tool this is available on every run, including a
-   * local repository with no review remote. The response carries the stable
-   * attachment URL, so the CLI can print something useful back to the agent.
-   */
-  const publishImageTool = async (req: FastifyRequest, reply: FastifyReply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    // `autopilot image unavailable --reason …` uses the same grant and URL.
-    if (typeof body.unavailable === "string") {
-      const result = await commands.reportImageUnavailable({
-        token: runToken(req.headers as Record<string, unknown>, body),
-        reason: body.unavailable,
-      });
-      return reply.code(toolResultStatus(result)).send(result);
-    }
-    const result = await commands.attachImage({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      name: typeof body.name === "string" ? body.name : undefined,
-      mimeType: typeof body.mimeType === "string" ? body.mimeType : undefined,
-      data: typeof body.data === "string" ? body.data : undefined,
-      caption: typeof body.caption === "string" ? body.caption : undefined,
-      source: typeof body.source === "string" ? body.source : undefined,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  };
-
-  /**
    * A worker renews the forge git credential of its lease's repository. A
    * forge token can expire while the agent works, so the one sealed into the
    * lease may be dead by the time the worker pushes. The answer is sealed to
@@ -926,43 +898,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/agent/tools/discovery", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await commands.recordDiscoveryTool({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      input: body,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
-  /** `autopilot discovery wait`: the user's answer to the run's access request or choice of approach, while the run holds on it. */
-  app.post("/api/agent/tools/discovery/status", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.discoveryAccessStatus({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      approvalId: body.approvalId,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
-  /** `autopilot status`: an engineering run reads its own workstream's recorded state. */
-  app.post("/api/agent/tools/status", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.workstreamStatusTool({ token: runToken(req.headers as Record<string, unknown>, body) });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
-  /** `autopilot repo switch`: an engineering run moves its ticket to another repository of the project. */
-  app.post("/api/agent/tools/repo-switch", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.switchRepoTool({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      input: body,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
-  /** `autopilot playbook set`: an engineering run records how to run, test or screenshot its project. */
-  app.post("/api/agent/tools/playbook", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.recordPlaybookTool({
       token: runToken(req.headers as Record<string, unknown>, body),
       input: body,
     });
@@ -1160,15 +1095,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     ],
   }));
 
-  // Environment access: propose an identity, read through a retained grant, ask
-  // for one write. Same run token as every other agent tool.
-  const accessTool = (op: string) => async (req: FastifyRequest<{ Params: { id?: string } }>, reply: FastifyReply) => {
-    const body = { ...((req.body ?? {}) as Record<string, unknown>) };
-    if (req.params?.id) body.approvalId = req.params.id;
-    const result = await commands.accessTool({ token: runToken(req.headers as Record<string, unknown>, body), op, body });
-    return reply.code(toolResultStatus(result)).send(result);
-  };
   // `autopilot investigate <op>`: targets, requests, reads, commands and watches.
+  // `status` is the Rust server's (apps/server/src/routes/agent_tools.rs), with
+  // the other run-scoped tools that only read and write rows.
   app.post("/api/agent/tools/investigate/:op", async (req: FastifyRequest<{ Params: { op: string } }>, reply: FastifyReply) => {
     const body = { ...((req.body ?? {}) as Record<string, unknown>) };
     const result = await commands.investigateTool({ token: runToken(req.headers as Record<string, unknown>, body), op: req.params.op, body });
@@ -1209,13 +1138,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     answer(reply, await investigations.stopWatch(req.params.id, "user")),
   );
 
-  app.post("/api/agent/tools/access/propose", accessTool("propose"));
-  app.post("/api/agent/tools/access/read", accessTool("read"));
-  app.post("/api/agent/tools/access/write", accessTool("write"));
-  app.post("/api/agent/tools/access/write/:id/status", accessTool("write-status"));
-  app.post("/api/agent/tools/access/write/:id/authorize", accessTool("write-authorize"));
-  app.post("/api/agent/tools/access/write/:id/complete", accessTool("write-complete"));
-
   app.post(TOOL_APPROVAL_PATH, async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const result = await commands.requestToolApproval({
@@ -1235,19 +1157,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.post("/api/agent/tools/open-change", openChangeTool);
-  app.post("/api/agent/tools/attach-image", publishImageTool);
-  app.post("/api/agent/tools/image", publishImageTool);
-  app.post("/api/agent/tools/screenshot", publishImageTool);
   app.post("/api/agent/tools/open-pull-request", openChangeTool);
   app.post("/api/agent/tools/open-pr", openChangeTool);
   app.post("/api/agent/tools/pr", openChangeTool);
-  // One dispatcher for clients that model tools as a name + arguments.
+  // One dispatcher for clients that model tools as a name + arguments. The
+  // Rust server owns it and forwards only the pull-request names here.
   app.post("/api/agent/tools", async (req, reply) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = String(body.tool ?? body.name ?? "open_pull_request");
-    if (["publish_image", "attach_image", "add_image", "screenshot"].includes(name)) {
-      return publishImageTool(req, reply);
-    }
     if (!["open_pull_request", "open_change", "open_pr", "create_pull_request"].includes(name)) {
       return reply.code(400).send({ ok: false, error: `Unknown tool: ${name}` });
     }

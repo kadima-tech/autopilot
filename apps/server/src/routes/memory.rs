@@ -1,16 +1,17 @@
 //! Project memory: search, detail, index state, the candidate inbox, a run's
-//! memory context, sharing, corrections and index rebuilds. The agent tool
-//! endpoints are still the TypeScript API's; this server forwards them.
+//! memory context, sharing, corrections, index rebuilds, and the agent tool
+//! that proposes a candidate.
 
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Map, Value};
 
-use autopilot_contracts::memory::{MemoryCorrection, MemoryQuery, MemoryShareInput};
+use autopilot_contracts::js;
+use autopilot_contracts::memory::{MemoryCandidateInput, MemoryCorrection, MemoryQuery, MemoryShareInput};
 
 use crate::domain::memory;
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
@@ -112,8 +113,27 @@ async fn workstream_context(State(state): State<AppState>, Path(id): Path<String
     Ok(ok(&json!({ "ok": true, "context": context })))
 }
 
+/// `autopilot memory propose`: a run's candidate learning, never a durable memory.
+async fn propose_candidate(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = if body.is_null() { json!({}) } else { body };
+    let token = super::agent_tools::bearer(&headers).unwrap_or_else(|| js::trim(&js::to_string(body.get("token")).unwrap_or_default()).to_string());
+    let input: MemoryCandidateInput = parse(&body)?;
+    let (candidate, duplicate) = memory::propose_candidate(&state.db, &token, &input).await.map_err(failure)?;
+    Ok(ok(&json!({
+        "ok": true,
+        "result": {
+            "candidateId": candidate.id,
+            "status": candidate.status,
+            "duplicate": duplicate,
+            "message": "Candidate learning recorded for the PM to assess. No memory was written.",
+        },
+    })))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/agent/tools/memory-candidate", post(propose_candidate))
+        .route("/api/agent/tools/memory", post(propose_candidate))
         .route("/api/projects/{project_id}/memories", get(search))
         .route("/api/projects/{project_id}/memories/status", get(status))
         .route("/api/projects/{project_id}/memories/worker-contexts", get(worker_contexts))

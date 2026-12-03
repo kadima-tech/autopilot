@@ -1,9 +1,10 @@
 //! A ticket's discovery as its views carry it. Port of `discoveryViewFromRow`
-//! in `apps/api/src/domain/discovery.ts`; recording and deciding a discovery
+//! in `apps/api/src/domain/discovery.ts`, and the answer to a choice of
+//! approach (`discoveryChoiceAnswer`); recording and deciding a discovery
 //! stay there with the runs that do it.
 
 use autopilot_contracts::discovery::{
-    discovery_choice_line, discovery_option_card, discovery_state_label, DiscoveryOption, DISCOVERY_OPEN_STATUSES, DISCOVERY_OPTION_SIZES,
+    discovery_choice_brief, discovery_choice_line, discovery_option_card, discovery_state_label, DiscoveryOption, DISCOVERY_OPEN_STATUSES, DISCOVERY_OPTION_SIZES,
     REPRODUCTION_HOWS,
 };
 use autopilot_contracts::js;
@@ -144,4 +145,16 @@ pub fn discovery_view_from_row(row: &Map<String, Value>) -> Value {
         "optionCards": options.iter().enumerate().map(|(index, option)| discovery_option_card(option, index)).collect::<Vec<_>>(),
         "choiceLine": choice.as_ref().map(|(option, title, text, ..)| discovery_choice_line(option.map(js::number).as_deref(), title, text)),
     })
+}
+
+/// What the agent is told once the user chose (`discoveryChoiceAnswer`), or
+/// `None` when the ticket's discovery holds no choice.
+pub fn discovery_choice_brief_from_row(row: &Map<String, Value>) -> Option<String> {
+    if discovery_view_from_row(row).is_null() {
+        return None;
+    }
+    let raw = as_json(row.get("discovery"));
+    let choice = object(raw.get("choice"))?;
+    let option = choice.get("option").and_then(Value::as_f64);
+    Some(discovery_choice_brief(&as_options(raw.get("options")), &as_list(raw.get("constraints")), option, &js_text(choice.get("text"))))
 }

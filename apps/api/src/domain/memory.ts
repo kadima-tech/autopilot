@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   MEMORY_LIMITS,
   MEMORY_MAX_QUERY_TERMS,
@@ -8,7 +7,6 @@ import {
   renderMemorySelection,
   type MemoryAssessInput,
   type MemoryCandidate,
-  type MemoryCandidateInput,
   type MemoryDetail,
   type MemoryIndexState,
   type MemoryItem,
@@ -26,7 +24,6 @@ import { toIso } from "../db";
 import type { EventStore } from "./store";
 import { newId } from "./ids";
 import { planningChatRef } from "./planning";
-import { checkToolAccess, leaseHasPinnedTools } from "./tools";
 
 type Row = Record<string, any>;
 
@@ -434,7 +431,7 @@ export class MemoryService {
     if (!conversationId) return;
     const conversation = await this.db.one<Row>(`select kind from planning_conversations where id=$1`, [conversationId]);
     await this.store.appendChat(planningChatRef(conversationId, conversation?.kind), sessionId, type, { memory, ...extra });
-    this.store.bus.emit("message", { kind: "planning", projectId: memory.ownerProjectId, conversationId });
+    this.store.publish({ kind: "planning", projectId: memory.ownerProjectId, conversationId });
   }
 
   /**
@@ -563,47 +560,6 @@ export class MemoryService {
     const items = memories.map((row) => memoryItem(row, input.projectId));
     for (const item of items) await this.appendMemoryEvent(item, input.sessionId, "memory.created");
     return { assessment, memories: items, duplicate: false };
-  }
-
-  /** A worker's candidate learning. This is not a durable memory write. */
-  async proposeCandidate(token: string, input: MemoryCandidateInput): Promise<{ candidate: MemoryCandidate; duplicate: boolean }> {
-    const lease = await this.db.one<Row>(
-      `select l.run_id, l.status as lease_status, r.*, w.project_id, w.project_task_id
-         from leases l
-         join runs r on r.id = l.run_id
-         join workstreams w on w.id = r.workstream_id
-        where l.tool_token = $1 and l.status = 'active' and l.expires_at > now()
-        order by l.created_at desc limit 1`,
-      [token],
-    );
-    if (!lease) throw new Error("This run token is invalid or expired");
-    if (!["leased", "running"].includes(String(lease.status))) throw new Error("The run has already finished; it cannot propose a learning");
-    // A revoked grant stops the next candidate call on an already-running
-    // worker; the version pin itself is still enforced by the lease snapshot.
-    if (await leaseHasPinnedTools(this.db, String(lease.id))) {
-      const access = await checkToolAccess(this.db, {
-        leaseId: String(lease.id),
-        projectId: String(lease.project_id),
-        role: "engineering",
-        toolKey: "memory.propose",
-      });
-      if (!access.ok) throw new Error(access.error ?? "This tool is not available.");
-    }
-    const clean = sanitizeMemoryStatement(input.statement, input);
-    const total = await this.db.one<Row>(`select count(*)::int as n from memory_candidates where run_id=$1`, [String(lease.id)]);
-    if (number(total?.n) >= 5) throw new Error("A run can propose at most 5 candidate learnings");
-    const hash = createHash("sha256").update(`${clean.statement.toLowerCase()}`).digest("hex");
-    const id = newId("memcand");
-    await this.db.rows(
-      `insert into memory_candidates(id,project_id,session_kind,session_id,task_id,run_id,author_kind,author_id,statement,evidence,tags,content_hash)
-       values($1,$2,'worker_run',$3,$4,$3,'worker',$5,$6,$7,$8::jsonb,$9) on conflict (session_kind,session_id,content_hash) do nothing`,
-      [id, String(lease.project_id), String(lease.id), lease.project_task_id ?? null, String(lease.adapter ?? "worker"), clean.statement, clean.evidence, JSON.stringify(clean.tags), hash],
-    );
-    const row = await this.db.one<Row>(
-      `select * from memory_candidates where session_kind='worker_run' and session_id=$1 and content_hash=$2`,
-      [String(lease.id), hash],
-    );
-    return { candidate: candidateFromRow(row!), duplicate: String(row?.id) !== id };
   }
 
   async listCandidates(projectId: string, status = "pending", limit = 20): Promise<MemoryCandidate[]> {

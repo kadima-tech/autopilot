@@ -24,7 +24,7 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
-import { listenForBridgedMessages } from "./domain/stream-bridge";
+import { forwardToStream, listenForBridgedMessages } from "./domain/stream-bridge";
 import { TerminalManager } from "./domain/terminals";
 import { StepRunManager } from "./domain/step-runs";
 import { registerVerifyRoutes } from "./verify-routes";
@@ -36,7 +36,6 @@ import { DesignAgentService } from "./domain/design-agent";
 import { PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
-import { registerMemoryRoutes } from "./memory-routes";
 import { registerPlanningRoutes } from "./planning-routes";
 import { registerChatRoutes } from "./chat-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
@@ -104,6 +103,8 @@ async function main() {
   // the embedded WebAssembly database has no other writer.
   const databaseUrl = process.env.DATABASE_URL?.trim();
   const bridge = databaseUrl ? listenForBridgedMessages(databaseUrl, store) : null;
+  // Set by autopilot-server with AUTOPILOT_STREAM=rust: it serves /api/stream, so this API's messages go to it.
+  if (databaseUrl && process.env.AUTOPILOT_STREAM === "rust") store.forwardTo(forwardToStream(db));
   const repos = new RepoManager(DATA_DIR);
   const updates = await AppUpdater.create(DATA_DIR);
   const commands = new CommandService(db, store, repos, updates);
@@ -240,7 +241,6 @@ async function main() {
   const ciWatch = new CiWatch(db, repositoryCi);
   registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
-  registerMemoryRoutes(app, memory);
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
@@ -285,7 +285,7 @@ async function main() {
   let trackerSyncTimer: NodeJS.Timeout | null = null;
   const syncTrackers = () => {
     void syncAllIntegrations(db, {
-      notify: () => store.bus.emit("message", { kind: "board" }),
+      notify: () => store.publish({ kind: "board" }),
     })
       .then((result) => {
         if (result.errors.length > 0) {
@@ -308,7 +308,7 @@ async function main() {
   const mcpOAuthTimer = setInterval(() => {
     void renewMcpOAuthTokens(db)
       .then((changed) => {
-        if (changed) store.bus.emit("message", { kind: "projects" });
+        if (changed) store.publish({ kind: "projects" });
       })
       .catch((err) => console.warn(`[api] MCP sign-in renewal failed: ${err instanceof Error ? err.message : String(err)}`));
   }, 60_000);

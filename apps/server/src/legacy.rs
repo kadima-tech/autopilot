@@ -40,13 +40,16 @@ fn free_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// `node <tsx> apps/api/src/<file>`: how every TypeScript program this server
-/// still needs is run. `None` when the API is not spawned from a checkout.
+/// `node --import <tsx loader> apps/api/src/<file>`: how every TypeScript
+/// program this server still needs is run. `None` when the API is not spawned
+/// from a checkout. tsx's CLI would add a second Node process (about 50 MB) to
+/// a memory-capped container.
 pub fn typescript_command(config: &Config, file: &str) -> Option<Command> {
     let LegacyConfig::Spawn { node, entry, .. } = &config.legacy else { return None };
     let root = config.repo_root.as_ref()?;
+    let loader = url::Url::from_file_path(root.join("node_modules/tsx/dist/loader.mjs")).ok()?;
     let mut command = Command::new(node);
-    command.arg(root.join("node_modules/tsx/dist/cli.mjs")).arg(entry.parent()?.join(file));
+    command.arg("--import").arg(loader.as_str()).arg(entry.parent()?.join(file));
     Some(command)
 }
 
@@ -109,6 +112,7 @@ impl Legacy {
                 ("AUTOPILOT_API_URL".to_string(), config.public_url.clone()),
                 // It stops itself when this server is gone, even after a SIGKILL.
                 ("AUTOPILOT_SUPERVISOR_PID".to_string(), std::process::id().to_string()),
+                ("AUTOPILOT_STREAM".to_string(), config.stream.as_str().to_string()),
             ]);
         match hub_link {
             Some(token) => command.env(LINK_TOKEN_ENV, token),
@@ -189,6 +193,51 @@ impl Legacy {
             eprintln!("[server] the TypeScript API did not stop in time; killing it");
             // SAFETY: as above.
             unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+    use crate::auth::AuthConfig;
+    use crate::config::{StreamMode, WorkerHubMode};
+
+    #[test]
+    fn the_typescript_api_runs_in_one_node_process() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+        let config = Config {
+            data_dir: PathBuf::from("/tmp/unused"),
+            port: 0,
+            host: "127.0.0.1".into(),
+            database_url: None,
+            auth: AuthConfig::default(),
+            public_url: "http://127.0.0.1:0".into(),
+            repo_root: Some(root.clone()),
+            legacy: LegacyConfig::Spawn {
+                node: PathBuf::from("node"),
+                entry: root.join("apps/api/src/server.ts"),
+                port: None,
+            },
+            parity: false,
+            worker_hub: WorkerHubMode::TypeScript,
+            stream: StreamMode::TypeScript,
+        };
+        let command = typescript_command(&config, "maintenance.ts").unwrap();
+        let args: Vec<String> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let loader = root.join("node_modules/tsx/dist/loader.mjs");
+        assert_eq!(
+            args,
+            [
+                "--import".to_string(),
+                url::Url::from_file_path(&loader).unwrap().to_string(),
+                root.join("apps/api/src/maintenance.ts").display().to_string(),
+            ]
+        );
+        if root.join("node_modules/tsx").exists() {
+            assert!(loader.is_file(), "tsx no longer ships {}", loader.display());
         }
     }
 }

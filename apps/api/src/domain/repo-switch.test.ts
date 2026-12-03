@@ -10,7 +10,7 @@ import type { AppUpdater } from "./app-update";
 import { WorkstreamTurnSource } from "./chat/sources/workstream";
 import { CommandService } from "./commands";
 import { discoveryFromRow } from "./discovery";
-import { checkRepoSwitch, repoSwitchOf, repoSwitchPrompt, type ProjectRepo } from "./repo-switch";
+import { repoSwitchOf, repoSwitchPrompt, type ProjectRepo } from "./repo-switch";
 import { RepoManager } from "./repo-manager";
 import { EventStore } from "./store";
 
@@ -21,8 +21,6 @@ const REPOS: ProjectRepo[] = [
   { id: "repo_hub", name: "open-gta2", remoteUrl: "https://forge.test/acme/open-gta2.git" },
   { id: "repo_launcher", name: "lan-launcher", remoteUrl: null },
 ];
-const RUN = { id: "run_1", mode: "work", repo_switch: null };
-const WS = { id: "ws_1", repo_id: "repo_hub", pr_url: null };
 
 test("the brief lists the project's repositories and how to move, only when there is somewhere to go", () => {
   const prompt = repoSwitchPrompt(REPOS, "repo_hub");
@@ -33,36 +31,6 @@ test("the brief lists the project's repositories and how to move, only when ther
   assert.match(prompt, /do not record discovery as blocked for it/);
   assert.equal(repoSwitchPrompt(REPOS.slice(0, 1), "repo_hub"), "");
   assert.equal(repoSwitchPrompt([], null), "");
-});
-
-test("a switch names another repository of the project, by name or id", () => {
-  const byName = checkRepoSwitch({ repo: "LAN-Launcher", reason: " ticket targets the launcher " }, { repos: REPOS, run: RUN, ws: WS, now: new Date(0) });
-  assert.deepEqual(byName, {
-    ok: true,
-    request: {
-      repoId: "repo_launcher",
-      repoName: "lan-launcher",
-      fromRepoId: "repo_hub",
-      fromRepoName: "open-gta2",
-      reason: "ticket targets the launcher",
-      requestedAt: new Date(0).toISOString(),
-    },
-  });
-  const byId = checkRepoSwitch({ repo: "repo_launcher" }, { repos: REPOS, run: RUN, ws: WS });
-  assert.equal(byId.ok && byId.request.repoId, "repo_launcher");
-});
-
-test("a switch is refused when it cannot be a clean move", () => {
-  const error = (input: Row, context: Partial<{ run: Row; ws: Row }> = {}) => {
-    const checked = checkRepoSwitch(input, { repos: REPOS, run: context.run ?? RUN, ws: context.ws ?? WS });
-    return checked.ok ? "" : checked.error;
-  };
-  assert.match(error({}), /Name the repository/);
-  assert.match(error({ repo: "open-worms" }), /not a repository of this project \(it has: open-gta2, lan-launcher\).*record discovery as blocked/);
-  assert.match(error({ repo: "open-gta2" }), /already in open-gta2/);
-  assert.match(error({ repo: "lan-launcher" }, { ws: { ...WS, pr_url: "https://forge.test/pr/1" } }), /already has a pull request/);
-  assert.match(error({ repo: "lan-launcher" }, { run: { ...RUN, mode: "conflict_fix" } }), /conflict-fix run/);
-  assert.match(error({ repo: "lan-launcher" }, { run: { ...RUN, repo_switch: { repoId: "repo_launcher" } } }), /already asked/);
 });
 
 test("the stored request reads back, and a run without one has none", () => {
@@ -120,7 +88,13 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, repoCount = 
     await commands.preparationSettled();
     return turns.claimNext("rt_1", ["scripted"]);
   };
-  return { db, commands, claim };
+  /** `autopilot repo switch lan-launcher`, as the Rust server records it on the run. */
+  const switchTo = (runId: string, reason = "") =>
+    db.rows(`update runs set repo_switch = $2::jsonb where id = $1`, [
+      runId,
+      JSON.stringify({ repoId: "repo_launcher", repoName: "lan-launcher", fromRepoId: "repo_hub", fromRepoName: "open-gta2", reason, requestedAt: new Date().toISOString() }),
+    ]);
+  return { db, commands, claim, switchTo };
 }
 
 test("an agent in the wrong repository moves the ticket, and it starts again in the right one", async (t) => {
@@ -133,15 +107,7 @@ test("an agent in the wrong repository moves the ticket, and it starts again in 
   assert.ok(lease, "the run is leased");
   assert.ok(lease.chat?.toolGrants.some((grant) => grant.id === "repo.switch"), "the switch is offered");
   assert.match(lease.task.objective, /## Repositories[\s\S]*- open-gta2 — this checkout[\s\S]*- lan-launcher/);
-  const token = lease.tools!.token;
-
-  const unknown = await f.commands.switchRepoTool({ token, input: { repo: "open-worms" } });
-  assert.equal(unknown.ok, false);
-  const switched = await f.commands.switchRepoTool({ token, input: { repo: "lan-launcher", reason: "The ticket targets lan-launcher." } });
-  assert.equal(switched.ok, true, switched.error);
-  assert.match(String((switched.result as Row).message), /starts again in lan-launcher\. Stop now/);
-  const again = await f.commands.switchRepoTool({ token, input: { repo: "lan-launcher" } });
-  assert.match(String(again.error), /already asked/);
+  await f.switchTo(lease.runId, "The ticket targets lan-launcher.");
 
   await f.commands.completeRun(lease.runId, "completed", "Wrong repository; switching.", undefined);
 
@@ -175,7 +141,7 @@ test("a cancelled run keeps its workstream where it is", async (t) => {
   const started = await f.commands.startProjectTask("ptask_1", "user_1", "board", { repoId: "repo_hub" });
   const oldWs = String((started.result as Row).workstreamId);
   const lease = (await f.claim())!;
-  await f.commands.switchRepoTool({ token: lease.tools!.token, input: { repo: "lan-launcher" } });
+  await f.switchTo(lease.runId);
   await f.commands.completeRun(lease.runId, "cancelled", "", "stopped by user");
   assert.equal((await f.db.one<Row>(`select archived from workstreams where id = $1`, [oldWs]))!.archived, false);
   const count = await f.db.one<Row>(`select count(*)::int as n from workstreams where project_task_id = 'ptask_1'`);
@@ -189,6 +155,4 @@ test("a project with one repository does not offer the switch", async (t) => {
   const lease = (await f.claim())!;
   assert.ok(!lease.chat?.toolGrants.some((grant) => grant.id === "repo.switch"));
   assert.doesNotMatch(lease.task.objective, /## Repositories/);
-  const refused = await f.commands.switchRepoTool({ token: lease.tools!.token, input: { repo: "open-gta2" } });
-  assert.equal(refused.ok, false);
 });

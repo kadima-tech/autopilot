@@ -94,7 +94,7 @@ async function approvedTarget(f: Awaited<ReturnType<typeof fixture>>, tool: Awai
   assert.equal(approval.scope.computer, "Mac Studio");
   assert.deepEqual(approval.scope.reaches, ["computer", "project"]);
   assert.deepEqual(await f.decide(requested.approvalId, "approved", { reach }), { ok: true });
-  assert.equal((await tool("status", { approvalId: requested.approvalId })).decision, "allow");
+  assert.equal((await f.db.one<any>(`select status from approvals where id = $1`, [requested.approvalId])).status, "approved");
   return requested.targetId as string;
 }
 
@@ -164,9 +164,10 @@ test("a deny rule blocks a command a broader allow covers, and a compound asks f
   assert.deepEqual(compound.parts.map((part: any) => part.decision), ["allow", "ask"]);
   // No, with instructions: the agent is told what to do instead.
   await f.decide(compound.approvalId, "denied", { note: "Keep collecting logs" });
-  const status = await tool("status", { approvalId: compound.approvalId });
-  assert.equal(status.decision, "deny");
-  assert.match(status.message, /Keep collecting logs/);
+  // `investigate status` (the Rust server's) reads this decision back to the agent.
+  const status = await f.db.one<any>(`select status, note from approvals where id = $1`, [compound.approvalId]);
+  assert.equal(status.status, "denied");
+  assert.equal(status.note, "Keep collecting logs");
 });
 
 test("the project's hook can deny, and bypass mode is shown on the run", async (t) => {

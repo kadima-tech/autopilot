@@ -250,7 +250,7 @@ fn session_cookie(headers: &HeaderMap, value: &str, max_age: u64) -> String {
 }
 
 /// `encodeURIComponent`.
-fn encode_uri_component(value: &str) -> String {
+pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {

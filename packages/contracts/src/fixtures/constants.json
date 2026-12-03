@@ -1909,6 +1909,7 @@
       ]
     }
   ],
+  "GIT_PRE_RECEIVE_HOOK": "#!/bin/sh\n# Installed by Autopilot for pushes through /api/git.\nif [ -z \"$AUTOPILOT_PUSH_REF\" ]; then\n  echo \"autopilot: this repository accepts pushes only through a lease\" >&2\n  exit 1\nfi\nstatus=0\nwhile read -r old new ref; do\n  if [ \"$ref\" != \"$AUTOPILOT_PUSH_REF\" ]; then\n    echo \"autopilot: this lease may push only $AUTOPILOT_PUSH_REF, not $ref\" >&2\n    status=1\n  fi\n  case \"$new\" in\n    *[!0]*) ;;\n    *) echo \"autopilot: deleting $ref is not allowed\" >&2; status=1 ;;\n  esac\ndone\nexit $status\n",
   "HARNESS_DEFAULT_MODEL": "default",
   "HARNESS_SETTING_KEYS": [
     "allowedHarnesses",
@@ -2951,6 +2952,7 @@
     "pg_ls_dir",
     "pg_sleep"
   ],
+  "STREAM_API_NOTIFY_CHANNEL": "autopilot_stream_api",
   "STREAM_HINT_KINDS": [
     "planning",
     "design",
@@ -2963,6 +2965,7 @@
     "canvas"
   ],
   "STREAM_NOTIFY_CHANNEL": "autopilot_stream",
+  "STREAM_NOTIFY_MAX_BYTES": 7999,
   "SUPERVISOR_ID": "head-of-product",
   "SUPERVISOR_INITIATIVE_SUMMARY_MAX": 280,
   "SUPERVISOR_LIMITS": "I consolidate PM reports and route your instructions to a named project manager. I do not do engineering, approve requests, merge, deploy or change project autonomy. A queued instruction is not a completed outcome.",

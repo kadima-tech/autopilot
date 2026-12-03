@@ -48,6 +48,8 @@ async fn seed(db: &sqlx::PgPool) {
            values ('proj_reads', 'Reads', 'reads', 'Second', 'planning', 5, '{}'::jsonb, '2026-10-01T00:00:00Z')",
         "insert into repos (id, project_id, name, mirror_path, remote_url, default_branch, created_at)
            values ('repo_reads', 'proj_reads', 'reads', '/tmp/reads.git', 'https://github.com/acme/reads.git', 'main', '2026-10-01T00:00:00Z')",
+        // The local runtime reports the machine the test runs on.
+        "update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'",
         "insert into runtimes (id, name, host, machine_id, os, arch, status, token, max_concurrent, created_at) values
            ('rt_busy', 'Busy', 'busy.local', 'mach_busy', 'darwin', 'arm64', 'online', 'x', 2, '2026-10-01T00:00:00Z'),
            ('rt_idle', 'Idle', null, '', null, null, 'gone', 'y', null, '2026-10-02T00:00:00Z')",

@@ -1,0 +1,113 @@
+[
+  {
+    "step": "POST /api/agent/tools/status as nobody",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/status as tok-unknown",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/status as tok-expired",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/status as tok-done",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot read its state",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/status as tok-pinned",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "This tool was not granted to this run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/status as nobody",
+    "request": {
+      "token": "  tok-done  "
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot read its state",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/attach-image as tok-done",
+    "request": {
+      "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAXElEQVR4nBXKMQEDQQgAsFPySlCCEpSgBCUYasOQLe+9/H0ESdEMy3ufQJAUzbDfhRAIkqIZNi6kQJAUzbB5oQSCpGiGrQstECRFM2xfGIEgKZph58IKBEnRDMsfqJeKwfY2fP4AAAAASUVORK5CYII="
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot publish an image",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-expired",
+    "request": {
+      "environment": "Prod"
+    },
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery/status as nobody",
+    "request": {
+      "approvalId": "apv_x"
+    },
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/status as tok-pinned",
+    "request": {
+      "approvalId": "apv_x"
+    },
+    "status": 400,
+    "response": {
+      "error": "This tool was not granted to this run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools as tok-live-run",
+    "request": {
+      "tool": "teleport"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown tool: teleport",
+      "ok": false
+    }
+  }
+]

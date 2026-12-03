@@ -629,7 +629,7 @@ export class PlanningService {
   }
   get activeCount() { return this.active.size; }
   activeForRuntime(id: string) { return this.active.forRuntime(id); }
-  private changed(projectId: string, conversationId: string) { this.store.bus.emit("message", { kind: "planning", projectId, conversationId }); }
+  private changed(projectId: string, conversationId: string) { this.store.publish({ kind: "planning", projectId, conversationId }); }
   /** Worker-start proposals are written one at a time, like their applications. */
   private async serializeProposal<T>(fn: () => Promise<T>): Promise<T> {
     const previous = this.proposalQueue;
@@ -827,7 +827,7 @@ export class PlanningService {
     const p = await this.db.one<Row>(`select id from projects where id=$1`, [projectId]);
     if (!p) throw new Error("Project not found");
     await this.db.rows(`update projects set configuration=jsonb_set(configuration,'{planning}',$2::jsonb),updated_at=now() where id=$1`, [projectId, JSON.stringify(settings)]);
-    this.store.bus.emit("message", { kind: "projects" });
+    this.store.publish({ kind: "projects" });
     return settings;
   }
   async list(projectId: string) {
@@ -1619,7 +1619,7 @@ export class PlanningService {
       for (const row of agentStreamRows(msg.event.type,payload)) await this.event(chat,t.id,row.type,row.payload);
       const projectId=(await this.conversation(t.conversation_id)).project_id;
       const mcpReports=msg.event.type==="run.progress"?mcpReportsFrom(payload):null;
-      if (mcpReports && await recordProjectMcpReport(this.db,String(projectId),mcpReports)) this.store.bus.emit("message",{kind:"projects"});
+      if (mcpReports && await recordProjectMcpReport(this.db,String(projectId),mcpReports)) this.store.publish({kind:"projects"});
       this.changed(projectId,t.conversation_id);
     }
     return false;

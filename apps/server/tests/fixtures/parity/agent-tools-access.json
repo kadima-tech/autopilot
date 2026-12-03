@@ -1,0 +1,689 @@
+[
+  {
+    "step": "POST /api/agent/tools/access/propose as tok-live-run",
+    "request": {
+      "environment": "",
+      "identity": "bot",
+      "kind": "db"
+    },
+    "status": 400,
+    "response": {
+      "error": "An environment name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/propose as tok-live-run",
+    "request": {
+      "environment": "Prod",
+      "kind": "db"
+    },
+    "status": 400,
+    "response": {
+      "error": "The agent identity name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/propose as tok-live-run",
+    "request": {
+      "environment": "!!!",
+      "identity": "bot",
+      "kind": "db"
+    },
+    "status": 400,
+    "response": {
+      "error": "The environment name needs letters or digits",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/propose as tok-live-run",
+    "request": {
+      "discovery": "Access is managed in Terraform.",
+      "environment": " Acme / Storefront / Production ",
+      "identity": "autopilot-reader",
+      "kind": "cloud project",
+      "setupMode": "pull_request",
+      "steps": [
+        {
+          "owner": "Repository maintainer",
+          "text": "Merge the IAM pull request"
+        },
+        {
+          "text": "  "
+        },
+        "junk",
+        {
+          "text": "Grant read on the bucket"
+        }
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "grant": {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Acme / Storefront / Production",
+          "id": "<generated>",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "lastUsedAt": null,
+          "projectId": "proj_tools",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": false,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the IAM pull request"
+            },
+            {
+              "done": false,
+              "id": "step_4",
+              "kind": "manual",
+              "owner": "You",
+              "text": "Grant read on the bucket"
+            },
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store the issued agent credential for this environment in the vault."
+            }
+          ],
+          "setupMode": "pull_request",
+          "state": "awaiting_identity",
+          "stateLabel": "Awaiting identity approval"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/propose as tok-live-run",
+    "request": {
+      "discovery": "Access is managed in Terraform.",
+      "environment": " Acme / Storefront / Production ",
+      "identity": "autopilot-reader",
+      "kind": "cloud project",
+      "setupMode": "pull_request",
+      "steps": [
+        {
+          "owner": "Repository maintainer",
+          "text": "Merge the IAM pull request"
+        },
+        {
+          "text": "  "
+        },
+        "junk",
+        {
+          "text": "Grant read on the bucket"
+        }
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": null,
+        "grant": {
+          "approvedAt": null,
+          "approvedBy": null,
+          "createdAt": "<generated>",
+          "environment": "Acme / Storefront / Production",
+          "id": "<generated>",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "lastUsedAt": null,
+          "projectId": "proj_tools",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": false,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the IAM pull request"
+            },
+            {
+              "done": false,
+              "id": "step_4",
+              "kind": "manual",
+              "owner": "You",
+              "text": "Grant read on the bucket"
+            },
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store the issued agent credential for this environment in the vault."
+            }
+          ],
+          "setupMode": "pull_request",
+          "state": "awaiting_identity",
+          "stateLabel": "Awaiting identity approval"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "environment": "acme storefront production"
+    },
+    "status": 400,
+    "response": {
+      "error": "Awaiting identity approval. Remaining: Approve the agent identity",
+      "needsYou": "Approve the agent identity",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "environment": "Elsewhere"
+    },
+    "status": 400,
+    "response": {
+      "error": "No agent identity is approved for this environment. Propose one; the user's own login is never used.",
+      "needsYou": "Propose an agent identity for this environment",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write as tok-live-run",
+    "request": {
+      "environment": "Acme / Storefront / Production"
+    },
+    "status": 400,
+    "response": {
+      "error": "A write needs a target and the operation to perform",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write as tok-live-run",
+    "request": {
+      "environment": "Acme / Storefront / Production",
+      "operation": "delete it",
+      "target": "bucket"
+    },
+    "status": 400,
+    "response": {
+      "error": "Awaiting identity approval. A write needs a ready grant.",
+      "needsYou": "Repository maintainer: Merge the IAM pull request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "environment": "Acme / Storefront / Production"
+    },
+    "status": 400,
+    "response": {
+      "error": "Identity approved · Setup pending. Remaining: Repository maintainer: Merge the IAM pull request",
+      "needsYou": "Repository maintainer: Merge the IAM pull request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "environment": "Acme / Storefront / Production"
+    },
+    "status": 400,
+    "response": {
+      "error": "Identity approved · Setup pending. Remaining: Repository maintainer: Merge the IAM pull request",
+      "needsYou": "Repository maintainer: Merge the IAM pull request",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "environment": "Acme / Storefront / Production"
+    },
+    "status": 400,
+    "response": {
+      "error": "The grant's credential is not in the vault",
+      "needsYou": "Store the issued credential in the vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "environment": "Acme / Storefront / Production"
+    },
+    "status": 400,
+    "response": {
+      "error": "the vault key is not wrapped for runtime rt_tools; approve it and rewrap the vault before it can run this credential",
+      "needsYou": "Approve this computer for the vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/read as tok-live-run",
+    "request": {
+      "grantId": "<generated>"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "credential": {
+          "ciphertext": {
+            "alg": "xchacha20poly1305-ietf",
+            "ciphertext": "c2VjcmV0",
+            "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "v": 1.0
+          }
+        },
+        "grant": {
+          "approvedAt": "<generated>",
+          "approvedBy": "local-user",
+          "createdAt": "<generated>",
+          "environment": "Acme / Storefront / Production",
+          "id": "<generated>",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "lastUsedAt": null,
+          "projectId": "proj_tools",
+          "revokedAt": null,
+          "setup": [
+            {
+              "done": false,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the IAM pull request"
+            },
+            {
+              "done": false,
+              "id": "step_4",
+              "kind": "manual",
+              "owner": "You",
+              "text": "Grant read on the bucket"
+            },
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store the issued agent credential for this environment in the vault."
+            }
+          ],
+          "setupMode": "pull_request",
+          "state": "ready",
+          "stateLabel": "Read access retained"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write as tok-live-run",
+    "request": {
+      "grantId": "<generated>",
+      "operation": "rotate the key",
+      "target": "  bucket  "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/status as tok-live-run",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/authorize as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "This write has not been approved; it is not performed",
+      "needsYou": "Approve or decline the write",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/complete as tok-live-run",
+    "request": {
+      "result": "done"
+    },
+    "status": 400,
+    "response": {
+      "error": "This write was not authorized",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/status as tok-live-run",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "approved",
+        "note": "go ahead"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/authorize as tok-live-run",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {}
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/authorize as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "This write approval was already used; ask again for another write",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/status as tok-live-run",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "performed",
+        "note": "go ahead"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/<generated>/complete as tok-live-run",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {}
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/apv_unknown/status as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown write approval",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/access/write/apv_unknown/complete as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown write approval",
+      "ok": false
+    }
+  },
+  {
+    "step": "access",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "access_identity",
+          "performed": false,
+          "run_id": "run_live",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve agent identity",
+            "declineLabel": "Decline identity",
+            "environment": "Acme / Storefront / Production",
+            "explanation": "Set up this agent identity through a configuration PR. Read access becomes retained after setup verification.",
+            "grantId": "<generated>",
+            "identity": "autopilot-reader"
+          },
+          "status": "pending",
+          "task_id": "task_tools",
+          "workstream_id": "ws_tools"
+        },
+        {
+          "action": "access_followup",
+          "performed": false,
+          "run_id": "run_live",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Verify setup",
+            "declineLabel": null,
+            "environment": "Acme / Storefront / Production",
+            "grantId": "<generated>",
+            "identity": "autopilot-reader",
+            "next": "verify_setup"
+          },
+          "status": "pending",
+          "task_id": "task_tools",
+          "workstream_id": "ws_tools"
+        },
+        {
+          "action": "access_write",
+          "performed": true,
+          "run_id": "run_live",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve one write",
+            "declineLabel": "Decline write",
+            "environment": "Acme / Storefront / Production",
+            "grantId": "<generated>",
+            "identity": "autopilot-reader",
+            "operation": "rotate the key",
+            "target": "bucket"
+          },
+          "status": "approved",
+          "task_id": "task_tools",
+          "workstream_id": "ws_tools"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Switching repository from api to Web when this run ends. Reason: the ticket is about the web app",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "image": {
+              "caption": "The board after",
+              "id": "<generated>",
+              "mimeType": "image/png",
+              "name": "after.png",
+              "size": 149.0
+            },
+            "runId": "run_live",
+            "source": "capture"
+          },
+          "run_id": "run_live",
+          "type": "agent.image"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "image": {
+              "caption": "",
+              "id": "<generated>",
+              "mimeType": "image/gif",
+              "name": "screenshot.png",
+              "size": 14.0
+            },
+            "runId": "run_live",
+            "source": "agent"
+          },
+          "run_id": "run_live",
+          "type": "agent.image"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "reason": "No display on this worker.",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "agent.image.missing"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "reason": "Locked screen.",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "agent.image.missing"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "access_identity",
+            "approvalId": "<generated>",
+            "detail": "Environment: Acme / Storefront / Production\nAgent identity: autopilot-reader\nGrant: <generated> · Awaiting identity approval\n\nSet up this agent identity through a configuration PR. Read access becomes retained after setup verification.\n\nDiscovered: Access is managed in Terraform.\n\nProposed setup:\n1. Repository maintainer: Merge the IAM pull request\n2. You: Grant read on the bucket\n3. Environment administrator: Store the issued agent credential for this environment in the vault.",
+            "runId": "run_live",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve agent identity",
+              "declineLabel": "Decline identity",
+              "environment": "Acme / Storefront / Production",
+              "explanation": "Set up this agent identity through a configuration PR. Read access becomes retained after setup verification.",
+              "grantId": "<generated>",
+              "identity": "autopilot-reader"
+            },
+            "severity": "normal",
+            "title": "Approve agent identity"
+          },
+          "run_id": "run_live",
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "access_followup",
+            "approvalId": "<generated>",
+            "detail": "Environment: Acme / Storefront / Production\nAgent identity: autopilot-reader\nGrant: <generated> · Identity approved · Setup pending\n\nRemaining: Repository maintainer: Merge the IAM pull request",
+            "runId": "run_live",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Verify setup",
+              "declineLabel": null,
+              "environment": "Acme / Storefront / Production",
+              "grantId": "<generated>",
+              "identity": "autopilot-reader",
+              "next": "verify_setup"
+            },
+            "severity": "normal",
+            "title": "Waiting for access setup"
+          },
+          "run_id": "run_live",
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Read completed · Retained access · Environment: Acme / Storefront / Production · Agent identity: autopilot-reader · Grant: <generated> · Read access retained",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "access_write",
+            "approvalId": "<generated>",
+            "detail": "Environment: Acme / Storefront / Production\nAgent identity: autopilot-reader\nGrant: <generated> · Read access retained\n\nTarget: bucket\nOperation: rotate the key\n\nOne write. It is performed only if you approve it, and it is not retained.",
+            "runId": "run_live",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve one write",
+              "declineLabel": "Decline write",
+              "environment": "Acme / Storefront / Production",
+              "grantId": "<generated>",
+              "identity": "autopilot-reader",
+              "operation": "rotate the key",
+              "target": "bucket"
+            },
+            "severity": "normal",
+            "title": "Approve one write"
+          },
+          "run_id": "run_live",
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Write completed · rotate the key · Environment: Acme / Storefront / Production · Agent identity: autopilot-reader · Grant: <generated> · Read access retained · Future writes each require explicit approval.",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "run.progress"
+        }
+      ],
+      "grants": [
+        {
+          "environment": "Acme / Storefront / Production",
+          "environment_key": "acme-storefront-production",
+          "identity": "autopilot-reader",
+          "kind": "cloud project",
+          "project_id": "proj_tools",
+          "setup": [
+            {
+              "done": false,
+              "id": "step_1",
+              "kind": "manual",
+              "owner": "Repository maintainer",
+              "text": "Merge the IAM pull request"
+            },
+            {
+              "done": false,
+              "id": "step_4",
+              "kind": "manual",
+              "owner": "You",
+              "text": "Grant read on the bucket"
+            },
+            {
+              "done": false,
+              "id": "credential",
+              "kind": "credential",
+              "owner": "Environment administrator",
+              "text": "Store the issued agent credential for this environment in the vault."
+            }
+          ],
+          "setup_mode": "pull_request",
+          "state": "ready",
+          "used": true
+        }
+      ]
+    }
+  }
+]

@@ -2,12 +2,15 @@
 //! the TypeScript API (see `proxy`).
 
 mod access_grants;
+mod agent_tools;
 mod attachments;
 mod broker;
 mod client_devices;
 mod commands;
 mod debug;
 mod design;
+mod diffs;
+mod git;
 mod harnesses;
 mod health;
 mod investigations;
@@ -24,6 +27,7 @@ mod routing;
 mod runtimes;
 mod settings;
 mod stages;
+mod stream;
 mod tools;
 mod usage;
 mod vault;
@@ -33,17 +37,21 @@ mod workstreams;
 
 use axum::Router;
 
+use crate::config::StreamMode;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(access_grants::routes())
+        .merge(agent_tools::routes())
         .merge(attachments::routes())
         .merge(broker::routes())
         .merge(client_devices::routes())
         .merge(commands::routes())
         .merge(debug::routes())
         .merge(design::routes())
+        .merge(diffs::routes())
+        .merge(git::routes())
         .merge(harnesses::routes())
         .merge(health::routes())
         .merge(investigations::routes())
@@ -66,6 +74,14 @@ pub fn router() -> Router<AppState> {
         .merge(workspace::routes())
         .merge(workstreams::routes())
         .merge(worker::link_routes())
+}
+
+/// `/api/stream` with `AUTOPILOT_STREAM=rust`; with `typescript` it is forwarded unchanged.
+pub fn stream(mode: StreamMode) -> Router<AppState> {
+    match mode {
+        StreamMode::Rust => stream::routes(),
+        StreamMode::TypeScript => Router::new(),
+    }
 }
 
 /// The workers' socket, outside operator auth: a worker proves itself in its `hello`.

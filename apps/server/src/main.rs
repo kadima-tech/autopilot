@@ -7,11 +7,12 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use base64::Engine;
 
-use autopilot_server::config::{self, Config, WorkerHubMode};
+use autopilot_server::config::{self, Config, StreamMode, WorkerHubMode};
 use autopilot_server::db::Database;
 use autopilot_server::domain::worker_hub::WorkerHub;
 use autopilot_server::legacy::Legacy;
 use autopilot_server::state::AppState;
+use autopilot_server::stream::StreamHub;
 use autopilot_server::{app, auth, env};
 
 async fn shutdown_signal() {
@@ -49,10 +50,22 @@ async fn run() -> Result<()> {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
             hub.recover_leases().await;
             tokio::spawn(hub.clone().run_expiry());
+            tokio::spawn(hub.clone().run_dispatch());
             tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
             Some(hub)
         }
         None => None,
+    };
+    let stream = match config.stream {
+        StreamMode::Rust => match StreamHub::listen(&database.url, database.pool.clone()).await {
+            Ok(stream) => Some(stream),
+            Err(err) => {
+                legacy.stop().await;
+                database.close().await;
+                return Err(err).context("listening for stream announcements");
+            }
+        },
+        StreamMode::TypeScript => None,
     };
     let state = AppState {
         config: config.clone(),
@@ -60,6 +73,7 @@ async fn run() -> Result<()> {
         legacy: legacy.clone(),
         memory_rebuilds: Default::default(),
         hub,
+        stream,
     };
     let address = format!("{}:{}", config.host, config.port);
     let listener = match tokio::net::TcpListener::bind(&address).await {
@@ -77,6 +91,7 @@ async fn run() -> Result<()> {
         if database.is_embedded() { "embedded (PGlite)" } else { "DATABASE_URL" }
     );
     println!("[server] worker hub {}", if config.worker_hub == WorkerHubMode::Rust { "rust" } else { "typescript" });
+    println!("[server] stream {}", config.stream.as_str());
     println!(
         "[server] auth {}",
         if config.auth.api_token.is_some() { "required (operator token)" } else { "off (loopback only)" }

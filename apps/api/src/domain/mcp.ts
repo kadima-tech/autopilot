@@ -348,7 +348,7 @@ function parseArgs<T>(schema: z.ZodType<T>, input: unknown, tool: string): T {
 export class McpService {
   constructor(
     private db: Db,
-    private store: Pick<EventStore, "bus">,
+    private store: Pick<EventStore, "publish">,
     private planning: PlanningService,
     private commands: Pick<CommandService, "execute">,
   ) {}
@@ -622,7 +622,7 @@ export class McpService {
     const note = await getProjectNoteView(this.db, input.projectId, String(stored.id));
     if (!note) throw new Error("The note was written but could not be read back.");
     const existed = inserted.length === 0;
-    if (!existed) this.store.bus.emit("message", { kind: "notes", projectId: input.projectId });
+    if (!existed) this.store.publish({ kind: "notes", projectId: input.projectId });
     return {
       ok: true,
       projectId: input.projectId,

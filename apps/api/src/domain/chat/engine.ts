@@ -140,7 +140,7 @@ export class ChatEngine {
   }
 
   private changed(ref: ChatRef) {
-    this.store.bus.emit("message", { kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
+    this.store.publish({ kind: "chat", surface: ref.surface, id: ref.id } satisfies StreamMessage);
   }
 
   async send(ref: ChatRef, sent: ChatSendInput): Promise<ChatResult> {

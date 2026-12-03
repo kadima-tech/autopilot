@@ -192,7 +192,7 @@ export class PmReporter {
     const { conversationId, stored } = written;
     if (!stored) return { report, reported: false, conversationId };
     this.store.publishChat([stored]);
-    this.store.bus.emit("message", { kind: "planning", projectId, conversationId } satisfies StreamMessage);
+    this.store.publish({ kind: "planning", projectId, conversationId } satisfies StreamMessage);
     return { report, reported: true, conversationId };
   }
 }
