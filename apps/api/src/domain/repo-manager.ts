@@ -6,6 +6,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { forgeGitEnv } from "./providers";
 
+/** Runs `fn` holding a lock other processes writing the same mirror also take. */
+export type MirrorLock = <T>(mirrorPath: string, fn: () => Promise<T>) => Promise<T>;
+
 export { forgeRefused } from "./git-errors";
 
 const run = promisify(execFile);
@@ -116,7 +119,11 @@ export class RepoManager {
   private locks = new Map<string, Promise<unknown>>();
   private dataDir: string;
 
-  constructor(dataDir: string, private networkTimeoutMs = GIT_NETWORK_TIMEOUT_MS) {
+  constructor(
+    dataDir: string,
+    private networkTimeoutMs = GIT_NETWORK_TIMEOUT_MS,
+    private crossProcessLock: MirrorLock | null = null,
+  ) {
     // Absolute paths matter: git resolves worktree paths relative to the
     // repository, which is not where the platform's data dir lives.
     this.dataDir = path.resolve(dataDir);
@@ -254,10 +261,14 @@ export class RepoManager {
     return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
   }
 
-  /** Serialise mutations per mirror path; git's own lock files are not a scheduler. */
+  /**
+   * Serialise mutations per mirror path; git's own lock files are not a scheduler.
+   * The cross-process lock serialises them with the Rust server's writes too.
+   */
   private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(key) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
+    const locked = () => (this.crossProcessLock ? this.crossProcessLock(key, fn) : fn());
+    const next = prev.then(locked, locked);
     this.locks.set(
       key,
       next.then(

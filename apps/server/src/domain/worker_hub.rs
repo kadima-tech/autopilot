@@ -744,7 +744,7 @@ impl WorkerHub {
                 self.dispatch_wanted.notify_one();
             }
             Some("wake") => self.dispatch_wanted.notify_one(),
-            Some("dispatch-state" | "grant") => {
+            Some("dispatch-state" | "grant" | "git-env") => {
                 let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(frame);

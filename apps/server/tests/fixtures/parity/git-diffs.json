@@ -451,6 +451,69 @@
     }
   },
   {
+    "step": "GET /api/workstreams/ws_clone/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_late/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 1.0,
+      "base": "later-base",
+      "commits": [
+        {
+          "sha": "5072955180ef9276dd89e7fbea72fcf2b2f4c154",
+          "subject": "late work"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 1.0,
+      "head": "ws/late",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "late.txt"
+        }
+      ],
+      "patch": "diff --git a/late.txt b/late.txt\nnew file mode 100644\nindex 0000000..7f39ac4\n--- /dev/null\n+++ b/late.txt\n@@ -0,0 +1 @@\n+late",
+      "state": "changed"
+    }
+  },
+  {
     "step": "GET /api/runs/run_ok/diff",
     "request": null,
     "status": 200,

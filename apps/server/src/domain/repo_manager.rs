@@ -1,20 +1,34 @@
-//! The read-only half of `apps/api/src/domain/repo-manager.ts`: where the
-//! mirrors and checkouts are, and the git reads the diff routes make, run
-//! with the same arguments, buffer cap and error text as there.
+//! Port of the mirror half of `apps/api/src/domain/repo-manager.ts`: where
+//! the mirrors and checkouts are, the git reads the diff routes make, and the
+//! mirror writes (cloning, configuring, fetching, fast-forwarding), run with
+//! the same arguments, environment, timeouts and error text as there.
 //!
-//! Everything that writes a mirror (cloning, fetching, configuring, moving a
-//! branch) stays in the TypeScript `RepoManager`: it serialises those writes
-//! per mirror in its own memory, and its fetches carry the forge plugin's
-//! credentials (`forgeGitEnv`). A caller here that would need one forwards
-//! the request instead (`domain/diffs.rs`).
+//! A write holds the mirror's advisory lock (`MIRROR_LOCK_KEY`), which the
+//! TypeScript `RepoManager` takes too, so the two processes never write one
+//! mirror at once. A fetch or clone carries the forge's credential, which only
+//! the TypeScript API's forge plugin has (`providers::forge_git_env`). The
+//! checkout writes (worktrees, resets, commits) stay TypeScript, with the runs.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
+use autopilot_contracts::git_access::MIRROR_LOCK_KEY;
 use autopilot_contracts::schema::js_trim;
 use regex::Regex;
 use serde::Serialize;
+use sqlx::pool::PoolConnection;
+use sqlx::{PgPool, Postgres};
 use tokio::io::AsyncReadExt;
+
+use crate::domain::ids::random_uuid;
+use crate::domain::providers::forge_git_env;
+use crate::domain::worker_hub::WorkerHub;
+
+/// `GIT_NETWORK_TIMEOUT_MS`: generous, since the control plane may be a small machine cloning a large repository.
+pub const GIT_NETWORK_TIMEOUT_MS: u64 = 30 * 60 * 1000;
 
 /// Node's `maxBuffer` for one git command's output.
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
@@ -57,8 +71,48 @@ async fn read_capped(mut pipe: impl tokio::io::AsyncRead + Unpin) -> (Vec<u8>, b
 
 /// `git(args)`: trimmed stdout, or the message Node's `execFile` failed with.
 pub async fn git(args: &[&str]) -> Result<String, String> {
+    git_with(args, &[], 0).await
+}
+
+fn format_timeout(ms: u64) -> String {
+    if ms >= 60_000 {
+        format!("{} minutes", (ms as f64 / 60_000.0).round())
+    } else {
+        format!("{ms} ms")
+    }
+}
+
+enum Failure {
+    Killed,
+    Buffer(String),
+    Message(String),
+}
+
+/// `git(args, undefined, extraEnv, timeoutMs)`; a timeout of 0 means none.
+pub async fn git_with(args: &[&str], extra_env: &[(String, String)], timeout_ms: u64) -> Result<String, String> {
+    let run = run_git(args, extra_env);
+    let outcome = if timeout_ms == 0 {
+        run.await
+    } else {
+        tokio::time::timeout(Duration::from_millis(timeout_ms), run).await.unwrap_or(Err(Failure::Killed))
+    };
+    outcome.map_err(|failure| match failure {
+        // Node marks a child it killed for its buffer as `killed` too, which the timeout branch reads.
+        Failure::Killed | Failure::Buffer(_) if timeout_ms > 0 => {
+            let operation = if args.contains(&"clone") { "clone" } else { "fetch" };
+            format!(
+                "git {operation} did not finish within {} and was stopped; the remote may be unreachable or too slow",
+                format_timeout(timeout_ms)
+            )
+        }
+        Failure::Killed => "git was stopped".into(),
+        Failure::Buffer(message) | Failure::Message(message) => message,
+    })
+}
+
+async fn run_git(args: &[&str], extra_env: &[(String, String)]) -> Result<String, Failure> {
     let mut command = tokio::process::Command::new("git");
-    command.args(args).env("GIT_TERMINAL_PROMPT", "0");
+    command.args(args).envs(extra_env.iter().map(|(name, value)| (name, value))).env("GIT_TERMINAL_PROMPT", "0");
     for (name, default) in [
         ("GIT_AUTHOR_NAME", "Autopilot"),
         ("GIT_AUTHOR_EMAIL", "agent@localhost"),
@@ -68,17 +122,17 @@ pub async fn git(args: &[&str]) -> Result<String, String> {
         command.env(name, std::env::var_os(name).unwrap_or_else(|| default.into()));
     }
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = command.spawn().map_err(|err| format!("spawn git ENOENT: {err}"))?;
+    let mut child = command.spawn().map_err(|err| Failure::Message(format!("spawn git ENOENT: {err}")))?;
     let (stdout, stderr) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
     let ((out, out_over), (err, err_over)) = tokio::join!(read_capped(stdout), read_capped(stderr));
     if out_over || err_over {
         let _ = child.start_kill();
         let _ = child.wait().await;
-        return Err(format!("{} maxBuffer length exceeded", if out_over { "stdout" } else { "stderr" }));
+        return Err(Failure::Buffer(format!("{} maxBuffer length exceeded", if out_over { "stdout" } else { "stderr" })));
     }
-    let status = child.wait().await.map_err(|err| err.to_string())?;
+    let status = child.wait().await.map_err(|err| Failure::Message(err.to_string()))?;
     if !status.success() {
-        return Err(format!("Command failed: git {}\n{}", args.join(" "), String::from_utf8_lossy(&err)));
+        return Err(Failure::Message(format!("Command failed: git {}\n{}", args.join(" "), String::from_utf8_lossy(&err))));
     }
     Ok(js_trim(&String::from_utf8_lossy(&out)).to_string())
 }
@@ -112,15 +166,207 @@ pub async fn is_repository(repo: &Path) -> bool {
     git(&at(repo, &["rev-parse", "--git-dir"])).await.is_ok()
 }
 
-/// Whether `ensureMirrorConfig` would leave the mirror's config as it is: each key holds exactly its one value.
-pub async fn mirror_config_current(repo: &Path) -> bool {
-    let Ok(listed) = git(&at(repo, &["config", "--local", "--list"])).await else { return false };
-    let entries: Vec<(String, &str)> =
-        listed.lines().filter_map(|line| line.split_once('=')).map(|(key, value)| (key.to_ascii_lowercase(), value)).collect();
-    MIRROR_CONFIG.iter().all(|(key, value)| {
-        let values: Vec<&str> = entries.iter().filter(|(name, _)| *name == key.to_ascii_lowercase()).map(|(_, value)| *value).collect();
-        values == [*value]
-    })
+/// Why a mirror write did not happen.
+#[derive(Debug)]
+pub enum WriteError {
+    /// It needs a forge's credential and the TypeScript API, which holds it, is not linked.
+    Unlinked,
+    /// What the TypeScript write would have failed with.
+    Failed(String),
+}
+
+impl From<String> for WriteError {
+    fn from(message: String) -> Self {
+        WriteError::Failed(message)
+    }
+}
+
+/// One mirror's advisory lock on its own connection, closed (which releases the lock) if dropped mid-write.
+struct MirrorLock {
+    conn: Option<PoolConnection<Postgres>>,
+    name: String,
+}
+
+impl MirrorLock {
+    async fn release(mut self) {
+        let Some(mut conn) = self.conn.take() else { return };
+        let unlocked = sqlx::query(&format!("select pg_advisory_unlock({MIRROR_LOCK_KEY})")).bind(&self.name).execute(&mut *conn).await;
+        if unlocked.is_err() {
+            drop(conn.detach());
+        }
+    }
+}
+
+impl Drop for MirrorLock {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            drop(conn.detach());
+        }
+    }
+}
+
+/// One waiter per mirror in this process, so a long write elsewhere holds one pool connection here, not one per request.
+static LOCAL_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Mutex::default);
+
+/// Runs `work` holding the mirror's lock, which `RepoManager.withLock` takes in the TypeScript API too.
+pub async fn with_mirror_lock<T>(db: &PgPool, mirror: &Path, work: impl std::future::Future<Output = T>) -> Result<T, String> {
+    let name = mirror.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let local = LOCAL_LOCKS.lock().expect("mirror locks").entry(name.clone()).or_default().clone();
+    let _local = local.lock().await;
+    let mut conn = db.acquire().await.map_err(|err| err.to_string())?;
+    sqlx::query(&format!("select pg_advisory_lock({MIRROR_LOCK_KEY})"))
+        .bind(&name)
+        .execute(&mut *conn)
+        .await
+        .map_err(|err| err.to_string())?;
+    let lock = MirrorLock { conn: Some(conn), name };
+    let result = work.await;
+    lock.release().await;
+    Ok(result)
+}
+
+/// The mirror writes of `RepoManager`, for one control plane's data directory.
+pub struct Mirrors<'a> {
+    pub db: &'a PgPool,
+    pub data_dir: &'a Path,
+    pub hub: Option<&'a WorkerHub>,
+    pub network_timeout_ms: u64,
+}
+
+impl Mirrors<'_> {
+    async fn locked<T>(&self, mirror: &Path, work: impl std::future::Future<Output = Result<T, WriteError>>) -> Result<T, WriteError> {
+        with_mirror_lock(self.db, mirror, work).await?
+    }
+
+    async fn env(&self, remote_url: &str) -> Result<Vec<(String, String)>, WriteError> {
+        forge_git_env(self.db, self.hub, remote_url).await
+    }
+
+    /// `ensureMirror`: the mirror, cloned from `remote_url` when it is not a repository yet, with its config current.
+    pub async fn ensure_mirror(&self, repo_id: &str, remote_url: Option<&str>) -> Result<PathBuf, WriteError> {
+        let target = mirror_path(self.data_dir, repo_id);
+        self.locked(&target, async {
+            if !is_repository(&target).await {
+                let Some(remote_url) = remote_url.filter(|url| !url.is_empty()) else {
+                    return Err(WriteError::Failed("No remote URL or local source path to clone from".into()));
+                };
+                self.clone_mirror(remote_url, &target).await?;
+            }
+            ensure_mirror_config(&target).await?;
+            Ok(target.clone())
+        })
+        .await
+    }
+
+    /// `cloneMirror`: into a sibling, renamed into place, so a clone killed half-way never blocks the next attempt.
+    async fn clone_mirror(&self, remote_url: &str, target: &Path) -> Result<(), WriteError> {
+        let repos_dir = self.data_dir.join("repos");
+        let name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        if target.parent() != Some(repos_dir.as_path()) {
+            return Err(WriteError::Failed(format!("Refusing to clone outside {}: {}", repos_dir.display(), target.display())));
+        }
+        tokio::fs::create_dir_all(&repos_dir).await.map_err(|err| err.to_string())?;
+        let mut entries = tokio::fs::read_dir(&repos_dir).await.map_err(|err| err.to_string())?;
+        let partial_prefix = format!("{name}.partial-");
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            if entry_name == name || entry_name.starts_with(&partial_prefix) {
+                remove_all(&entry.path()).await;
+            }
+        }
+        let partial = PathBuf::from(format!("{}.partial-{}", target.display(), random_uuid()));
+        let cloned = async {
+            let env = self.env(remote_url).await?;
+            let partial_arg = partial.to_string_lossy();
+            git_with(&["clone", "--bare", remote_url, &partial_arg], &env, self.network_timeout_ms).await?;
+            tokio::fs::rename(&partial, target).await.map_err(|err| WriteError::Failed(err.to_string()))
+        }
+        .await;
+        if cloned.is_err() {
+            remove_all(&partial).await;
+        }
+        cloned
+    }
+
+    /// `prepareMirror`: seeded from a local checkout when there is one, with `origin` still the real remote.
+    pub async fn prepare_mirror(&self, repo_id: &str, source_path: Option<&str>, remote_url: Option<&str>) -> Result<PathBuf, WriteError> {
+        let mirror = self.ensure_mirror(repo_id, source_path.or(remote_url)).await?;
+        if let (Some(_), Some(remote_url)) = (source_path, remote_url) {
+            self.set_remote(&mirror, remote_url).await?;
+        }
+        Ok(mirror)
+    }
+
+    /// `setRemote`: `origin` is the real remote, so pushes and base fetches reach it.
+    pub async fn set_remote(&self, mirror: &Path, remote_url: &str) -> Result<(), WriteError> {
+        self.locked(mirror, async {
+            git(&at(mirror, &["remote", "set-url", "origin", remote_url])).await?;
+            Ok(ensure_mirror_config(mirror).await?)
+        })
+        .await
+    }
+
+    /// `fetchBase`: one base branch into its tracking ref, answered as `(sha, ref)`.
+    pub async fn fetch_base(&self, mirror: &Path, remote_url: &str, base_branch: &str) -> Result<(String, String), WriteError> {
+        let tracking = format!("refs/remotes/origin/{base_branch}");
+        self.locked(mirror, async {
+            let env = self.env(remote_url).await?;
+            let refspec = format!("+refs/heads/{base_branch}:{tracking}");
+            git_with(&at(mirror, &["fetch", "--no-tags", remote_url, &refspec]), &env, self.network_timeout_ms).await?;
+            Ok((rev_parse(mirror, &tracking).await?, tracking.clone()))
+        })
+        .await
+    }
+
+    /// `fetchBranch`: one branch from a local checkout or a remote into the mirror's own branch.
+    pub async fn fetch_branch(&self, mirror: &Path, from: &str, branch: &str) -> Result<(), WriteError> {
+        self.locked(mirror, async {
+            let env = self.env(from).await?;
+            let refspec = format!("+refs/heads/{branch}:refs/heads/{branch}");
+            git_with(&at(mirror, &["fetch", "--no-tags", from, &refspec]), &env, self.network_timeout_ms).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// `fastForward`: a compare-and-swap ref update; a target that moved is a conflict, never rewritten.
+    pub async fn fast_forward(&self, mirror: &Path, source_ref: &str, target_branch: &str) -> Result<String, WriteError> {
+        self.locked(mirror, async {
+            let sha = rev_parse(mirror, source_ref).await?;
+            let target = format!("refs/heads/{target_branch}");
+            let Ok(old) = rev_parse(mirror, &target).await else {
+                git(&at(mirror, &["update-ref", &target, &sha])).await?;
+                return Ok(sha);
+            };
+            if old == sha {
+                return Ok(sha);
+            }
+            if !is_ancestor(mirror, &old, &sha).await {
+                return Err(WriteError::Failed(format!("{target_branch} has diverged; manual merge required")));
+            }
+            git(&at(mirror, &["update-ref", &target, &sha, &old])).await?;
+            Ok(sha)
+        })
+        .await
+    }
+}
+
+async fn remove_all(path: &Path) {
+    let removed = match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) if meta.is_dir() => tokio::fs::remove_dir_all(path).await,
+        Ok(_) => tokio::fs::remove_file(path).await,
+        Err(_) => Ok(()),
+    };
+    drop(removed);
+}
+
+/// `ensureMirrorConfig`: the fetch mapping a normal clone gets, no auto-gc, and git kept inside a small control plane's memory.
+async fn ensure_mirror_config(mirror: &Path) -> Result<(), String> {
+    for (index, (key, value)) in MIRROR_CONFIG.iter().enumerate() {
+        let args = if index == 0 { vec!["config", "--replace-all", key, value] } else { vec!["config", key, value] };
+        git(&at(mirror, &args)).await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Default, Serialize)]

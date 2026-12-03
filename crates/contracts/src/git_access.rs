@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use crate::harness_credentials::{open_sealed_value, seal_bytes_for_recipient, SealedBoxEnvelope};
 
+/// The advisory lock both control-plane processes hold while writing a mirror; `$1` is the mirror's directory name.
+pub const MIRROR_LOCK_KEY: &str = "hashtextextended('autopilot-mirror:' || $1, 0)";
+
 /// The pre-receive hook of the git endpoint: only the lease's push ref may move, and nothing may be deleted.
 pub fn git_pre_receive_hook() -> &'static str {
     crate::constants::text("GIT_PRE_RECEIVE_HOOK")

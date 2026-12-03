@@ -103,9 +103,9 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     let mut options = MultiProcessOptions {
         // Its own pool serves only the crate's direct API, which nothing here uses.
         max_connections: 1,
-        // Room for this server's pool, the TypeScript API's pool of 10 and a
-        // few tools (psql, the exporter) at once.
-        extra_connections: POOL_SIZE as usize + 10 + 6,
+        // Room for this server's pool, the TypeScript API's pool of 10 and its
+        // 3 mirror locks (`MIRROR_LOCK_CONNECTIONS`), and a few tools at once.
+        extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
         ..MultiProcessOptions::default()
     };
     // Recovery knobs for a database that will not start after an unclean
