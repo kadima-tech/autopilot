@@ -81,10 +81,10 @@ async fn configuration(db: &mut PgConnection, project_id: &str) -> sqlx::Result<
 /// only what is committed.
 pub fn deliver_workflow_event<'a>(reach: &'a Reach<'a>, conn: Option<&'a mut PgConnection>, event: &'a WorkflowEvent) -> BoxFuture<'a, Result<Delivered>> {
     async move {
-        let mut pooled = None;
+        let mut pooled: Option<sqlx::pool::PoolConnection<sqlx::Postgres>> = None;
         let conn: &mut PgConnection = match conn {
             Some(conn) => conn,
-            None => &mut **pooled.insert(reach.db.acquire().await?),
+            None => pooled.insert(reach.db.acquire().await?).as_mut(),
         };
         crate::plugins::refresh_harness_registry(reach.db).await?;
         let view = project_workflow(&configuration(conn, &event.project_id).await?);
