@@ -238,10 +238,10 @@ fn window(cols: i64, rows: i64) -> libc::winsize {
 fn open_pty(cols: i64, rows: i64) -> io::Result<(OwnedFd, OwnedFd)> {
     let (mut controller, mut device) = (-1, -1);
     let mut size = window(cols, rows);
+    // The size is `*const` on glibc and `*mut` on macOS.
+    let size = std::ptr::addr_of_mut!(size) as _;
     // SAFETY: openpty writes two descriptors; null name and termios are allowed.
-    let result = unsafe {
-        libc::openpty(&mut controller, &mut device, std::ptr::null_mut(), std::ptr::null_mut::<libc::termios>(), &mut size)
-    };
+    let result = unsafe { libc::openpty(&mut controller, &mut device, std::ptr::null_mut(), std::ptr::null_mut::<libc::termios>(), size) };
     if result != 0 {
         return Err(io::Error::last_os_error());
     }
