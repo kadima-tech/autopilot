@@ -782,23 +782,6 @@ pub fn merge_column_order(current: &[String], submitted: &[String], moving: &str
     }
     merged
 }
-
-#[cfg(test)]
-mod tests {
-    use super::merge_column_order;
-
-    fn ids(list: &[&str]) -> Vec<String> {
-        list.iter().map(|id| id.to_string()).collect()
-    }
-
-    #[test]
-    fn a_stale_column_merges_instead_of_refusing() {
-        assert_eq!(merge_column_order(&ids(&["a", "b"]), &ids(&["b", "m", "a"]), "m"), ids(&["b", "m", "a"]));
-        assert_eq!(merge_column_order(&ids(&["a", "n", "b"]), &ids(&["a", "b", "m", "gone"]), "m"), ids(&["a", "n", "b", "m"]));
-        assert_eq!(merge_column_order(&ids(&["n", "a"]), &ids(&["m", "a", "m"]), "m"), ids(&["n", "m", "a"]));
-    }
-}
-
 /// A project's ticket by internal id or tracker identifier (COR-12); the internal id wins (`findProjectTaskRow`).
 pub async fn find_project_task_row(db: &PgPool, project_id: &str, id_or_identifier: &str) -> sqlx::Result<Option<Map<String, Value>>> {
     let row = sqlx::query("select * from project_tasks where project_id=$2 and (id=$1 or upper(external_identifier)=upper($1)) order by (id=$1) desc limit 1")
@@ -913,4 +896,20 @@ pub async fn search_project_tasks(db: &PgPool, project_id: &str, query: &str) ->
         tickets.push(Value::Object(ticket));
     }
     Ok(json!({ "query": whole, "total": total, "tickets": tickets }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_column_order;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_stale_column_merges_instead_of_refusing() {
+        assert_eq!(merge_column_order(&ids(&["a", "b"]), &ids(&["b", "m", "a"]), "m"), ids(&["b", "m", "a"]));
+        assert_eq!(merge_column_order(&ids(&["a", "n", "b"]), &ids(&["a", "b", "m", "gone"]), "m"), ids(&["a", "n", "b", "m"]));
+        assert_eq!(merge_column_order(&ids(&["n", "a"]), &ids(&["m", "a", "m"]), "m"), ids(&["n", "m", "a"]));
+    }
 }

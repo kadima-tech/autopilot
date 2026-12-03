@@ -289,29 +289,6 @@ pub async fn list_mcp_calls(
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tokens_are_prefixed_url_safe_and_hashed_as_hex() {
-        let token = create_mcp_token();
-        assert!(token.starts_with(TOKEN_PREFIX));
-        assert_eq!(token.len(), TOKEN_PREFIX.len() + 43, "32 bytes of base64url without padding");
-        assert_eq!(token_hint(&token).len(), 12);
-        // createHash("sha256").update("apmcp_x").digest("hex")
-        assert_eq!(hash_mcp_token("apmcp_x"), "242981746ad06efaff98e27a96595e21532db8347d12ec23e913713371e48e32");
-    }
-
-    #[test]
-    fn stored_scopes_are_normalized_into_contract_order() {
-        assert_eq!(scopes_of(&json!(["note:read", "nope", "project:read"])), vec![McpScope::ProjectRead, McpScope::NoteRead]);
-        assert_eq!(scopes_of(&json!("[\"ticket:read\"]")), vec![McpScope::TicketRead]);
-        assert!(scopes_of(&json!("not json")).is_empty());
-    }
-}
-
 /// A live client by its token (`authenticateMcpToken`); its last use is noted.
 pub struct McpClient {
     pub id: String,
@@ -360,4 +337,26 @@ pub async fn record_mcp_call(db: &PgPool, client: &McpClient, project_id: Option
     .bind(detail)
     .execute(db)
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_prefixed_url_safe_and_hashed_as_hex() {
+        let token = create_mcp_token();
+        assert!(token.starts_with(TOKEN_PREFIX));
+        assert_eq!(token.len(), TOKEN_PREFIX.len() + 43, "32 bytes of base64url without padding");
+        assert_eq!(token_hint(&token).len(), 12);
+        // createHash("sha256").update("apmcp_x").digest("hex")
+        assert_eq!(hash_mcp_token("apmcp_x"), "242981746ad06efaff98e27a96595e21532db8347d12ec23e913713371e48e32");
+    }
+
+    #[test]
+    fn stored_scopes_are_normalized_into_contract_order() {
+        assert_eq!(scopes_of(&json!(["note:read", "nope", "project:read"])), vec![McpScope::ProjectRead, McpScope::NoteRead]);
+        assert_eq!(scopes_of(&json!("[\"ticket:read\"]")), vec![McpScope::TicketRead]);
+        assert!(scopes_of(&json!("not json")).is_empty());
+    }
 }

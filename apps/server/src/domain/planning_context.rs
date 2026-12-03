@@ -814,41 +814,6 @@ pub fn turn_brief(context: &Value) -> Value {
 pub fn brief_lines(context: &Value) -> [String; 2] {
     [TURN_BRIEF_HINT.to_string(), js::stringify_pretty(&turn_brief(context))]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_brief_keeps_what_needs_a_decision_and_counts_the_rest() {
-        let context = json!({
-            "project": { "id": "p", "name": "P" },
-            "settings": { "instructions": "Be brief", "autonomy": "propose" },
-            "tasks": [{ "id": "t1", "status": "done", "title": "Old" }, { "id": "t2", "status": "backlog", "title": "New", "kind": "", "needsDesign": false }],
-            "workstreams": [
-                { "id": "w1", "status": "failed", "attentions": [], "latestRun": { "status": "failed", "error": "boom" } },
-                { "id": "w2", "status": "running", "attentions": [] },
-                { "id": "w3", "status": "done", "attentions": [] },
-            ],
-            "notes": [{ "id": "n1", "status": "raw", "title": "Idea", "excerpt": "" }],
-            "harnesses": [{ "adapter": "claude", "status": "ready", "models": [{ "id": "opus", "default": true }], "accounts": [{ "profileId": "a", "usage": { "status": "ok", "windows": [{ "usedPercent": 90 }] } }] }],
-            "recentPlanning": [{ "type": "pm.report", "payload": "r1" }, { "type": "user.message", "payload": "x" }],
-            "pendingActions": [],
-            "observedAt": "now",
-        });
-        let brief = turn_brief(&context);
-        assert_eq!(brief["instructions"], json!("Be brief"));
-        assert_eq!(brief["settings"], json!({ "autonomy": "propose" }));
-        assert_eq!(brief["board"]["counts"], json!({ "done": 1, "backlog": 1 }));
-        assert_eq!(brief["board"]["open"], json!([{ "id": "t2", "status": "backlog", "title": "New" }]));
-        assert_eq!(brief["needsDecision"], json!({ "workstreams": [{ "id": "w1", "status": "failed", "latestRun": { "status": "failed", "error": "boom" } }] }));
-        assert_eq!(brief["activeWork"], json!([{ "id": "w2", "status": "running" }]));
-        assert_eq!(brief["harnesses"]["ready"], json!([{ "adapter": "claude", "defaultModel": "opus", "accounts": [{ "profileId": "a", "nearLimit": [{ "usedPercent": 90 }] }] }]));
-        assert_eq!(brief["recentReports"], json!(["r1"]));
-        assert_eq!(brief["notes"]["inbox"], json!([{ "id": "n1", "status": "raw", "title": "Idea" }]));
-    }
-}
-
 const WORKSTREAM_CONVERSATION_TYPES: [&str; 3] = ["user.message", "agent.message", "run.failed"];
 const WORKSTREAM_CONVERSATION_LIMIT: i64 = 80;
 pub const WORKSTREAM_NOT_IN_PROJECT: &str = crate::domain::agent_threads::WORKSTREAM_NOT_IN_PROJECT;
@@ -911,4 +876,38 @@ pub async fn workstream_conversation(db: &PgPool, id: &str, project_id: &str) ->
         "hasEarlier": events.len() as i64 == WORKSTREAM_CONVERSATION_LIMIT,
         "conversation": conversation,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brief_keeps_what_needs_a_decision_and_counts_the_rest() {
+        let context = json!({
+            "project": { "id": "p", "name": "P" },
+            "settings": { "instructions": "Be brief", "autonomy": "propose" },
+            "tasks": [{ "id": "t1", "status": "done", "title": "Old" }, { "id": "t2", "status": "backlog", "title": "New", "kind": "", "needsDesign": false }],
+            "workstreams": [
+                { "id": "w1", "status": "failed", "attentions": [], "latestRun": { "status": "failed", "error": "boom" } },
+                { "id": "w2", "status": "running", "attentions": [] },
+                { "id": "w3", "status": "done", "attentions": [] },
+            ],
+            "notes": [{ "id": "n1", "status": "raw", "title": "Idea", "excerpt": "" }],
+            "harnesses": [{ "adapter": "claude", "status": "ready", "models": [{ "id": "opus", "default": true }], "accounts": [{ "profileId": "a", "usage": { "status": "ok", "windows": [{ "usedPercent": 90 }] } }] }],
+            "recentPlanning": [{ "type": "pm.report", "payload": "r1" }, { "type": "user.message", "payload": "x" }],
+            "pendingActions": [],
+            "observedAt": "now",
+        });
+        let brief = turn_brief(&context);
+        assert_eq!(brief["instructions"], json!("Be brief"));
+        assert_eq!(brief["settings"], json!({ "autonomy": "propose" }));
+        assert_eq!(brief["board"]["counts"], json!({ "done": 1, "backlog": 1 }));
+        assert_eq!(brief["board"]["open"], json!([{ "id": "t2", "status": "backlog", "title": "New" }]));
+        assert_eq!(brief["needsDecision"], json!({ "workstreams": [{ "id": "w1", "status": "failed", "latestRun": { "status": "failed", "error": "boom" } }] }));
+        assert_eq!(brief["activeWork"], json!([{ "id": "w2", "status": "running" }]));
+        assert_eq!(brief["harnesses"]["ready"], json!([{ "adapter": "claude", "defaultModel": "opus", "accounts": [{ "profileId": "a", "nearLimit": [{ "usedPercent": 90 }] }] }]));
+        assert_eq!(brief["recentReports"], json!(["r1"]));
+        assert_eq!(brief["notes"]["inbox"], json!([{ "id": "n1", "status": "raw", "title": "Idea" }]));
+    }
 }

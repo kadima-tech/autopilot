@@ -261,9 +261,12 @@ pub fn route_note(body: &str, projects: &[RouteProject]) -> NoteRouteDecision {
     decision(None, confidence, reason.into(), found)
 }
 
+/// A project's id, name, slug, description and one more text column (its organization or stage).
+pub type ProjectFacts = (String, Option<String>, Option<String>, Option<String>, Option<String>);
+
 /// Every project with its repositories' names, in board order (`loadRouteProjects`).
 pub async fn load_route_projects(db: &PgPool) -> sqlx::Result<Vec<RouteProject>> {
-    let projects: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>)> =
+    let projects: Vec<ProjectFacts> =
         sqlx::query_as("select id, name, slug, description, organization from projects order by sort_order asc, created_at asc").fetch_all(db).await?;
     let repos: Vec<(String, Option<String>)> = sqlx::query_as("select project_id, name from repos").fetch_all(db).await?;
     Ok(projects

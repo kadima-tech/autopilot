@@ -25,6 +25,7 @@ use sqlx::Row;
 use crate::db::iso;
 use crate::domain::ids::new_id;
 use crate::domain::mcp_access::{self, McpClient, McpRefusal};
+use crate::domain::note_routing::ProjectFacts;
 use crate::domain::planning_actions::{self, ExternalWork, Planning};
 use crate::domain::project_notes::{self, NoteFilter};
 use crate::domain::tool_input::Fields;
@@ -351,7 +352,7 @@ fn ticket_summary(task: &Value) -> Value {
 }
 
 async fn list_projects(p: &Planning<'_>, client: &McpClient) -> Result<Value> {
-    let rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+    let rows: Vec<ProjectFacts> = sqlx::query_as(
         "select p.id, p.name, p.slug, p.description, p.stage from mcp_grants g join projects p on p.id = g.project_id
           where g.client_id = $1 and g.revoked_at is null and g.scopes ? 'project:read'
           order by p.sort_order asc, p.created_at asc, p.id asc",

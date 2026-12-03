@@ -30,12 +30,15 @@ const TOOLS: [&str; 10] = ["context", "focus", "action", "plan", "refine", "note
 const CONTEXT_READ_FAILED: &str = "Could not read the project planning context. Retry the read; if it keeps failing, report this to the project owner.";
 const AGENT_THREAD_TOOL_REFUSED: &str = "This is an agent-to-agent thread: answer the question in your final message. Here you can read context, ask a worker and take board actions your project's autonomy applies by itself; plan and note changes belong to your conversation with the user.";
 
+/// A turn's id, project, conversation, adapter and model.
+type TurnFacts = (String, String, String, Option<String>, Option<String>);
+
 /// The running planning turn a tool token belongs to (`authorize`).
 pub async fn authorize(db: &PgPool, token: &str) -> Result<Turn> {
     if token.is_empty() {
         return Err(thrown("Missing PM tool token"));
     }
-    let row: Option<(String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+    let row: Option<TurnFacts> = sqlx::query_as(
         "select t.id, c.project_id, t.conversation_id, t.adapter, t.model from chat_turns t join planning_conversations c on c.id = t.conversation_id
           where t.token = $1 and t.status = 'running' and t.expires_at > now() and t.surface = any($2::text[])",
     )

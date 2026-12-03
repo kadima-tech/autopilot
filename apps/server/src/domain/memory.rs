@@ -782,32 +782,6 @@ pub async fn get_or_create_injection(db: &PgPool, input: &InjectionInput<'_>) ->
     .await?;
     Ok(injection(db, input.subject_kind, input.subject_id).await?.unwrap_or(selection))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn query_terms_drop_short_and_stop_words() {
-        assert_eq!(query_terms("How the Billing-API retries, retries and fails"), vec!["billing", "api", "retries", "fails"]);
-        assert_eq!(query_terms("please, thanks, okay"), Vec::<String>::new(), "chat filler is not a search term");
-        let many: Vec<String> = (0..30).map(|n| format!("word{n}")).collect();
-        assert_eq!(query_terms(&many.join(" ")).len(), MEMORY_MAX_QUERY_TERMS);
-    }
-
-    #[test]
-    fn full_text_queries_or_the_distinguishing_words() {
-        assert_eq!(full_text_query("Please check how billing retries work"), "check or billing or retries or work");
-        assert_eq!(full_text_query("the and"), "the and", "with no distinguishing word the text is searched as written");
-    }
-
-    #[test]
-    fn an_unreadable_date_is_a_year_old() {
-        assert_eq!(age_days("not a date"), 365.0);
-        assert!(age_days(&iso(Utc::now())) < 0.001);
-    }
-}
-
 /// One PM session's assessment, as `MemoryService.assess` answers it.
 pub struct Assessed {
     pub assessment_id: String,
@@ -992,4 +966,29 @@ async fn announce_created(db: &PgPool, memory: &MemoryItem, session_id: &str) ->
     stream::publish_planning(&mut tx, &memory.owner_project_id, &conversation_id).await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_terms_drop_short_and_stop_words() {
+        assert_eq!(query_terms("How the Billing-API retries, retries and fails"), vec!["billing", "api", "retries", "fails"]);
+        assert_eq!(query_terms("please, thanks, okay"), Vec::<String>::new(), "chat filler is not a search term");
+        let many: Vec<String> = (0..30).map(|n| format!("word{n}")).collect();
+        assert_eq!(query_terms(&many.join(" ")).len(), MEMORY_MAX_QUERY_TERMS);
+    }
+
+    #[test]
+    fn full_text_queries_or_the_distinguishing_words() {
+        assert_eq!(full_text_query("Please check how billing retries work"), "check or billing or retries or work");
+        assert_eq!(full_text_query("the and"), "the and", "with no distinguishing word the text is searched as written");
+    }
+
+    #[test]
+    fn an_unreadable_date_is_a_year_old() {
+        assert_eq!(age_days("not a date"), 365.0);
+        assert!(age_days(&iso(Utc::now())) < 0.001);
+    }
 }

@@ -164,7 +164,7 @@ async fn supersede_task_delegates(db: &PgPool, task_id: &str, reason: &str, supe
 }
 
 fn action_not_live(status: &str, result: Option<&Value>) -> anyhow::Error {
-    if let Some(message) = result.map(|result| stored_json(result)).as_ref().and_then(|result| result.get("error")).and_then(Value::as_str).filter(|message| !js::trim(message).is_empty()) {
+    if let Some(message) = result.map(stored_json).as_ref().and_then(|result| result.get("error")).and_then(Value::as_str).filter(|message| !js::trim(message).is_empty()) {
         return thrown(message);
     }
     thrown(match status {
@@ -833,18 +833,15 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
         "update_task" => {
             let mut payload = action.clone();
             let reason = action.get("designReason").and_then(Value::as_str).filter(|reason| !reason.is_empty());
-            match (decision("designDecision"), reason) {
-                (Some(decision), Some(reason)) => {
-                    let base = match action.get("objective").and_then(Value::as_str) {
-                        Some(objective) => objective.to_string(),
-                        None => task.map(|task| js::to_string(task.get("objective")).unwrap_or_default()).unwrap_or_default(),
-                    };
-                    payload.insert("objective".into(), json!(with_design_decision(&base, decision, reason)));
-                    if decision == DesignDecision::Required {
-                        payload.insert("needsDesign".into(), json!(true));
-                    }
+            if let (Some(decision), Some(reason)) = (decision("designDecision"), reason) {
+                let base = match action.get("objective").and_then(Value::as_str) {
+                    Some(objective) => objective.to_string(),
+                    None => task.map(|task| js::to_string(task.get("objective")).unwrap_or_default()).unwrap_or_default(),
+                };
+                payload.insert("objective".into(), json!(with_design_decision(&base, decision, reason)));
+                if decision == DesignDecision::Required {
+                    payload.insert("needsDesign".into(), json!(true));
                 }
-                _ => {}
             }
             ("projectTask.update", Value::Object(payload))
         }

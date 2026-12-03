@@ -503,7 +503,7 @@ pub async fn load_refinement_context(db: &PgPool, project_id: &str, session: &No
                 ranked.push((task, score));
             }
         }
-        ranked.sort_by(|a, b| b.1.cmp(&a.1));
+        ranked.sort_by_key(|entry| std::cmp::Reverse(entry.1));
         for (task, _) in ranked.into_iter().take(8) {
             let kind: Option<String> = task.try_get("kind")?;
             related.push(json!({
