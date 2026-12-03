@@ -175,7 +175,7 @@ struct Transcript {
 
 impl Transcript {
     fn step(&mut self, name: &str, answer: Value, worker: &mut Worker) {
-        let received: Vec<Value> = worker.received.drain(..).collect();
+        let received: Vec<Value> = std::mem::take(&mut worker.received);
         self.steps.push(self.scrub.value(&json!({ "step": name, "answer": answer, "worker": received })));
     }
 }

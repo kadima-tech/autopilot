@@ -113,8 +113,9 @@ pub async fn forward(State(state): State<AppState>, request: Request) -> Respons
 /// A request of this server's own to the TypeScript API, carrying the caller's
 /// headers so it passes the same auth: its status and body, or the 502 a
 /// failed forward answers.
-pub async fn ask(state: &AppState, headers: &HeaderMap, method: http::Method, path: &str) -> Result<(StatusCode, Bytes), Response> {
-    let uri: http::Uri = format!("{}{path}", state.legacy.base_url).parse().map_err(|err| error(StatusCode::BAD_REQUEST, &format!("bad request target: {err}")))?;
+pub async fn ask(state: &AppState, headers: &HeaderMap, method: http::Method, path: &str) -> Result<(StatusCode, Bytes), Box<Response>> {
+    let uri: http::Uri =
+        format!("{}{path}", state.legacy.base_url).parse().map_err(|err| Box::new(error(StatusCode::BAD_REQUEST, &format!("bad request target: {err}"))))?;
     let mut headers = headers.clone();
     strip_hop_by_hop(&mut headers, false);
     for name in [header::CONTENT_LENGTH, header::CONTENT_TYPE] {
@@ -125,9 +126,9 @@ pub async fn ask(state: &AppState, headers: &HeaderMap, method: http::Method, pa
     *request.method_mut() = method;
     *request.uri_mut() = uri;
     *request.headers_mut() = headers;
-    let response = state.legacy.client.request(request).await.map_err(unavailable)?;
+    let response = state.legacy.client.request(request).await.map_err(|err| Box::new(unavailable(err)))?;
     let status = response.status();
-    let body = http_body_util::BodyExt::collect(response.into_body()).await.map_err(unavailable)?.to_bytes();
+    let body = http_body_util::BodyExt::collect(response.into_body()).await.map_err(|err| Box::new(unavailable(err)))?.to_bytes();
     Ok((status, body))
 }
 
