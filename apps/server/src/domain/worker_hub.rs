@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use autopilot_contracts::js;
@@ -35,6 +35,7 @@ use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_en
 use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
+use crate::domain::workstream_turns;
 use crate::ws::{self, Message, Socket};
 
 /// Where the TypeScript API accepts the link, and the header carrying its secret.
@@ -115,6 +116,15 @@ pub struct WorkerHub {
     next_request: AtomicU64,
     ready: watch::Sender<bool>,
     dispatch_wanted: Notify,
+    /// Set with `AUTOPILOT_PLUGIN_HOST=rust`: workstream runs are granted, and their events taken, here.
+    runs: OnceLock<RunContext>,
+}
+
+/// What this server needs to own the workstream run lifecycle: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
+pub struct RunContext {
+    pub data_dir: std::path::PathBuf,
+    pub public_url: String,
+    pub plugin_host: Arc<crate::plugin_host::PluginHost>,
 }
 
 /// The TypeScript hub answered a link request with an error, which it has logged.
@@ -254,7 +264,32 @@ impl WorkerHub {
             next_request: AtomicU64::new(1),
             ready: watch::channel(false).0,
             dispatch_wanted: Notify::new(),
+            runs: OnceLock::new(),
         })
+    }
+
+    /// Own the workstream run lifecycle (`AUTOPILOT_PLUGIN_HOST=rust`); before dispatch starts.
+    pub fn own_runs(&self, context: RunContext) {
+        let _ = self.runs.set(context);
+    }
+
+    pub(crate) fn run_context(&self) -> Option<&RunContext> {
+        self.runs.get()
+    }
+
+    /// Ask for a dispatch pass.
+    pub(crate) fn wake(&self) {
+        self.dispatch_wanted.notify_one();
+    }
+
+    /// Ask the TypeScript `CommandService` to prepare a `mirror` workstream's repository; it wakes dispatch when done.
+    pub(crate) fn prepare_workstream(&self, workstream_id: &str) {
+        self.to_link(json!({ "type": "prepare-workstream", "workstreamId": workstream_id }));
+    }
+
+    /// Tell the TypeScript hub, which counts agent slots for board starts, about a workstream lease granted here.
+    pub(crate) fn leased(&self, runtime_id: &str, workstream_id: &str) {
+        self.to_link(json!({ "type": "leased", "runtimeId": runtime_id, "workstreamId": workstream_id }));
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -329,7 +364,7 @@ impl WorkerHub {
             };
             let Some(Ok(message)) = next else { break };
             match message {
-                Message::Text(text) => self.on_frame(conn, text.as_str()).await,
+                Message::Text(text) => Self::on_frame(&self, conn, text.as_str()).await,
                 Message::Binary(bytes) => {
                     if let Ok(text) = std::str::from_utf8(&bytes) {
                         self.on_frame(conn, text).await;
@@ -347,7 +382,7 @@ impl WorkerHub {
         self.on_closed(conn).await;
     }
 
-    async fn on_frame(&self, conn: u64, text: &str) {
+    async fn on_frame(self: &Arc<Self>, conn: u64, text: &str) {
         let Ok(message) = serde_json::from_str::<Value>(text) else { return };
         if message.get("type").and_then(Value::as_str) == Some("hello") {
             if let Err(err) = self.hello(conn, &message, text).await {
@@ -362,6 +397,10 @@ impl WorkerHub {
         }
         let lease = read_lease_message(message.get("type"), message.get("surface")).filter(|lease| lease.agent.as_deref() == Some("workstream"));
         if let Some(lease) = lease {
+            if self.runs.get().is_some() && lease.kind != LeaseMessageKind::Heartbeat {
+                self.run_message(conn, &runtime_id, lease.kind, message).await;
+                return;
+            }
             if !self.fenced(conn, &runtime_id, lease.kind, &message).await {
                 return;
             }
@@ -392,6 +431,57 @@ impl WorkerHub {
                 false
             }
         }
+    }
+
+    /// A workstream run's event or completion, taken here (`workstream_turns`).
+    /// Events are stored before the next frame is read, so they keep the
+    /// worker's order; a completion is fenced in order, then finished in its
+    /// own task so the worker's heartbeats keep flowing meanwhile.
+    async fn run_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let fence = Fence::of(&message);
+        let fenced = match kind {
+            LeaseMessageKind::Complete => lease_fence::fence_lease_ending(&self.db, runtime_id, &fence).await,
+            _ => lease_fence::fence_lease(&self.db, runtime_id, &fence).await,
+        };
+        let lease = match fenced {
+            Ok(Some(lease)) => lease,
+            Ok(None) => {
+                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                self.error(conn, &format!("stale lease epoch for run {run}"));
+                return;
+            }
+            Err(err) => {
+                self.error(conn, &format!("{err:#}"));
+                return;
+            }
+        };
+        if kind != LeaseMessageKind::Complete {
+            if let Err(err) = workstream_turns::on_event(&self.db, &lease, &message).await {
+                self.error(conn, &format!("{err:#}"));
+            }
+            return;
+        }
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        tokio::spawn(async move {
+            if let Err(err) = hub.complete_run(&runtime_id, &lease, &message).await {
+                hub.error(conn, &format!("{err:#}"));
+            }
+            hub.wake();
+        });
+    }
+
+    /// `onComplete` after the fence: the pushed commit is integrated here, then `completeRun` runs in the TypeScript API.
+    async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value) -> anyhow::Result<()> {
+        lease_fence::note_resumed(&self.db, lease).await?;
+        let refused = match (&lease.git, self.runs.get()) {
+            (Some(git), Some(context)) => {
+                workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await
+            }
+            _ => None,
+        };
+        self.ask(workstream_turns::completion_request(runtime_id, lease, message, refused)).await?;
+        Ok(())
     }
 
     /// Rebuild the workstream leases after a restart; before any worker is admitted.
@@ -892,7 +982,7 @@ impl WorkerHub {
                 self.dispatch_wanted.notify_one();
             }
             Some("wake") => self.dispatch_wanted.notify_one(),
-            Some("dispatch-state" | "grant" | "git-env") => {
+            Some("dispatch-state" | "grant" | "git-env" | "complete-run" | "prepare-workstream") => {
                 let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(frame);

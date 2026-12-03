@@ -132,6 +132,13 @@ pub fn plugins_changed() -> Value {
     json!({ "kind": "plugins-changed" })
 }
 
+/// Sent by the TypeScript API to itself on `autopilot_stream`: once its
+/// listener reaches it, every announcement committed before it has been
+/// published on its bus (the workstream completion waits for this).
+pub fn barrier(id: &str) -> Value {
+    json!({ "kind": "barrier", "id": id })
+}
+
 /// A notification's payload as the listener reads it (`readBridgedMessage`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgedMessage {
@@ -141,6 +148,8 @@ pub enum BridgedMessage {
     TicketAccess { project_id: String },
     /// For the TypeScript API's copy of the plugin registries, never for clients.
     PluginsChanged,
+    /// For the TypeScript API's own listener, never for clients.
+    Barrier(String),
     /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
     /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
@@ -193,6 +202,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
         }
         Some("ticket-access") => id(message, "projectId").map(|project_id| BridgedMessage::TicketAccess { project_id }),
         Some("plugins-changed") => Some(BridgedMessage::PluginsChanged),
+        Some("barrier") => id(message, "id").map(BridgedMessage::Barrier),
         Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
         Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
         Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
@@ -292,6 +302,8 @@ mod tests {
         );
         assert_eq!(read_bridged_message(r#"{"kind":"ticket-access","projectId":"p1"}"#), Some(BridgedMessage::TicketAccess { project_id: "p1".into() }));
         assert_eq!(read_bridged_message(&plugins_changed().to_string()), Some(BridgedMessage::PluginsChanged));
+        assert_eq!(read_bridged_message(&barrier("b1").to_string()), Some(BridgedMessage::Barrier("b1".into())));
+        assert_eq!(read_bridged_message(r#"{"kind":"barrier"}"#), None);
         assert_eq!(
             read_bridged_message(r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r","x":1}"#),
             Some(BridgedMessage::RuntimeControl(runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "r")))))

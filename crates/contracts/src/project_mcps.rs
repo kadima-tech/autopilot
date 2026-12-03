@@ -110,6 +110,14 @@ fn is_http_url(url: &str) -> bool {
     rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(js_is_whitespace))
 }
 
+/// `projectMcpAgent`: the agent key a turn's servers are granted to: the project manager for planning and breakout turns, else its harness.
+pub fn project_mcp_agent(purpose: Option<&str>, adapter: &str) -> String {
+    match purpose {
+        Some("planning" | "breakout") => PROJECT_MCP_PM_AGENT.to_string(),
+        _ => adapter.to_string(),
+    }
+}
+
 /// The credential store key for one of a server's credentials.
 pub fn project_mcp_credential_key(mcp_id: &str, env_var: &str) -> String {
     format!("mcp:{mcp_id}:{env_var}")

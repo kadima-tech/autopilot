@@ -19,6 +19,7 @@ use sqlx::Row;
 
 use crate::domain::runtime_capabilities::offered_capabilities;
 use crate::domain::worker_hub::{Answered, WorkerHub};
+use crate::domain::workstream_grant::{self, ClaimOptions};
 
 /// At most this many dispatch passes follow one wake, as `tick` drains.
 pub const PASSES_PER_WAKE: usize = 10;
@@ -184,7 +185,20 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
         if !slot.adapters.is_empty() && !adapter.is_some_and(|adapter| slot.adapters.contains(&Value::String(adapter))) {
             continue;
         }
-        if let Some(lease) = grant(hub, slot, fleet, WORKSTREAM, Some(&run_id)).await? {
+        let lease = if hub.run_context().is_some() {
+            let options = ClaimOptions {
+                runtime_id: &slot.runtime_id,
+                git: slot.git,
+                forge_workspace: slot.forge_workspace,
+                fleet_forge: fleet.forge,
+                fleet_mirror: fleet.mirror,
+                incarnation: slot.incarnation.as_deref(),
+            };
+            workstream_grant::claim_run(hub, &options, &run_id).await?
+        } else {
+            grant(hub, slot, fleet, WORKSTREAM, Some(&run_id)).await?
+        };
+        if let Some(lease) = lease {
             return Ok(Some(lease));
         }
     }

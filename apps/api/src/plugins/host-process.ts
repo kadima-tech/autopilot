@@ -27,6 +27,7 @@ import { EventStore } from "../domain/store";
 import { forwardToStream } from "../domain/stream-bridge";
 import { setAgentExtensions, setPluginTools } from "../domain/tools";
 import { setTrackers, type TrackerDriver } from "../domain/trackers";
+import { setWorkflowDelivery, type WorkflowPublishResult } from "../domain/workflow-dispatch";
 import { setPluginWorkflowHandlers } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
 import { pluginTrackerDriver } from "./plugin-tracker";
@@ -76,6 +77,8 @@ function request(method: string, params: unknown): Promise<unknown> {
   });
 }
 
+setWorkflowDelivery(async (event) => (await request("workflow.deliver", event)) as WorkflowPublishResult);
+
 function manifestOf(pluginId: string) {
   const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === pluginId);
   if (!builtin) throw new Error(`"${pluginId}" is not a built-in plugin`);
@@ -105,7 +108,7 @@ async function setup(pluginId: string) {
     : nothing();
   staged.set(pluginId, provided);
   return {
-    tools: provided.tools.map(({ entry: { available: _available, ...entry } }) => entry),
+    tools: provided.tools.map(({ entry: { available, ...entry } }) => ({ ...entry, ...(available ? { checksAvailability: true } : {}) })),
     trackers: provided.trackers.map((driver) => ({ id: driver.provider, label: driver.label })),
     forges: provided.forges.map(forgeDescriptor),
     harnesses: provided.harnesses,
@@ -233,6 +236,11 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       if (!tracker) throw new Error(`No tracker "${String(params.provider)}" is in effect`);
       return callTracker(tracker, params);
     }
+    case "tool.available": {
+      const available = tools.get(String(params.key ?? ""))?.entry.available;
+      if (!available) return true;
+      return await available(String(params.projectId ?? "")).catch(() => false);
+    }
     case "ci.branchFailed":
       await notifyBranchCiFailed(String(params.workstreamId ?? ""));
       return null;
@@ -242,18 +250,23 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       return (await tool.call(params.input ?? {}, params.context as ToolCaller)) ?? null;
     }
     case "workflow.event": {
-      const handler = [...active.values()]
-        .flatMap((provided) => provided.workflow)
-        .find((entry) => entry.agent === params.agent && entry.event === params.event);
-      if (!handler) throw new Error(`No handler for ${String(params.event)} on ${String(params.agent)}`);
-      return (
-        (await handler.handle({
-          db,
-          projectId: String(params.projectId ?? ""),
-          payload: (params.payload ?? {}) as Record<string, unknown>,
-          delivery: params.delivery as WorkflowDelivery,
-        })) ?? null
+      // Every handler the named plugin subscribed to this container and event, one answer each.
+      const handlers = (active.get(String(params.pluginId ?? ""))?.workflow ?? []).filter(
+        (entry) => entry.agent === params.agent && entry.event === params.event,
       );
+      if (!handlers.length) throw new Error(`No handler for ${String(params.event)} on ${String(params.agent)}`);
+      const results: unknown[] = [];
+      for (const handler of handlers) {
+        results.push(
+          (await handler.handle({
+            db,
+            projectId: String(params.projectId ?? ""),
+            payload: (params.payload ?? {}) as Record<string, unknown>,
+            delivery: params.delivery as WorkflowDelivery,
+          })) ?? null,
+        );
+      }
+      return results;
     }
     case "turns.result": {
       const handler = [...active.values()].flatMap((provided) => provided.turns).find((entry) => entry.agent === params.agent);

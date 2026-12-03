@@ -51,7 +51,19 @@ export async function workflowEntryNodeId(db: Db, projectId: string): Promise<st
   return workflowEntry(view.workflow)?.id ?? null;
 }
 
+let delegate: ((event: WorkflowPublish) => Promise<WorkflowPublishResult>) | null = null;
+
+/**
+ * Deliver every event through `deliver` instead: the plugin host process
+ * hands the events its plugins emit to the Rust server, which runs the
+ * built-in containers' handlers (`apps/server/src/domain/workflow_dispatch.rs`).
+ */
+export function setWorkflowDelivery(deliver: ((event: WorkflowPublish) => Promise<WorkflowPublishResult>) | null): void {
+  delegate = deliver;
+}
+
 export async function deliverWorkflowEvent(db: Db, event: WorkflowPublish): Promise<WorkflowPublishResult> {
+  if (delegate) return delegate(event);
   const row = await db.one<{ configuration: unknown }>(`select configuration from projects where id = $1`, [event.projectId]);
   const view = projectWorkflow(row?.configuration);
   const containers = await workflowContainers(db);

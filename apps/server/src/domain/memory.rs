@@ -1,6 +1,8 @@
 //! Durable project memory: search, detail, the index state, the candidate
 //! inbox, the context a run was given, sharing, corrections and index
-//! rebuilds, and a run's candidate proposals. Port of `MemoryService` in
+//! rebuilds, a run's candidate proposals, and the selection a run starts
+//! with and its immutable injection (`selectForTask`,
+//! `getOrCreateInjection`). Port of `MemoryService` in
 //! `apps/api/src/domain/memory.ts`.
 //!
 //! Still in the TypeScript API: assessing (the PM's write), which uses the
@@ -10,7 +12,8 @@
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
 use autopilot_contracts::memory::{
-    memory_citation, memory_limits, MemoryAuthor, MEMORY_MAX_QUERY_TERMS, MEMORY_QUERY_STOP_WORDS, MemoryCandidate, MemoryDetail, MemoryEmbeddingState,
+    estimate_memory_tokens, memory_citation, memory_limits, memory_selection_limits, render_memory_selection, MemoryAudience,
+    MemorySelection, MemoryStatusFilter, MemoryAuthor, MEMORY_MAX_QUERY_TERMS, MEMORY_QUERY_STOP_WORDS, MemoryCandidate, MemoryDetail, MemoryEmbeddingState,
     MemoryEmbeddingStatus, MemoryIndexState, MemoryIndexStatus, MemoryItem, MemoryQuery, MemorySearchResponse,
     MemorySearchState, MemoryShareView, MemorySourceRef, MemoryVersion,
 };
@@ -671,6 +674,113 @@ pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>
         });
     }
     Ok(state)
+}
+
+/// `selectForTask`: the bounded memory note a PM turn or worker run starts
+/// with. A query with nothing distinguishing selects nothing.
+pub async fn select_for_task(db: &PgPool, project_id: &str, query: &str, audience: MemoryAudience) -> Result<MemorySelection> {
+    let limits = memory_selection_limits(audience).clone();
+    let query = js::truncate(query, 400);
+    let found: Vec<MemoryItem> = if query_terms(&query).is_empty() {
+        Vec::new()
+    } else {
+        let search_query = MemoryQuery {
+            query: Some(query.clone()),
+            tag: None,
+            author: None,
+            status: Some(MemoryStatusFilter::Active),
+            limit: Some(memory_limits().search.max_results as i64),
+            offset: None,
+        };
+        search(db, project_id, &search_query).await?.items
+    };
+    let clip = |text: &str, units: usize| format!("{}…", js::slice(text, 0, units).trim_end_matches(js::is_whitespace));
+    let mut items: Vec<MemoryItem> = Vec::new();
+    let mut note = render_memory_selection(&[], audience, None, None);
+    for item in &found {
+        if items.len() >= limits.max_items {
+            break;
+        }
+        let mut candidate = item.clone();
+        if js::length(&candidate.statement) > limits.max_item_chars {
+            candidate.statement = clip(&candidate.statement, limits.max_item_chars.saturating_sub(1));
+        }
+        let mut trial = items.clone();
+        trial.push(candidate.clone());
+        let next = render_memory_selection(&trial, audience, None, None);
+        if js::length(&next) > limits.max_chars || estimate_memory_tokens(&next) > limits.max_tokens {
+            continue;
+        }
+        items.push(candidate);
+        note = next;
+    }
+    if items.is_empty() {
+        if let Some(first) = found.first() {
+            // A single oversized memory must not silently empty the selection.
+            let mut clipped = first.clone();
+            clipped.statement = clip(&first.statement, limits.max_item_chars.min(limits.max_chars.saturating_sub(160)));
+            let next = render_memory_selection(std::slice::from_ref(&clipped), audience, None, None);
+            if js::length(&next) <= limits.max_chars && estimate_memory_tokens(&next) <= limits.max_tokens {
+                items.push(clipped);
+                note = next;
+            }
+        }
+    }
+    Ok(MemorySelection {
+        memory_ids: items.iter().map(|item| item.id.clone()).collect(),
+        items,
+        query,
+        token_estimate: estimate_memory_tokens(&note) as i64,
+        char_count: js::length(&note) as i64,
+        limits,
+        note,
+    })
+}
+
+/// The subject one injection belongs to and the selection it records.
+pub struct InjectionInput<'a> {
+    pub project_id: &'a str,
+    pub subject_kind: &'a str,
+    pub subject_id: &'a str,
+    pub surface: &'a str,
+    pub query: &'a str,
+    pub selection: &'a MemorySelection,
+}
+
+/// `injection`: the selection a PM turn or worker run started with, as stored.
+pub async fn injection(db: &PgPool, subject_kind: &str, subject_id: &str) -> sqlx::Result<Option<Value>> {
+    let snapshot: Option<Value> = sqlx::query_scalar("select snapshot from memory_injections where subject_kind=$1 and subject_id=$2")
+        .bind(subject_kind)
+        .bind(subject_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(snapshot.map(parsed).and_then(|snapshot| snapshot.get("selection").filter(|selection| js::truthy(Some(selection))).cloned()))
+}
+
+/// `getOrCreateInjection`: the one immutable injection for a subject, so a
+/// re-leased run keeps the note it started with. Answers the stored selection as JSON.
+pub async fn get_or_create_injection(db: &PgPool, input: &InjectionInput<'_>) -> Result<Value> {
+    if let Some(existing) = injection(db, input.subject_kind, input.subject_id).await? {
+        return Ok(existing);
+    }
+    let selection = serde_json::to_value(input.selection)?;
+    sqlx::query(
+        "insert into memory_injections(id,project_id,subject_kind,subject_id,surface,query,memory_ids,snapshot,token_estimate)
+         values($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)
+         on conflict (subject_kind,subject_id) do nothing",
+    )
+    .bind(new_id("meminj"))
+    .bind(input.project_id)
+    .bind(input.subject_kind)
+    .bind(input.subject_id)
+    .bind(input.surface)
+    .bind(input.query)
+    .bind(json!(input.selection.memory_ids))
+    .bind(json!({ "selection": selection }))
+    .bind(input.selection.token_estimate as i32)
+    .execute(db)
+    .await?;
+    Ok(injection(db, input.subject_kind, input.subject_id).await?.unwrap_or(selection))
 }
 
 #[cfg(test)]

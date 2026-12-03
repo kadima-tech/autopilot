@@ -429,6 +429,29 @@ pub const DISCOVERY_RECORD_COMMAND: &str = "autopilot discovery record";
 /// Keeps an agent waiting on its access request; the record command names the request's id.
 pub const DISCOVERY_WAIT_COMMAND: &str = "autopilot discovery wait";
 
+const CONSTRAINTS_HEADING: &str = "## Constraints you stated\n";
+
+/// `userConstraints`: the constraints a brief carries, as `withUserConstraints` wrote them.
+pub fn user_constraints(objective: &str) -> Vec<String> {
+    let start = if objective.starts_with(CONSTRAINTS_HEADING) {
+        Some(0)
+    } else {
+        objective.find(&format!("\n\n{CONSTRAINTS_HEADING}")).map(|at| at + 2)
+    };
+    let Some(start) = start else { return Vec::new() };
+    let body = &objective[start + CONSTRAINTS_HEADING.len()..];
+    let section = &body[..body.find("\n\n## ").unwrap_or(body.len())];
+    section
+        .split('\n')
+        .filter_map(|line| {
+            let line = js::trim(line);
+            let inner = line.strip_prefix("- \"")?.strip_suffix('"')?;
+            (!inner.contains('\n') && !inner.contains('\r')).then(|| js::trim(inner).to_string())
+        })
+        .filter(|constraint| !constraint.is_empty())
+        .collect()
+}
+
 /// One approach, as the agent records it among the options.
 #[contract]
 pub struct DiscoveryOptionInput {
@@ -754,6 +777,14 @@ pub fn discovery_waiting(action: &str, approval_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_constraints_are_read_from_the_brief_section() {
+        let brief = "Do it\n\n## Constraints you stated\n- \"no downtime\"\n  - \" keep the API \"  \n- \"\"\nnot a constraint\n\n## Next\n- \"ignored\"";
+        assert_eq!(user_constraints(brief), vec!["no downtime".to_string(), "keep the API".to_string()]);
+        assert_eq!(user_constraints("## Constraints you stated\n- \"one\""), vec!["one".to_string()]);
+        assert!(user_constraints("text ## Constraints you stated\n- \"x\"").is_empty());
+    }
 
     #[test]
     fn option_cards_and_choices_read_as_the_typescript_wording() {

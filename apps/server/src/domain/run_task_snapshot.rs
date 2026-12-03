@@ -1,7 +1,8 @@
 //! The ticket and context a workstream's latest run started from, set against
-//! the ticket as it is now. Port of `workstreamTaskSnapshot` in
-//! `apps/api/src/domain/run-task-snapshot.ts`; capturing a snapshot stays there
-//! with the run start.
+//! the ticket as it is now, and capturing it when a run is leased. Port of
+//! `workstreamTaskSnapshot`, `captureRunTaskSnapshot` and `ticketBriefPrompt`
+//! in `apps/api/src/domain/run-task-snapshot.ts`, which keeps its copies for
+//! the TypeScript run start.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -76,4 +77,97 @@ pub async fn workstream_task_snapshot(db: &PgPool, workstream_id: &str) -> anyho
         "designMissing": design_missing,
         "contextState": context_state,
     }))
+}
+
+/// `captureRunTaskSnapshot`: the ticket as the run starts, stored once per run
+/// (a re-lease keeps the first capture). `None` without a linked ticket.
+/// `attachments` are `{ id, name, mimeType, size, readable?, reason? }`.
+pub async fn capture_run_task_snapshot(db: &PgPool, run_id: &str, project_task_id: Option<&str>, attachments: &[Value]) -> anyhow::Result<Option<Value>> {
+    let Some(project_task_id) = project_task_id.filter(|id| !id.is_empty()) else { return Ok(None) };
+    let Some(ticket) = get_project_task_view(db, project_task_id).await? else { return Ok(None) };
+    let field = |key: &str| ticket.get(key).cloned().unwrap_or(Value::Null);
+    let design_spec = match ticket.get("designSpec").filter(|spec| spec.is_object()) {
+        Some(spec) => json!({ "reviewId": spec["reviewId"], "versionId": spec["versionId"], "version": spec["version"], "title": spec["title"] }),
+        None => Value::Null,
+    };
+    let design_ticket = match ticket.get("designTicket").filter(|design| design.is_object()) {
+        Some(design) => json!({ "id": design["id"], "title": design["title"] }),
+        None => Value::Null,
+    };
+    let design_for = match ticket.get("designForTaskId").filter(|id| autopilot_contracts::js::truthy(Some(id))) {
+        Some(id) => json!({ "id": id, "title": ticket.get("designForTaskTitle").filter(|title| !title.is_null()).cloned().unwrap_or(json!("")) }),
+        None => Value::Null,
+    };
+    let attachments: Vec<Value> = attachments
+        .iter()
+        .map(|attachment| {
+            json!({
+                "id": attachment["id"],
+                "name": attachment["name"],
+                "mimeType": attachment["mimeType"],
+                "size": attachment["size"],
+                "readable": attachment.get("readable").filter(|readable| !readable.is_null()).cloned().unwrap_or(Value::Bool(true)),
+                "reason": attachment.get("reason").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    let snapshot = json!({
+        "taskId": field("id"),
+        "title": field("title"),
+        "description": field("objective"),
+        "kind": field("kind"),
+        "identifier": field("externalIdentifier"),
+        "url": field("externalUrl"),
+        "state": ticket.get("externalState").and_then(|state| state.get("name")).filter(|name| !name.is_null()).cloned().unwrap_or(Value::Null),
+        "designSpec": design_spec,
+        "designTicket": design_ticket,
+        "designFor": design_for,
+        "attachments": attachments,
+        "fingerprint": fingerprint(&ticket),
+        "capturedAt": autopilot_contracts::js::now_iso(),
+    });
+    let stored_snapshot: Option<Value> =
+        sqlx::query_scalar("update runs set task_snapshot = coalesce(task_snapshot, $2::jsonb) where id = $1 returning task_snapshot")
+            .bind(run_id)
+            .bind(&snapshot)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+    let kept = stored(stored_snapshot);
+    Ok(Some(if kept.is_null() { snapshot } else { kept }))
+}
+
+/// How much of a ticket's description a run's prompt carries; the rest stays on the ticket.
+pub const TICKET_BRIEF_MAX_CHARS: usize = 12_000;
+
+/// `ticketBriefPrompt`: the ticket a run delivers, as prompt text. Empty when
+/// the run has no ticket, it has no description, or the objective already carries it.
+pub fn ticket_brief_prompt(ticket: Option<&Value>, objective: &str) -> String {
+    use autopilot_contracts::js;
+    let Some(ticket) = ticket.filter(|ticket| ticket.is_object()) else { return String::new() };
+    let description = js::trim(ticket.get("description").and_then(Value::as_str).unwrap_or("")).to_string();
+    if description.is_empty() || objective.contains(&description) {
+        return String::new();
+    }
+    let identifier = ticket.get("identifier").and_then(Value::as_str).filter(|id| !id.is_empty());
+    let title = js::to_string(ticket.get("title")).unwrap_or_else(|| "undefined".into());
+    let name = [identifier.map(str::to_string), Some(format!("\"{title}\""))].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let url = ticket.get("url").and_then(Value::as_str).filter(|url| !url.is_empty());
+    let cut = js::length(&description) > TICKET_BRIEF_MAX_CHARS;
+    let mut lines = vec![
+        String::new(),
+        String::new(),
+        "## The ticket".to_string(),
+        format!("This run delivers ticket {name}{}. Its description when this run started:", url.map(|url| format!(" ({url})")).unwrap_or_default()),
+        String::new(),
+        if cut { js::truncate(&description, TICKET_BRIEF_MAX_CHARS).trim_end().to_string() } else { description.clone() },
+    ];
+    if cut {
+        lines.push(String::new());
+        lines.push(format!(
+            "(The description is cut at {TICKET_BRIEF_MAX_CHARS} characters; {}.)",
+            url.map_or_else(|| "the rest is on the ticket".to_string(), |url| format!("read the rest at {url}"))
+        ));
+    }
+    lines.join("\n")
 }

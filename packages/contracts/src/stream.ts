@@ -83,10 +83,20 @@ export interface PluginsChangedMessage {
   kind: "plugins-changed";
 }
 
+/**
+ * Sent by the TypeScript API to itself: once its listener reaches it, every
+ * announcement committed before it has been published on its bus.
+ */
+export interface BarrierMessage {
+  kind: "barrier";
+  id: string;
+}
+
 export type BridgedStreamMessage =
   | RuntimeControlMessage
   | TicketAccessMessage
   | PluginsChangedMessage
+  | BarrierMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
   /** A stored workstream row: read it back by `seq` and publish it as `kind: "event"`. */
@@ -132,6 +142,7 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
     return typeof message.projectId === "string" && message.projectId ? { kind: "ticket-access", projectId: message.projectId } : null;
   }
   if (message.kind === "plugins-changed") return { kind: "plugins-changed" };
+  if (message.kind === "barrier") return typeof message.id === "string" && message.id ? { kind: "barrier", id: message.id } : null;
   if (message.kind === "event") return isSeq(message.seq) ? { kind: "event-row", seq: message.seq } : null;
   if (message.kind === "workstream") {
     return typeof message.workstreamId === "string" && message.workstreamId
