@@ -1,15 +1,7 @@
-import {
-  chatEntriesFromDesignEvents,
-  designGateForStage,
-  WORKSTREAM_ACTIVITY_TYPES,
-  type ChatRef,
-  type ChatTurnState,
-} from "@autopilot/contracts";
+import { designGateForStage, type ChatRef } from "@autopilot/contracts";
 import type { Db } from "../../../db";
 import type { CommandService } from "../../commands";
 import type { DesignAgentService } from "../../design-agent";
-import { loadDesignReviewView } from "../../design-review";
-import type { EventStore } from "../../store";
 import { ChatError, type ChatDecideInput, type ChatHandler, type ChatResult, type ChatSendInput } from "../engine";
 import { decideApproval, unwrap } from "./approval";
 
@@ -26,7 +18,6 @@ export class DesignChatHandler implements ChatHandler {
 
   constructor(
     private db: Db,
-    private store: EventStore,
     private commands: CommandService,
     private runtime: () => DesignStopSink | null,
     private design: DesignAgentService | null = null,
@@ -91,32 +82,5 @@ export class DesignChatHandler implements ChatHandler {
       );
     }
     throw new ChatError(`A design chat has no ${input.widget} decisions.`);
-  }
-
-  async project(ref: ChatRef, page: { before?: number; limit: number; turn: ChatTurnState | null }) {
-    const review = await loadDesignReviewView(this.db, ref.id);
-    if (!review) throw new ChatError("Unknown design review", 404);
-    const [stored, userTurns] = await Promise.all([
-      this.store.readChat(ref, {
-        before: page.before,
-        limit: page.limit,
-        alignActivity: WORKSTREAM_ACTIVITY_TYPES,
-      }),
-      this.db.rows<{ turn_id: string | null }>(
-        `select distinct turn_id from events
-          where chat_surface = 'design' and chat_id = $1 and type = 'user.message'`,
-        [ref.id],
-      ),
-    ]);
-    return {
-      entries: chatEntriesFromDesignEvents(review, stored.events, {
-        live: page.turn?.status === "running",
-        latestPage: page.before === undefined,
-        storedUserTurns: new Set(
-          userTurns.map((row) => row.turn_id).filter((turnId): turnId is string => Boolean(turnId)),
-        ),
-      }),
-      hasOlder: stored.hasMore,
-    };
   }
 }

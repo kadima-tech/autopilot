@@ -45,6 +45,7 @@ import { listPlugins } from "../domain/workspace";
 import { enqueueNodeTurn, setNodeTurnHandlers, type NodeTurnHandler } from "../domain/chat/node-turns";
 import { setPluginWorkflowHandlers, type WorkflowHandler } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
+import { HostedPlugin, type PluginHostLink } from "./hosted";
 import { IsolatedPlugin, type ToolDescriptor } from "./isolated";
 import { pluginTrackerDriver } from "./plugin-tracker";
 import { fetchPlugin, pluginDir, readPluginFiles } from "./source";
@@ -114,6 +115,41 @@ function pluginHarness(raw: unknown): HarnessDefinition {
 }
 
 /**
+ * Add built-in plugins' HTTP routes, whether each plugin is in effect or
+ * not. Fastify can neither add a route once the server listens nor remove
+ * one, so they answer 404 while their plugin is not in effect. Registering
+ * them only when a plugin first started would leave a plugin turned on
+ * later, or one that failed at start, without routes. The API's runtime and
+ * the Rust server's built-in host (`host-process.ts`) both serve them this way.
+ */
+export async function registerBuiltinPluginRoutes(
+  app: FastifyInstance,
+  manifests: PluginManifest[],
+  options: { core: TrustedCore; inEffect(pluginId: string): boolean; log(pluginId: string, message: string): void },
+): Promise<void> {
+  for (const manifest of manifests) {
+    let plugin: TrustedPlugin | null;
+    try {
+      plugin = await builtinModule(manifest);
+    } catch (error) {
+      options.log(manifest.id, `routes not served: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    const routes = plugin?.routes?.bind(plugin);
+    if (!routes) continue;
+    const pluginId = manifest.id;
+    void app.register(async (scope) => {
+      scope.addHook("onRequest", async (_request, reply) => {
+        if (!options.inEffect(pluginId)) {
+          return reply.code(404).send({ ok: false, error: "The plugin that serves this is turned off." });
+        }
+      });
+      routes(scope, options.core);
+    });
+  }
+}
+
+/**
  * Runs the server half of every plugin in effect.
  *
  * A built-in plugin's `setup` runs in this process. An installed plugin's
@@ -123,7 +159,7 @@ function pluginHarness(raw: unknown): HarnessDefinition {
  * removes everything it provided.
  */
 export class PluginRuntime {
-  private isolated = new Map<string, IsolatedPlugin>();
+  private isolated = new Map<string, IsolatedPlugin | HostedPlugin>();
   private tools = new Map<string, LiveTool>();
   private status = new Map<string, PluginServerStatus>();
   private packages: WorkerPluginPackage[] = [];
@@ -153,6 +189,8 @@ export class PluginRuntime {
        * this runtime then only keeps the registries for in-process callers.
        */
       publish?: boolean;
+      /** The Rust server that runs the installed plugins' processes, which this runtime then calls instead of starting its own. */
+      hosted?: PluginHostLink | null;
     },
   ) {}
 
@@ -303,39 +341,17 @@ export class PluginRuntime {
     return setupTrustedPlugin(plugin, manifest, { db: this.db, core: this.core(), log: (message) => this.log(manifest.id, message) });
   }
 
-  /**
-   * Add every built-in plugin's routes, once, whether the plugin is in effect
-   * or not. Fastify can neither add a route once the server listens nor
-   * remove one, so they are all registered by the first reload (which runs
-   * before the server listens) and answer 404 while their plugin is not in
-   * effect. Registering them only when a plugin first started would leave a
-   * plugin turned on later, or one that failed at start, without routes.
-   */
+  /** Add every built-in plugin's routes, once; they are all registered by the first reload, which runs before the server listens. */
   private async registerBuiltinRoutes(): Promise<void> {
     const app = this.options.app;
     if (!app) return;
-    for (const { manifest } of builtinServerPlugins()) {
-      if (this.routed.has(manifest.id)) continue;
-      this.routed.add(manifest.id);
-      let plugin: TrustedPlugin | null;
-      try {
-        plugin = await builtinModule(manifest);
-      } catch (error) {
-        this.log(manifest.id, `routes not served: ${error instanceof Error ? error.message : String(error)}`);
-        continue;
-      }
-      const routes = plugin?.routes?.bind(plugin);
-      if (!routes) continue;
-      const pluginId = manifest.id;
-      void app.register(async (scope) => {
-        scope.addHook("onRequest", async (_request, reply) => {
-          if (!this.inEffect.has(pluginId)) {
-            return reply.code(404).send({ ok: false, error: "The plugin that serves this is turned off." });
-          }
-        });
-        routes(scope, this.core());
-      });
-    }
+    const pending = builtinServerPlugins().filter(({ manifest }) => !this.routed.has(manifest.id));
+    for (const { manifest } of pending) this.routed.add(manifest.id);
+    await registerBuiltinPluginRoutes(app, pending.map(({ manifest }) => manifest), {
+      core: this.core(),
+      inEffect: (pluginId) => this.inEffect.has(pluginId),
+      log: (pluginId, message) => this.log(pluginId, message),
+    });
   }
 
   private async setupIsolated(manifest: PluginManifest): Promise<Provided> {
@@ -344,7 +360,8 @@ export class PluginRuntime {
     let plugin = this.isolated.get(manifest.id);
     if (!plugin || !plugin.matches(manifest.version, dir, manifest.server.entry)) {
       plugin?.stop();
-      plugin = new IsolatedPlugin({
+      const hosted = this.options.hosted;
+      plugin = hosted ? new HostedPlugin(this.db, hosted, { id: manifest.id, version: manifest.version, dir, entry: manifest.server.entry }) : new IsolatedPlugin({
         id: manifest.id,
         version: manifest.version,
         dir,

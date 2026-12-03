@@ -21,29 +21,13 @@ use crate::domain::worker_hub::{DesktopRequest, WorkerHub};
 
 const MINUTE: u64 = 60_000;
 
-/// `Number(value)` for what a JSON body can hold.
-fn js_number(value: &Value) -> f64 {
-    match value {
-        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
-        Value::Bool(flag) => f64::from(u8::from(*flag)),
-        Value::Null => 0.0,
-        Value::String(text) => {
-            let text = js::trim(text);
-            if text.is_empty() { 0.0 } else { text.parse().unwrap_or(f64::NAN) }
-        }
-        Value::Array(items) if items.is_empty() => 0.0,
-        Value::Array(items) if items.len() == 1 => js_number(&Value::String(js::to_string(items.first()).unwrap_or_default())),
-        _ => f64::NAN,
-    }
-}
-
 /// How long each operation may take on the worker.
 fn op_timeout(op: &str, body: &Map<String, Value>) -> u64 {
     match op {
         "start" => 15 * MINUTE,
         "open" => 5 * MINUTE,
         "exec" => {
-            let seconds = body.get("timeoutSeconds").filter(|value| !value.is_null()).map_or(120.0, js_number);
+            let seconds = body.get("timeoutSeconds").filter(|value| !value.is_null()).map_or(120.0, |value| js::to_number(Some(value)));
             let seconds = if seconds.is_finite() { seconds } else { 120.0 };
             (seconds.clamp(1.0, 30.0 * 60.0) * 1000.0).round() as u64
         }

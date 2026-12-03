@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SUPERVISOR_ID, type AgentThreadView, type ChatEntry, type ChatRef } from "@autopilot/contracts";
+import { storedChat, type StoredChat } from "./testing";
+import { SUPERVISOR_ID, type ChatRef } from "@autopilot/contracts";
 import { ensurePmConversation } from "./pm-reports";
 import { voiceFixture } from "./voice.fixture";
+
+type Row = Record<string, any>;
 
 const HEAD: ChatRef = { surface: "supervisor", id: SUPERVISOR_ID };
 const ADAPTER = "codex";
@@ -36,8 +39,21 @@ const fixture = async (t: Parameters<typeof voiceFixture>[0]) => {
       end: (summary: string) => f.supervisor.agent.onComplete("runtime", { ...fence, status: "completed", summary }),
     };
   };
-  const lines = (entries: ChatEntry[]) => entries.filter((entry) => entry.widget?.type === "agent.thread").map((entry) => entry.widget!.data as AgentThreadView);
-  const texts = (entries: ChatEntry[]) => entries.filter((entry) => entry.kind === "text").map((entry) => entry.text ?? "");
+  // Each agent-thread line a chat stored, with its thread's parties and exchanges.
+  const lines = (chat: StoredChat) => Promise.all(chat.threads.map(async ({ threadId, exchangeId }) => {
+    const thread = (await f.db.one<Row>(`select asker_name, answerer_name from agent_threads where id = $1`, [threadId]))!;
+    const exchanges = await f.db.rows<Row>(`select id, question, answer, status from agent_exchanges where thread_id = $1 order by created_at, id`, [threadId]);
+    const [asker, answerer] = [{ name: String(thread.asker_name) }, { name: String(thread.answerer_name) }];
+    return {
+      status: String(exchanges.find((exchange) => exchange.id === exchangeId)?.status),
+      asker, answerer,
+      messages: exchanges.flatMap((exchange) => [
+        { role: "question", from: asker, text: String(exchange.question) },
+        ...(exchange.status === "answered" ? [{ role: "reply", from: answerer, text: String(exchange.answer) }] : []),
+      ]),
+    };
+  }));
+  const texts = (chat: StoredChat) => chat.messages.filter((message) => message.final && message.text).map((message) => message.text);
   return { ...f, pmMain, pmTurn, headTurn, lines, texts };
 };
 
@@ -79,19 +95,19 @@ test("the Head of Product asks a PM and gets its reply, with one line in each ma
   await next.end("Atlas's PM says the fix keeps the return URL.");
 
   // Each main conversation shows one line for the exchange and none of what was said.
-  const headView = await f.engine.view(HEAD);
-  const pmView = await f.engine.view(f.pmMain);
+  const headView = await storedChat(f.db, f.engine, HEAD);
+  const pmView = await storedChat(f.db, f.engine, f.pmMain);
   for (const view of [headView, pmView]) {
-    const [line, ...more] = f.lines(view.entries);
+    const [line, ...more] = await f.lines(view);
     assert.ok(line && more.length === 0, "one line per exchange");
     assert.equal(line.status, "answered");
     assert.deepEqual([line.asker.name, line.answerer.name], ["Head of Product", "Atlas PM"]);
     // The thread behind the line holds the whole back-and-forth.
     assert.deepEqual(line.messages.map((m) => [m.role, m.from.name, m.text]), [["question", "Head of Product", question], ["reply", "Atlas PM", answer]]);
-    assert.equal(f.texts(view.entries).some((text) => text.includes(question) || text.includes(answer)), false);
+    assert.equal(f.texts(view).some((text) => text.includes(question) || text.includes(answer)), false);
   }
-  assert.deepEqual(f.texts(headView.entries), ["What's the plan for Atlas login?", "I asked Atlas's PM for the brief.", "Atlas's PM says the fix keeps the return URL."]);
-  assert.deepEqual(f.texts(pmView.entries), [], "the PM's main conversation keeps only the line");
+  assert.deepEqual(f.texts(headView), ["What's the plan for Atlas login?", "I asked Atlas's PM for the brief.", "Atlas's PM says the fix keeps the return URL."]);
+  assert.deepEqual(f.texts(pmView), [], "the PM's main conversation keeps only the line");
 });
 
 test("a PM asks a worker; the question waits for its run, and the answer comes back without entering either transcript", async (t) => {
@@ -123,13 +139,12 @@ test("a PM asks a worker; the question waits for its run, and the answer comes b
   await f.store.append("ws_run", [{ type: "run.completed", payload: { runId, summary: "", images: [] } }], "worker");
   await f.planning.threads.idle();
 
-  // The workstream shows one line for the question and none of its run.
-  const workstream = await f.engine.view({ surface: "workstream", id: "ws_run" });
-  const [line] = f.lines(workstream.entries);
+  // The workstream holds the question as one line; the Rust page hides the run that answers it.
+  const workstream = await storedChat(f.db, f.engine, { surface: "workstream", id: "ws_run" });
+  const [line] = await f.lines(workstream);
   assert.equal(line?.status, "answered");
   assert.deepEqual([line!.asker.name, line!.answerer.name], ["Atlas PM", "Worker: Tidy the settings screen"]);
-  assert.deepEqual(workstream.entries.filter((e) => (e.text ?? "").includes(answer) || (e.text ?? "").includes(question)).map((e) => [e.eventType, e.turnId, e.text]), []);
-  assert.deepEqual(workstream.entries.filter((entry) => entry.turnId === runId).map((e) => [e.eventType, e.kind, e.text]), []);
+  assert.equal(workstream.messages.some((e) => e.text.includes(question)), false);
 
   // The reply starts the PM's next turn in the conversation it asked from.
   const next = await f.pmTurn();
@@ -137,9 +152,9 @@ test("a PM asks a worker; the question waits for its run, and the answer comes b
   assert.match(next.lease.task.objective, /an agent you asked replied/);
   assert.ok((next.lease.task.message ?? "").includes(answer));
   await next.end("The worker changed only the profile screen so far.");
-  const pmView = await f.engine.view(f.pmMain);
-  assert.equal(f.lines(pmView.entries).length, 1);
-  assert.equal(f.texts(pmView.entries).some((text) => text.includes(answer)), false);
+  const pmView = await storedChat(f.db, f.engine, f.pmMain);
+  assert.equal((await f.lines(pmView)).length, 1);
+  assert.equal(f.texts(pmView).some((text) => text.includes(answer)), false);
 });
 
 test("instruct_pm still queues a PM turn in its main conversation, marked as the Head of Product's", async (t) => {
@@ -150,8 +165,8 @@ test("instruct_pm still queues a PM turn in its main conversation, marked as the
   const pm = await f.pmTurn();
   assert.equal(pm.lease.workstreamId, f.conversation);
   assert.match(pm.lease.task.message ?? "", /"from": "Head of Product \(an agent, not the user\)"/);
-  const view = await f.engine.view(f.pmMain);
-  const prompt = view.entries.find((entry) => entry.text === "Plan the login fix")!;
+  const view = await storedChat(f.db, f.engine, f.pmMain);
+  const prompt = view.messages.find((entry) => entry.text === "Plan the login fix")!;
   assert.equal(prompt.role, "user");
   assert.equal(prompt.author, "Head of Product", "the app shows who sent it");
 });
@@ -200,7 +215,7 @@ test("a PM asks another project's PM directly; the other PM answers in its own p
 
   // The user sees the exchange in both PMs' conversations.
   for (const ref of [f.pmMain, otherMain]) {
-    const [line, ...more] = f.lines((await f.engine.view(ref)).entries);
+    const [line, ...more] = await f.lines(await storedChat(f.db, f.engine, ref));
     assert.ok(line && more.length === 0, "one line per exchange");
     assert.equal(line.status, "answered");
     assert.deepEqual([line.asker.name, line.answerer.name], ["Atlas PM", `${other!.name} PM`]);

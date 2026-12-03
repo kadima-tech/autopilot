@@ -1,9 +1,11 @@
-//! The chat engine's first moved half answers as recorded: `GET
-//! /api/chat/:surface/:id` for the workstream and design chats (the planning
-//! and supervisor chats are forwarded), and `chat.harness.select`,
-//! `chat.pending.update` and `chat.pending.remove`, with their refusals, the
-//! rows each leaves and the `{ kind: "chat" }` hint `/api/stream` delivers
-//! after each. See `tests/support/parity.rs` and `docs/server.md`.
+//! The chat engine's moved half answers as recorded: `GET
+//! /api/chat/:surface/:id` for every chat, `GET /api/planning/conversations/:id`
+//! (with the delegations a planning read reconciles: the rows, the
+//! `action.superseded` events and what `/api/stream` delivers), `GET
+//! /api/supervisor`, and `chat.harness.select`, `chat.pending.update` and
+//! `chat.pending.remove`, with their refusals, the rows each leaves and the
+//! `{ kind: "chat" }` hint `/api/stream` delivers after each. See
+//! `tests/support/parity.rs` and `docs/server.md`.
 
 mod support;
 
@@ -25,6 +27,9 @@ async fn chats_answer_as_recorded() {
     let mut failures = Vec::new();
     failures.extend(reads(&server, &db).await);
     failures.extend(commands(&server, &db).await);
+    seed_planning(&db).await;
+    failures.extend(planning_reads(&server, &db).await);
+    failures.extend(supervisor_reads(&server, &db).await);
 
     drop(server);
     db.close().await;
@@ -257,6 +262,213 @@ async fn commands(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         ("the pending messages", "select id, surface, chat_id, text, mode, status, error from chat_pending_messages order by id"),
     ] {
         check.observe(step, None, (200, rows_json(db, sql).await));
+    }
+    check.finish()
+}
+
+/// A PM report event's payload, as the reporter writes it.
+fn report(key: &str, kind: &str, workstream: &str, attention: Option<&str>, occurred_at: &str, text: &str) -> Value {
+    json!({
+        "dedupeKey": key, "kind": kind,
+        "disposition": if kind == "completed" { "informational" } else { "decision_required" },
+        "title": format!("{kind} report"), "happened": "Something happened.", "means": "It means something.",
+        "userAction": if kind == "completed" { Value::Null } else { json!("Decide.") },
+        "workstreamId": workstream, "workstreamTitle": format!("Work {workstream}"), "attentionKey": attention,
+        "sourceSeq": 1, "occurredAt": occurred_at, "text": text, "unknownKey": "dropped",
+    })
+}
+
+/// The PM, breakout, canvas and supervisor chats: delegations to reconcile,
+/// cards, breakouts, refinement sessions and PM reports.
+async fn seed_planning(db: &sqlx::PgPool) {
+    let delegate = |task: &str| json!({ "kind": "delegate", "taskId": task, "objective": format!("Work on {task}"), "constraints": [], "risk": "low" }).to_string();
+    let refine = json!({
+        "kind": "refine_note", "sessionId": "nrs_open", "noteId": "pnote_one", "intent": "create", "title": "Ticket from the note",
+        "outcome": "Users stay signed in.", "boundaries": "Login only.", "acceptanceCriteria": "No loop.", "status": "backlog",
+        "designDecision": "not_required", "designReason": "Small change.",
+    })
+    .to_string();
+    let actions = format!(
+        "insert into planning_actions (id, conversation_id, turn_id, request_key, action, reason, expected_updated_at, project_task_id,
+                                       actor_kind, actor_id, actor_name, status, result, created_at) values
+           ('pact_a_old', 'pconv_plan', 'pturn_plan', 'k1', '{a}', 'Start A', null, 'ptask_a', null, null, null, 'pending', null, '2026-11-20T10:01:00Z'),
+           ('pact_a_new', 'pconv_plan', 'pturn_plan', 'k2', '{a}', 'Start A again', null, 'ptask_a', null, null, null, 'pending', null, '2026-11-20T10:02:00Z'),
+           ('pact_b', 'pconv_plan', 'pturn_plan', 'k3', '{b}', 'Start B', null, 'ptask_b', null, null, null, 'pending', null, '2026-11-20T10:03:00Z'),
+           ('pact_c', 'pconv_mcp', 'pturn_plan', 'k4', '{c}', 'Start C', '2026-11-01T00:00:00Z', 'ptask_c', 'mcp', 'mcpc_1', 'Cursor', 'pending', null, '2026-11-20T10:04:00Z'),
+           ('pact_create', 'pconv_plan', 'pturn_plan', 'k5', '{{\"kind\":\"create_task\",\"title\":\"A new ticket\",\"objective\":\"\",\"status\":\"backlog\"}}', 'Add it', null, null, 'mcp', 'mcpc_1', null, 'pending', null, '2026-11-20T10:05:00Z'),
+           ('pact_done', 'pconv_plan', 'pturn_plan', 'k6', '{{\"kind\":\"update_task\",\"taskId\":\"ptask_a\",\"title\":\"A, renamed\"}}', 'Rename', null, 'ptask_a', null, null, null, 'applied', '{{\"ok\":true,\"taskId\":\"ptask_a\"}}', '2026-11-20T10:06:00Z'),
+           ('pact_refine', 'pconv_plan', 'pturn_plan', 'k7', '{refine}', 'From the note', null, null, null, null, null, 'pending', null, '2026-11-20T10:07:00Z')",
+        a = delegate("ptask_a"),
+        b = delegate("ptask_b"),
+        c = delegate("ptask_c"),
+    );
+    run(db, &[
+        "insert into projects (id, name, slug, stage, sort_order) values
+           ('proj_plan', 'Planning', 'planning', 'build', 1),
+           ('proj_sup', 'Portfolio', 'portfolio', 'launch', 2),
+           ('proj_ok', 'Healthy one', 'healthy-one', 'build', 3)",
+        "insert into project_tasks (id, project_id, title) values
+           ('ptask_a', 'proj_plan', 'Ticket A'), ('ptask_b', 'proj_plan', 'Ticket B'), ('ptask_c', 'proj_plan', 'Ticket C')",
+        "insert into workstreams (id, project_id, title, branch, status, project_task_id) values
+           ('ws_b', 'proj_plan', 'B is running', 'b', 'running', 'ptask_b'),
+           ('ws_s1', 'proj_sup', 'Blocked work', 's1', 'needs_action', null),
+           ('ws_s2', 'proj_sup', 'Quiet work', 's2', 'queued', null),
+           ('ws_ok', 'proj_ok', 'Fine work', 'ok', 'ready_for_review', null)",
+        "insert into planning_conversations (id, project_id, title, kind, updated_at) values
+           ('pconv_plan', 'proj_plan', 'Planning PM', 'pm', '2026-11-20T09:00:00Z'),
+           ('pconv_brk', 'proj_plan', 'Returned breakout', 'breakout', '2026-11-20T09:00:00Z'),
+           ('pconv_brk2', 'proj_plan', 'Closed breakout', 'breakout', '2026-11-20T09:00:00Z'),
+           ('pconv_canvas', 'proj_plan', 'Design canvas', 'canvas', '2026-11-20T09:00:00Z'),
+           ('pconv_mcp', 'proj_plan', 'External agents', 'mcp', '2026-11-20T09:00:00Z'),
+           ('pconv_sup', 'proj_sup', 'Portfolio PM', 'pm', '2026-11-20T09:00:00Z'),
+           ('pconv_ok', 'proj_ok', 'Healthy PM', 'pm', '2026-11-20T09:00:00Z')",
+        "insert into planning_plans (project_id, body, revision, updated_at) values ('proj_plan', 'Ship the login fix.', 3, '2026-11-20T09:30:00Z')",
+        "insert into chat_turns (id, surface, chat_id, conversation_id, status, adapter, model, error, summary, created_at) values
+           ('pturn_plan', 'planning', 'pconv_plan', 'pconv_plan', 'completed', 'codex', 'gpt-5', null, null, '2026-11-20T10:00:00Z'),
+           ('pturn_canvas', 'canvas', 'pconv_canvas', 'pconv_canvas', 'running', 'claude', '', null, null, '2026-11-20T10:00:00Z'),
+           ('pturn_sup', 'planning', 'pconv_sup', 'pconv_sup', 'completed', 'codex', '', null, 'The PM will handle it.', '2026-11-20T10:00:00Z'),
+           ('pturn_sup2', 'planning', 'pconv_sup', 'pconv_sup', 'failed', 'codex', '', 'No harness', null, '2026-11-20T10:01:00Z')",
+        "insert into project_notes (id, project_id, title, body, status) values
+           ('pnote_one', 'proj_plan', 'Login loops', 'It loops.', 'shaping'),
+           ('pnote_two', 'proj_plan', 'Logout', 'Add logout.', 'promoted')",
+        "insert into project_note_tickets (id, project_id, note_id, task_id, created_at) values ('pntl_1', 'proj_plan', 'pnote_two', 'ptask_c', '2026-11-20T09:10:00Z')",
+        "insert into note_refinement_sessions (id, project_id, conversation_id, status, created_at, updated_at) values
+           ('nrs_open', 'proj_plan', 'pconv_plan', 'open', '2026-11-20T10:07:00Z', '2026-11-20T10:07:00Z'),
+           ('nrs_done', 'proj_plan', 'pconv_plan', 'completed', '2026-11-20T09:20:00Z', '2026-11-20T09:25:00Z'),
+           ('nrs_brk2', 'proj_plan', 'pconv_brk2', 'completed', '2026-11-20T09:20:00Z', '2026-11-20T09:25:00Z')",
+        "insert into note_refinement_items (id, session_id, note_id, state, reason, created_at) values
+           ('nri_1', 'nrs_open', 'pnote_one', 'proposed', '', '2026-11-20T10:07:00Z'),
+           ('nri_2', 'nrs_done', 'pnote_two', 'promoted', 'Done', '2026-11-20T09:20:00Z'),
+           ('nri_3', 'nrs_brk2', 'pnote_two', 'dismissed', 'Elsewhere', '2026-11-20T09:20:00Z')",
+        r#"insert into note_refinement_revisions (id, session_id, action_id, kind, reason, fields, related_action_ids, created_at) values
+           ('nrr_1', 'nrs_open', 'pact_refine', 'revised', 'Tighter scope', '["boundaries"]', '[]', '2026-11-20T10:08:00Z')"#,
+        r#"insert into planning_breakouts (id, project_id, parent_conversation_id, conversation_id, title, problem, status, summary,
+                                         note_ids, action_ids, created_at, updated_at, returned_at) values
+           ('brk_ret', 'proj_plan', 'pconv_plan', 'pconv_brk', 'Returned breakout', 'Why the loop?', 'returned', 'It was the cookie.',
+            '["pnote_one"]', '["pact_done"]', '2026-11-20T09:40:00Z', '2026-11-20T09:50:00Z', '2026-11-20T09:50:00Z'),
+           ('brk_closed', 'proj_plan', 'pconv_plan', 'pconv_brk2', 'Closed breakout', 'Refine notes', 'open', null,
+            '[]', '[]', '2026-11-20T09:41:00Z', '2026-11-20T09:45:00Z', null)"#,
+        "insert into attention_items (id, workstream_id, dedupe_key, kind, title, action) values
+           ('attn_1', 'ws_s1', 'attn_key_1', 'decision', 'Decide on S1', 'decide')",
+        "insert into pm_reports (dedupe_key, project_id, conversation_id, workstream_id, source_seq, kind, disposition) values
+           ('rep_blocked', 'proj_sup', 'pconv_sup', 'ws_s1', 1, 'blocked', 'decision_required'),
+           ('rep_old', 'proj_sup', 'pconv_sup', 'ws_s1', 1, 'completed', 'informational'),
+           ('rep_bad', 'proj_sup', 'pconv_sup', 'ws_s2', 1, 'completed', 'informational'),
+           ('rep_ok', 'proj_ok', 'pconv_ok', 'ws_ok', 1, 'completed', 'informational')",
+        r#"insert into project_initiatives (id, project_id, title, summary, owner, signed_off) values
+           ('pinit_open', 'proj_sup', 'Self-serve checkout', 'A summary long enough to be cut at the portfolio limit, which is two hundred and eighty characters. It keeps going so that the Head of Product sees only the start of the outcome, and the PM keeps the whole text with every item, phase and piece of evidence behind it, as   the portfolio promises.', 'Sam', null),
+           ('pinit_done', 'proj_sup', 'Old launch', '', '', '{"at":"2026-11-01T00:00:00.000Z","by":"local-user"}')"#,
+    ])
+    .await;
+    run(db, &[actions.as_str()]).await;
+    let recent = (chrono::Utc::now() - chrono::Duration::hours(1)).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+    let rows = [
+        event("planning", "pconv_plan", Some("pturn_plan"), "user.message", json!({ "text": "Plan the login work" }), 0),
+        event("planning", "pconv_plan", Some("pturn_plan"), "agent.progress", json!({ "message": "Reading the board" }), 1),
+        event("planning", "pconv_plan", Some("pturn_plan"), "tool.call", json!({ "name": "context", "args": { "query": "login" } }), 1),
+        event("planning", "pconv_plan", Some("pturn_plan"), "agent.message", json!({ "text": "Draft answer" }), 1),
+        event("planning", "pconv_plan", Some("pturn_plan"), "action.proposed", json!({ "actionId": "pact_a_old", "reason": "Start A" }), 1),
+        event("planning", "pconv_plan", Some("pturn_plan"), "action.proposed", json!({ "actionId": "pact_create", "reason": "Add it" }), 5),
+        event("planning", "pconv_plan", Some("pturn_plan"), "action.result", json!({ "actionId": "pact_done", "ok": true }), 6),
+        event("planning", "pconv_plan", Some("pturn_plan"), "panel.focus", json!({ "panel": "decision", "actionId": "pact_create" }), 6),
+        event("planning", "pconv_plan", Some("pturn_plan"), "config.requested", json!({ "request": { "id": "cfgr_1", "name": "STRIPE_KEY", "status": "pending" } }), 7),
+        event("planning", "pconv_plan", None, "config.updated", json!({ "requestId": "cfgr_1", "status": "set", "scope": "project", "setBy": "local-user", "setAt": "2026-11-20T10:09:00.000Z" }), 9),
+        event("planning", "pconv_plan", Some("pturn_plan"), "refinement.started", json!({ "sessionId": "nrs_open" }), 7),
+        event("planning", "pconv_plan", None, "breakout.opened", json!({ "breakoutId": "brk_ret", "title": "Returned breakout" }), 8),
+        event("planning", "pconv_plan", None, "breakout.opened", json!({ "breakoutId": "brk_closed", "title": "Closed breakout" }), 8),
+        event("planning", "pconv_plan", None, "breakout.returned", json!({ "breakoutId": "brk_ret", "summary": "It was the cookie." }), 9),
+        event("planning", "pconv_plan", None, "pm.report", report("rep_x", "completed", "ws_b", None, "2026-11-20T10:09:00.000Z", "B is done"), 9),
+        event("planning", "pconv_plan", None, "agent.thread", json!({ "threadId": "athr_chat", "exchangeId": "aex_chat" }), 9),
+        event("planning", "pconv_plan", None, "memory.created", json!({ "memory": { "id": "mem_1", "statement": "Use cookies." } }), 9),
+        event("planning", "pconv_plan", None, "plan.updated", json!({ "summary": "Hidden", "revision": 3 }), 9),
+        event("planning", "pconv_plan", Some("pturn_plan"), "agent.message", json!({ "text": "Here is the plan.", "final": true }), 10),
+        event("breakout", "pconv_brk", None, "breakout.returned", json!({ "breakoutId": "brk_ret", "summary": "It was the cookie." }), 2),
+        event("breakout", "pconv_brk", None, "user.message", json!({ "text": "Why the loop?", "from": { "kind": "agent", "role": "pm", "name": "Planning PM" } }), 1),
+        event("canvas", "pconv_canvas", Some("pturn_canvas"), "user.message", json!({ "text": "Make the hero calmer" }), 1),
+        event("canvas", "pconv_canvas", Some("pturn_canvas"), "tool.call", json!({ "name": "write", "args": { "path": "hero.html" } }), 2),
+        event("planning", "pconv_mcp", None, "action.proposed", json!({ "actionId": "pact_c", "reason": "Start C" }), 4),
+        event("planning", "pconv_sup", None, "pm.report", report("rep_old", "completed", "ws_s1", None, "2026-11-19T10:00:00.000Z", "S1 was fine"), 1),
+        event("planning", "pconv_sup", None, "pm.report", report("rep_blocked", "blocked", "ws_s1", Some("attn_key_1"), "2026-11-20T10:00:00.000Z", "S1 is blocked"), 2),
+        event("planning", "pconv_sup", None, "pm.report", json!({ "dedupeKey": "rep_bad", "kind": "completed" }), 3),
+        event("planning", "pconv_ok", None, "pm.report", report("rep_ok", "completed", "ws_ok", None, &recent, "All good"), 4),
+        event("supervisor", "head-of-product", None, "user.message", json!({ "text": "How are we doing?", "projectIds": ["proj_sup"] }), 1),
+        event("supervisor", "head-of-product", None, "agent.progress", json!({ "message": "Reading reports" }), 2),
+        event("supervisor", "head-of-product", None, "agent.message", json!({ "text": "Streaming", "final": false }), 2),
+        event("supervisor", "head-of-product", None, "agent.message", json!({ "text": "", "final": true }), 2),
+        event("supervisor", "head-of-product", None, "agent.message", json!({ "text": "Portfolio is mixed.", "final": true, "projectIds": ["proj_sup", "proj_ok"] }), 3),
+        event("supervisor", "head-of-product", None, "user.message", json!({ "text": "Gone project", "projectIds": ["proj_gone"] }), 4),
+        event("supervisor", "head-of-product", None, "user.message", json!({ "text": "A reminder", "origin": "system" }), 5),
+        event("supervisor", "head-of-product", None, "agent.thread", json!({ "threadId": "athr_chat", "exchangeId": "aex_fail" }), 6),
+        event("supervisor", "head-of-product", None, "supervisor.receipt", json!({ "requestKey": "r1", "result": {} }), 6),
+        event("supervisor", "head-of-product", None, "supervisor.delegated", json!({ "projectId": "proj_sup", "conversationId": "pconv_sup", "turnId": "pturn_sup", "text": "Unblock S1", "sourceSeq": null }), 7),
+        event("supervisor", "head-of-product", None, "supervisor.delegated", json!({ "projectId": "proj_sup", "conversationId": "pconv_sup", "turnId": "pturn_sup2", "text": "Try again", "sourceSeq": 2 }), 8),
+        event("supervisor", "head-of-product", None, "supervisor.delegated", json!({ "projectId": "proj_sup", "conversationId": "pconv_sup", "text": "Not yet queued", "sourceSeq": null }), 9),
+        event("supervisor", "voice", None, "user.message", json!({ "text": "Status, please", "origin": "user" }), 1),
+        event("supervisor", "voice", None, "agent.message", json!({ "text": "All quiet.", "final": true }), 2),
+    ];
+    run(db, &rows.iter().map(String::as_str).collect::<Vec<_>>()).await;
+}
+
+async fn planning_reads(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "chat_planning");
+    let mut stream = open_stream(server).await;
+    check.same("GET", "/api/chat/planning/pconv_plan", None).await;
+    let announced = stream.after_write().await;
+    check.observe("announced after the first read", None, (200, json!(announced)));
+    for (step, sql) in [
+        ("the actions after the first read", "select id, status, result from planning_actions order by id"),
+        (
+            "the superseded events",
+            "select chat_surface, chat_id, turn_id, type, payload, actor_id from events where type = 'action.superseded' order by seq",
+        ),
+    ] {
+        check.observe(step, None, (200, rows_json(db, sql).await));
+    }
+    let plan_message = seq_of(db, "pconv_plan", "agent.message", 10).await;
+    let paths = [
+        "/api/chat/planning/pconv_plan".to_string(),
+        format!("/api/chat/planning/pconv_plan?before={plan_message}&limit=3"),
+        "/api/chat/breakout/pconv_brk".to_string(),
+        "/api/chat/breakout/pconv_brk2".to_string(),
+        "/api/chat/canvas/pconv_canvas".to_string(),
+        "/api/chat/planning/pconv_mcp".to_string(),
+        "/api/chat/canvas/pconv_plan".to_string(),
+        "/api/chat/planning/pconv_brk".to_string(),
+        "/api/chat/planning/pconv_missing".to_string(),
+        "/api/planning/conversations/pconv_plan".to_string(),
+        format!("/api/planning/conversations/pconv_plan?before={plan_message}"),
+        "/api/planning/conversations/pconv_brk".to_string(),
+        "/api/planning/conversations/pconv_brk2".to_string(),
+        "/api/planning/conversations/pconv_canvas".to_string(),
+        "/api/planning/conversations/pconv_mcp".to_string(),
+        "/api/planning/conversations/pconv_missing".to_string(),
+        "/api/planning/conversations/pconv_plan?before=".to_string(),
+        "/api/planning/conversations/pconv_plan?before=abc".to_string(),
+        "/api/planning/conversations/pconv_plan?before=0".to_string(),
+        "/api/planning/conversations/pconv_plan?before=1.5".to_string(),
+        "/api/planning/conversations/pconv_plan?before=-3".to_string(),
+    ];
+    for path in paths {
+        check.same("GET", &path, None).await;
+    }
+    let announced = stream.after_write().await;
+    check.observe("announced after the later reads", None, (200, json!(announced)));
+    check.finish()
+}
+
+async fn supervisor_reads(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
+    let mut check = Check::new(server, "chat_supervisor");
+    let reminder = seq_of(db, "head-of-product", "user.message", 5).await;
+    let paths = [
+        "/api/supervisor".to_string(),
+        "/api/chat/supervisor/head-of-product".to_string(),
+        "/api/chat/supervisor/head-of-product?limit=2".to_string(),
+        format!("/api/chat/supervisor/head-of-product?before={reminder}"),
+        "/api/chat/supervisor/voice".to_string(),
+        "/api/chat/supervisor/nobody".to_string(),
+    ];
+    for path in paths {
+        check.same("GET", &path, None).await;
     }
     check.finish()
 }

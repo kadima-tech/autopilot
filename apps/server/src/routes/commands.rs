@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use autopilot_contracts::commands::parse_command;
 
-use crate::domain::commands;
+use crate::domain::{commands, hosted_commands};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{json_response, ok, ApiResult, BODY_LIMIT};
 use crate::proxy;
@@ -45,6 +45,10 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     };
     let result = match &state.plugin_host {
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
+        Some(host) if hosted_commands::COMMANDS.contains(&kind) => {
+            let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
+            hosted_commands::execute(&reach, &command).await?
+        }
         _ => commands::execute(&state.db, &command).await?,
     };
     let succeeded = result["ok"] == Value::Bool(true);
@@ -74,7 +78,7 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
     let kind = parsed.as_ref().and_then(|body| body.get("type")).and_then(Value::as_str);
     let payload = parsed.as_ref().and_then(|body| body.get("payload"));
-    let hosted = |kind: &str| state.plugin_host.is_some() && crate::plugin_host::COMMANDS.contains(&kind);
+    let hosted = |kind: &str| state.plugin_host.is_some() && (crate::plugin_host::COMMANDS.contains(&kind) || hosted_commands::COMMANDS.contains(&kind));
     match kind.filter(|kind| commands::runs_here(kind, payload) || hosted(kind)) {
         Some(kind) => {
             let key = parts
@@ -89,11 +93,14 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
     }
 }
 
-/// `PUT`/`POST /api/settings`: the `app.settings.update` command with the
-/// body as its payload, without idempotency.
+/// A route that runs one command with a payload of its own, without idempotency.
+pub async fn run_unkeyed(state: &AppState, kind: &str, payload: &Value) -> ApiResult {
+    run(state, None, kind, if payload.is_null() { None } else { Some(payload) }).await
+}
+
+/// `PUT`/`POST /api/settings`: the `app.settings.update` command with the body as its payload.
 pub async fn save_settings(state: &AppState, body: &Value) -> ApiResult {
-    let payload = if body.is_null() { None } else { Some(body) };
-    run(state, None, "app.settings.update", payload).await
+    run_unkeyed(state, "app.settings.update", body).await
 }
 
 /// `POST /api/workstreams/:id/unarchive`: the `workstream.unarchive` command, without idempotency.

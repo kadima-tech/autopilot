@@ -23,15 +23,10 @@ import {
   AGENT_THREAD_EVENT,
   type AgentAuthor,
   type AgentExchangeStatus,
-  type AgentPartyKind,
-  type AgentThreadMessage,
-  type AgentThreadView,
-  type ChatEntry,
   type ChatRef,
   type StoredEvent,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { toIso } from "../db";
 import { newId } from "./ids";
 import type { EventStore, StreamMessage } from "./store";
 import { ChatError } from "./chat/engine";
@@ -308,64 +303,6 @@ export class AgentThreads {
         where t.id=e.thread_id and t.asker_surface=$1 and t.asker_chat_id=$2 and e.status in ('answered','failed') and e.delivered_at is null`,
       [ref.surface, ref.id],
     );
-  }
-
-  /** The `agent.thread` entries of a projected page, filled with their thread; a line whose thread is gone is dropped. */
-  async withThreads(entries: ChatEntry[]): Promise<ChatEntry[]> {
-    const views = new Map<string, AgentThreadView | null>();
-    const out: ChatEntry[] = [];
-    for (const entry of entries) {
-      if (entry.widget?.type !== "agent.thread") {
-        out.push(entry);
-        continue;
-      }
-      const data = entry.widget.data as { threadId?: unknown; exchangeId?: unknown };
-      const key = `${String(data.threadId)}:${String(data.exchangeId)}`;
-      if (!views.has(key)) views.set(key, await this.view(String(data.threadId), String(data.exchangeId)));
-      const view = views.get(key);
-      if (view) out.push({ ...entry, widget: { type: "agent.thread", data: view } });
-    }
-    return out;
-  }
-
-  /** One exchange's line with the whole thread behind it. */
-  async view(threadId: string, exchangeId: string): Promise<AgentThreadView | null> {
-    const thread = await this.threadRow(threadId);
-    if (!thread) return null;
-    const exchanges = await this.db.rows<ExchangeRow>(`select * from agent_exchanges where thread_id=$1 order by created_at, id`, [threadId]);
-    const current = exchanges.find((exchange) => exchange.id === exchangeId);
-    if (!current) return null;
-    const asker = { kind: thread.asker_kind as AgentPartyKind, name: thread.asker_name };
-    const answerer = { kind: thread.answerer_kind as AgentPartyKind, name: thread.answerer_name };
-    const messages: AgentThreadMessage[] = [];
-    for (const exchange of exchanges) {
-      messages.push({ exchangeId: exchange.id, role: "question", from: asker, text: exchange.question, at: toIso(exchange.created_at)!, failed: false });
-      if (exchange.status === "answered" || exchange.status === "failed") {
-        messages.push({
-          exchangeId: exchange.id, role: "reply", from: answerer, at: toIso(exchange.answered_at)!,
-          text: exchange.status === "answered" ? String(exchange.answer ?? "") : String(exchange.error ?? ""), failed: exchange.status === "failed",
-        });
-      }
-    }
-    return { threadId, exchangeId, asker, answerer, status: current.status, messages };
-  }
-
-  /**
-   * A workstream's questions and the runs that answer them, so its
-   * transcript shows each question as one line and none of its answer.
-   */
-  async workstreamThreads(workstreamId: string): Promise<{ answerRuns: Set<string>; answerTasks: Set<string> }> {
-    const rows = await this.db.rows<Row>(
-      `select e.answer_turn_id,r.task_id from agent_exchanges e join agent_threads t on t.id=e.thread_id
-        left join runs r on r.id=e.answer_turn_id
-        where t.answerer_kind='workstream' and t.answerer_chat_id=$1 and e.answer_turn_id is not null`,
-      [workstreamId],
-    );
-    return {
-      answerRuns: new Set(rows.map((row) => String(row.answer_turn_id))),
-      // The follow-up's task row has no run of its own: it is matched by its task.
-      answerTasks: new Set(rows.flatMap((row) => (row.task_id ? [String(row.task_id)] : []))),
-    };
   }
 
   private async deliver(exchangeId: string) {

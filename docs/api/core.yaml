@@ -449,6 +449,29 @@ paths:
               schema: { $ref: "#/components/schemas/FastifyError" }
               example: { message: "Route GET:/api/internal/worker-hub not found", error: Not Found, statusCode: 404 }
 
+  /api/internal/plugin-host:
+    post:
+      summary: Call an installed plugin (internal)
+      description: |
+        With `AUTOPILOT_PLUGIN_HOST=rust` the Rust server runs each installed
+        plugin in one process, and the TypeScript API it started calls that
+        process here (`tool`, `tracker.list`, `workflow.event`,
+        `turns.result`) instead of starting a second one. It proves itself
+        with `x-autopilot-plugin-host`, a secret the server gave it, so the
+        route is outside operator auth. Answers `{ result }`, or 502 with
+        `{ error }` when the plugin refused. See "The plugin host" in
+        `docs/server.md`.
+
+        Any other caller, and every caller with `AUTOPILOT_PLUGIN_HOST=typescript`, is refused.
+      security: []
+      responses:
+        "401":
+          description: Not the server's own TypeScript API.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { ok: false, error: Only the control plane's own TypeScript API may call its plugins here }
+
   /api/internal/checkouts/workstreams/{id}:
     post:
       summary: Prepare a workstream terminal's checkout (internal)

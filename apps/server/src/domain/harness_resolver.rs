@@ -1,17 +1,19 @@
-//! Which harnesses the online fleet can run, and whether a requested one can.
-//! Port of `harnessAvailability` and the per-turn override path of
-//! `resolveHarness` for the workstream surface, with its messages, from
-//! `apps/api/src/domain/chat/harness-resolver.ts` and `chat/specs.ts`. The
-//! rest of the resolver (fallbacks, inheritance, accounts, the planning and
-//! design surfaces) stays there with the run starts and chat turns that use it.
+//! Which harnesses the online fleet can run, and which one a workstream run
+//! gets. Port of `harnessAvailability`, `resolveHarness` for a fresh
+//! workstream turn, `resolveHarnessAccount`, `checkHarnessAccess` and
+//! `openShellAvailable`, with the workstream surface's messages, from
+//! `apps/api/src/domain/chat/harness-resolver.ts` and `chat/specs.ts`.
+//! Inherited follow-ups and the planning and design surfaces stay there with
+//! the chat turns that use them.
 
 use std::collections::{BTreeMap, HashSet};
 
-use autopilot_contracts::harness::HarnessModelCatalog;
+use autopilot_contracts::harness::{HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL};
 use autopilot_contracts::js;
-use autopilot_contracts::views::{project_allows_harness, project_harness_model, ProjectHarnessPolicy};
+use autopilot_contracts::views::{project_allows_harness, project_harness_account, project_harness_model, ProjectHarnessPolicy};
 use indexmap::IndexMap;
-use serde_json::Value;
+use serde_json::{Map, Value};
+use sqlx::PgPool;
 
 use crate::domain::model_selection::{catalog_for_adapter, catalogs_from_runtimes, validate_model_choice};
 use crate::domain::runtime_capabilities::offered_capabilities;
@@ -115,20 +117,282 @@ pub fn resolve_workstream_override(
     model: Option<&str>,
     availability: &HarnessAvailability,
 ) -> Result<String, String> {
+    resolve_workstream_harness(policy, Some(adapter), model, availability, &[]).map(|resolved| resolved.adapter)
+}
+
+/// Where a resolved harness came from; its wording is the run's routing reason.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HarnessSource {
+    Override,
+    ScriptedOverride,
+    ProjectDefault,
+    Fallback,
+    ScriptedFallback,
+}
+
+/// Where the model came from. `Default` is the only one a router may replace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModelSource {
+    Request,
+    Saved,
+    Default,
+}
+
+pub struct HarnessResolution {
+    pub adapter: String,
+    pub model: String,
+    pub reason: String,
+    pub model_source: ModelSource,
+    pub catalog: Option<HarnessModelCatalog>,
+}
+
+/// `defaultModelFor`: the harness's reported default, else its first live model, else the explicit default.
+pub fn default_model_for(adapter: &str, catalog: &HarnessModelCatalog) -> String {
     if adapter == "scripted" {
-        return Ok(adapter.to_string());
+        return "scripted/deterministic".into();
     }
-    let candidate = availability.ready.contains_key(adapter) && project_allows_harness(policy, adapter);
-    if !candidate && availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) {
-        return Err(account_required(adapter));
+    if catalog.status == HarnessModelStatus::Ok && !catalog.models.is_empty() {
+        let chosen = &catalog.models.iter().find(|model| model.default == Some(true)).unwrap_or(&catalog.models[0]).id;
+        return if chosen.starts_with(&format!("{adapter}/")) { chosen.clone() } else { format!("{adapter}/{chosen}") };
     }
-    if !candidate {
-        return Err(override_unavailable(adapter, policy, availability));
+    format!("{adapter}/{HARNESS_DEFAULT_MODEL}")
+}
+
+fn workstream_reason(source: HarnessSource, runtime_name: &str, policy: &ProjectHarnessPolicy) -> String {
+    match source {
+        HarnessSource::Override => format!("requested adapter, detected on {runtime_name}"),
+        HarnessSource::ScriptedOverride => "explicitly requested adapter".into(),
+        HarnessSource::ProjectDefault => format!("project default harness, detected on {runtime_name}"),
+        HarnessSource::ScriptedFallback => "no harness detected; using scripted adapter".into(),
+        HarnessSource::Fallback => {
+            let kind = if policy.allowed_harnesses.is_none() { "detected" } else { "allowed" };
+            format!("auto-routed to {kind} harness on {runtime_name}")
+        }
     }
-    let catalog = catalog_for_adapter(&availability.catalogs, adapter);
+}
+
+fn none_available(policy: &ProjectHarnessPolicy) -> String {
+    match policy.allowed_harnesses.as_ref().filter(|allowed| !allowed.is_empty()) {
+        Some(allowed) => format!("None of this project's assigned harnesses ({}) is available on an online runtime", allowed.join(", ")),
+        None => "This project has no harness assigned; choose one in its Harnesses tab before creating a task".into(),
+    }
+}
+
+/// `resolveHarness` for a fresh workstream turn: the requested harness (it
+/// runs there or is refused), else the project default when it is online,
+/// else the first of `fallback_order` that is, else any; the scripted double
+/// only for a project that restricts nothing.
+pub fn resolve_workstream_harness(
+    policy: &ProjectHarnessPolicy,
+    adapter: Option<&str>,
+    model: Option<&str>,
+    availability: &HarnessAvailability,
+    fallback_order: &[String],
+) -> Result<HarnessResolution, String> {
+    let candidates: Vec<(&String, &String)> = availability.ready.iter().filter(|(adapter, _)| project_allows_harness(policy, adapter)).collect();
+    let find = |adapter: &str| candidates.iter().find(|(candidate, _)| candidate.as_str() == adapter).copied();
     let requested = model.filter(|model| !js::trim(model).is_empty());
-    let saved = if requested.is_some() { None } else { project_harness_model(policy, adapter) };
-    validate_model_choice(adapter, Some(requested.or(saved.as_deref()).unwrap_or_default()), &catalog)
-        .map_err(|error| model_invalid(requested.is_some(), &error))?;
-    Ok(adapter.to_string())
+    let pick = |(adapter, runtime_name): (&String, &String), source: HarnessSource| -> Result<HarnessResolution, String> {
+        let catalog = catalog_for_adapter(&availability.catalogs, adapter);
+        let saved = if requested.is_some() { None } else { project_harness_model(policy, adapter) };
+        let chosen = validate_model_choice(adapter, Some(requested.or(saved.as_deref()).unwrap_or_default()), &catalog)
+            .map_err(|error| model_invalid(requested.is_some(), &error))?;
+        let model_source = match (requested, &saved) {
+            (Some(_), _) => ModelSource::Request,
+            (None, Some(_)) => ModelSource::Saved,
+            (None, None) => ModelSource::Default,
+        };
+        Ok(HarnessResolution {
+            adapter: adapter.clone(),
+            model: chosen.unwrap_or_else(|| default_model_for(adapter, &catalog)),
+            reason: workstream_reason(source, runtime_name, policy),
+            model_source,
+            catalog: Some(catalog),
+        })
+    };
+
+    if let Some(adapter) = adapter.filter(|adapter| !adapter.is_empty()) {
+        if adapter == "scripted" {
+            return Ok(HarnessResolution {
+                adapter: adapter.to_string(),
+                model: model.unwrap_or("scripted/deterministic").to_string(),
+                reason: workstream_reason(HarnessSource::ScriptedOverride, "", policy),
+                model_source: if model.is_some_and(|model| !model.is_empty()) { ModelSource::Request } else { ModelSource::Default },
+                catalog: None,
+            });
+        }
+        let Some(candidate) = find(adapter) else {
+            if availability.without_account.contains(adapter) && project_allows_harness(policy, adapter) {
+                return Err(account_required(adapter));
+            }
+            return Err(override_unavailable(adapter, policy, availability));
+        };
+        return pick(candidate, HarnessSource::Override);
+    }
+
+    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
+    if let Some(candidate) = preferred.and_then(find) {
+        return pick(candidate, HarnessSource::ProjectDefault);
+    }
+    if let Some(candidate) = fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first().copied()) {
+        return pick(candidate, HarnessSource::Fallback);
+    }
+    if policy.allowed_harnesses.is_none() {
+        return Ok(HarnessResolution {
+            adapter: "scripted".into(),
+            model: "scripted/deterministic".into(),
+            reason: workstream_reason(HarnessSource::ScriptedFallback, "", policy),
+            model_source: ModelSource::Default,
+            catalog: None,
+        });
+    }
+    Err(none_available(policy))
+}
+
+/// A harness profile as the account checks read it (`profilePayload`'s harness and settings).
+struct ProfileLike {
+    harness_id: String,
+    settings: Map<String, Value>,
+}
+
+async fn load_profile(db: &PgPool, profile_id: &str) -> sqlx::Result<Option<ProfileLike>> {
+    let row: Option<(String, Option<Value>)> =
+        sqlx::query_as("select harness_id, settings from harness_profiles where id = $1").bind(profile_id).fetch_optional(db).await?;
+    Ok(row.map(|(harness_id, settings)| ProfileLike {
+        harness_id,
+        settings: settings.map(|settings| crate::db::stored_json(&settings)).and_then(|settings| settings.as_object().cloned()).unwrap_or_default(),
+    }))
+}
+
+pub struct HarnessAccount {
+    pub profile_id: Option<String>,
+    pub sandbox_requested: bool,
+}
+
+/// `resolveHarnessAccount` for the workstream surface: an explicit profile,
+/// then the project's account for the harness, then its first configured one.
+pub async fn resolve_harness_account(
+    db: &PgPool,
+    adapter: &str,
+    explicit_profile_id: Option<&str>,
+    project_profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<HarnessAccount, String>> {
+    let explicit_profile_id = explicit_profile_id.filter(|id| !id.is_empty());
+    let explicit = explicit_profile_id.is_some();
+    let configured = accounts.get(adapter).map(Vec::as_slice).unwrap_or_default();
+    let profile_id =
+        explicit_profile_id.or(project_profile_id.filter(|id| !id.is_empty())).map(str::to_string).or_else(|| configured.first().cloned());
+    let Some(profile_id) = profile_id else {
+        if adapter == "scripted" {
+            return Ok(Ok(HarnessAccount { profile_id: None, sandbox_requested: false }));
+        }
+        return Ok(Err(account_required(adapter)));
+    };
+    let Some(profile) = load_profile(db, &profile_id).await? else {
+        return Ok(Err(if explicit {
+            "Unknown harness profile".into()
+        } else {
+            format!("The account this project assigns to \"{adapter}\" no longer exists. Choose another account in the project's Harnesses tab.")
+        }));
+    };
+    if profile.harness_id != adapter {
+        let harness = &profile.harness_id;
+        return Ok(Err(if explicit {
+            format!("Profile belongs to \"{harness}\" but this task routes to \"{adapter}\"")
+        } else {
+            format!("The account this project assigns to \"{adapter}\" belongs to \"{harness}\". Update the project's Harnesses tab.")
+        }));
+    }
+    if adapter != "scripted" && !configured.contains(&profile_id) {
+        return Ok(Err(account_not_configured(adapter)));
+    }
+    let openshell = profile.settings.get("openshell");
+    let sandbox_requested = openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true");
+    Ok(Ok(HarnessAccount { profile_id: Some(profile_id), sandbox_requested }))
+}
+
+/// `checkHarnessAccess` for the workstream surface: the project still allows
+/// the harness and the account still exists, belongs to it and is configured.
+pub async fn check_harness_access(
+    db: &PgPool,
+    policy: &ProjectHarnessPolicy,
+    adapter: &str,
+    profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<HarnessAccount, String>> {
+    if !project_allows_harness(policy, adapter) {
+        return Ok(Err(format!(
+            "\"{adapter}\" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness."
+        )));
+    }
+    let explicit = profile_id.is_some() && profile_id != project_harness_account(policy, adapter);
+    if explicit {
+        resolve_harness_account(db, adapter, profile_id, None, accounts).await
+    } else {
+        resolve_harness_account(db, adapter, None, profile_id, accounts).await
+    }
+}
+
+pub const OPENSHELL_UNAVAILABLE: &str = "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm `openshell status` succeeds), or turn the setting off.";
+
+/// `openShellAvailable`: some online runtime reports a ready gateway.
+pub fn open_shell_available(capabilities: &[Value]) -> bool {
+    capabilities.iter().any(|caps| crate::db::stored_json(caps).pointer("/sandbox/status").and_then(Value::as_str) == Some("ready"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn policy(allowed: Option<Vec<&str>>, default: Option<&str>) -> ProjectHarnessPolicy {
+        ProjectHarnessPolicy {
+            allowed_harnesses: allowed.map(|list| list.into_iter().map(str::to_string).collect()),
+            default_harness: default.map(str::to_string),
+            harness_accounts: IndexMap::new(),
+            harness_models: IndexMap::new(),
+            auto_route_models: true,
+        }
+    }
+
+    fn fleet() -> HarnessAvailability {
+        crate::plugins::register_builtin_harnesses();
+        let accounts: HarnessAccounts = [("claude".to_string(), vec!["prof_a".to_string()]), ("codex".to_string(), vec!["prof_b".to_string()])].into();
+        harness_availability(
+            &[(
+                "box".into(),
+                json!({ "adapters": ["claude", "codex", "opencode"], "harnesses": [
+                    { "id": "claude", "adapter": "claude", "status": "ready", "models": { "status": "ok", "models": ["sonnet", { "id": "opus", "default": true }] } }
+                ] }),
+            )],
+            &accounts,
+        )
+    }
+
+    #[test]
+    fn a_fresh_turn_falls_back_through_the_order_then_the_scripted_double() {
+        let fleet = fleet();
+        let order = vec!["codex".to_string(), "claude".to_string()];
+        let picked = resolve_workstream_harness(&policy(None, None), None, None, &fleet, &order).unwrap();
+        assert_eq!((picked.adapter.as_str(), picked.model.as_str()), ("codex", "codex/default"));
+        assert_eq!(picked.reason, "auto-routed to detected harness on box");
+        let default = resolve_workstream_harness(&policy(None, Some("claude")), None, None, &fleet, &order).unwrap();
+        assert_eq!((default.model.as_str(), default.reason.as_str()), ("claude/opus", "project default harness, detected on box"));
+        let none = harness_availability(&[], &HarnessAccounts::new());
+        assert_eq!(resolve_workstream_harness(&policy(None, None), None, None, &none, &order).ok().unwrap().adapter, "scripted");
+        assert_eq!(
+            resolve_workstream_harness(&policy(Some(vec!["claude"]), None), None, None, &none, &order).err().unwrap(),
+            "None of this project's assigned harnesses (claude) is available on an online runtime"
+        );
+        assert_eq!(resolve_workstream_harness(&policy(None, None), Some("opencode"), None, &fleet, &order).err().unwrap(), account_required("opencode"));
+        let scripted = resolve_workstream_harness(&policy(None, None), Some("scripted"), None, &fleet, &order).ok().unwrap();
+        assert_eq!((scripted.model.as_str(), scripted.model_source), ("scripted/deterministic", ModelSource::Default));
+    }
+
+    #[test]
+    fn openshell_needs_a_ready_gateway() {
+        assert!(open_shell_available(&[json!({}), json!({ "sandbox": { "status": "ready" } })]));
+        assert!(!open_shell_available(&[json!({ "sandbox": { "status": "missing" } })]));
+    }
 }

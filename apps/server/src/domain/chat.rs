@@ -1,14 +1,13 @@
 //! The chat engine's database half: port of `ChatEngine.view`,
 //! `selectHarness`, `updatePending` and `removePending`
 //! (`apps/api/src/domain/chat/engine.ts`), the pending-message store
-//! (`pending.ts`), the turn reads of `turn-store.ts` and the workstream and
-//! design handlers' `project`.
+//! (`pending.ts`), the turn reads of `turn-store.ts` and every handler's
+//! `project` (the planning and supervisor ones in `planning.rs` and
+//! `supervisor.rs`).
 //!
 //! Sending, stopping, deciding, delivering a pending message and steering
 //! start or stop turns whose leases live in the TypeScript services' memory,
-//! so those stay in the TypeScript engine; so do the planning and supervisor
-//! projections, which reconcile delegations and read PM reports on the way
-//! (`docs/server.md`, "The chat engine").
+//! so those stay in the TypeScript engine (`docs/server.md`, "The chat engine").
 
 use std::collections::HashSet;
 
@@ -29,7 +28,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::iso;
-use crate::domain::{agent_threads, design_review, store};
+use crate::domain::{agent_threads, design_review, planning, store, supervisor};
 
 /// A refusal the caller shows as it is; `status` is the HTTP status for routes (`ChatError`).
 #[derive(Debug)]
@@ -53,11 +52,6 @@ pub fn planning_surface(kind: Option<&str>) -> ChatSurface {
         Some("canvas") => ChatSurface::Canvas,
         _ => ChatSurface::Planning,
     }
-}
-
-/// The chats this server projects; the others are read by the TypeScript engine.
-pub fn projects_here(surface: ChatSurface) -> bool {
-    matches!(surface, ChatSurface::Workstream | ChatSurface::Design)
 }
 
 /// Surfaces whose messages sent during a turn wait as pending messages (a handler's `pendingMessages`).
@@ -375,8 +369,7 @@ async fn design_entries(db: &PgPool, id: &str, before: Option<i64>, limit: i64, 
     Ok(Ok((serde_json::to_value(entries)?, has_older)))
 }
 
-/// One page of a chat this server projects ([`projects_here`]) as a
-/// `ChatView` (`ChatEngine.view`).
+/// One page of a chat as a `ChatView` (`ChatEngine.view`).
 pub async fn view(db: &PgPool, surface: ChatSurface, id: &str, before: Option<i64>, limit: i64) -> anyhow::Result<Result<Value, ChatError>> {
     if let Err(error) = assert_exists(db, surface, id).await? {
         return Ok(Err(error));
@@ -401,7 +394,11 @@ pub async fn view(db: &PgPool, surface: ChatSurface, id: &str, before: Option<i6
             Ok(page) => page,
             Err(error) => return Ok(Err(error)),
         },
-        _ => unreachable!("the TypeScript engine projects {}", surface.as_str()),
+        ChatSurface::Planning | ChatSurface::Breakout | ChatSurface::Canvas => {
+            let Some(conversation) = planning::conversation(db, id).await? else { return Ok(not_found("Conversation not found")) };
+            planning::chat_entries(db, surface, &conversation, before, limit).await?
+        }
+        ChatSurface::Supervisor => supervisor::chat_entries(db, id, before, limit, live).await?,
     };
     let pending = if keeps_pending(surface) { list_pending(db, surface, id).await? } else { Vec::new() };
     let harness = if choosable(surface) { harness_choice(db, surface, id).await? } else { Value::Null };

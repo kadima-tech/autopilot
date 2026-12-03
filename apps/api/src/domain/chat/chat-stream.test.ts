@@ -3,7 +3,6 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
-import { registerChatRoutes } from "../../chat-routes";
 import { openMemoryDb, seedAccounts } from "../../db/testing";
 import { registerRoutes } from "../../routes";
 import { CommandService } from "../commands";
@@ -32,7 +31,6 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     hub: { runtimeApproved() {}, disconnectRuntime() {} } as any,
   });
   const engine = createChatEngine({ db, store, commands, planning });
-  registerChatRoutes(app, { engine });
   await app.listen({ port: 0, host: "127.0.0.1" });
   t.after(async () => {
     await app.close();
@@ -117,17 +115,4 @@ test("the stream replays and streams other chats as kind chat, never as workstre
     resumed.filter((frame) => frame.data.kind === "event" || frame.data.kind === "chat").map((frame) => frame.data.seq),
     [planning.seq + 1, ...liveFrames.map((frame) => frame.data.seq)],
   );
-});
-
-test("GET /api/chat returns a planning chat's entries and rejects unknown chats", async (t) => {
-  const { planning, app } = await fixture(t);
-  const conversation = await planning.create("p1");
-  await planning.message(conversation.id, { text: "Plan the release", requestId: "r1" });
-  const pm = (await app.inject({ method: "GET", url: `/api/chat/planning/${conversation.id}` })).json();
-  assert.deepEqual(pm.entries.map((entry: any) => [entry.role, entry.text]), [["user", "Plan the release"]]);
-  assert.equal(pm.turn.status, "queued");
-  assert.equal((await app.inject({ method: "GET", url: `/api/chat/breakout/${conversation.id}` })).statusCode, 404);
-
-  assert.equal((await app.inject({ method: "GET", url: "/api/chat/unknown/x" })).statusCode, 404);
-  assert.equal((await app.inject({ method: "GET", url: `/api/chat/planning/${conversation.id}?limit=0` })).statusCode, 400);
 });

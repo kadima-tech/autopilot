@@ -22,6 +22,7 @@ pub struct RunCheckpoint {
     pub safe_event_seq: Option<i64>,
     pub safe_point: String,
     pub recoveries: i32,
+    pub parked_reason: Option<String>,
 }
 
 /// The run columns a checkpoint is first made from.
@@ -45,6 +46,7 @@ fn to_checkpoint(row: &PgRow) -> sqlx::Result<RunCheckpoint> {
         safe_event_seq: row.try_get("safe_event_seq")?,
         safe_point: row.try_get("safe_point")?,
         recoveries: row.try_get("recoveries")?,
+        parked_reason: row.try_get("parked_reason")?,
     })
 }
 
@@ -175,6 +177,7 @@ mod tests {
             safe_event_seq: None,
             safe_point: String::new(),
             recoveries: 0,
+            parked_reason: None,
         }
     }
 

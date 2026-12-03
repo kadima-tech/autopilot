@@ -82,6 +82,7 @@ test("routes with their own scoped tokens stay reachable", () => {
     ["POST", "/api/broker/mint"],
     ["POST", "/api/mcp"],
     ["POST", "/api/hooks/ci"],
+    ["POST", "/api/internal/plugin-host"],
     ["GET", "/"],
     ["GET", "/assets/index-abc.js"],
   ]) {
@@ -89,6 +90,7 @@ test("routes with their own scoped tokens stay reachable", () => {
   }
   for (const [method, url] of [
     ["GET", "/api/hooks/ci"],
+    ["GET", "/api/internal/plugin-host"],
     ["GET", "/api/mcp/clients"],
     ["POST", "/api/mcp/clients"],
     ["GET", "/api/planning/conversations/x"],

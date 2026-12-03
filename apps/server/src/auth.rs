@@ -87,6 +87,13 @@ pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     )
 }
 
+/// A fresh 256-bit secret, URL-safe, for a link between this server and a process it starts.
+pub fn random_secret() -> String {
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret).expect("the OS random source is available");
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
+}
+
 /// Constant time for equal lengths, like `crypto.timingSafeEqual`.
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -163,6 +170,8 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         || pathname.starts_with("/api/git/")
         // Forge CI hooks sign the body. They do not carry the operator token.
         || (pathname == "/api/hooks/ci" && method == Method::POST)
+        // The plugin host's link checks a secret of its own (`routes/plugin_tools.rs`).
+        || (pathname == "/api/internal/plugin-host" && method == Method::POST)
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -262,22 +271,30 @@ pub fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// The check every route this server owns runs before its handler.
-pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
+/// The answer to a request the operator check refuses, or `None` when it may go on.
+pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Response> {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
-    match authorize(request.method(), &uri, request.headers(), &state.config.auth) {
+    match authorize(request.method(), &uri, request.headers(), config) {
         AuthDecision::Denied => {
             let mut response =
                 json_response(StatusCode::UNAUTHORIZED, &json!({ "ok": false, "error": "authentication required" }));
             let headers = response.headers_mut();
             headers.insert(AUTH_REQUIRED_HEADER, "required".parse().expect("static header"));
             headers.insert(header::CACHE_CONTROL, "no-store".parse().expect("static header"));
-            response
+            Some(response)
         }
         AuthDecision::Forbidden => {
-            json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" }))
+            Some(json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" })))
         }
-        _ => next.run(request).await,
+        _ => None,
+    }
+}
+
+/// The check every route this server owns runs before its handler.
+pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match operator_refusal(&request, &state.config.auth) {
+        Some(refusal) => refusal,
+        None => next.run(request).await,
     }
 }
 

@@ -13,12 +13,13 @@ use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::computers::short_host_name;
 use autopilot_contracts::js;
 use autopilot_contracts::project_vault::{
+    LocalCheckoutInput,
     project_vault_path_error, ProjectVaultFileView, ProjectVaultView, RepositoryLocalSource, VaultRotationProjectFile, PROJECT_VAULT_MAX_FILES,
     PROJECT_VAULT_MAX_FILE_BYTES, PROJECT_VAULT_MAX_TOTAL_BYTES,
 };
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::iso;
 use crate::domain::harness_credentials::vault_accepts_secrets;
@@ -118,6 +119,61 @@ pub async fn local_sources_by_repo(db: &PgPool, repo_ids: &[String]) -> sqlx::Re
     Ok(out)
 }
 
+/// `saveLocalSource`: where a repository is checked out on one computer, replacing that computer's earlier path.
+pub async fn save_local_source(conn: &mut PgConnection, repo_id: &str, checkout: &LocalCheckoutInput) -> sqlx::Result<()> {
+    sqlx::query(
+        "insert into repo_local_sources (repo_id, machine_id, path) values ($1,$2,$3)
+         on conflict (repo_id, machine_id) do update set path = excluded.path, updated_at = now()",
+    )
+    .bind(repo_id)
+    .bind(&checkout.machine_id)
+    .bind(&checkout.path)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// `isLocalPath`: whether `value` names a folder on some computer's disk rather than a git remote.
+pub fn is_local_path(value: Option<&str>) -> bool {
+    let text = js::trim(value.unwrap_or_default());
+    if text.is_empty() {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("file://") || text.starts_with('/') || text == "~" || text.starts_with("~/") {
+        return true;
+    }
+    if text == "." || text == ".." || text.starts_with("./") || text.starts_with("../") {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')) || text.starts_with("\\\\")
+}
+
+/// `path` as the control plane's own filesystem resolves it.
+fn on_this_disk(value: &str) -> std::path::PathBuf {
+    let text = js::trim(value);
+    if text.to_ascii_lowercase().starts_with("file://") {
+        return url::Url::parse(text).ok().and_then(|url| url.to_file_path().ok()).unwrap_or_else(|| text.into());
+    }
+    if text == "~" || text.starts_with("~/") {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        return home.join(text[1..].trim_start_matches('/'));
+    }
+    std::env::current_dir().map(|cwd| cwd.join(text)).unwrap_or_else(|_| text.into())
+}
+
+/// `localPathRefusal`: why a local path cannot be a repository's source here, or `None` when this computer has it.
+pub fn local_path_refusal(value: &str) -> Option<String> {
+    if on_this_disk(value).exists() {
+        return None;
+    }
+    Some(format!(
+        "That folder is on your Mac, not on the control plane: {} does not exist on the computer Autopilot's control plane runs on, so it cannot clone it. Add the repository by its remote URL, or choose the folder in the app, which reads the remote from the checkout and never sends the path as the remote.",
+        js::trim(value)
+    ))
+}
+
 /// `project.repository.linkCheckout`: record (or move) where a repository is checked out on one computer.
 pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -> anyhow::Result<Result<Value, String>> {
     let repo: Option<i32> =
@@ -126,15 +182,7 @@ pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -
         return Ok(Err("The repository does not belong to this project".into()));
     }
     let mut tx = db.begin().await?;
-    sqlx::query(
-        "insert into repo_local_sources (repo_id, machine_id, path) values ($1,$2,$3)
-         on conflict (repo_id, machine_id) do update set path = excluded.path, updated_at = now()",
-    )
-    .bind(&input.repo_id)
-    .bind(&input.local_checkout.machine_id)
-    .bind(&input.local_checkout.path)
-    .execute(&mut *tx)
-    .await?;
+    save_local_source(&mut tx, &input.repo_id, &input.local_checkout).await?;
     stream::publish_hint(&mut tx, StreamHintKind::Projects).await?;
     tx.commit().await?;
     let project = load_project_view(db, &input.project_id).await?;
