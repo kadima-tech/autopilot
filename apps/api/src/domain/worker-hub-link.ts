@@ -57,6 +57,23 @@ export interface HubLinkEvents {
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
+  /** The server granted a workstream run's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
+  leased(runtimeId: string, workstreamId: string): void;
+  /** The server took a workstream run's events and fenced its completion: finish it here (`completeRun`). */
+  completeRun(request: LinkedCompletion): Promise<void>;
+  /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
+  prepareWorkstream(workstreamId: string): void;
+}
+
+export interface LinkedCompletion {
+  runtimeId: string;
+  workstreamId: string;
+  runId: string;
+  status: "completed" | "failed" | "cancelled";
+  summary: string;
+  error?: string | null;
+  usage?: Record<string, unknown> | null;
+  report: Record<string, unknown>;
 }
 
 export interface DispatchState {
@@ -159,6 +176,21 @@ export class HubLink {
       }
       if (frame.type === "git-env") {
         this.answer(frame.type, frame.id, async () => ({ env: await forgeGitEnv(frame.remoteUrl ?? null) }));
+        return;
+      }
+      if (frame.type === "complete-run") {
+        this.answer(frame.type, frame.id, async () => {
+          await this.events.completeRun(frame as unknown as LinkedCompletion);
+          return {};
+        });
+        return;
+      }
+      if (frame.type === "leased") {
+        this.events.leased(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        return;
+      }
+      if (frame.type === "prepare-workstream") {
+        this.events.prepareWorkstream(String(frame.workstreamId ?? ""));
         return;
       }
       if (frame.type === "released") {

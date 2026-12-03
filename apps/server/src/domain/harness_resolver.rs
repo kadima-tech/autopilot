@@ -334,6 +334,11 @@ pub async fn check_harness_access(
     }
 }
 
+/// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.
+pub fn queued_without_account(adapter: &str) -> String {
+    format!("This run was queued without an account for \"{adapter}\". Send it again to run on a configured account.")
+}
+
 pub const OPENSHELL_UNAVAILABLE: &str = "This profile requests an OpenShell sandbox, but no online runtime reports a usable OpenShell gateway. Install it from the harness panel's OpenShell row (or run NVIDIA's installer and confirm `openshell status` succeeds), or turn the setting off.";
 
 /// `openShellAvailable`: some online runtime reports a ready gateway.

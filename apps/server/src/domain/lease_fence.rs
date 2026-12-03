@@ -34,9 +34,11 @@ pub struct Lease {
     pub runtime_id: String,
     pub workstream_id: String,
     pub epoch: i64,
+    /// The `git` block a mirror lease was granted with; none for a shared checkout or a forge workspace.
+    pub git: Option<Value>,
 }
 
-const RETURNING: &str = "l.id as lease_id, l.run_id, l.runtime_id, l.epoch::bigint as epoch, \
+const RETURNING: &str = "l.id as lease_id, l.run_id, l.runtime_id, l.epoch::bigint as epoch, l.git, \
     (select workstream_id from runs where id = l.run_id) as workstream_id";
 
 fn to_lease(row: &PgRow) -> sqlx::Result<Lease> {
@@ -46,6 +48,7 @@ fn to_lease(row: &PgRow) -> sqlx::Result<Lease> {
         runtime_id: row.try_get("runtime_id")?,
         workstream_id: row.try_get::<Option<String>, _>("workstream_id")?.unwrap_or_default(),
         epoch: row.try_get("epoch")?,
+        git: row.try_get::<Option<Value>, _>("git")?.map(|git| crate::db::stored_json(&git)).filter(|git| git.is_object()),
     })
 }
 
@@ -69,6 +72,18 @@ pub async fn fence_lease(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sq
     let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
     let sql = format!(
         "update leases l set expires_at = now() + interval '{LEASE_TTL}'
+          where l.id = $1 and l.run_id = $2 and l.epoch = $3 and l.runtime_id = $4 and l.status = 'active' and l.expires_at > now()
+          returning {RETURNING}"
+    );
+    sqlx::query(&sql).bind(lease_id).bind(run_id).bind(epoch).bind(runtime_id).fetch_optional(db).await?.as_ref().map(to_lease).transpose()
+}
+
+/// `fenceLease` with `end`: the same fence, also completing the lease, so its
+/// git token stops working before the pushed ref is read.
+pub async fn fence_lease_ending(db: &PgPool, runtime_id: &str, fence: &Fence<'_>) -> sqlx::Result<Option<Lease>> {
+    let (Some(run_id), Some(lease_id), Some(epoch)) = (fence.run_id, fence.lease_id, fence.epoch) else { return Ok(None) };
+    let sql = format!(
+        "update leases l set expires_at = now() + interval '{LEASE_TTL}', status = 'completed'
           where l.id = $1 and l.run_id = $2 and l.epoch = $3 and l.runtime_id = $4 and l.status = 'active' and l.expires_at > now()
           returning {RETURNING}"
     );
@@ -176,7 +191,7 @@ async fn note_interruption(db: &PgPool, run: &RunIdentity, reason: &str, lease_k
 }
 
 /// `parkRun`: recovery is bounded out; the run waits for one explicit resume.
-async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunCheckpoint, reason: &str) -> Result<()> {
+pub(crate) async fn park_run(db: &PgPool, run: &RunIdentity, checkpoint: &RunCheckpoint, reason: &str) -> Result<()> {
     let parked = parked_reason(checkpoint, reason);
     let mut tx = db.begin().await?;
     lock_workstream(&mut tx, &run.workstream_id).await?;

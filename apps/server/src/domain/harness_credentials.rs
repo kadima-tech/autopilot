@@ -2,9 +2,9 @@
 //! sent on connecting. Port of `credentialSummaries`, `credentialKeyForProfile`,
 //! `vaultEnvelopeForRuntime`, `runtimeVaultAccess`, `credentialProbesForRuntime` and the vault
 //! writes (`saveVault`, `rewrapVault`, `saveCredential`, `rotateVault`,
-//! `vaultAcceptsSecrets`) in `apps/api/src/domain/harness-credentials.ts`,
-//! which keeps its writers for its in-process callers. Sealing credentials
-//! into leases is still the TypeScript API's.
+//! `vaultAcceptsSecrets`) and the credential a workstream lease carries
+//! (`leaseCredentialFor`) in `apps/api/src/domain/harness-credentials.ts`,
+//! which keeps its writers and its lease path for its in-process callers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,6 +71,59 @@ pub async fn runtime_vault_access(db: &PgPool, runtime_id: &str, vault_id: &str)
     Ok(wrapped.is_none().then(|| {
         format!("the vault key is not wrapped for runtime {runtime_id}; approve it and rewrap the vault before it can run this credential")
     }))
+}
+
+/// `runtimeVaultAccess(db, runtimeId)` over the install vault: whether this runtime may be sent its ciphertext.
+pub async fn runtime_vault_access_ok(db: &PgPool, runtime_id: &str) -> sqlx::Result<bool> {
+    Ok(runtime_vault_access(db, runtime_id, INSTALL_VAULT_ID).await?.is_none())
+}
+
+/// What `leaseCredentialFor` answers: `ok` false when the credential cannot
+/// travel to this runtime (`error` says why); `credential` is null for a
+/// profile without one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeaseCredential {
+    pub ok: bool,
+    pub credential: Value,
+    pub error: Option<String>,
+}
+
+impl LeaseCredential {
+    fn none() -> LeaseCredential {
+        LeaseCredential { ok: true, credential: Value::Null, error: None }
+    }
+
+    fn refused(error: String) -> LeaseCredential {
+        LeaseCredential { ok: false, credential: Value::Null, error: Some(error) }
+    }
+}
+
+/// `leaseCredentialFor`: one profile's credential for a lease, ciphertext
+/// only, or why it cannot be delivered. Records that it was used.
+pub async fn lease_credential_for(db: &PgPool, runtime_id: &str, profile_id: Option<&str>) -> anyhow::Result<LeaseCredential> {
+    let Some(profile_id) = profile_id.filter(|id| !id.is_empty()) else { return Ok(LeaseCredential::none()) };
+    let row: Option<(String, String, Option<String>, Option<Value>)> =
+        sqlx::query_as("select id, kind, vault_id, ciphertext from harness_credentials where profile_id = $1 order by created_at asc limit 1")
+            .bind(profile_id)
+            .fetch_optional(db)
+            .await?;
+    let Some((id, kind, vault_id, ciphertext)) = row else { return Ok(LeaseCredential::none()) };
+    let Some(spec) = credential_spec_for_kind(&kind) else {
+        return Ok(LeaseCredential::refused(format!("the credential attached to profile {profile_id} has an unknown kind")));
+    };
+    let ciphertext = ciphertext.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null);
+    if !is_credential_ciphertext(&ciphertext) {
+        return Ok(LeaseCredential::refused(format!("the credential attached to profile {profile_id} is not a valid ciphertext envelope")));
+    }
+    if let Some(error) = runtime_vault_access(db, runtime_id, vault_id.as_deref().unwrap_or("null")).await? {
+        return Ok(LeaseCredential::refused(error));
+    }
+    sqlx::query("update harness_credentials set last_used_at = now() where id = $1").bind(&id).execute(db).await?;
+    Ok(LeaseCredential {
+        ok: true,
+        credential: json!({ "profileId": profile_id, "kind": spec.kind, "envVar": spec.env_var, "ciphertext": ciphertext }),
+        error: None,
+    })
 }
 
 /// The vault key sealed to this runtime's current key, or null.

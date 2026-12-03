@@ -1,6 +1,6 @@
 //! What a project's runs may do without asking. Port of `toolApprovalPolicy`
 //! and `playbookApprovalRules` in `apps/api/src/domain/tool-approval-policy.ts`,
-//! which the TypeScript API keeps for the run context snapshot.
+//! for deciding a tool call and for the run context snapshot.
 //!
 //! A run's declared capability is the default rules, the commands the operator
 //! wrote in the project's playbook and what the user chose to "always allow".
@@ -9,7 +9,7 @@
 
 use autopilot_contracts::js;
 use autopilot_contracts::tool_approval::{command_approval_rules, default_tool_approval_rules, project_auto_approves_tools};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 /// Playbook entries that are commands a run executes; `toolchains` is prose.
@@ -21,6 +21,18 @@ const MAX_FIELD: usize = 20_000;
 pub struct ToolApprovalPolicy {
     pub auto_approve: bool,
     pub rules: Vec<String>,
+    /// Where each rule came from (`default`, `playbook`, `project`), in `rules` order.
+    pub sources: Vec<&'static str>,
+}
+
+impl ToolApprovalPolicy {
+    /// The TypeScript `ToolApprovalPolicy`, as the run context snapshot stores it.
+    pub fn to_value(&self) -> Value {
+        json!({
+            "autoApprove": self.auto_approve,
+            "rules": self.rules.iter().zip(&self.sources).map(|(rule, source)| json!({ "rule": rule, "source": source })).collect::<Vec<_>>(),
+        })
+    }
 }
 
 fn as_object(value: Option<&Value>) -> Map<String, Value> {
@@ -66,12 +78,16 @@ pub async fn tool_approval_policy(db: &PgPool, project_id: &str, configuration: 
     let remembered: Vec<String> =
         sqlx::query_scalar("select rule from tool_approval_rules where project_id = $1 order by created_at asc, rule asc").bind(project_id).fetch_all(db).await?;
     let mut rules: Vec<String> = Vec::new();
-    for rule in default_tool_approval_rules().iter().cloned().chain(playbook_approval_rules(configuration)).chain(remembered) {
+    let mut sources: Vec<&'static str> = Vec::new();
+    let defaults = default_tool_approval_rules().iter().cloned().map(|rule| (rule, "default"));
+    let playbook = playbook_approval_rules(configuration).into_iter().map(|rule| (rule, "playbook"));
+    for (rule, source) in defaults.chain(playbook).chain(remembered.into_iter().map(|rule| (rule, "project"))) {
         if !rules.contains(&rule) {
             rules.push(rule);
+            sources.push(source);
         }
     }
-    Ok(ToolApprovalPolicy { auto_approve: project_auto_approves_tools(configuration), rules })
+    Ok(ToolApprovalPolicy { auto_approve: project_auto_approves_tools(configuration), rules, sources })
 }
 
 #[cfg(test)]

@@ -3,16 +3,19 @@
 //! `apps/api/src/domain/tools.ts`.
 //!
 //! Checking a run's access (`checkToolAccess`, `leaseHasPinnedTools`) is
-//! here too, for the agent tool routes, and registering plugin tools, for
-//! the plugin host. Still in the TypeScript API, with the runs that use
-//! them: seeding the catalog, and resolving and pinning a lease's tools.
+//! here too, for the agent tool routes, registering plugin tools, for the
+//! plugin host, and resolving and pinning a workstream lease's tools
+//! (`resolveLeaseToolGrants`, `pinLeaseTools`), for the grant. A plugin
+//! tool's usage, its `available` answer and the agents' instructions are
+//! plugin code, so the caller passes them in. Still in the TypeScript API:
+//! seeding the catalog.
 
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
 use autopilot_contracts::tools::{
-    is_tool_secret_ref, parse_tool_secret_ref, EffectiveToolGrant, ToolDefinitionInput, ToolDefinitionUpdate,
+    is_tool_secret_ref, parse_tool_secret_ref, EffectiveToolGrant, LeaseToolGrant, ToolDefinitionInput, ToolDefinitionUpdate,
     ToolDefinitionView, ToolGrantInput, ToolGrantView, ToolParameter, ToolParameterType, ToolRole, ToolScopeKind,
     ToolSecretRef, ToolSecretRefView, ToolSecretSource, ToolVersionView, CORE_TOOL_HANDLERS,
     TOOL_ENV_SECRET_NAMES, TOOL_INTEGRATION_SECRET_FIELDS,
@@ -486,6 +489,130 @@ pub async fn effective_tool_grants(db: &PgPool, project_id: &str, role: &str) ->
     Ok(grants)
 }
 
+/// The route every plugin tool is called through, followed by the tool's key.
+pub const PLUGIN_TOOL_PATH: &str = "/api/agent/tools/call";
+
+/// The route a harness asks whether it may run a tool call.
+pub const TOOL_APPROVAL_PATH: &str = "/api/agent/tools/approval";
+
+/// A plugin tool in effect, as a lease sees it: what the agent is told, and
+/// whether the project can use it now (its plugin's `available`).
+#[derive(Clone, Debug)]
+pub struct PluginLeaseTool {
+    pub usage: Option<String>,
+    pub available: bool,
+}
+
+/// What `resolveLeaseToolGrants` is asked for.
+pub struct LeaseToolInput<'a> {
+    pub project_id: &'a str,
+    pub role: &'a str,
+    /// The control plane's base URL, for the one endpoint every plugin tool is called through.
+    pub api_base_url: Option<&'a str>,
+    /// The run's endpoint for each runtime handler; `None` when it has none.
+    pub endpoints: Vec<(&'a str, Option<String>)>,
+    /// The plugin tools in effect, by key.
+    pub plugin_tools: &'a HashMap<String, PluginLeaseTool>,
+    /// What the plugins in effect add to this role's instructions (`agentInstructions`).
+    pub instructions: Vec<String>,
+}
+
+/// `ResolvedToolGrants`.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedLeaseTools {
+    /// Only tools with a live grant and a runtime endpoint for this run.
+    pub grants: Vec<LeaseToolGrant>,
+    /// Every effective grant, including ones this run has no endpoint for.
+    pub effective: Vec<EffectiveToolGrant>,
+    pub instructions: Vec<String>,
+}
+
+impl ResolvedLeaseTools {
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).expect("resolved tools serialize")
+    }
+}
+
+/// `encodeURIComponent`.
+fn encode_uri_component(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// `resolveLeaseToolGrants`: the lease's tool set. Endpoints are keyed by
+/// runtime handler, so a granted tool the run cannot use is not advertised.
+pub async fn resolve_lease_tool_grants(db: &PgPool, input: &LeaseToolInput<'_>) -> Result<ResolvedLeaseTools> {
+    let effective = effective_tool_grants(db, input.project_id, input.role).await?;
+    let mut grants = Vec::new();
+    for grant in &effective {
+        let Some(handler) = grant.handler.as_deref() else { continue };
+        if let (Some(plugin), Some(base)) = (input.plugin_tools.get(handler), input.api_base_url.filter(|base| !base.is_empty())) {
+            if !plugin.available {
+                continue;
+            }
+            grants.push(LeaseToolGrant {
+                id: grant.key.clone(),
+                url: format!("{base}{PLUGIN_TOOL_PATH}/{}", encode_uri_component(&grant.key)),
+                version: Some(grant.version),
+                usage: plugin.usage.clone(),
+            });
+            continue;
+        }
+        let url = input.endpoints.iter().find(|(id, _)| *id == handler).and_then(|(_, url)| url.clone()).filter(|url| !url.is_empty());
+        let Some(url) = url else { continue };
+        grants.push(LeaseToolGrant { id: grant.key.clone(), url, version: Some(grant.version), usage: None });
+    }
+    Ok(ResolvedLeaseTools { grants, effective, instructions: input.instructions.clone() })
+}
+
+/// `pinLeaseTools`: snapshot the advertised definitions on the lease, so a
+/// later library edit does not change what it carries.
+pub async fn pin_lease_tools(db: &PgPool, lease_id: &str, resolved: &ResolvedLeaseTools) -> Result<()> {
+    for grant in &resolved.effective {
+        if grant.handler.is_none() || !resolved.grants.iter().any(|entry| entry.id == grant.key) {
+            continue;
+        }
+        let Some(version) = sqlx::query("select * from tool_versions where tool_id = $1 and version = $2")
+            .bind(&grant.tool_id)
+            .bind(grant.version as i32)
+            .fetch_optional(db)
+            .await?
+        else {
+            continue;
+        };
+        let definition = json!({
+            "name": version.get::<String, _>("name"),
+            "description": version.get::<String, _>("description"),
+            "permission": version.get::<String, _>("permission"),
+            "parameters": parameters_json(&as_parameters(&version.get::<Value, _>("parameters"))?),
+            "secretRef": version.get::<Option<String>, _>("secret_ref").filter(|text| !text.is_empty()),
+        });
+        sqlx::query(
+            "insert into tool_leases (lease_id, tool_key, tool_id, version, scope_kind, scope_id, definition)
+             values ($1,$2,$3,$4,$5,$6,$7::jsonb)
+             on conflict (lease_id, tool_key) do nothing",
+        )
+        .bind(lease_id)
+        .bind(&grant.key)
+        .bind(&grant.tool_id)
+        .bind(grant.version as i32)
+        .bind(grant.scope_kind.as_str())
+        .bind(&grant.scope_id)
+        .bind(definition)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Whether a lease predates the shared library and has no pinned tool rows.
 pub async fn lease_has_pinned_tools(db: &PgPool, lease_id: &str) -> sqlx::Result<bool> {
     let count: i64 = sqlx::query_scalar("select count(*) from tool_leases where lease_id = $1").bind(lease_id).fetch_one(db).await?;
@@ -681,6 +808,13 @@ pub async fn register_plugin_tools(db: &PgPool, tools: &[PluginToolEntry]) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_tool_key_is_encoded_as_encode_uri_component_does() {
+        assert_eq!(encode_uri_component("linear.create_issue"), "linear.create_issue");
+        assert_eq!(encode_uri_component("a b/c?é"), "a%20b%2Fc%3F%C3%A9");
+        assert_eq!(encode_uri_component("!~*'()-_"), "!~*'()-_");
+    }
 
     #[test]
     fn ids_replace_each_run_of_other_characters_once() {

@@ -48,10 +48,12 @@ use tokio::sync::OnceCell;
 use self::process::{CallError, Launch, PluginProcess, Serve};
 use crate::config::{Config, LegacyConfig};
 use crate::domain::commands::{done, refused};
-use crate::domain::tools::{register_plugin_tools, PluginToolEntry};
+use crate::domain::tools::{register_plugin_tools, PluginLeaseTool, PluginToolEntry};
 use crate::domain::workspace;
 use crate::plugins::builtin_server_plugins;
 
+/// The local fallback's label (`providers/local.ts`).
+pub const LOCAL_PROVIDER_LABEL: &str = "Local mirror";
 const SETUP_TIMEOUT: Duration = Duration::from_secs(15);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The built-in host loads every built-in plugin through tsx before it answers.
@@ -93,6 +95,10 @@ struct Setup {
 #[derive(Default)]
 struct Provided {
     tools: Vec<PluginToolEntry>,
+    /// The keys of its tools that say whether a project can use them (`available`).
+    checks_availability: Vec<String>,
+    /// What it adds to agents' instructions: (role, instructions).
+    agents: Vec<(String, String)>,
     trackers: Vec<(String, String)>,
     /// An installed plugin's trackers: the registry key and the plugin's own id for it.
     isolated_trackers: Vec<(String, String, String)>,
@@ -110,6 +116,11 @@ struct Isolated {
 #[derive(Default)]
 struct InEffect {
     forges: Vec<Forge>,
+    /// The plugin tools in effect (`pluginTools`), one per key.
+    tools: Vec<PluginToolEntry>,
+    checks_availability: HashSet<String>,
+    /// `agentExtensions`, in plugin order.
+    agents: Vec<(String, String)>,
     /// Installed plugins' trackers by registry key: (plugin id, tracker id).
     isolated_trackers: HashMap<String, (String, String)>,
 }
@@ -329,6 +340,8 @@ impl PluginHost {
             .collect::<Vec<_>>();
         Ok(Provided {
             tools,
+            checks_availability: Vec::new(),
+            agents: setup.agents.iter().map(agent_pair).collect(),
             trackers: isolated_trackers.iter().map(|(key, label, _)| (key.clone(), label.clone())).collect(),
             isolated_trackers,
             forges: Vec::new(),
@@ -347,6 +360,13 @@ impl PluginHost {
             .unwrap_or_default();
         Ok(Provided {
             tools: setup.tools.iter().map(|tool| serde_json::from_value(tool.clone())).collect::<Result<_, _>>().map_err(message_of)?,
+            checks_availability: setup
+                .tools
+                .iter()
+                .filter(|tool| tool.get("checksAvailability") == Some(&Value::Bool(true)))
+                .filter_map(|tool| tool.get("key").and_then(Value::as_str).map(str::to_string))
+                .collect(),
+            agents: setup.agents.iter().map(agent_pair).collect(),
             trackers: setup
                 .trackers
                 .iter()
@@ -371,6 +391,8 @@ impl PluginHost {
         let mut status: HashMap<String, Value> = HashMap::new();
         let mut provides: HashMap<String, Value> = HashMap::new();
         let mut tools: Vec<PluginToolEntry> = Vec::new();
+        let mut checks_availability: HashSet<String> = HashSet::new();
+        let mut agents: Vec<(String, String)> = Vec::new();
         let mut trackers: Vec<(String, String)> = Vec::new();
         let mut isolated_trackers: HashMap<String, (String, String)> = HashMap::new();
         let mut forges: Vec<Forge> = Vec::new();
@@ -407,6 +429,8 @@ impl PluginHost {
                         );
                     }
                     tools.extend(provided.tools);
+                    checks_availability.extend(provided.checks_availability);
+                    agents.extend(provided.agents);
                     trackers.extend(provided.trackers);
                     for (key, _, tracker_id) in provided.isolated_trackers {
                         isolated_trackers.insert(key, (manifest.id.clone(), tracker_id));
@@ -455,7 +479,13 @@ impl PluginHost {
             .filter_map(|key| tracker_registry.iter().find(|(provider, _)| provider == key))
             .map(|(key, label)| json!({ "key": key, "label": label }))
             .collect();
-        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect { forges: forges.clone(), isolated_trackers: isolated_trackers.clone() };
+        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect {
+            forges: forges.clone(),
+            tools: by_key.clone(),
+            checks_availability: checks_availability.clone(),
+            agents: agents.clone(),
+            isolated_trackers: isolated_trackers.clone(),
+        };
         let activated = self
             .trusted
             .request(
@@ -514,6 +544,33 @@ impl PluginHost {
         self.trusted.request(method, params, CALL_TIMEOUT).await
     }
 
+    /// The plugin tools in effect as a lease in `project_id` sees them
+    /// (`pluginTools`, with each tool's `available` asked of its plugin; one
+    /// that fails to answer is unavailable, as in `resolveLeaseToolGrants`).
+    pub async fn lease_tools(&self, project_id: &str) -> HashMap<String, PluginLeaseTool> {
+        let (tools, checks) = {
+            let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
+            (in_effect.tools.clone(), in_effect.checks_availability.clone())
+        };
+        let mut out = HashMap::new();
+        for tool in tools {
+            let available = if checks.contains(&tool.key) {
+                self.trusted_call("tool.available", json!({ "key": tool.key, "projectId": project_id })).await.is_ok_and(|answer| answer == Value::Bool(true))
+            } else {
+                true
+            };
+            let usage = tool.usage.as_str().map(str::to_string);
+            out.insert(tool.key.clone(), PluginLeaseTool { usage, available });
+        }
+        out
+    }
+
+    /// `agentInstructions(role)`: what the plugins in effect add to one agent role's instructions.
+    pub fn agent_instructions(&self, role: &str) -> Vec<String> {
+        let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
+        in_effect.agents.iter().filter(|(agent, _)| agent == role).map(|(_, instructions)| instructions.clone()).collect()
+    }
+
     fn forges(&self) -> Vec<Forge> {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).forges.clone()
     }
@@ -538,6 +595,18 @@ impl PluginHost {
             .map(|forge| ForgeInEffect { id: forge.id, label: forge.label, remote_hosts_containing: forge.remote_hosts_containing })
             .collect();
         crate::domain::providers::provider_for_remote(&forges, remote_url, None)
+    }
+
+    /// `providerForRemote` with the repository's own choice, as `(id, label)`.
+    pub fn provider_of(&self, remote_url: Option<&str>, explicit: Option<&str>) -> (String, String) {
+        let forges: Vec<ForgeInEffect> = self
+            .forges()
+            .into_iter()
+            .map(|forge| ForgeInEffect { id: forge.id, label: forge.label, remote_hosts_containing: forge.remote_hosts_containing })
+            .collect();
+        let id = crate::domain::providers::provider_for_remote(&forges, remote_url, explicit);
+        let label = forges.iter().find(|forge| forge.id == id).map_or_else(|| LOCAL_PROVIDER_LABEL.to_string(), |forge| forge.label.clone());
+        (id, label)
     }
 
     /// Whether `forge` is in effect and offers a repository catalog (`getProvider(id)?.repositories`).
@@ -736,6 +805,12 @@ fn tool_entry(plugin_id: &str, tool: &Value) -> PluginToolEntry {
         parameters: tool.get("parameters").cloned().filter(|value| !value.is_null()).unwrap_or(json!([])),
         roles: tool.get("roles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
     }
+}
+
+/// An agent extension as `setAgentExtensions` keeps it: (role, instructions).
+fn agent_pair(raw: &Value) -> (String, String) {
+    let text = |name: &str| raw.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
+    (text("role"), text("instructions"))
 }
 
 /// `agentExtension`: a known role and bounded, non-empty instructions.

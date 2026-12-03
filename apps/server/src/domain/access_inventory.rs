@@ -1,7 +1,7 @@
 //! Settings › External access: every environment grant across projects, with
 //! the identity request waiting on the user and the writes approved through
-//! it. Port of `listAccessInventory` in `apps/api/src/domain/access-inventory.ts`;
-//! `projectAccessInventory` stays there for the run context snapshot.
+//! it. Port of `listAccessInventory` and `projectAccessInventory` (for the run
+//! context snapshot) in `apps/api/src/domain/access-inventory.ts`.
 
 use std::collections::HashMap;
 
@@ -41,11 +41,22 @@ fn approval(row: &PgRow) -> sqlx::Result<Approval> {
 }
 
 pub async fn list_access_inventory(db: &PgPool) -> sqlx::Result<Vec<AccessInventoryEntry>> {
+    inventory(db, None).await
+}
+
+/// `projectAccessInventory`: one project's grants, for what a run could reach.
+pub async fn project_access_inventory(db: &PgPool, project_id: &str) -> sqlx::Result<Vec<AccessInventoryEntry>> {
+    inventory(db, Some(project_id)).await
+}
+
+async fn inventory(db: &PgPool, project_id: Option<&str>) -> sqlx::Result<Vec<AccessInventoryEntry>> {
     let grants = sqlx::query(
         "select g.*, p.name as project_name from access_grants g
            left join projects p on p.id = g.project_id
+          where $1::text is null or g.project_id = $1
           order by g.created_at desc, g.id asc",
     )
+    .bind(project_id)
     .fetch_all(db)
     .await?;
     let approvals = sqlx::query(

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import pg from "pg";
 import {
   STREAM_API_NOTIFY_CHANNEL,
@@ -32,9 +33,14 @@ export async function publishBridged(
   payload: string,
   runtimeControl?: RuntimeControlHandler,
   pluginsChanged?: () => Promise<void>,
+  barrierReached?: (id: string) => void,
 ): Promise<boolean> {
   const message = readBridgedMessage(payload);
   if (!message) return false;
+  if (message.kind === "barrier") {
+    barrierReached?.(message.id);
+    return Boolean(barrierReached);
+  }
   if (message.kind === "plugins-changed") {
     if (!pluginsChanged) return false;
     await pluginsChanged();
@@ -71,7 +77,17 @@ export function listenForBridgedMessages(
   stop(): void;
   onRuntimeControl(handler: RuntimeControlHandler, reconcile: () => Promise<void>): void;
   onPluginsChanged(handler: () => Promise<void>): void;
+  /**
+   * Resolves once every announcement committed before the call has been
+   * published here (or after `timeoutMs` when the listener cannot hear it).
+   */
+  barrier(timeoutMs?: number): Promise<void>;
 } {
+  const barriers = new Map<string, () => void>();
+  const barrierReached = (id: string) => {
+    barriers.get(id)?.();
+    barriers.delete(id);
+  };
   let stopped = false;
   // Set once the worker hub exists; a runtime decision before then has no live connection to act on.
   let runtimeControl: RuntimeControlHandler | undefined;
@@ -112,7 +128,7 @@ export function listenForBridgedMessages(
     next.on("notification", (notification) => {
       const payload = notification.payload;
       if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
-      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged));
+      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged, barrierReached));
     });
     next.on("error", (error) => reconnect(error.message));
     next.on("end", () => reconnect("the connection closed"));
@@ -143,6 +159,25 @@ export function listenForBridgedMessages(
     },
     onPluginsChanged(handler) {
       pluginsChanged = handler;
+    },
+    async barrier(timeoutMs = 10_000) {
+      const listening = client;
+      if (!listening) return;
+      const id = randomUUID();
+      const reached = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          barriers.delete(id);
+          resolve();
+        }, timeoutMs);
+        timer.unref?.();
+        barriers.set(id, () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      // Sent on the listening connection itself, which hears its own notifications after those committed before it.
+      await listening.query(`select pg_notify($1, $2)`, [STREAM_NOTIFY_CHANNEL, JSON.stringify({ kind: "barrier", id })]).catch(() => barrierReached(id));
+      await reached;
     },
     stop() {
       stopped = true;

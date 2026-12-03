@@ -130,6 +130,7 @@ async function main() {
     (message) => hub.onRuntimeControl(message),
     () => hub.onBridgeReconnected(),
   );
+  if (bridge) hub.setStreamBarrier(() => bridge.barrier());
   const gitBackend = await GitHttpBackend.create(DATA_DIR, (token, repoId) => hub.authorizeGit(token, repoId));
   if (!gitBackend) console.warn("[api] git http-backend not found; runtimes that cannot see this data directory get no leases");
   hub.configureNodeWorkspace(DATA_DIR);

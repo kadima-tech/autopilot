@@ -94,7 +94,7 @@ async function setup(pluginId: string) {
     : nothing();
   staged.set(pluginId, provided);
   return {
-    tools: provided.tools.map(({ entry: { available: _available, ...entry } }) => entry),
+    tools: provided.tools.map(({ entry: { available, ...entry } }) => ({ ...entry, ...(available ? { checksAvailability: true } : {}) })),
     trackers: provided.trackers.map((driver) => ({ id: driver.provider, label: driver.label })),
     forges: provided.forges.map(forgeDescriptor),
     harnesses: provided.harnesses,
@@ -167,6 +167,11 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       const args = Array.isArray(params.args) ? params.args : [];
       // A driver that reads its connection (`ticketImages`, `claim`) takes the database first.
       return callPath(tracker, String(params.method ?? ""), params.db === true ? [db, ...args] : args);
+    }
+    case "tool.available": {
+      const available = tools.get(String(params.key ?? ""))?.entry.available;
+      if (!available) return true;
+      return await available(String(params.projectId ?? "")).catch(() => false);
     }
     case "tool": {
       const tool = tools.get(String(params.key ?? ""));

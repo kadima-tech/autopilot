@@ -1,8 +1,9 @@
-//! A project's playbook: reading it (`projectPlaybook`, for the Verify steps)
+//! A project's playbook: reading it (`projectPlaybook`), reading it into a
+//! run's brief (`playbookRecords`, `playbookPrompt`, `playbookRecordPrompt`)
 //! and an agent's entry (`autopilot playbook set`, `recordPlaybookEntry`).
-//! Port of those two in `apps/api/src/domain/project-playbook.ts`, which keeps
-//! the rest (reading it into a run's brief, keeping the agent marks on an
-//! operator's save, the reviewer's Verify command).
+//! Port of those in `apps/api/src/domain/project-playbook.ts`, which keeps
+//! the rest (keeping the agent marks on an operator's save, the reviewer's
+//! Verify command) and its own copies for the TypeScript run start.
 
 use std::collections::HashMap;
 
@@ -96,6 +97,94 @@ pub fn record_playbook_entry(configuration: Option<&Value>, input: &Map<String, 
     playbook.insert(RECORDED_KEY.into(), Value::Object(recorded));
     next.insert(PLAYBOOK_KEY.into(), Value::Object(playbook));
     Ok(RecordedEntry { configuration: Value::Object(next), field, replaced })
+}
+
+/// The playbook's entries in prompt order, with their labels.
+pub const LABELS: &[(&str, &str)] = &[
+    ("toolchains", "Toolchains"),
+    ("setup", "Install dependencies"),
+    ("run", "Run the application"),
+    ("runFake", "Run with fake data"),
+    ("runReal", "Run with real data"),
+    ("build", "Build it"),
+    ("test", "Run the tests"),
+    ("capture", "Take a screenshot"),
+    ("captureFallback", "Take a screenshot without a repainting window"),
+    ("captureSurface", "The surface a screenshot shows"),
+    ("captureRoute", "The screen or route a screenshot shows"),
+    ("rules", "Rules for agents"),
+];
+
+/// `playbookRecords`: the agent-recorded entries of a playbook, by field, each
+/// `{ by: "agent", runId, workstreamId, at, note? }`.
+pub fn playbook_records(configuration: &Value) -> Map<String, Value> {
+    let root = as_object(Some(configuration));
+    let raw = as_object(as_object(root.get(PLAYBOOK_KEY)).get(RECORDED_KEY));
+    let mut out = Map::new();
+    for field in PLAYBOOK_COMMAND_FIELDS {
+        let record = as_object(raw.get(*field));
+        let (Some(run_id), Some(at)) = (record.get("runId").and_then(Value::as_str), record.get("at").and_then(Value::as_str)) else { continue };
+        if record.get("by").and_then(Value::as_str) != Some("agent") {
+            continue;
+        }
+        let mut entry = json!({
+            "by": "agent",
+            "runId": run_id,
+            "workstreamId": record.get("workstreamId").and_then(Value::as_str).unwrap_or(""),
+            "at": at,
+        });
+        if let Some(note) = record.get("note").and_then(Value::as_str).map(js::trim).filter(|note| !note.is_empty()) {
+            entry["note"] = json!(js::truncate(note, MAX_RECORDED_NOTE));
+        }
+        out.insert((*field).to_string(), entry);
+    }
+    out
+}
+
+/// `playbookPrompt`: the playbook as prompt text, or empty when the project has none.
+pub fn playbook_prompt(playbook: &HashMap<&'static str, String>, records: &Map<String, Value>) -> String {
+    let lines: Vec<String> = LABELS
+        .iter()
+        .filter_map(|(key, label)| {
+            let value = playbook.get(key)?;
+            let note = records.get(*key).and_then(|record| record.get("note")).and_then(Value::as_str).filter(|note| !note.is_empty());
+            Some(match note {
+                Some(note) => format!("### {label}\n{value}\nNote: {note}"),
+                None => format!("### {label}\n{value}"),
+            })
+        })
+        .collect();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\nProject playbook (how to work in this project; follow its rules):\n{}", lines.join("\n\n"))
+    }
+}
+
+/// `playbookRecordPrompt`: what an engineering run is told about keeping the
+/// playbook, naming the entries the project still lacks.
+pub fn playbook_record_prompt(playbook: &HashMap<&'static str, String>) -> String {
+    let missing: Vec<&str> = ["run", "test", "capture"].into_iter().filter(|field| !playbook.contains_key(field)).collect();
+    let state = if missing.is_empty() {
+        "This project's playbook has run, test and capture entries. If one is wrong, or stops working, record the corrected command.".to_string()
+    } else {
+        format!("This project's playbook has no {} entry yet. When you work out how to do that here, record it.", missing.join(", "))
+    };
+    format!(
+        r#"
+
+## Keep the project playbook
+
+The project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. {a0}
+
+    autopilot playbook set capture --command "<command that writes {{out}}>" --note "caveats, such as what the image does not show"
+    autopilot playbook set test --command "<command>"
+    autopilot playbook set run --command "<command>"
+
+Entries: {a1}. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {{out}}, shows the screen named by {{route}} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it."#,
+        a0 = state,
+        a1 = PLAYBOOK_COMMAND_FIELDS.join(", "),
+    )
 }
 
 #[cfg(test)]

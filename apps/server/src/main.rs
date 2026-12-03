@@ -11,7 +11,7 @@ use autopilot_server::config::{self, Config, PluginHostMode, StreamMode, WorkerH
 use autopilot_server::db::Database;
 use autopilot_server::domain::terminals::TerminalManager;
 use autopilot_server::domain::step_runs::StepRuns;
-use autopilot_server::domain::worker_hub::WorkerHub;
+use autopilot_server::domain::worker_hub::{RunContext, WorkerHub};
 use autopilot_server::legacy::Legacy;
 use autopilot_server::plugin_host::PluginHost;
 use autopilot_server::state::AppState;
@@ -54,7 +54,6 @@ async fn run() -> Result<()> {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
             hub.recover_leases().await;
             tokio::spawn(hub.clone().run_expiry());
-            tokio::spawn(hub.clone().run_dispatch());
             tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
             Some(hub)
         }
@@ -90,6 +89,13 @@ async fn run() -> Result<()> {
         }
         PluginHostMode::TypeScript => None,
     };
+    let hub = hub.map(|hub| {
+        if let Some(host) = &plugin_host {
+            hub.own_runs(RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: host.clone() });
+        }
+        tokio::spawn(hub.clone().run_dispatch());
+        hub
+    });
     let state = AppState {
         config: config.clone(),
         db: database.pool.clone(),

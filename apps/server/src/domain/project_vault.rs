@@ -1,10 +1,11 @@
 //! The project vault: a project's files (metadata only) and its
 //! repositories' checkouts, every file's ciphertext for a vault-key rotation,
 //! saving and removing a file (`project.vault.file.save`, `remove`) and
-//! recording a checkout (`project.repository.linkCheckout`).
-//! Handing files to a lease is still the TypeScript
-//! API's (`apps/api/src/domain/project-vault.ts`), which keeps its own
-//! `localSourcesByRepo` for its in-process project views.
+//! recording a checkout (`project.repository.linkCheckout`), and what a
+//! workstream lease carries (`leaseProjectFiles`, `localSeedFor`). Port of
+//! `apps/api/src/domain/project-vault.ts`, which keeps its copies for the
+//! TypeScript grant and its own `localSourcesByRepo` for its in-process
+//! project views.
 
 use std::collections::HashMap;
 
@@ -187,6 +188,38 @@ pub async fn link_checkout(db: &PgPool, input: &ProjectRepositoryLinkCheckout) -
     tx.commit().await?;
     let project = load_project_view(db, &input.project_id).await?;
     Ok(Ok(json!({ "projectId": input.project_id, "repoId": input.repo_id, "project": project })))
+}
+
+/// `localSeedFor`: the checkout of `repo_id` on the computer `runtime_id` runs on, when the app recorded one.
+pub async fn local_seed_for(db: &PgPool, runtime_id: &str, repo_id: &str) -> sqlx::Result<Option<String>> {
+    let path: Option<Option<String>> = sqlx::query_scalar(
+        "select s.path from repo_local_sources s
+           join runtimes rt on rt.machine_id = s.machine_id
+          where s.repo_id = $1 and rt.id = $2",
+    )
+    .bind(repo_id)
+    .bind(runtime_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(path.flatten().filter(|path| !path.is_empty()))
+}
+
+/// `leaseProjectFiles`: a repository's vault files as a lease carries them, each naming the project it was encrypted under.
+pub async fn lease_project_files(db: &PgPool, repo_id: &str) -> sqlx::Result<Vec<Value>> {
+    let rows: Vec<(String, String, String, Option<i32>, String, Value)> = sqlx::query_as(
+        "select project_id, repo_id, rel_path, mode, sha256, ciphertext
+           from project_vault_files where repo_id = $1 order by rel_path asc",
+    )
+    .bind(repo_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(.., ciphertext)| autopilot_contracts::harness_credentials::is_credential_ciphertext(ciphertext))
+        .map(|(project_id, repo_id, path, mode, sha256, ciphertext)| {
+            json!({ "projectId": project_id, "repoId": repo_id, "path": path, "mode": mode.unwrap_or(0o600), "sha256": sha256, "ciphertext": ciphertext })
+        })
+        .collect())
 }
 
 /// Every vault file's ciphertext, for the one client action that re-encrypts the vault.
