@@ -775,7 +775,7 @@
           },
           "workstreams": [
             {
-              "branch": "agent/go-ticket-f6170",
+              "branch": "agent/go-ticket-<ws>",
               "changeRequest": null,
               "ci": null,
               "id": "<generated>",
@@ -863,7 +863,7 @@
             "mode": "annotated-spec",
             "packId": null,
             "pinnedSpecVersionId": null,
-            "reviewId": "dreview_8ed6ebab06",
+            "reviewId": "<generated>",
             "stage": "brief",
             "status": "in_progress"
           },
@@ -929,24 +929,9 @@
     "step": "POST /api/commands",
     "request": {
       "payload": {
-        "status": "review",
+        "status": "in_review",
         "taskId": "ptask_review",
         "trigger": "status_edit"
-      },
-      "type": "projectTask.update"
-    },
-    "status": 400,
-    "response": {
-      "error": "Invalid option: expected one of \"backlog\"|\"planned\"|\"in_progress\"|\"in_review\"|\"done\"|\"cancelled\"",
-      "ok": false
-    }
-  },
-  {
-    "step": "POST /api/commands",
-    "request": {
-      "payload": {
-        "needsDesign": false,
-        "taskId": "ptask_blocked"
       },
       "type": "projectTask.update"
     },
@@ -980,10 +965,160 @@
           "externalSource": null,
           "externalState": null,
           "externalUrl": null,
-          "id": "ptask_blocked",
+          "id": "ptask_review",
           "ignored": false,
           "investigation": null,
           "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 1.0,
+            "running": 0.0,
+            "total": 1.0
+          },
+          "projectId": "proj_review",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_review",
+          "sync": null,
+          "title": "Review ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "agent/review-ticket-<ws>",
+              "changeRequest": null,
+              "ci": null,
+              "id": "<generated>",
+              "latestRun": {
+                "adapter": "scripted",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "<generated>",
+                "model": "scripted/deterministic",
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "pending_approval",
+                "summary": null,
+                "taskId": "<generated>",
+                "usage": null,
+                "workstreamId": "<generated>",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "needs_action",
+              "title": "Review ticket",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        "taskId": "ptask_review"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_gdesign",
+        "trigger": "status_edit"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "startError": "Design review stopped before producing output: No online computer has a harness installed. Install one from Settings → Computers before starting a review.",
+        "startKind": "design",
+        "startState": "refused",
+        "started": false,
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_blocked",
+            "featureTaskTitle": "Blocked ticket",
+            "intent": "iteration",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": null,
+            "reviewId": "<generated>",
+            "stage": "brief",
+            "status": "blocked"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_blocked",
+          "designForTaskTitle": "Blocked ticket",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_gdesign",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
           "needsDesign": false,
           "progress": {
             "done": 0.0,
@@ -992,7 +1127,7 @@
             "total": 0.0
           },
           "projectId": "proj_go",
-          "sortOrder": 3.0,
+          "sortOrder": 6.0,
           "stats": {
             "additions": 0.0,
             "commits": 0.0,
@@ -1003,7 +1138,7 @@
           },
           "status": "in_progress",
           "sync": null,
-          "title": "Blocked ticket",
+          "title": "Design: Blocked ticket",
           "updatedAt": "<generated>",
           "worker": {
             "adapter": null,
@@ -1021,8 +1156,119 @@
           },
           "workstreams": []
         },
-        "taskId": "ptask_blocked"
+        "taskId": "ptask_gdesign"
       }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "status": "in_progress",
+        "taskId": "ptask_gdesign",
+        "trigger": "status_edit"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": {
+            "awaitingGate": null,
+            "featureTaskId": "ptask_blocked",
+            "featureTaskTitle": "Blocked ticket",
+            "intent": "iteration",
+            "mode": "annotated-spec",
+            "packId": null,
+            "pinnedSpecVersionId": null,
+            "reviewId": "<generated>",
+            "stage": "brief",
+            "status": "blocked"
+          },
+          "designBlock": null,
+          "designForTaskId": "ptask_blocked",
+          "designForTaskTitle": "Blocked ticket",
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_gdesign",
+          "ignored": false,
+          "investigation": null,
+          "kind": "design",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_go",
+          "sortOrder": 6.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "in_progress",
+          "sync": null,
+          "title": "Design: Blocked ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_gdesign"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "needsDesign": false,
+        "taskId": "ptask_blocked"
+      },
+      "type": "projectTask.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Design work has already started for this feature. Cancel the design ticket instead of clearing Needs design.",
+      "ok": false
     }
   },
   {
@@ -1178,7 +1424,7 @@
         "design_for": null,
         "discovery": null,
         "kind": "feature",
-        "needs_design": false,
+        "needs_design": true,
         "sort_order": 3.0,
         "start_actor": "local-user",
         "start_at": true,
@@ -1229,6 +1475,26 @@
         "start_trigger": "drag",
         "status": "in_progress",
         "title": "Gone ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
+        "design_for": "Blocked ticket",
+        "discovery": null,
+        "kind": "design",
+        "needs_design": false,
+        "sort_order": 6.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Design review stopped before producing output: No online computer has a harness installed. Install one from Settings → Computers before starting a review.",
+        "start_kind": "design",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "status_edit",
+        "status": "in_progress",
+        "title": "Design: Blocked ticket"
       },
       {
         "accepted": null,
@@ -1307,7 +1573,7 @@
         "start_message": "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again.",
         "start_state": "already_running",
         "start_trigger": "drag",
-        "status": "in_progress",
+        "status": "in_review",
         "title": "Review ticket"
       }
     ]
@@ -1679,7 +1945,7 @@
         "design_for": null,
         "discovery": null,
         "kind": "feature",
-        "needs_design": false,
+        "needs_design": true,
         "sort_order": 3.0,
         "start_actor": "local-user",
         "start_at": true,
@@ -1736,6 +2002,26 @@
         "choice": null,
         "decided_by": null,
         "decision": null,
+        "design_for": "Blocked ticket",
+        "discovery": null,
+        "kind": "design",
+        "needs_design": false,
+        "sort_order": 6.0,
+        "start_actor": "local-user",
+        "start_at": true,
+        "start_error": "Design review stopped before producing output: No online computer has a harness installed. Install one from Settings → Computers before starting a review.",
+        "start_kind": "design",
+        "start_message": null,
+        "start_state": "refused",
+        "start_trigger": "status_edit",
+        "status": "in_progress",
+        "title": "Design: Blocked ticket"
+      },
+      {
+        "accepted": null,
+        "choice": null,
+        "decided_by": null,
+        "decision": null,
         "design_for": null,
         "discovery": null,
         "kind": "feature",
@@ -1768,7 +2054,7 @@
         "start_message": "This ticket is already waiting for approval. Resolve the existing approval card instead of dropping it again.",
         "start_state": "already_running",
         "start_trigger": "drag",
-        "status": "in_progress",
+        "status": "in_review",
         "title": "Review ticket"
       }
     ]

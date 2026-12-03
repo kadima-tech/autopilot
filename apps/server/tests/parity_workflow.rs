@@ -195,6 +195,27 @@ async fn board(server: &Server, db: &PgPool) -> Vec<String> {
 /// side or the other ("What the board's starts and the grant still need").
 const STARTS: &str = "workflow_starts";
 
+/// A design review's id and a workstream branch's suffix are generated.
+fn mask_generated(value: &Value) -> Value {
+    static REVIEW: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^dreview_[0-9a-f]{10}$").unwrap());
+    static BRANCH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(agent/.*)-[0-9a-f]{5}$").unwrap());
+    match value {
+        Value::String(text) if REVIEW.is_match(text) => json!("<generated>"),
+        Value::String(text) => json!(BRANCH.replace(text, "$1-<ws>")),
+        Value::Array(items) => Value::Array(items.iter().map(mask_generated).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(key, value)| (key.clone(), mask_generated(value))).collect()),
+        other => other.clone(),
+    }
+}
+
+async fn start_step(check: &mut Check<'_>, kind: &str, payload: Value) -> Value {
+    let body = command(kind, payload);
+    let (status, answer) = check.server.call(check.side(), "POST", "/api/commands", Some(&body)).await;
+    check.observe("POST /api/commands", Some(body), (status, mask_generated(&answer)));
+    answer
+}
+
+
 #[tokio::test(flavor = "multi_thread")]
 async fn board_starts_answer_as_recorded_with_the_typescript_api() {
     starts_answer_as_recorded("typescript").await;
@@ -221,7 +242,7 @@ async fn starts_answer_as_recorded(side: &str) {
     assert!(failures.is_empty(), "{} difference(s) from the recordings ({side}):\n{}", failures.len(), failures.join("\n"));
 }
 
-/// No saved workflow carries `ticket.ready` to an Engineering node here.
+/// A saved workflow with only the Project Lead: `ticket.ready` still reaches engineering.
 const NO_ENGINEERING: &str = r#"{"workflow": {"entry": "lead", "nodes": [
   {"id": "lead", "title": "Project Lead", "plugin": "autopilot.planning", "agent": "autopilot.planning/pm", "order": 0, "lead": true}], "links": []}}"#;
 
@@ -312,49 +333,51 @@ async fn starts(server: &Server, db: &PgPool) -> Vec<String> {
     let mut check = Check::new(server, STARTS);
     let reorder = |task: &str, ids: Value, trigger: &str| json!({ "taskId": task, "status": "in_progress", "taskIds": ids, "trigger": trigger });
 
-    step(&mut check, "projectTask.reorder", reorder("ptask_nope", json!(["ptask_nope"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_review"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go", "ptask_go"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", json!({ "taskId": "ptask_go", "status": "planned", "taskIds": ["ptask_split", "ptask_go"], "trigger": "reorder" })).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "reorder")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_review", json!(["ptask_review", "ptask_go"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_review", json!(["ptask_review", "ptask_go"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_noeng", json!(["ptask_noeng"]), "keyboard")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_blocked", json!(["ptask_blocked"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_split", json!(["ptask_split"]), "drag")).await;
-    step(&mut check, "projectTask.reorder", reorder("ptask_gone", json!(["ptask_gone"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_nope", json!(["ptask_nope"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_review"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go", "ptask_go"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", json!({ "taskId": "ptask_go", "status": "planned", "taskIds": ["ptask_split", "ptask_go"], "trigger": "reorder" })).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_go", json!(["ptask_go"]), "reorder")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_review", json!(["ptask_review", "ptask_go"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_review", json!(["ptask_review", "ptask_go"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_noeng", json!(["ptask_noeng"]), "keyboard")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_blocked", json!(["ptask_blocked"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_split", json!(["ptask_split"]), "drag")).await;
+    start_step(&mut check, "projectTask.reorder", reorder("ptask_gone", json!(["ptask_gone"]), "drag")).await;
     start_rows(&mut check, db, "the tickets after the drops").await;
 
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_nope", "title": "x" })).await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_go", "applicationId": "mobile" })).await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "needsDesign": true })).await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_go", "projectId": "proj_nope" })).await;
-    step(
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_nope", "title": "x" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_go", "applicationId": "mobile" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "needsDesign": true })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_go", "projectId": "proj_nope" })).await;
+    start_step(
         &mut check,
         "projectTask.update",
         json!({ "taskId": "ptask_go", "title": " Go ticket, renamed ", "objective": "Ship it now.", "applicationId": "web-app",
                 "externalSource": " linear ", "externalNumber": 7, "assigneeName": " Ada ", "assigneeEmail": null }),
     )
     .await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "objective": "A sharper brief.", "designIntent": "iteration" })).await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_review", "status": "review", "trigger": "status_edit" })).await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_blocked", "needsDesign": false })).await;
-    step(&mut check, "projectTask.update", json!({ "taskId": "ptask_split", "status": "in_progress", "trigger": "status_edit" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "objective": "A sharper brief.", "designIntent": "iteration" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_review", "status": "in_review", "trigger": "status_edit" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "status": "in_progress", "trigger": "status_edit" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_gdesign", "status": "in_progress", "trigger": "status_edit" })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_blocked", "needsDesign": false })).await;
+    start_step(&mut check, "projectTask.update", json!({ "taskId": "ptask_split", "status": "in_progress", "trigger": "status_edit" })).await;
     start_rows(&mut check, db, "the tickets after the edits").await;
 
-    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_nope", "decision": "split" })).await;
-    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_go", "decision": "accept_risk" })).await;
-    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split", "packages": [{ "title": "Only one", "risk": "r" }] })).await;
-    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split" })).await;
-    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split" })).await;
-    step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_risk", "decision": "accept_risk" })).await;
-    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_go", "option": 1 })).await;
-    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 3 })).await;
-    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options" })).await;
-    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 2, "text": " Keep it short. " })).await;
-    step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 1 })).await;
+    start_step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_nope", "decision": "split" })).await;
+    start_step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_go", "decision": "accept_risk" })).await;
+    start_step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split", "packages": [{ "title": "Only one", "risk": "r" }] })).await;
+    start_step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split" })).await;
+    start_step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_split", "decision": "split" })).await;
+    start_step(&mut check, "projectTask.decideDiscovery", json!({ "taskId": "ptask_risk", "decision": "accept_risk" })).await;
+    start_step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_go", "option": 1 })).await;
+    start_step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 3 })).await;
+    start_step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options" })).await;
+    start_step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 2, "text": " Keep it short. " })).await;
+    start_step(&mut check, "projectTask.chooseDiscoveryOption", json!({ "taskId": "ptask_options", "option": 1 })).await;
     start_rows(&mut check, db, "the tickets after the decisions").await;
     check.finish()
 }
