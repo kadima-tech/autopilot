@@ -573,11 +573,6 @@ struct VendorRefusal {
     terminal: bool,
 }
 
-fn http_client() -> &'static reqwest::Client {
-    static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| reqwest::Client::builder().build().expect("the HTTP client builds"));
-    &CLIENT
-}
-
 /// The claims of a JWT, as `Buffer.from(…, "base64url")` reads its payload.
 fn jwt_claims(token: Option<&str>) -> Map<String, Value> {
     let Some(payload) = token.filter(|token| token.contains('.')).and_then(|token| token.split('.').nth(1)) else { return Map::new() };
@@ -600,25 +595,6 @@ fn plan_from_id_token(id_token: Option<&str>, identity: Option<&autopilot_contra
     claims.get(&identity.claim)?.as_object()?.get(&identity.plan_type)?.as_str().map(str::to_string)
 }
 
-/// `Number(value)` for `expires_in`.
-fn js_number(value: Option<&Value>) -> f64 {
-    match value {
-        None => f64::NAN,
-        Some(Value::Null) => 0.0,
-        Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
-        Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(text)) => {
-            let trimmed = js::trim(text);
-            if trimmed.is_empty() {
-                0.0
-            } else {
-                trimmed.parse().unwrap_or(f64::NAN)
-            }
-        }
-        Some(_) => f64::NAN,
-    }
-}
-
 /// One OAuth `refresh_token` grant: the only place a refresh token is sent to a
 /// vendor. Neither the request nor the response body is ever logged.
 async fn exchange_refresh_token(input: &RefreshExchange) -> Result<Exchanged, VendorRefusal> {
@@ -630,7 +606,7 @@ async fn exchange_refresh_token(input: &RefreshExchange) -> Result<Exchanged, Ve
         }
         form.finish()
     };
-    let sent = http_client()
+    let sent = crate::http::client()
         .post(&input.token_endpoint)
         .header("content-type", "application/x-www-form-urlencoded")
         .header("accept", "application/json")
@@ -657,7 +633,7 @@ async fn exchange_refresh_token(input: &RefreshExchange) -> Result<Exchanged, Ve
     if access_token.is_empty() {
         return Err(VendorRefusal { code: "refresh_rejected".into(), message: "the vendor returned no access token".into(), terminal: false });
     }
-    let expires_in = js_number(record.get("expires_in"));
+    let expires_in = js::to_number(record.get("expires_in"));
     Ok(Exchanged {
         access_token,
         refresh_token: record.get("refresh_token").and_then(Value::as_str).filter(|token| !token.is_empty()).map(str::to_string),
@@ -682,9 +658,9 @@ mod tests {
 
     #[test]
     fn expires_in_reads_as_number_does() {
-        assert_eq!(js_number(Some(&json!("3600"))), 3600.0);
-        assert_eq!(js_number(Some(&json!(null))), 0.0);
-        assert!(js_number(Some(&json!("soon"))).is_nan());
-        assert!(js_number(None).is_nan());
+        assert_eq!(js::to_number(Some(&json!("3600"))), 3600.0);
+        assert_eq!(js::to_number(Some(&json!(null))), 0.0);
+        assert!(js::to_number(Some(&json!("soon"))).is_nan());
+        assert!(js::to_number(None).is_nan());
     }
 }

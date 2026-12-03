@@ -17,6 +17,13 @@ pub fn json_response(status: StatusCode, value: &impl Serialize) -> Response {
     }
 }
 
+/// The client for this server's own requests to other services (a vendor's
+/// token endpoint, an MCP server's authorization server).
+pub fn client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| reqwest::Client::builder().build().expect("the HTTP client builds"));
+    &CLIENT
+}
+
 pub fn ok(value: &impl Serialize) -> Response {
     json_response(StatusCode::OK, value)
 }

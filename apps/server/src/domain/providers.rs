@@ -32,6 +32,20 @@ pub fn remote_host(remote_url: Option<&str>) -> Option<String> {
     })
 }
 
+/// `parseRepoSlug`: `owner/name` of `git@host:owner/name(.git)` or of a URL's path.
+pub fn parse_repo_slug(remote_url: Option<&str>) -> Option<String> {
+    static SSH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^@]+@[^:]+:(.+)$").unwrap());
+    let remote_url = remote_url.filter(|url| !url.is_empty())?;
+    let trimmed = autopilot_contracts::js::trim(remote_url).trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    if let Some(captures) = SSH.captures(trimmed) {
+        return Some(captures[1].to_string());
+    }
+    let url = url::Url::parse(trimmed).ok()?;
+    let path = url.path().trim_start_matches('/');
+    (!path.is_empty()).then(|| path.to_string())
+}
+
 /// The id of the provider that owns a remote: an explicit choice of a provider
 /// in effect wins; otherwise the first forge whose host pattern matches, else
 /// the local fallback.

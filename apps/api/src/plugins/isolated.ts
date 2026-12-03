@@ -47,6 +47,38 @@ export function permissionFlag(): string | null {
 }
 
 /**
+ * What the control plane asks an installed plugin: the same messages whichever
+ * process answers, its own (`IsolatedPlugin`) or the Rust server's
+ * (`HostedPlugin`, with `AUTOPILOT_PLUGIN_HOST=rust`).
+ */
+export abstract class InstalledPluginCalls {
+  protected abstract call(method: string, params: unknown): Promise<unknown>;
+
+  /** The tickets of one project connection, from the plugin's tracker. */
+  listTickets(id: string, projectId: string, config: Record<string, unknown>): Promise<unknown> {
+    return this.call("tracker.list", { id, projectId, config });
+  }
+
+  deliverWorkflowEvent(
+    agent: string,
+    event: string,
+    projectId: string,
+    payload: Record<string, unknown>,
+    delivery?: { to: { id: string } },
+  ): Promise<unknown> {
+    return this.call("workflow.event", { agent, event, projectId, payload, delivery });
+  }
+
+  deliverTurnResult(agent: string, result: unknown): Promise<unknown> {
+    return this.call("turns.result", { agent, result });
+  }
+
+  callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null; conversationId?: string | null }): Promise<unknown> {
+    return this.call("tool", { id, input, context });
+  }
+}
+
+/**
  * An installed plugin, running in its own process.
  *
  * What the process can reach: this build's process entry file and the
@@ -56,7 +88,7 @@ export function permissionFlag(): string | null {
  * add-ons. Node cannot restrict a process's network access, so a plugin can
  * still make outbound requests; it has nothing of ours to send.
  */
-export class IsolatedPlugin {
+export class IsolatedPlugin extends InstalledPluginCalls {
   private child: ChildProcess | null = null;
   private nextId = 1;
   private waiting = new Map<number, Waiting>();
@@ -73,7 +105,9 @@ export class IsolatedPlugin {
       log(message: string): void;
       enqueueTurn(input: Record<string, unknown>): Promise<{ id: string }>;
     },
-  ) {}
+  ) {
+    super();
+  }
 
   get running(): boolean {
     return this.child !== null;
@@ -138,27 +172,8 @@ export class IsolatedPlugin {
     };
   }
 
-  /** The tickets of one project connection, from the plugin's tracker. */
-  listTickets(id: string, projectId: string, config: Record<string, unknown>): Promise<unknown> {
-    return this.request("tracker.list", { id, projectId, config }, CALL_TIMEOUT_MS);
-  }
-
-  deliverWorkflowEvent(
-    agent: string,
-    event: string,
-    projectId: string,
-    payload: Record<string, unknown>,
-    delivery?: { to: { id: string } },
-  ): Promise<unknown> {
-    return this.request("workflow.event", { agent, event, projectId, payload, delivery }, CALL_TIMEOUT_MS);
-  }
-
-  deliverTurnResult(agent: string, result: unknown): Promise<unknown> {
-    return this.request("turns.result", { agent, result }, CALL_TIMEOUT_MS);
-  }
-
-  callTool(id: string, input: unknown, context: { projectId: string; role: string; workstreamId: string | null; conversationId?: string | null }): Promise<unknown> {
-    return this.request("tool", { id, input, context }, CALL_TIMEOUT_MS);
+  protected call(method: string, params: unknown): Promise<unknown> {
+    return this.request(method, params, CALL_TIMEOUT_MS);
   }
 
   stop(): void {

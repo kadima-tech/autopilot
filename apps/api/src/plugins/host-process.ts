@@ -17,7 +17,9 @@ import {
   type NodeTurnResult,
   type WorkflowDelivery,
 } from "@autopilot/contracts";
+import Fastify from "fastify";
 import { connectPg } from "../db";
+import { notifyBranchCiFailed } from "../domain/ci-observation";
 import { setNodeTurnHandlers } from "../domain/chat/node-turns";
 import { publishIntegrationViews } from "../domain/project-integrations";
 import { setForges, type RepoProvider } from "../domain/providers";
@@ -29,7 +31,15 @@ import { setWorkflowDelivery, type WorkflowPublishResult } from "../domain/workf
 import { setPluginWorkflowHandlers } from "../domain/workflow-hooks";
 import { builtinServerPlugins } from "./builtins";
 import { pluginTrackerDriver } from "./plugin-tracker";
-import { builtinModule, nothing, setupTrustedPlugin, type LiveTool, type Provided, type ToolCaller } from "./runtime";
+import {
+  builtinModule,
+  nothing,
+  registerBuiltinPluginRoutes,
+  setupTrustedPlugin,
+  type LiveTool,
+  type Provided,
+  type ToolCaller,
+} from "./runtime";
 
 const url = process.env.DATABASE_URL?.trim();
 if (!url || typeof process.send !== "function") {
@@ -84,6 +94,7 @@ function forgeDescriptor(forge: RepoProvider) {
     ciLabel: forge.ciLabel ?? null,
     changeNoun: forge.changeNoun ?? null,
     ci: Boolean(forge.ci),
+    ciDefaultTarget: typeof forge.ci?.defaultTarget === "function",
     owners: typeof forge.repositories?.owners === "function",
     repositories: Boolean(forge.repositories),
   };
@@ -139,6 +150,57 @@ function activate(params: { plugins?: string[]; isolatedTrackers?: Array<{ key: 
   return null;
 }
 
+/** A route the built-in plugins serve, as Fastify registered it (`/api/canvas/:projectId`). */
+interface ServedRoute {
+  method: string;
+  url: string;
+}
+
+let served: Promise<{ url: string; routes: ServedRoute[] }> | null = null;
+
+/**
+ * The built-in plugins' HTTP routes on a loopback port, which the server
+ * forwards their paths to after checking the caller as it checks its own
+ * routes. Every built-in plugin's routes are registered, answering 404 while
+ * the plugin is not in effect, as in the API.
+ */
+function serveRoutes(): Promise<{ url: string; routes: ServedRoute[] }> {
+  served ??= (async () => {
+    const app = Fastify({ logger: false, bodyLimit: 24 * 1024 * 1024, forceCloseConnections: true });
+    const routes: ServedRoute[] = [];
+    app.addHook("onRoute", (route) => {
+      for (const method of [route.method].flat()) if (method !== "HEAD") routes.push({ method, url: route.url });
+    });
+    await registerBuiltinPluginRoutes(app, builtinServerPlugins().map(({ manifest }) => manifest), {
+      core: { db, store },
+      inEffect: (pluginId) => active.has(pluginId),
+      log,
+    });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.address();
+    const port = address && typeof address === "object" ? address.port : 0;
+    return { url: `http://127.0.0.1:${port}`, routes };
+  })();
+  return served;
+}
+
+/**
+ * A tracker's method with what only this process can pass: the database as
+ * its first argument (`db`), and a `notify` callback on its last argument,
+ * an options object, whose calls the answer reports (`{ result, notified }`).
+ */
+async function callTracker(tracker: TrackerDriver, params: Record<string, unknown>): Promise<unknown> {
+  const args: unknown[] = Array.isArray(params.args) ? [...params.args] : [];
+  if (params.db === true) args.unshift(db);
+  if (params.notify !== true) return callPath(tracker, String(params.method ?? ""), args);
+  let notified = false;
+  const last = args.at(-1);
+  const options = last && typeof last === "object" ? (args.pop() as Record<string, unknown>) : {};
+  args.push({ ...options, notify: () => (notified = true) });
+  const result = await callPath(tracker, String(params.method ?? ""), args);
+  return { result, notified };
+}
+
 /** `method` on `target`, by a dotted path (`repositories.owners`), bound to the object that holds it. */
 async function callPath(target: object, method: string, args: unknown[]): Promise<unknown> {
   const parts = method.split(".");
@@ -157,8 +219,13 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case "activate":
       return activate(params);
     case "integrations.publish":
-      await publishIntegrationViews(db);
+      await publishIntegrationViews(db, {
+        ...(typeof params.id === "string" ? { id: params.id } : {}),
+        ...(typeof params.provider === "string" ? { provider: params.provider } : {}),
+      });
       return null;
+    case "routes":
+      return serveRoutes();
     case "forge.call": {
       const forge = forges.find((entry) => entry.id === params.forge);
       if (!forge) throw new Error(`No forge "${String(params.forge)}" is in effect`);
@@ -167,10 +234,11 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
     case "tracker.call": {
       const tracker = trackers.find((entry) => entry.provider === params.provider);
       if (!tracker) throw new Error(`No tracker "${String(params.provider)}" is in effect`);
-      const args = Array.isArray(params.args) ? params.args : [];
-      // A driver that reads its connection (`ticketImages`, `claim`) takes the database first.
-      return callPath(tracker, String(params.method ?? ""), params.db === true ? [db, ...args] : args);
+      return callTracker(tracker, params);
     }
+    case "ci.branchFailed":
+      await notifyBranchCiFailed(String(params.workstreamId ?? ""));
+      return null;
     case "tool": {
       const tool = tools.get(String(params.key ?? ""));
       if (!tool) throw new Error("This tool's plugin is not running.");
@@ -224,7 +292,13 @@ process.on("message", (raw) => {
         id: message.id,
         error: error instanceof Error ? error.message : String(error),
         errorName: error instanceof Error ? error.name : null,
-        errorState: error && typeof error === "object" && "state" in error ? (error as { state: unknown }).state : null,
+        // A forge's `RepositoryCatalogError` has a `state`, a `CiError` a `failure`: both say why to a client.
+        errorState:
+          error && typeof error === "object" && "state" in error
+            ? (error as { state: unknown }).state
+            : error && typeof error === "object" && "failure" in error
+              ? (error as { failure: unknown }).failure
+              : null,
       }),
   );
 });

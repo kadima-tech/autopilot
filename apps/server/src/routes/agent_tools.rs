@@ -26,7 +26,7 @@ use crate::proxy;
 use crate::state::AppState;
 
 /// The body as `(req.body ?? {})` reads it.
-fn object(body: Value) -> Map<String, Value> {
+pub(super) fn object(body: Value) -> Map<String, Value> {
     match body {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -40,7 +40,7 @@ pub(super) fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 /// The run token: a bearer header, or `token` in the body for simple clients.
-fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
+pub(super) fn run_token(headers: &HeaderMap, body: &Map<String, Value>) -> String {
     bearer(headers).unwrap_or_else(|| body.get("token").and_then(Value::as_str).map(|token| js::trim(token).to_string()).unwrap_or_default())
 }
 
@@ -158,6 +158,27 @@ async fn desktop(State(state): State<AppState>, Path(op): Path<String>, request:
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
+/// A worker renews its lease's forge git credential, sealed to the leased
+/// runtime's key, through the forge plugin; forwarded while the TypeScript API
+/// hosts the plugins.
+async fn forge_access(State(state): State<AppState>, request: Request) -> Response {
+    let Some(host) = state.plugin_host.clone() else { return proxy::forward(State(state), request).await };
+    let headers = request.headers().clone();
+    let body = match JsonBody::from_request(request, &state).await {
+        Ok(JsonBody(body)) => object(body),
+        Err(rejection) => return rejection,
+    };
+    let answer = crate::domain::forge_workspace::forge_access_for_run(&state.db, &host, &run_token(&headers, &body)).await;
+    match answer {
+        Ok(Ok(access)) => json_response(StatusCode::OK, &json!({ "ok": true, "access": access })),
+        Ok(Err(error)) => {
+            let status = if error.to_lowercase().contains("token") { StatusCode::UNAUTHORIZED } else { StatusCode::CONFLICT };
+            json_response(status, &json!({ "ok": false, "error": error }))
+        }
+        Err(err) => crate::http::ApiError::from(err).into_response(),
+    }
+}
+
 /// One dispatcher for clients that model tools as a name and arguments.
 async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
@@ -215,4 +236,5 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/discovery/status", post(discovery_status))
         .route("/api/agent/tools/investigate/{op}", post(investigate))
         .route("/api/agent/tools/desktop/{op}", post(desktop))
+        .route("/api/agent/tools/forge-access", post(forge_access))
 }

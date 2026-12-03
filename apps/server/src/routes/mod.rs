@@ -13,17 +13,21 @@ mod debug;
 mod design;
 mod desktop;
 mod diffs;
+mod forge;
 mod git;
 mod harnesses;
 mod health;
+mod integrations;
 mod investigations;
 mod mcp;
 mod memory;
 mod note_captures;
+mod planning;
 mod project_mcps;
 mod project_notes;
 mod project_tasks;
 mod project_workflow;
+mod plugin_tools;
 mod projects;
 mod providers;
 mod references;
@@ -32,6 +36,7 @@ mod runtimes;
 mod settings;
 mod stages;
 mod stream;
+mod supervisor;
 mod terminals;
 mod tools;
 mod usage;
@@ -67,6 +72,7 @@ pub fn router() -> Router<AppState> {
         .merge(mcp::routes())
         .merge(memory::routes())
         .merge(note_captures::routes())
+        .merge(planning::routes())
         .merge(project_mcps::routes())
         .merge(project_notes::routes())
         .merge(project_tasks::routes())
@@ -77,6 +83,7 @@ pub fn router() -> Router<AppState> {
         .merge(runtimes::routes())
         .merge(settings::routes())
         .merge(stages::routes())
+        .merge(supervisor::routes())
         .merge(terminals::routes())
         .merge(tools::routes())
         .merge(usage::routes())
@@ -98,10 +105,15 @@ pub fn stream(mode: StreamMode) -> Router<AppState> {
 /// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
 pub fn plugin_host(hosted: bool) -> Router<AppState> {
     if hosted {
-        providers::routes()
+        providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes())
     } else {
         Router::new()
     }
+}
+
+/// The TypeScript API's way to the installed plugins' processes, outside operator auth: it shows a secret of its own.
+pub fn plugin_link() -> Router<AppState> {
+    plugin_tools::link_routes()
 }
 
 /// The workers' socket, outside operator auth: a worker proves itself in its `hello`.

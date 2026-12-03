@@ -5,15 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use base64::Engine;
 
 use autopilot_server::config::{self, Config, PluginHostMode, StreamMode, WorkerHubMode};
 use autopilot_server::db::Database;
+use autopilot_server::domain::integration_sync;
 use autopilot_server::domain::terminals::TerminalManager;
 use autopilot_server::domain::step_runs::StepRuns;
 use autopilot_server::domain::worker_hub::WorkerHub;
 use autopilot_server::legacy::Legacy;
-use autopilot_server::plugin_host::PluginHost;
+use autopilot_server::plugin_host::{PluginHost, PluginLink};
 use autopilot_server::state::AppState;
 use autopilot_server::stream::StreamHub;
 use autopilot_server::{app, auth, env};
@@ -36,12 +36,9 @@ async fn run() -> Result<()> {
     autopilot_server::domain::app_update::init(&config.data_dir).await;
 
     println!("[server] starting: TypeScript API");
-    let hub_link = (config.worker_hub == WorkerHubMode::Rust).then(|| {
-        let mut secret = [0u8; 32];
-        getrandom::getrandom(&mut secret).expect("the OS random source is available");
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret)
-    });
-    let legacy = match Legacy::start(&config, &database.url, hub_link.as_deref()).await {
+    let hub_link = (config.worker_hub == WorkerHubMode::Rust).then(auth::random_secret);
+    let plugin_link = (config.plugin_host == PluginHostMode::Rust).then(|| PluginLink::new(&config));
+    let legacy = match Legacy::start(&config, &database.url, hub_link.as_deref(), plugin_link.as_ref()).await {
         Ok(legacy) => legacy,
         Err(err) => {
             database.close().await;
@@ -76,7 +73,8 @@ async fn run() -> Result<()> {
     let plugin_host = match config.plugin_host {
         PluginHostMode::Rust => {
             println!("[server] starting: plugins");
-            let host = PluginHost::new(&config, database.pool.clone(), &database.url);
+            let token = plugin_link.as_ref().map(|link| link.token.clone()).unwrap_or_default();
+            let host = PluginHost::new(&config, database.pool.clone(), &database.url, token);
             if host.is_none() {
                 eprintln!("[server] AUTOPILOT_PLUGIN_HOST=rust needs the checkout's TypeScript; the TypeScript API runs the plugins");
             }
@@ -85,6 +83,9 @@ async fn run() -> Result<()> {
                 // Before listening: a client would otherwise see every plugin as not running.
                 if let Err(err) = host.reload().await {
                     eprintln!("[server] the plugins did not start: {err:#}");
+                }
+                if let Some(every) = integration_sync::poll_interval(|name| std::env::var(name).ok()) {
+                    integration_sync::start_polling(database.pool.clone(), host, every);
                 }
             }
             host

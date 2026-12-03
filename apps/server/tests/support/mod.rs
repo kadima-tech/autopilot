@@ -23,6 +23,19 @@ pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
+/// `gh` and `glab` that know no account, first on the `PATH`, so a forge
+/// plugin finds no credential on the machine running the tests.
+pub fn failing_clis(dir: &Path) -> String {
+    for name in ["gh", "glab"] {
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+}
+
 pub struct Server {
     child: Child,
     pub base: String,

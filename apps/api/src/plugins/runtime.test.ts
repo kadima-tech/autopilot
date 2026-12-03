@@ -369,3 +369,41 @@ test("the record names the trackers and forges in effect, and each connection's 
   runtime.stop();
   await db.close();
 });
+
+test("with the Rust server hosting, an installed plugin is not started again: its registrations are read and its calls go to the server", async () => {
+  const db = await openMemoryDb();
+  const asked: Array<{ token: unknown; body: unknown }> = [];
+  const link = Fastify();
+  link.post("/api/internal/plugin-host", async (req) => {
+    asked.push({ token: req.headers["x-autopilot-plugin-host"], body: req.body });
+    return { result: { saved: 1 } };
+  });
+  const url = await link.listen({ port: 0, host: "127.0.0.1" });
+  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {}, publish: false, hosted: { url, token: "link-secret" } });
+  const manifest = await runtime.prepare({ source: { kind: "path", path: HELLO } });
+  assert.ok((await installPlugin(db, manifest)).ok);
+  const setup = {
+    tools: [{ id: "remember", name: "Remember a note", description: "Keeps a note.", permission: "notes:write", roles: ["engineering"] }],
+    trackers: [],
+    harnesses: [],
+    agents: [{ role: "engineering", instructions: "Read the notes first." }],
+    workflow: [],
+    turns: [],
+  };
+  await db.rows(`insert into plugin_runtime (id, provides) values ('installed', $1::jsonb)`, [JSON.stringify({ "example.hello": setup })]);
+  await runtime.reload();
+
+  assert.deepEqual(runtime.serverStatus("example.hello"), { state: "running" });
+  assert.equal(pluginTool("example.hello.remember")?.name, "Remember a note");
+  assert.deepEqual(await runtime.callTool("example.hello.remember", { text: "hi" }, caller), { saved: 1 });
+  assert.deepEqual(asked, [
+    { token: "link-secret", body: { pluginId: "example.hello", method: "tool", params: { id: "remember", input: { text: "hi" }, context: caller } } },
+  ]);
+
+  await db.rows(`delete from plugin_runtime where id = 'installed'`);
+  await runtime.reload();
+  assert.equal(runtime.serverStatus("example.hello")?.state, "failed", "a plugin the server did not start is not started here either");
+  runtime.stop();
+  await link.close();
+  await db.close();
+});

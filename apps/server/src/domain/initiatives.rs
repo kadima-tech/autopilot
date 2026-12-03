@@ -122,14 +122,14 @@ struct EventView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InitiativeView {
-    id: String,
-    title: String,
-    summary: String,
-    owner: String,
-    status: InitiativeStatus,
-    status_label: &'static str,
-    tone: &'static str,
-    headline: String,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) summary: String,
+    pub(crate) owner: String,
+    pub(crate) status: InitiativeStatus,
+    pub(crate) status_label: &'static str,
+    pub(crate) tone: &'static str,
+    pub(crate) headline: String,
     open_items: usize,
     phases: Vec<PhaseView>,
     items: Vec<ItemView>,
@@ -138,7 +138,7 @@ pub struct InitiativeView {
     latest: Option<EventView>,
     events: Vec<EventView>,
     revision: i64,
-    updated_at: String,
+    pub(crate) updated_at: String,
 }
 
 fn ticket_status_label(status: &str) -> Option<&'static str> {

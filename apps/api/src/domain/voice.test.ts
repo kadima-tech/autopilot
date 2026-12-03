@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { storedChat } from "./testing";
 import Fastify from "fastify";
 import { SUPERVISOR_ID, VOICE_CHAT_ID, VOICE_RULES, type ChatRef } from "@autopilot/contracts";
 import { registerAuth } from "./auth";
-import { registerChatRoutes } from "../chat-routes";
 import { registerVoiceRoutes } from "../voice-routes";
 import type { StreamMessage } from "./store";
 import { HEAD_OF_PRODUCT_TOOLS, VOICE_TOOLS } from "./voice";
@@ -25,14 +25,13 @@ test("the voice chat and the Head of Product keep separate transcripts and separ
   assert.deepEqual(active.map(row => row.chat_id), [SUPERVISOR_ID, VOICE_CHAT_ID]);
   await assert.rejects(f.voice.message({ text: "And again", requestKey: "v2" }), /routing your message/);
 
-  const voiceView = await f.engine.view(VOICE);
-  const headView = await f.engine.view(HEAD);
-  assert.deepEqual(voiceView.entries.filter(e => e.kind === "text").map(e => e.text), ["What is going on today?"]);
-  assert.deepEqual(headView.entries.filter(e => e.kind === "text").map(e => e.text), ["Give me the portfolio report"]);
-  assert.equal(voiceView.entries.some(e => e.eventType === "pm.report"), false);
+  const voiceView = await storedChat(f.db, f.engine, VOICE);
+  const headView = await storedChat(f.db, f.engine, HEAD);
+  assert.deepEqual(voiceView.messages.map(e => e.text), ["What is going on today?"]);
+  assert.deepEqual(headView.messages.map(e => e.text), ["Give me the portfolio report"]);
+  assert.equal(voiceView.messages.some(e => e.eventType === "pm.report"), false);
   assert.equal(voiceView.turn?.id, spoken.turnId);
   assert.equal(headView.turn?.id, typed.turnId);
-  await assert.rejects(f.engine.view({ surface: "supervisor", id: "someone-else" }), /not found/);
 });
 
 test("a voice lease carries the token, the grants with usage and the voice prompt; a Head of Product lease carries its own tools", async t => {
@@ -79,7 +78,6 @@ test("a tool call needs the token of a running voice or Head of Product turn", a
   t.after(() => app.close());
   registerAuth(app, { apiToken: OPERATOR, workerToken: "worker-token-at-least-24-characters" });
   registerVoiceRoutes(app, f.voice);
-  registerChatRoutes(app, { engine: f.engine });
   const call = (token: string, tool = "pending") => app.inject({ method: "POST", url: `/api/voice/tools/${tool}`,
     headers: token ? { authorization: `Bearer ${token}` } : {}, payload: { input: {} } });
 
@@ -98,12 +96,10 @@ test("a tool call needs the token of a running voice or Head of Product turn", a
     assert.equal((await app.inject({ method: "POST", url: "/api/voice/messages", headers, payload: { text: "Hi", requestKey: "x" } })).statusCode, 401);
     assert.equal((await app.inject({ method: "POST", url: "/api/voice/stop", headers })).statusCode, 401);
     assert.equal((await app.inject({ method: "GET", url: "/api/voice/turns", headers })).statusCode, 401);
-    assert.equal((await app.inject({ method: "GET", url: `/api/chat/supervisor/${VOICE_CHAT_ID}`, headers })).statusCode, 401);
   }
   const operator = { authorization: `Bearer ${OPERATOR}` };
   const listed = await app.inject({ method: "GET", url: "/api/voice/turns", headers: operator });
   assert.deepEqual([listed.statusCode, listed.json().turns[0].text], [200, "What is going on today?"]);
-  assert.equal((await app.inject({ method: "GET", url: `/api/chat/supervisor/${VOICE_CHAT_ID}`, headers: operator })).statusCode, 200);
   assert.equal((await app.inject({ method: "POST", url: "/api/voice/messages", headers: operator, payload: { text: " ", requestKey: "x" } })).statusCode, 400);
   const sent = await app.inject({ method: "POST", url: "/api/voice/messages", headers: operator, payload: { text: "Hello", requestKey: "route" } });
   assert.equal(sent.statusCode, 200);
@@ -190,7 +186,7 @@ test("show validates the target, fills in its project and puts ui.focus on the s
   await assert.rejects(call("show", { target: { kind: "workstream", workstreamId: "ws_missing" }, reason: "x" }), /Workstream not found/);
   await assert.rejects(call("show", { target: { kind: "approval", workstreamId: "ws_blocked", approvalId: f.approvalId }, reason: "x" }), /Approval not found/);
   await assert.rejects(call("show", { target: { kind: "decision", projectId: "beacon", conversationId: f.conversation, actionId: "pact_create" }, reason: "x" }), /Decision not found/);
-  assert.equal((await f.engine.view(VOICE)).entries.some(e => e.eventType === "ui.focus"), false, "a focus is a stream event, not a transcript line");
+  assert.equal((await storedChat(f.db, f.engine, VOICE)).messages.some(e => e.eventType === "ui.focus"), false, "a focus is a stream event, not a transcript line");
 });
 
 test("instruct_pm queues one PM turn for that project and returns the receipt", async t => {
@@ -363,13 +359,13 @@ test("a voice draft is forwarded while the agent streams; the final message is w
   await send("agent.message", { text: "Two things need you." });
   const drafts = stream.filter(m => m.event.type === "agent.message").map(m => [m.id, m.event.turnId, m.event.payload.text, m.event.payload.final]);
   assert.deepEqual(drafts, [[VOICE_CHAT_ID, lease.runId, "Two things", false], [VOICE_CHAT_ID, lease.runId, "Two things need you.", false]]);
-  assert.deepEqual((await f.engine.view(VOICE)).entries.filter(e => e.kind === "text").map(e => e.text), ["What is going on today?"], "a draft is not a transcript line");
+  assert.deepEqual((await storedChat(f.db, f.engine, VOICE)).messages.filter(e => e.final).map(e => e.text), ["What is going on today?"], "a draft is not a transcript line");
 
   await end("Two things need you: an approval on Atlas and a blocked migration on Beacon.");
   const final = stream.filter(m => m.event.type === "agent.message").at(-1);
   assert.deepEqual([final.event.payload.text, final.event.payload.final], ["Two things need you: an approval on Atlas and a blocked migration on Beacon.", true]);
   assert.deepEqual(stream.filter(m => m.event.type === "turn.status").map(m => m.event.payload.status), ["completed"]);
-  assert.deepEqual((await f.engine.view(VOICE)).entries.filter(e => e.kind === "text").map(e => [e.role, e.text]), [
+  assert.deepEqual((await storedChat(f.db, f.engine, VOICE)).messages.filter(e => e.final).map(e => [e.role, e.text]), [
     ["user", "What is going on today?"], ["agent", "Two things need you: an approval on Atlas and a blocked migration on Beacon."]]);
 
   // The next turn reads the conversation without the drafts.
@@ -396,7 +392,7 @@ test("a system notice names its item for the agent, and is refused while a voice
   assert.equal(context.about.description, pending.items.find((item: any) => item.kind === "approval").description);
   const stored = await f.db.one<any>(`select payload from events where chat_surface='supervisor' and chat_id=$1 and type='user.message'`, [VOICE_CHAT_ID]);
   assert.equal(stored!.payload.origin, "system");
-  assert.equal((await f.engine.view(VOICE)).entries.find(e => e.kind === "text")!.role, "system");
+  assert.equal((await storedChat(f.db, f.engine, VOICE)).messages[0]!.role, "system");
 
   const interrupting = f.voice.message({ text: "Another approval is waiting", requestKey: "sys2", origin: "system", about });
   await assert.rejects(interrupting, (error: any) => error.status === 409);
@@ -411,7 +407,7 @@ test("without a runtime that runs the voice role, a message gets the sourced sta
   const result = await f.voice.message({ text: "What is going on today?", requestKey: "v1" });
   assert.equal(result.turnId, undefined);
   assert.equal((await f.db.rows(`select id from chat_turns`)).length, 0);
-  const entries = (await f.engine.view(VOICE)).entries.filter(e => e.kind === "text");
+  const entries = (await storedChat(f.db, f.engine, VOICE)).messages;
   assert.deepEqual(entries.map(e => e.role), ["user", "agent"]);
   assert.match(entries[1]!.text!, /No usable supervisor agent is available[\s\S]*Atlas/);
   // The Head of Product still reaches that runtime.

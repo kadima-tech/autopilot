@@ -34,12 +34,12 @@ import { PlanningService } from "./domain/planning";
 import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerPlanningRoutes } from "./planning-routes";
-import { registerChatRoutes } from "./chat-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerPluginRoutes } from "./plugins/routes";
 import { setCiResponderCommands } from "./domain/ci-responder";
+import { pluginHostLink } from "./plugins/hosted";
 import { PluginRuntime } from "./plugins/runtime";
 import { assertSafeBind, loadAuthConfig, registerAuth } from "./domain/auth";
 import { ensureInstallId } from "./domain/install-id";
@@ -241,7 +241,6 @@ async function main() {
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   registerVoiceRoutes(app, new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl));
-  registerChatRoutes(app, { engine: chat });
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through
   // the same project/ticket, note and delegation paths exposed to the PM.
@@ -257,6 +256,7 @@ async function main() {
     app,
     onReload: () => hub.pushWorkerPlugins(),
     publish: !rustHostsPlugins,
+    hosted: rustHostsPlugins ? pluginHostLink() : null,
   });
   if (rustHostsPlugins) bridge?.onPluginsChanged(() => plugins.reload());
   hub.setWorkerPlugins(() => plugins.workerPackages());
@@ -306,7 +306,8 @@ async function main() {
         console.warn(`[api] tracker sync failed: ${err instanceof Error ? err.message : String(err)}`);
       });
   };
-  if (Number.isFinite(trackerSyncMs) && trackerSyncMs > 0) {
+  // With AUTOPILOT_PLUGIN_HOST=rust the server polls (apps/server/src/domain/integration_sync.rs).
+  if (!rustHostsPlugins && Number.isFinite(trackerSyncMs) && trackerSyncMs > 0) {
     trackerSyncTimer = setInterval(syncTrackers, trackerSyncMs);
     trackerSyncTimer.unref?.();
   }
