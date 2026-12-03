@@ -278,8 +278,17 @@ async fn record(mode: &str) -> Option<Vec<(String, Value)>> {
         frames.extend(stream.until("the restored workstream", |frame| frame["message"]["workstream"]["id"] == format!("ws_burst_{index}").as_str()).await);
     }
     let last = frames.iter().rev().find_map(|frame| frame["message"]["seq"].as_i64()).expect("a stored row");
-    // A row stored in the background (a PM report) shifts every later seq.
-    steps.push(("rust unarchives".into(), json!(frames.iter().map(without_seqs).collect::<Vec<_>>())));
+    // A row stored in the background (a PM report) shifts every later seq and may interleave.
+    let restored: Vec<Value> = frames
+        .iter()
+        .filter(|frame| {
+            let message = &frame["message"];
+            let id = message["event"]["workstreamId"].as_str().or(message["workstream"]["id"].as_str()).unwrap_or_default();
+            id.starts_with("ws_burst_")
+        })
+        .map(without_seqs)
+        .collect();
+    steps.push(("rust unarchives".into(), json!(restored)));
     drop(stream);
 
     // Reconnecting: from `Last-Event-ID`, `?cursor=` (the later wins), and a cursor that is no number.
