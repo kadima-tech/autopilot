@@ -106,7 +106,7 @@ async function main() {
   // Set by autopilot-server with AUTOPILOT_STREAM=rust: it serves /api/stream, so this API's messages go to it.
   if (databaseUrl && process.env.AUTOPILOT_STREAM === "rust") store.forwardTo(forwardToStream(db));
   const repos = new RepoManager(DATA_DIR);
-  const updates = await AppUpdater.create(DATA_DIR);
+  const updates = await AppUpdater.create();
   const commands = new CommandService(db, store, repos, updates);
   const environments = new EnvironmentService(db, { repositories: new RepositoryEnvironments(db) });
   commands.attachEnvironments(environments);
@@ -239,7 +239,7 @@ async function main() {
   registerAuth(app, auth);
   const repositoryCi = new RepositoryCi(db, undefined, ciObserver(db, store));
   const ciWatch = new CiWatch(db, repositoryCi);
-  registerRoutes(app, { db, store, commands, repos, updates, changes, terminals, hub, environments, repositoryCi });
+  registerRoutes(app, { db, store, commands, repos, changes, terminals, hub, environments, repositoryCi });
   registerVerifyRoutes(app, { db, repos, stepRuns, verifyActivity: commands.verifyActivity });
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);

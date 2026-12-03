@@ -8,18 +8,18 @@
 //! `POST /api/agent/tools`), which ask the forge plugin for the provider,
 //! `desktop/:op` (the run's virtual desktop through the worker hub), every
 //! investigation operation but `status` (targets read the hub's live
-//! connections, the rest run on a worker or hold watches in memory), and
-//! `GET /api/agent/tools`.
+//! connections, the rest run on a worker or hold watches in memory).
 
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::Router;
 use autopilot_contracts::js;
 use serde_json::{json, Map, Value};
 
 use crate::domain::agent_tools::{self, tool_body, ImageInput, ToolAnswer};
+use crate::domain::tool_approvals;
 use crate::http::{json_response, ApiResult, JsonBody};
 use crate::proxy;
 use crate::state::AppState;
@@ -154,9 +154,24 @@ async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
     proxy::forward(State(state), reread()).await
 }
 
+async fn approval(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = object(body);
+    answer(tool_approvals::request_tool_approval(&state.db, &run_token(&headers, &body), body.get("tool"), body.get("input")).await)
+}
+
+async fn approval_status(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult {
+    answer(tool_approvals::tool_approval_status(&state.db, &run_token(&headers, &Map::new()), &id).await)
+}
+
+async fn catalog() -> ApiResult {
+    Ok(crate::http::ok(&crate::domain::agent_tool_catalog::tool_catalog()))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/agent/tools", post(dispatch))
+        .route("/api/agent/tools", get(catalog).post(dispatch))
+        .route("/api/agent/tools/approval", post(approval))
+        .route("/api/agent/tools/approval/{id}", get(approval_status))
         .route("/api/agent/tools/status", post(status))
         .route("/api/agent/tools/repo-switch", post(repo_switch))
         .route("/api/agent/tools/playbook", post(playbook))

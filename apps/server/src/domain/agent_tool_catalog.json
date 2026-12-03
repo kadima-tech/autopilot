@@ -1,0 +1,382 @@
+{
+  "tools": [
+    {
+      "name": "open_pull_request",
+      "description": "Provide the title and description for the pull request that Autopilot opens when this run finishes.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/open-change",
+      "input": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Concise pull request title."
+          },
+          "body": {
+            "type": "string",
+            "description": "What changed and why."
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "Open as a draft PR."
+          },
+          "followUps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional recommendations beyond this change (not blockers). Shown on the task as Follow-ups."
+          },
+          "reproduced": {
+            "type": "string",
+            "description": "When discovery recorded a reproduction: the same reproduction's output after the change. Required then; the description gains its before and after."
+          }
+        }
+      }
+    },
+    {
+      "name": "publish_image",
+      "description": "Publish a screenshot or image produced by this run. It appears in the activity and on the completed task.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/attach-image",
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "File name, e.g. checkout-after.png."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "image/png, image/jpeg, image/gif, image/webp, or image/avif."
+          },
+          "data": {
+            "type": "string",
+            "description": "Base64 payload, optionally as a data URL."
+          },
+          "caption": {
+            "type": "string",
+            "description": "What this image shows, e.g. 'after' or 'mobile checkout'."
+          },
+          "unavailable": {
+            "type": "string",
+            "description": "Instead of data: why a screenshot of the visual change could not be captured. Reported as missing visual evidence."
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_memory",
+      "description": "Surface one reusable candidate learning for the PM to assess. This never writes durable memory; the PM decides at the end of its session.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/memory-candidate",
+      "input": {
+        "type": "object",
+        "required": [
+          "statement"
+        ],
+        "properties": {
+          "statement": {
+            "type": "string",
+            "description": "One concise, reusable project claim. No transcript, ticket text, repository content, code or secret."
+          },
+          "evidence": {
+            "type": "string",
+            "description": "What showed this to be true."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional retrieval tags."
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_environment_access",
+      "description": "Work out how an external environment's access is managed today, then propose an identity of your own for it. The user approves the exact environment and identity once; read access is then retained for later runs. Never use the user's own login.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/access/propose",
+      "input": {
+        "type": "object",
+        "required": [
+          "environment",
+          "kind",
+          "identity",
+          "setupMode"
+        ],
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "The environment's name, e.g. 'Org / project / Production'."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it is, in your words (a cloud project, a database, an API)."
+          },
+          "identity": {
+            "type": "string",
+            "description": "The agent identity to create in that environment."
+          },
+          "setupMode": {
+            "type": "string",
+            "enum": [
+              "pull_request",
+              "manual",
+              "both"
+            ],
+            "description": "How setup happens: a PR you open, exact steps the user performs, or both."
+          },
+          "steps": {
+            "type": "array",
+            "description": "Exact steps the user still owes. The credential's vault step is added for you.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "owner": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "discovery": {
+            "type": "string",
+            "description": "What you found about how access is managed today."
+          }
+        }
+      }
+    },
+    {
+      "name": "read_environment_access",
+      "description": "Read through a retained, approved grant. The credential is delivered only to this run. If setup is not finished you stop and the user is told the exact remaining step; do not fall back to any other credential.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/access/read",
+      "input": {
+        "type": "object",
+        "properties": {
+          "grantId": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "description": "The environment name, when you have no grant id."
+          }
+        }
+      }
+    },
+    {
+      "name": "request_environment_write",
+      "description": "Ask the user to approve one write to an environment. Poll /api/agent/tools/access/write/:id/status until it is approved or declined; call /authorize once immediately before performing the write and /complete afterwards. A declined write is not performed. Every write needs its own approval.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/access/write",
+      "input": {
+        "type": "object",
+        "required": [
+          "target",
+          "operation"
+        ],
+        "properties": {
+          "grantId": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string",
+            "description": "What will be changed."
+          },
+          "operation": {
+            "type": "string",
+            "description": "Exactly what the write does."
+          }
+        }
+      }
+    },
+    {
+      "name": "record_discovery",
+      "description": "Record what discovery found on an engineering ticket before implementing: what was inspected and what could not be, the risks, and a recommendation (proceed, split, options when approaches differ materially, or blocked on missing access). The agent never splits a ticket or chooses among options itself.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/discovery",
+      "input": {
+        "type": "object",
+        "required": [
+          "recommendation"
+        ],
+        "properties": {
+          "recommendation": {
+            "type": "string",
+            "enum": [
+              "proceed",
+              "split",
+              "options",
+              "blocked"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "What was found."
+          },
+          "inspected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What was inspected."
+          },
+          "couldNotInspect": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What could not be inspected."
+          },
+          "risks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The risks found."
+          },
+          "missingAccess": {
+            "type": "string",
+            "description": "For blocked: exactly what access is missing."
+          },
+          "packages": {
+            "type": "array",
+            "description": "For split: at least two work packages and the risk each removes.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "risk": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "options": {
+            "type": "array",
+            "description": "For options: two or more materially different approaches. Each says what it changes, every manual step left for a person, the repositories it touches, its size (small, medium, large), its risk, and the user's constraints it breaks, quoted exactly.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "changes": {
+                  "type": "string"
+                },
+                "manualSteps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "repositories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size": {
+                  "type": "string",
+                  "enum": [
+                    "small",
+                    "medium",
+                    "large"
+                  ]
+                },
+                "risk": {
+                  "type": "string"
+                },
+                "violates": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "reproduction": {
+            "type": "object",
+            "description": "For a bug: how the failure was observed before the change. Required on a bug ticket unless the record is blocked on the access needed to reproduce it.",
+            "required": [
+              "how",
+              "command",
+              "observed"
+            ],
+            "properties": {
+              "how": {
+                "type": "string",
+                "enum": [
+                  "investigate",
+                  "tool",
+                  "test"
+                ]
+              },
+              "target": {
+                "type": "string",
+                "description": "The investigation target or computer it ran on."
+              },
+              "command": {
+                "type": "string",
+                "description": "What was run."
+              },
+              "observed": {
+                "type": "string",
+                "description": "The output that shows the failure."
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "record_playbook_entry",
+      "description": "Record how to run, build, test or screenshot the project in its playbook, so every later run starts with it. Marked as recorded by this run until the user changes it.",
+      "method": "POST",
+      "endpoint": "/api/agent/tools/playbook",
+      "input": {
+        "type": "object",
+        "required": [
+          "field",
+          "command"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "toolchains",
+              "run",
+              "runFake",
+              "runReal",
+              "build",
+              "test",
+              "capture"
+            ]
+          },
+          "command": {
+            "type": "string",
+            "description": "Run without a shell in the checkout. A capture command contains {out}."
+          },
+          "note": {
+            "type": "string",
+            "description": "Caveats, such as what a capture does not show."
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+[
+  {
+    "step": "GET /api/version",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "main",
+      "sha": "dffb512b7dd4051fdbf6a5d31441cecc609093b1",
+      "startedAt": "<generated>"
+    }
+  },
+  {
+    "step": "GET /api/updates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "activeRuns": 0.0,
+      "applied": false,
+      "autoUpdate": false,
+      "behind": true,
+      "commits": [
+        {
+          "date": "2026-01-01T00:00:00Z",
+          "sha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+          "subject": "Add the second feature"
+        },
+        {
+          "date": "2026-01-01T00:00:00Z",
+          "sha": "efdb7e9905ed5af320baa8bf11b51dcb7e86fecf",
+          "subject": "Add the first feature"
+        }
+      ],
+      "currentSha": "dffb512b7dd4051fdbf6a5d31441cecc609093b1",
+      "remoteSha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "waitingForRun": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "app.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "A run is active (1 queued, leased, or running). Wait for it to finish or cancel it before updating.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/updates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "activeRuns": 1.0,
+      "applied": false,
+      "autoUpdate": true,
+      "behind": true,
+      "commits": [
+        {
+          "date": "2026-01-01T00:00:00Z",
+          "sha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+          "subject": "Add the second feature"
+        },
+        {
+          "date": "2026-01-01T00:00:00Z",
+          "sha": "efdb7e9905ed5af320baa8bf11b51dcb7e86fecf",
+          "subject": "Add the first feature"
+        }
+      ],
+      "currentSha": "dffb512b7dd4051fdbf6a5d31441cecc609093b1",
+      "remoteSha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "waitingForRun": true
+    }
+  },
+  {
+    "step": "nothing applied while a run is active",
+    "request": null,
+    "status": 200,
+    "response": {
+      "head": "dffb512b7dd4051fdbf6a5d31441cecc609093b1",
+      "request": null
+    }
+  },
+  {
+    "step": "GET /api/updates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "activeRuns": 0.0,
+      "applied": true,
+      "autoUpdate": true,
+      "behind": false,
+      "commits": [
+        {
+          "date": "2026-01-01T00:00:00Z",
+          "sha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+          "subject": "Add the second feature"
+        },
+        {
+          "date": "2026-01-01T00:00:00Z",
+          "sha": "efdb7e9905ed5af320baa8bf11b51dcb7e86fecf",
+          "subject": "Add the first feature"
+        }
+      ],
+      "currentSha": "dffb512b7dd4051fdbf6a5d31441cecc609093b1",
+      "remoteSha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "waitingForRun": false
+    }
+  },
+  {
+    "step": "the automatic update",
+    "request": null,
+    "status": 200,
+    "response": {
+      "head": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "request": {
+        "requestedAt": "<written>",
+        "shaAfter": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+        "shaBefore": "dffb512b7dd4051fdbf6a5d31441cecc609093b1"
+      }
+    }
+  },
+  {
+    "step": "GET /api/version",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "main",
+      "sha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "startedAt": "<generated>"
+    }
+  },
+  {
+    "step": "GET /api/updates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "activeRuns": 0.0,
+      "applied": false,
+      "autoUpdate": true,
+      "behind": false,
+      "commits": [],
+      "currentSha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "remoteSha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "waitingForRun": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "app.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "restarted": true,
+        "shaAfter": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+        "shaBefore": "58f3cec5bce2f6729ca45c97aad093e6537bab0d"
+      }
+    }
+  },
+  {
+    "step": "an update with nothing new",
+    "request": null,
+    "status": 200,
+    "response": {
+      "head": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "request": {
+        "requestedAt": "<written>",
+        "shaAfter": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+        "shaBefore": "58f3cec5bce2f6729ca45c97aad093e6537bab0d"
+      }
+    }
+  },
+  {
+    "step": "GET /api/updates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "activeRuns": 0.0,
+      "applied": false,
+      "autoUpdate": true,
+      "behind": false,
+      "commits": [],
+      "currentSha": "58f3cec5bce2f6729ca45c97aad093e6537bab0d",
+      "error": " Please make sure you have the correct access rights and the repository exists.",
+      "remoteSha": "",
+      "waitingForRun": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {},
+      "type": "app.update"
+    },
+    "status": 400,
+    "response": {
+      "error": " Please make sure you have the correct access rights and the repository exists.",
+      "ok": false
+    }
+  }
+]

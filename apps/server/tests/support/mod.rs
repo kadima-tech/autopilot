@@ -52,11 +52,16 @@ pub async fn start(data_dir: &Path, database_url: &str) -> Server {
 
 /// As [`start`], with extra environment for the server.
 pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
+    start_in(&repo_root(), data_dir, database_url, envs).await
+}
+
+/// As [`start_with`], in another working directory: the checkout the updater reads and pulls.
+pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
     let port = free_port();
     // `AUTOPILOT_SERVER_BIN` runs a copied build, as the contract tests allow, when several checkouts share one target directory.
     let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
     let child = Command::new(binary)
-        .current_dir(repo_root())
+        .current_dir(cwd)
         .env("DATA_DIR", data_dir)
         .env("PORT", port.to_string())
         .env("DATABASE_URL", database_url)

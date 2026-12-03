@@ -518,7 +518,6 @@ test("the diff routes answer a forge workspace from the forge's comparison, and 
     store: stub,
     commands: f.commands,
     repos: f.repos,
-    updates: stub,
     changes: stub,
     terminals: { create: async () => assert.fail("a terminal was opened on the control plane") } as any,
     hub: stub,
@@ -584,7 +583,6 @@ test("a merged forge workstream shows its pull request's diff when the branch co
     store: stub,
     commands: f.commands,
     repos: f.repos,
-    updates: stub,
     changes: stub,
     terminals: stub,
     hub: stub,
@@ -806,7 +804,7 @@ test("a live lease renews the forge credential of its own repository, sealed to 
   const app = Fastify({ logger: false });
   t.after(() => app.close());
   const stub = {} as any;
-  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, updates: stub, changes: stub, terminals: stub, hub: stub });
+  registerRoutes(app, { db: f.db, store: stub, commands: f.commands, repos: f.repos, changes: stub, terminals: stub, hub: stub });
   const renew = (token: string | null, payload: Record<string, unknown> = {}) =>
     app.inject({ method: "POST", url: FORGE_ACCESS_PATH, payload, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
