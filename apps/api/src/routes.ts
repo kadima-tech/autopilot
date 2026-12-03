@@ -894,16 +894,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
     return result;
   });
 
-  /** `autopilot discovery record`: the engineering agent's discovery result, written to the ticket. */
-  app.post("/api/agent/tools/discovery", async (req, reply) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const result = await commands.recordDiscoveryTool({
-      token: runToken(req.headers as Record<string, unknown>, body),
-      input: body,
-    });
-    return reply.code(toolResultStatus(result)).send(result);
-  });
-
   app.get("/api/agent/tools", async () => ({
     tools: [
       {

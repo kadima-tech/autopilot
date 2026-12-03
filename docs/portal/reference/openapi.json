@@ -27711,8 +27711,8 @@
         "tags": [
           "Agent endpoints"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/routes.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/agent_tools.rs"
       }
     },
     "/api/agent/tools/discovery/status": {

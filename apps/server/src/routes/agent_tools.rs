@@ -3,8 +3,7 @@
 //! of the routes in `apps/api/src/routes.ts`; the memory tool is in
 //! `routes/memory.rs`.
 //!
-//! Still the TypeScript API's, and forwarded: recording discovery, the
-//! pull-request tools (`open-change` and its aliases, and those names on
+//! Still the TypeScript API's, and forwarded: the pull-request tools (`open-change` and its aliases, and those names on
 //! `POST /api/agent/tools`), which ask the forge plugin for the provider,
 //! `desktop/:op` (the run's virtual desktop through the worker hub), every
 //! investigation operation but `status` (targets read the hub's live
@@ -114,6 +113,12 @@ async fn access_write_complete(State(state): State<AppState>, Path(id): Path<Str
     access(&state, &headers, "write-complete", object(body), Some(id)).await
 }
 
+async fn discovery(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
+    let body = if body.is_null() { Value::Object(Map::new()) } else { body };
+    let token = run_token(&headers, body.as_object().unwrap_or(&Map::new()));
+    answer(agent_tools::record_discovery_tool(&state.db, &token, &body).await)
+}
+
 async fn discovery_status(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {
     let body = object(body);
     answer(agent_tools::discovery_access_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await)
@@ -169,6 +174,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent/tools/access/write/{id}/status", post(access_write_status))
         .route("/api/agent/tools/access/write/{id}/authorize", post(access_write_authorize))
         .route("/api/agent/tools/access/write/{id}/complete", post(access_write_complete))
+        .route("/api/agent/tools/discovery", post(discovery))
         .route("/api/agent/tools/discovery/status", post(discovery_status))
         .route("/api/agent/tools/investigate/{op}", post(investigate))
 }

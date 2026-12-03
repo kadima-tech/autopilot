@@ -33,7 +33,7 @@ export * from "./virtual-desktop";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
 import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
-export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
+export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DiscoveryRecordSchema } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import type { VirtualDesktopKind, VirtualDesktopOp, VirtualDesktopViewerOp } from "./virtual-desktop";
 import { Layout, PluginManifest, PluginSource, type PluginProvides, type PluginServerStatus, type WorkerPluginPackage } from "./workspace";

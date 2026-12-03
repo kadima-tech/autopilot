@@ -574,6 +574,13 @@ export function isInvestigationEnvVar(name: string): boolean {
   return /^[A-Z_][A-Z0-9_]{0,63}$/.test(name) && !["PATH", "HOME", "SHELL", "USER", "PWD"].includes(name);
 }
 
+/**
+ * How a run asks for access to an environment no grant covers yet: it
+ * proposes an agent identity of its own, which the user approves and sets up.
+ */
+export const PROPOSE_ACCESS_COMMAND =
+  'autopilot investigate propose --environment "<org / project / environment>" --kind "<a database, an API, a cloud project>" --identity "<agent identity to create>" --setup <manual|pull_request|both> [--step "<owner>: <what they do>"]... [--found "<how access is managed today>"]';
+
 /** The name of the built-in target that is the Autopilot control plane itself. */
 export const CONTROL_PLANE_TARGET_NAME = "Autopilot control plane";
 

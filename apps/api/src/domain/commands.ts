@@ -159,17 +159,12 @@ import { clearDesignTicket, designWorkStarted, ensureDesignTicket, reenableDesig
 import {
   decideDiscovery,
   chooseDiscoveryOption,
-  discoveryAccessRequest,
-  discoveryAccessWaiting,
   discoveryChoiceAnswer,
-  discoveryChoiceRequest,
-  discoveryChoiceWaiting,
   discoveryFromRow,
   accessRequestLine,
   discoveryStartBlock,
   noteAccessRequest,
   proveReproduction,
-  recordDiscovery,
   reopenDiscovery,
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
@@ -1591,82 +1586,6 @@ export class CommandService {
    * Leases created before the library have no pinned rows; they keep the old
    * token-only behaviour so an in-flight run is not cut off by an upgrade.
    */
-  /**
-   * The engineering agent's discovery record (`autopilot discovery record`).
-   *
-   * It lands on the ticket and in the run's conversation. A split leaves the
-   * ticket waiting on the user and the agent is told to stop; the
-   * pull-request tool refuses while the decision is open. A block asks the
-   * user for the access it names, and options ask them to choose an
-   * approach: either opens an approval on the run and answers "pending", and
-   * the agent's command waits on `discoveryAccessStatus` with the run still
-   * open.
-   */
-  async recordDiscoveryTool(input: { token?: string; input?: unknown }): Promise<CommandResult> {
-    const access = await this.activeRunForToken(input.token, "The run has already finished; it cannot record discovery");
-    if (!access.ok) return access;
-    const { lease, run, ws } = access;
-    const denied = await this.verifyRunToolAccess(lease, "discovery.record", String(ws.project_id));
-    if (denied) return denied;
-    // A run that can request access must have asked before it records a block.
-    const canAsk = !(await this.verifyRunToolAccess(lease, "investigate", String(ws.project_id)));
-    const recorded = await recordDiscovery(this.db, ws.project_task_id ?? null, String(ws.id), input.input, { canAsk });
-    if (!recorded.ok) return { ok: false, error: recorded.error };
-    const projectTaskId = String(ws.project_task_id);
-    const events: EventInput[] = [];
-    let approvalId: string | null = null;
-    const asks =
-      recorded.discovery.status === "blocked"
-        ? { action: DISCOVERY_ACCESS_ACTION, request: discoveryAccessRequest(projectTaskId, recorded.discovery), waiting: discoveryAccessWaiting }
-        : recorded.discovery.status === "options_proposed"
-          ? { action: DISCOVERY_CHOICE_ACTION, request: discoveryChoiceRequest(projectTaskId, recorded.discovery), waiting: discoveryChoiceWaiting }
-          : null;
-    if (asks) {
-      approvalId = newId("apv");
-      const { request } = asks;
-      await this.db.rows(
-        `insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
-         values ($1,$2,$3,$4,$5,$6::jsonb,'pending')`,
-        [approvalId, String(ws.id), run.task_id ?? null, String(run.id), asks.action, JSON.stringify(request.scope)],
-      );
-      events.push({
-        type: "approval.requested",
-        payload: {
-          approvalId,
-          runId: String(run.id),
-          action: asks.action,
-          title: request.title,
-          detail: request.detail,
-          severity: "normal",
-          scope: request.scope,
-        },
-      });
-    }
-    events.unshift({
-      type: "discovery.recorded",
-      payload: {
-        projectTaskId,
-        status: recorded.discovery.status,
-        message: recorded.message,
-        ...(approvalId ? { approvalId } : {}),
-      },
-    });
-    await this.store.append(String(ws.id), events, "worker");
-    this.boardChanged();
-    if (approvalId && asks) {
-      return {
-        ok: true,
-        result: {
-          status: recorded.discovery.status,
-          decision: "pending",
-          approvalId,
-          message: `${recorded.next} ${asks.waiting(approvalId)}`,
-        },
-      };
-    }
-    return { ok: true, result: { status: recorded.discovery.status, message: recorded.next } };
-  }
-
   /**
    * The user chose among discovery's options (or wrote their own approach).
    * The choice settles discovery on the ticket; while the run waits, its

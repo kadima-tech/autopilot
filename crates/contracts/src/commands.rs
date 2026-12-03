@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 
 use crate::attachments::MAX_ATTACHMENTS;
 use crate::configuration::{ConfigurationScope, MAX_CONFIGURATION_VALUE};
+use crate::discovery::DiscoveryPackageInput;
 use crate::design_review::{DesignContext, DesignDirectionDecision, DesignGate, DesignGateDecision, DesignIntent, DesignOutputMode, DesignStage};
 use crate::domain::{
     ChatDecisionWidget, ChatDeliveryMode, InitialTaskStatus, ProjectIntegrationProvider, ProjectStage, ProjectTaskKind, ProjectTaskStatus, Risk,
@@ -574,15 +575,6 @@ pub struct ProjectTaskSkipDesign {
     pub task_id: String,
     #[contract(trim, min(1, "Say why the design pass is being skipped"), max = 2000)]
     pub reason: String,
-}
-
-/// One work package in a split, with the risk it removes.
-#[contract]
-pub struct DiscoveryPackageInput {
-    #[contract(trim, min = 1, max = 200)]
-    pub title: String,
-    #[contract(trim, min = 1, max = 2000)]
-    pub risk: String,
 }
 
 /// Resolve an open discovery: split the ticket or accept the risk. The PM or

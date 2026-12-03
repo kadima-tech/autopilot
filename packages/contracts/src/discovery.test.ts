@@ -3,6 +3,10 @@ import { test } from "node:test";
 import { BUG_REPORT_MARKER } from "./bug-report";
 import {
   DiscoveryRecordSchema,
+  checkDiscoveryRecord,
+  discoveryRequest,
+  discoveryWaiting,
+  recordedDiscovery,
   discoveryChoice,
   discoveryChoiceProblem,
   discoveryOptionText,
@@ -110,4 +114,17 @@ test("a choice names one of the options or is the user's own approach in words",
   assert.equal(discoveryChoiceProblem(options, null, "Do it in the deploy job"), null);
   assert.deepEqual(discoveryChoice(options, 2, "", "u", "t"), { option: 2, title: "Resolve mode", text: "", decidedBy: "u", decidedAt: "t" });
   assert.equal(discoveryChoice(options, null, "Mine", "u", "t").title, "Your own approach");
+});
+
+test("a block must follow an access request, and a recorded one asks for the access and waits", () => {
+  const context = { constraints: [], asked: [], bug: false, canAsk: true };
+  const refused = checkDiscoveryRecord({ recommendation: "blocked", missingAccess: "Logs" }, context);
+  assert.match(refused.ok ? "" : refused.error, /You have not asked for this access/);
+  const asked = { ...context, asked: ["Autopilot control plane · asked the user"] };
+  const checked = checkDiscoveryRecord({ recommendation: "blocked", missingAccess: "Logs" }, asked);
+  assert.ok(checked.ok);
+  const discovery = recordedDiscovery(checked.input, asked, "ws_1", "t");
+  assert.equal(discovery.recommendation, null);
+  assert.equal(discoveryRequest("ptask_1", discovery)?.action, "discovery_access");
+  assert.match(discoveryWaiting("discovery_access", "apv_1"), /autopilot discovery wait apv_1/);
 });
