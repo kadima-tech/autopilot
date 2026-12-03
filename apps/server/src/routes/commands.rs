@@ -47,7 +47,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
         Some(host) if hosted_commands::COMMANDS.contains(&kind) => {
             let reach = hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
-            hosted_commands::execute(&reach, &command).await?
+            hosted_commands::execute(&reach, &command, SETTINGS_ACTOR).await?
         }
         _ => commands::execute(&state.db, &command).await?,
     };

@@ -1,20 +1,34 @@
 //! The commands this server runs only when it hosts the plugins
-//! (`AUTOPILOT_PLUGIN_HOST=rust`), because they call forge or tracker code:
-//! creating projects and repositories, and starting work. With
+//! (`AUTOPILOT_PLUGIN_HOST=rust`), because they call forge or tracker code
+//! or deliver workflow events whose handlers are plugin code: creating
+//! projects and repositories, starting work, and the board commands that ask
+//! the project's workflow for a design ticket (`design.requested`). With
 //! `typescript` they are forwarded, since the TypeScript runtime holds the
 //! plugins then.
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use autopilot_contracts::commands::CommandInput;
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::domain::commands::{done, refused};
-use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{project_repositories, tasks};
+use crate::domain::{board_commands, project_repositories, tasks};
 use crate::plugin_host::PluginHost;
 
-pub const COMMANDS: &[&str] = &["project.create", "project.addRepository", "forge.repository.create", "task.create", "task.retry"];
+pub const COMMANDS: &[&str] = &[
+    "project.create",
+    "project.addRepository",
+    "forge.repository.create",
+    "task.create",
+    "task.retry",
+    "projectTask.create",
+    "projectTask.reenableDesign",
+    "projectNote.refineCreate",
+    "projectNote.refineUpdate",
+];
 
 /// What these commands reach besides the database.
 pub struct Reach<'a> {
@@ -24,6 +38,22 @@ pub struct Reach<'a> {
     pub hub: Option<&'a WorkerHub>,
 }
 
+/// An owned [`Reach`], for work that outlives one request: a plugin
+/// handler's call back into this server.
+#[derive(Clone)]
+pub struct Core {
+    pub db: PgPool,
+    pub data_dir: PathBuf,
+    pub host: Arc<PluginHost>,
+    pub hub: Option<Arc<WorkerHub>>,
+}
+
+impl Core {
+    pub fn reach(&self) -> Reach<'_> {
+        Reach { db: &self.db, data_dir: &self.data_dir, host: &self.host, hub: self.hub.as_deref() }
+    }
+}
+
 fn answer(outcome: Result<Value, String>) -> Value {
     match outcome {
         Ok(result) => done(result),
@@ -31,13 +61,13 @@ fn answer(outcome: Result<Value, String>) -> Value {
     }
 }
 
-pub async fn execute(reach: &Reach<'_>, command: &CommandInput) -> anyhow::Result<Value> {
-    Ok(answer(match command {
-        CommandInput::ProjectCreate(input) => project_repositories::create_project(reach, input).await?,
-        CommandInput::ProjectAddRepository(input) => project_repositories::add_repository(reach, input).await?,
-        CommandInput::ForgeRepositoryCreate(input) => project_repositories::create_forge_repository(reach, input).await?,
-        CommandInput::TaskCreate(input) => tasks::create_task(reach, input, SETTINGS_ACTOR).await?,
-        CommandInput::TaskRetry(input) => tasks::retry_task(reach.db, &input.run_id, SETTINGS_ACTOR).await?,
-        other => anyhow::bail!("{} is not a hosted command", other.kind()),
-    }))
+pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) -> anyhow::Result<Value> {
+    Ok(match command {
+        CommandInput::ProjectCreate(input) => answer(project_repositories::create_project(reach, input).await?),
+        CommandInput::ProjectAddRepository(input) => answer(project_repositories::add_repository(reach, input).await?),
+        CommandInput::ForgeRepositoryCreate(input) => answer(project_repositories::create_forge_repository(reach, input).await?),
+        CommandInput::TaskCreate(input) => answer(tasks::create_task(reach, input, actor_id).await?),
+        CommandInput::TaskRetry(input) => answer(tasks::retry_task(reach.db, &input.run_id, actor_id).await?),
+        other => answer(board_commands::execute(reach, other).await?),
+    })
 }

@@ -307,6 +307,11 @@ pub fn container_capability(agent: &str) -> Option<String> {
     container_by_id(agent).map(|container| container.capability)
 }
 
+/// The chat surface of the container `agent` names, when it has one (`design`, `canvas`, …).
+pub fn container_surface(agent: &str) -> Option<String> {
+    container_by_id(agent).and_then(|container| container.surface)
+}
+
 /// The capabilities of the containers a workflow's nodes name, once each.
 pub fn workflow_capabilities(workflow: &ProjectWorkflow) -> Vec<String> {
     let mut capabilities: Vec<String> = Vec::new();
@@ -480,6 +485,9 @@ fn node_agent(node: &ProjectWorkflowNode) -> Option<&str> {
 
 /// Where an event goes. See `routeWorkflowEvent` in the TypeScript module.
 pub struct WorkflowDelivery<'a> {
+    /// The node it was sent from: the link's other end, or none at the entry.
+    pub from: Option<&'a ProjectWorkflowNode>,
+    pub to: &'a ProjectWorkflowNode,
     pub to_id: &'a str,
     pub agent: Option<String>,
     pub capability: Option<String>,
@@ -489,11 +497,13 @@ pub struct WorkflowDelivery<'a> {
     pub response: bool,
 }
 
-fn delivery_to<'a>(node: &'a ProjectWorkflowNode, response: bool) -> (WorkflowDelivery<'a>, Option<CatalogContainer>) {
+fn delivery_to<'a>(from: Option<&'a ProjectWorkflowNode>, node: &'a ProjectWorkflowNode, response: bool) -> (WorkflowDelivery<'a>, Option<CatalogContainer>) {
     let agent = node_agent(node).map(str::to_string);
     let container = agent.as_deref().and_then(container_by_id);
     let options = container.as_ref().map(|container| node_options(&container.options)).unwrap_or_default();
     let delivery = WorkflowDelivery {
+        from,
+        to: node,
         to_id: node.id.as_str(),
         capability: container.as_ref().map(|container| container.capability.clone()),
         agent,
@@ -513,11 +523,12 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
         let forward = link_trigger(link.trigger.as_deref(), link.label.as_deref()).as_deref() == Some(event)
             && source_node_id.is_none_or(|source| source == link.from);
         let back = link.response.as_deref() == Some(event) && source_node_id.is_none_or(|source| source == link.to);
-        for (target, response) in [(forward.then_some(&link.to), false), (back.then_some(&link.from), true)] {
+        for (target, source, response) in [(forward.then_some(&link.to), &link.from, false), (back.then_some(&link.from), &link.to, true)] {
             let Some(target) = target else { continue };
             matched = true;
             let Some(to) = workflow.nodes.iter().find(|node| &node.id == target) else { continue };
-            let (delivery, container) = delivery_to(to, response);
+            let from = workflow.nodes.iter().find(|node| &node.id == source);
+            let (delivery, container) = delivery_to(from, to, response);
             if container.as_ref().is_some_and(|container| !container.subscribes.iter().any(|subscribed| subscribed == event)) {
                 continue;
             }
@@ -527,10 +538,23 @@ pub fn route_workflow_event<'a>(workflow: &'a ProjectWorkflow, event: &str, sour
     if matched {
         return deliveries;
     }
-    let Some(entry) = workflow.entry.as_deref().and_then(|id| workflow.nodes.iter().find(|node| node.id == id)).or_else(|| workflow.nodes.iter().find(|node| node.lead)) else {
+    let Some(entry) = workflow_entry(workflow) else {
         return deliveries;
     };
-    vec![delivery_to(entry, false).0]
+    vec![delivery_to(None, entry, false).0]
+}
+
+/// The entry node (`workflowEntry`): the one `entry` names, else the Project Lead.
+pub fn workflow_entry(workflow: &ProjectWorkflow) -> Option<&ProjectWorkflowNode> {
+    match workflow.entry.as_deref() {
+        Some(id) => workflow.nodes.iter().find(|node| node.id == id),
+        None => workflow.nodes.iter().find(|node| node.lead),
+    }
+}
+
+/// The container a node names: its `agent`, else the built-in container of its view (`nodeAgentRef`).
+pub fn node_agent_ref(node: &ProjectWorkflowNode) -> Option<&str> {
+    node_agent(node)
 }
 
 #[cfg(test)]

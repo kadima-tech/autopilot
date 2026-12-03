@@ -87,6 +87,15 @@ struct Setup {
     forges: Vec<Value>,
     harnesses: Vec<Value>,
     agents: Vec<Value>,
+    workflow: Vec<WorkflowBinding>,
+}
+
+/// One `(container, event)` a plugin's `setup` subscribed a handler to.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct WorkflowBinding {
+    agent: String,
+    event: String,
 }
 
 /// What a reload kept from one plugin.
@@ -98,6 +107,7 @@ struct Provided {
     isolated_trackers: Vec<(String, String, String)>,
     forges: Vec<Forge>,
     harnesses: Vec<HarnessDefinition>,
+    workflow: Vec<WorkflowBinding>,
 }
 
 struct Isolated {
@@ -112,6 +122,8 @@ struct InEffect {
     forges: Vec<Forge>,
     /// Installed plugins' trackers by registry key: (plugin id, tracker id).
     isolated_trackers: HashMap<String, (String, String)>,
+    /// The workflow handlers in effect, by plugin, in reload order; built-in ones run in the built-in host.
+    workflow: Vec<(String, bool, WorkflowBinding)>,
 }
 
 pub struct PluginHost {
@@ -125,6 +137,8 @@ pub struct PluginHost {
     reloading: tokio::sync::Mutex<()>,
     detected: std::sync::Mutex<Option<(Instant, Value)>>,
     permission_flag: OnceCell<Option<String>>,
+    /// The worker hub, when this server holds the sockets; set once at start.
+    hub: std::sync::OnceLock<Option<Arc<crate::domain::worker_hub::WorkerHub>>>,
 }
 
 fn message_of(error: impl std::fmt::Display) -> String {
@@ -158,7 +172,7 @@ impl PluginHost {
                 let weak = weak.clone();
                 async move {
                     let host = weak.upgrade().ok_or("The control plane is stopping")?;
-                    host.serve_trusted(&method, &params).await
+                    PluginHost::serve_trusted(&host, &method, &params).await
                 }
                 .boxed()
             });
@@ -176,13 +190,35 @@ impl PluginHost {
                 reloading: Default::default(),
                 detected: Default::default(),
                 permission_flag: OnceCell::new(),
+                hub: Default::default(),
             }
         }))
     }
 
+    /// Hand over the worker hub (or none), before any plugin handler calls back.
+    pub fn attach_hub(&self, hub: Option<Arc<crate::domain::worker_hub::WorkerHub>>) {
+        let _ = self.hub.set(hub);
+    }
+
+    fn core(self: &Arc<Self>) -> crate::domain::hosted_commands::Core {
+        crate::domain::hosted_commands::Core {
+            db: self.db.clone(),
+            data_dir: self.data_dir.clone(),
+            host: self.clone(),
+            hub: self.hub.get().cloned().flatten(),
+        }
+    }
+
     /// What the built-in host may ask of this server.
-    async fn serve_trusted(&self, method: &str, params: &Value) -> Result<Value, String> {
+    async fn serve_trusted(self: &Arc<Self>, method: &str, params: &Value) -> Result<Value, String> {
         match method {
+            // A plugin handler emitting an event: it is delivered here, where the built-in containers' handlers run.
+            "workflow.deliver" => {
+                let event = crate::domain::workflow_dispatch::WorkflowEvent::from_value(params);
+                let core = self.core();
+                let delivered = crate::domain::workflow_dispatch::deliver_workflow_event(&core.reach(), None, &event).await.map_err(|err| format!("{err:#}"))?;
+                Ok(delivered.to_value())
+            }
             "tracker.list" => {
                 let key = params.get("key").and_then(Value::as_str).unwrap_or_default();
                 let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).isolated_trackers.get(key).cloned();
@@ -333,6 +369,7 @@ impl PluginHost {
             isolated_trackers,
             forges: Vec::new(),
             harnesses,
+            workflow: setup.workflow,
         })
     }
 
@@ -358,6 +395,7 @@ impl PluginHost {
             isolated_trackers: Vec::new(),
             forges: setup.forges.iter().map(|forge| serde_json::from_value(forge.clone())).collect::<Result<_, _>>().map_err(message_of)?,
             harnesses,
+            workflow: setup.workflow,
         })
     }
 
@@ -376,6 +414,7 @@ impl PluginHost {
         let mut forges: Vec<Forge> = Vec::new();
         let mut harnesses: Vec<HarnessDefinition> = Vec::new();
         let mut builtins_in_effect: Vec<String> = Vec::new();
+        let mut workflow: Vec<(String, bool, WorkflowBinding)> = Vec::new();
 
         for plugin in &installed {
             let manifest = &plugin.manifest;
@@ -413,6 +452,7 @@ impl PluginHost {
                     }
                     forges.extend(provided.forges);
                     harnesses.extend(provided.harnesses);
+                    workflow.extend(provided.workflow.into_iter().map(|binding| (manifest.id.clone(), plugin.builtin, binding)));
                     if plugin.builtin {
                         builtins_in_effect.push(manifest.id.clone());
                     }
@@ -455,7 +495,7 @@ impl PluginHost {
             .filter_map(|key| tracker_registry.iter().find(|(provider, _)| provider == key))
             .map(|(key, label)| json!({ "key": key, "label": label }))
             .collect();
-        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect { forges: forges.clone(), isolated_trackers: isolated_trackers.clone() };
+        *self.in_effect.write().unwrap_or_else(|p| p.into_inner()) = InEffect { forges: forges.clone(), isolated_trackers: isolated_trackers.clone(), workflow };
         let activated = self
             .trusted
             .request(
@@ -512,6 +552,38 @@ impl PluginHost {
             self.reload().await.map_err(|err| CallError::new(format!("{err:#}")))?;
         }
         self.trusted.request(method, params, CALL_TIMEOUT).await
+    }
+
+    /// Every plugin handler subscribed to `event` on `agent`, in reload order,
+    /// with what each answered. A handler that throws fails the delivery, as in TypeScript.
+    pub async fn workflow_event(&self, agent: &str, event: &str, project_id: &str, payload: &Value, delivery: &Value) -> Result<Vec<Value>, CallError> {
+        let mut bindings: Vec<(String, bool)> = Vec::new();
+        for (plugin, builtin, binding) in &self.in_effect.read().unwrap_or_else(|p| p.into_inner()).workflow {
+            if binding.agent == agent && binding.event == event && !bindings.iter().any(|(known, _)| known == plugin) {
+                bindings.push((plugin.clone(), *builtin));
+            }
+        }
+        let params = json!({ "agent": agent, "event": event, "projectId": project_id, "payload": payload, "delivery": delivery });
+        let mut results = Vec::new();
+        for (plugin_id, builtin) in bindings {
+            if builtin {
+                let mut params = params.clone();
+                params["pluginId"] = json!(plugin_id);
+                // One answer per handler the plugin subscribed to this container and event.
+                let answers = self.trusted_call("workflow.event", params).await?;
+                results.extend(answers.as_array().cloned().unwrap_or_default());
+                continue;
+            }
+            let answer = {
+                let plugin = self.isolated.lock().await.get(&plugin_id).cloned().ok_or_else(|| CallError::new("The plugin is not running"))?;
+                if !plugin.process.running().await {
+                    self.isolated_setup(&plugin).await?;
+                }
+                plugin.process.request("workflow.event", params.clone(), CALL_TIMEOUT).await?
+            };
+            results.push(answer);
+        }
+        Ok(results)
     }
 
     fn forges(&self) -> Vec<Forge> {

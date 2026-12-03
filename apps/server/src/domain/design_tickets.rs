@@ -1,9 +1,11 @@
 //! Design tickets: skipping a ticket's design gate (`projectTask.skipDesign`),
 //! the stored intent and mode as views read them, and moving legacy reviews
-//! into tickets. Port of `skipDesignGate`, `normalizeDesignIntent`,
-//! `normalizeDesignMode` and `ensureLegacyDesignReviewsMigrated` in
-//! `apps/api/src/domain/design-tickets.ts`. Turning the gate back on and
-//! creating design tickets stay there: they go through the project's workflow.
+//! into tickets; with `AUTOPILOT_PLUGIN_HOST=rust`, also the built-in Design
+//! and Canvas containers' `design.requested` handler (`ensureDesignTicket`),
+//! asking the workflow for a design ticket and turning the gate back on. Port
+//! of `apps/api/src/domain/design-tickets.ts`, which keeps its copy for the
+//! TypeScript callers (the design-ticket edits of `projectTask.update`, and
+//! the `typescript` plugin host).
 
 use autopilot_contracts::commands::ProjectTaskSkipDesign;
 use autopilot_contracts::design_review::design_mode_definitions;
@@ -17,6 +19,10 @@ use crate::domain::discovery::js_text;
 use crate::domain::ids::new_id;
 use crate::domain::project_task_start::blocked_by_design;
 use crate::stream;
+
+#[path = "design_requests.rs"]
+mod requests;
+pub use requests::{ensure_design_ticket, reenable_design_gate, request_design_ticket};
 
 pub fn normalize_design_intent(value: Option<&Value>) -> &'static str {
     if value.and_then(Value::as_str) == Some("iteration") {
