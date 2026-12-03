@@ -121,68 +121,8 @@ test("the stream replays and streams other chats as kind chat, never as workstre
   );
 });
 
-test("a workstream's trailing activity is live while a worker holds the run", async (t) => {
-  const { db, store, app } = await fixture(t);
-  await db.exec(`
-    insert into tasks (id, workstream_id, title) values ('t1', 'ws1', 'Work');
-    insert into runs (id, task_id, workstream_id, adapter, status) values ('run1', 't1', 'ws1', 'codex', 'leased');
-  `);
-  await store.append("ws1", [
-    { type: "user.message", payload: { runId: "run1", text: "Fix the bug", attachments: [] } },
-    { type: "tool.call", payload: { runId: "run1", name: "bash", args: {}, ok: true, output: "ok" } },
-  ]);
-  const activity = async () =>
-    (await app.inject({ method: "GET", url: "/api/chat/workstream/ws1" })).json().entries.at(-1).activity;
-  assert.equal((await activity()).live, true);
-  await db.exec(`update runs set status = 'completed' where id = 'run1'`);
-  assert.notEqual((await activity()).live, true);
-});
-
-test("a workstream page keeps an activity burst whole across pagination", async (t) => {
-  const { store, app } = await fixture(t);
-  await store.append("ws1", [
-    { type: "user.message", payload: { runId: "run1", text: "Fix the bug", attachments: [] } },
-    ...Array.from({ length: 5 }, (_, i) => ({
-      type: "run.progress" as const,
-      payload: { runId: "run1", message: `step ${i + 1}` },
-    })),
-  ]);
-
-  // The newest page starts inside the burst; it grows back to the first action
-  // so the transcript shows one group instead of one per page.
-  const newest = (await app.inject({ method: "GET", url: "/api/chat/workstream/ws1?limit=2" })).json();
-  assert.deepEqual(newest.entries.map((entry: any) => entry.kind), ["activity"]);
-  assert.equal(newest.entries[0].activity.events, 5);
-  assert.equal(newest.hasOlder, true);
-
-  const older = (await app.inject({
-    method: "GET",
-    url: `/api/chat/workstream/ws1?limit=2&before=${newest.entries[0].seq}`,
-  })).json();
-  assert.deepEqual(older.entries.map((entry: any) => [entry.kind, entry.text]), [["text", "Fix the bug"]]);
-  assert.equal(older.hasOlder, false);
-});
-
-test("GET /api/chat returns projected entries per surface and rejects unknown chats", async (t) => {
-  const { store, planning, app } = await fixture(t);
-  await store.append("ws1", [
-    { type: "user.message", payload: { runId: "run1", text: "Fix the bug", attachments: [] } },
-    { type: "agent.thinking", payload: { runId: "run1", text: "Looking" } },
-    { type: "tool.call", payload: { runId: "run1", name: "bash", args: {}, ok: true, output: "ok" } },
-    { type: "agent.message", payload: { runId: "run1", text: "Fixed", final: false } },
-  ]);
-  const ws = (await app.inject({ method: "GET", url: "/api/chat/workstream/ws1" })).json();
-  assert.deepEqual(ws.ref, { surface: "workstream", id: "ws1" });
-  assert.deepEqual(ws.entries.map((entry: any) => entry.kind), ["text", "activity", "text"]);
-  assert.equal(ws.entries[1].activity.events, 2);
-  assert.equal(ws.hasOlder, false);
-
-  const paged = (await app.inject({ method: "GET", url: "/api/chat/workstream/ws1?limit=1" })).json();
-  assert.equal(paged.entries.length, 1);
-  assert.equal(paged.hasOlder, true);
-  const older = (await app.inject({ method: "GET", url: `/api/chat/workstream/ws1?limit=1&before=${paged.entries[0].seq}` })).json();
-  assert.equal(older.entries[0].kind, "activity");
-
+test("GET /api/chat returns a planning chat's entries and rejects unknown chats", async (t) => {
+  const { planning, app } = await fixture(t);
   const conversation = await planning.create("p1");
   await planning.message(conversation.id, { text: "Plan the release", requestId: "r1" });
   const pm = (await app.inject({ method: "GET", url: `/api/chat/planning/${conversation.id}` })).json();
@@ -190,8 +130,6 @@ test("GET /api/chat returns projected entries per surface and rejects unknown ch
   assert.equal(pm.turn.status, "queued");
   assert.equal((await app.inject({ method: "GET", url: `/api/chat/breakout/${conversation.id}` })).statusCode, 404);
 
-  assert.equal((await app.inject({ method: "GET", url: "/api/chat/workstream/missing" })).statusCode, 404);
-  assert.equal((await app.inject({ method: "GET", url: "/api/chat/design/missing" })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/api/chat/unknown/x" })).statusCode, 404);
-  assert.equal((await app.inject({ method: "GET", url: "/api/chat/workstream/ws1?limit=0" })).statusCode, 400);
+  assert.equal((await app.inject({ method: "GET", url: `/api/chat/planning/${conversation.id}?limit=0` })).statusCode, 400);
 });

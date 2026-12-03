@@ -486,6 +486,109 @@ its unpushed commits) and one whose harness no computer offers, a full
 computer skipped, and completions freeing slots. It also races a completion
 against an expiry with `rust` and requires exactly one of them to win.
 
+## The chat engine
+
+Every chat (workstream, PM, breakout, canvas, design, Head of Product) is
+read and written through one engine, `apps/api/src/domain/chat/engine.ts`,
+with a handler per surface (`handlers/*`, `SupervisorService`). The end state
+is that this server owns it whole and the TypeScript copy is deleted. It
+moves in phases because half of what it does starts and stops turns, and the
+turns belong to services that still run in the TypeScript API.
+
+### What lives where
+
+In the database, readable by either process:
+
+| State | Table |
+|---|---|
+| Transcripts | `events` (`chat_surface`, `chat_id`, `turn_id`) |
+| Turns | `chat_turns` (planning, breakout, canvas, design, supervisor), `runs` (workstream), `node_turns`; read together through the `chat_turns_all` view |
+| Pending messages (queue and steer) | `chat_pending_messages` |
+| Request-key idempotency of a send | `chat_requests` |
+| The user's harness choice | `chat_harness_choices` |
+| Cards a page projects | `planning_actions`, `note_refinement_sessions`, `planning_breakouts`, `design_reviews` and its versions, `agent_threads`/`agent_exchanges`, `pm_reports`, `approvals` |
+
+In the TypeScript API's memory, and so the reason most of it has not moved:
+
+- **The turns' slot accounting.** `PlanningService` and `DesignAgentService`
+  count their leased turns per runtime (`ActiveTurns`), node turns and the
+  supervisor agent likewise. Dispatch asks for those counts at the start of
+  every pass (`dispatch-state`, "Dispatch" above). A turn's fence, renewal
+  and expiry are SQL on `chat_turns` (`turn-store.ts`), but the counter that
+  frees its slot is in memory.
+- **The turn sources.** `PlanningTurnSource`, `DesignTurnSource`, the node
+  and supervisor sources build each grant (prompt parts, the context file,
+  the account and its sealed credential, the harness session to resume), and
+  take its events and completion. A completion calls back into the engine
+  (`turnEnded`), which delivers the next pending message.
+- **One delivery at a time per chat** (`ChatEngine.delivering`): a promise
+  chain keyed by chat, so send order is delivery order.
+- **The services a handler calls**: `PlanningService.message`, `cancel`,
+  `applyAction`, `decideRefinement`; `CommandService.messageWorkstream`,
+  `interruptWorkstreamRun`, `sendDesignMessageNow`, `approval.resolve`,
+  `design.gate.decide`, `design.design.pick`; the supervisor agent and its
+  voice fast path; `AgentThreads` asking and waking agents.
+
+### Phases
+
+1. **Reads and the writes that start nothing (done).** `GET
+   /api/chat/:surface/:id` for the workstream and design chats, whose
+   projection is the contracts' (`chat_entries_from_events` with
+   `WorkstreamProjection`, `chat_entries_from_design_events`) over stored
+   rows, the agent threads and the review; `chat.harness.select`;
+   `chat.pending.update` (but a switch to steer) and `chat.pending.remove`.
+   Each is a write and a `{ kind: "chat", surface, id }` hint in one
+   transaction (`domain/chat.rs`, `routes/chat.rs`). The planning, breakout,
+   canvas and supervisor reads are forwarded: a planning page first
+   reconciles delegations (it supersedes stale `planning_actions`, a write)
+   and builds `PlanningService.detail`; a supervisor page appends the live
+   escalations from every project's PM reports (`SupervisorService.overview`).
+2. **The planning and supervisor reads.** Port `PlanningService.detail` with
+   `reconcileDelegations` and the supervisor overview, then forward nothing.
+   They write only rows, so they can move before any turn does.
+3. **The turn stores and their sources, surface by surface, with dispatch's
+   accounting.** Design first (one source, no pending messages, no queue),
+   then planning, breakout and canvas (pending messages, the PM's actions and
+   agent threads), then the supervisor, node turns last (plugin handlers).
+   Moving a source means the server builds its grants, takes its events and
+   completions over the worker link, and counts its slots from `chat_turns`
+   itself instead of asking `dispatch-state`. Workstream runs already have
+   their lease table in Postgres; their grant and completion move with "Runs"
+   (below).
+4. **The engine's writes for that surface**: `chat.send`, `chat.stop`,
+   `chat.decide`, `chat.pending.deliver`, a steering `chat.pending.update`,
+   the request-key claim (`chat_requests`), per-chat serialised delivery (a
+   row lock or advisory lock on the chat instead of the promise chain) and
+   `turnEnded`'s next delivery, then `resumePending` at boot.
+
+What has to move together, per surface: its turn source (grant, events,
+completion, expiry, cancel), its slot count in dispatch, its `stop` and
+`enqueue`, and the delivery of its pending messages, because a completion
+hands the chat to the next message in the same process that holds the turn.
+`chat.send` cannot move for a surface before its source does: a send that
+finds the chat free starts the turn directly, and a steer stops the running
+one. The commands whose handler calls a TypeScript service
+(`approval.resolve`, the design gate and pick, a planning action's apply)
+move with that service, not with the engine.
+
+### The commands, and what holds each back
+
+| Command | State |
+|---|---|
+| `chat.harness.select` | Rust: a row and the chat hint |
+| `chat.pending.update` | Rust for an edit or a switch to queue. Forwarded when `mode` is `steer` (`commands::runs_here`): it stops the running turn and delivers the message, both in-memory turns |
+| `chat.pending.remove` | Rust: a row and the chat hint |
+| `chat.pending.deliver` | TypeScript: delivering starts the next turn (`deliverNext` → the handler's `enqueue`) |
+| `chat.send` | TypeScript: it starts a turn (or queues and steers), runs the supervisor agent, and claims the request key around that |
+| `chat.stop` | TypeScript: it cancels the in-memory turn (`cancelPlanningRun`, `cancelTurn`, the supervisor agent) or runs `run.cancel` / the steering interrupt |
+| `chat.decide` | TypeScript: each widget runs a TypeScript service (`approval.resolve`, `planning.applyAction`/`dismiss`/`decideRefinement`, `design.gate.decide`, `design.design.pick`) |
+
+`tests/parity_chat.rs` holds the reads (paging, an activity burst kept whole,
+agent-thread lines and the answering run hidden, a queued run's reason, a
+design review's record merged with its stream, the refusals) and the three
+commands (with their refusals, the rows they leave and the hint each sends
+to `/api/stream`) to the TypeScript engine's recorded answers.
+
 ## Status
 
 | Group | State |
@@ -524,7 +627,8 @@ against an expiry with `rust` and requires exactly one of them to win.
 | Project applications, routing and tab order (`project.application.save`, `project.routing.save`, `project.reorder`), moving, removing and locating a repository (`project.assignRepository`, `removeRepository`, `repository.linkCheckout`) | Rust, held to recorded answers (the repository commands in `tests/parity_commands.rs`); the `projects` hint reaches open clients through the stream bridge. Still TypeScript: `project.create` and `addRepository` (they prepare a mirror with git), `project.update` (turning on tool auto-approval resolves the pending approvals, which resumes runs), `project.integration.save`, `delete` and `sync` (the published view is the tracker plugin's) |
 | Projects (`GET /api/projects`, `GET /api/projects/:id`, `GET /api/projects/:id/integrations`) | Rust, held to recorded answers (`tests/parity_projects.rs`). Forges and trackers come from `plugin_runtime`, each connection's view from `project_integrations.published`. The TypeScript API keeps `listProjectViews` for the commands that answer with a project, planning, the MCP endpoint and the snapshot. Still TypeScript: `GET /api/providers` and `GET /api/forges/repository-owners`, which probe each forge's credentials over the network |
 | The snapshot (`GET /api/snapshot`) and the workspace (`GET /api/workspace`) | Rust, held to recorded answers (`tests/parity_reads.rs`). Each plugin's server status and what it provides come from `plugin_runtime` (`PluginsInEffect.plugins`). The TypeScript API keeps `loadSnapshot` for opening `/api/stream` with `AUTOPILOT_STREAM=typescript` |
-| `GET /api/version`, `GET /api/chat/:surface/:id` | Still TypeScript: the version is the commit and start time the TypeScript process read when it started (after an update restarts that process it can name a different commit than this binary), and a chat page is the chat engine's projection (planning detail, agent threads, the supervisor, pending messages and turn state, per surface) |
+| `GET /api/version` | Still TypeScript: the version is the commit and start time the TypeScript process read when it started (after an update restarts that process it can name a different commit than this binary) |
+| Chat pages (`GET /api/chat/:surface/:id`), `chat.harness.select`, `chat.pending.update`, `chat.pending.remove` | Rust for the workstream and design pages and the three commands (but a steering update), held to recorded answers with their `/api/stream` hints (`tests/parity_chat.rs`; "The chat engine", above). The planning, breakout, canvas and supervisor pages are forwarded to the TypeScript route, which stays for them. Still TypeScript: `chat.send`, `stop`, `decide`, `pending.deliver` (they start or stop turns) |
 | Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke, `POST /api/access-grants/:id/credential`, `…/steps/:stepId/complete`) | Rust, held to recorded answers with their audit entries; finishing setup closes the run's "Verify setup" approvals and appends `approval.resolved` with the projection. The agent's access tools are Rust too (below). Still TypeScript: the verify step, identity and write decisions (`approval.resolve`), and the per-project inventory the run context snapshot reads |
 | Project MCPs and configuration values (`GET /api/projects/:id/mcps`; `project.mcp.save`, `remove`, `credential`, `oauth.disconnect`; `config.value.save`, `revoke`) | Rust, held to recorded answers with what each leaves in the credential store, the request ledger and the PM conversation. The `projects` hint and the `config.updated` chat row reach open clients through the stream bridge; a saved value also sends `ticket-access`, on which the planning service starts the tickets it unblocked. Still TypeScript: the OAuth sign-in (`project.mcp.oauth.start` and its callback), what a run is leased, and the PM's `save_mcp` proposal and configuration requests |
 | Announcing writes to `/api/stream` | The stream bridge ("Announcing writes", above) |

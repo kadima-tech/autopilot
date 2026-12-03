@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession, ChatWorkspace, ToolGrantId};
+use crate::chat::{ChatActivityMode, ChatOutputKind, ChatOutputSpec, ChatSession, ChatSpec, ChatSurface, ChatWorkspace, ToolGrantId};
 use crate::project_workflow::{ProjectWorkflow, ProjectWorkflowNode};
 use crate::prompt_parts::PromptPartId;
 
@@ -280,6 +280,27 @@ fn container_for_surface(surface: &str) -> Option<CatalogContainer> {
         .or_else(|| extra_containers().into_iter().find(|container| container.surface.as_deref() == Some(surface) || container.id == surface))
 }
 
+/// What a chat surface is, from its built-in container (`chatSpecFromContainer`, as `CHAT_SPECS`).
+pub fn chat_spec(surface: ChatSurface) -> &'static ChatSpec {
+    static SPECS: OnceLock<Vec<ChatSpec>> = OnceLock::new();
+    let specs = SPECS.get_or_init(|| {
+        let file: Value = serde_json::from_str(CATALOG_JSON).expect("node-containers.json parses");
+        let containers = file["containers"].as_array().map(Vec::as_slice).unwrap_or_default();
+        containers
+            .iter()
+            .filter(|container| container["surface"].is_string())
+            .map(|container| {
+                let spec: serde_json::Map<String, Value> = ["surface", "harness", "tools", "prompt", "widgets", "composer", "workspace", "session", "output", "activity"]
+                    .into_iter()
+                    .filter_map(|key| container.get(key).map(|value| (key.to_string(), value.clone())))
+                    .collect();
+                serde_json::from_value(Value::Object(spec)).expect("a built-in container is a chat spec")
+            })
+            .collect()
+    });
+    specs.iter().find(|spec| spec.surface == surface).expect("every chat surface has a built-in container")
+}
+
 /// The capability of the container `agent` names (`autopilot.discovery/agent`
 /// is `discovery`), built in or put in effect by a plugin.
 pub fn container_capability(agent: &str) -> Option<String> {
@@ -531,6 +552,18 @@ mod tests {
         let workstream = lease_fields("workstream").unwrap();
         assert!(workstream.tools.iter().any(|tool| tool.as_str() == "memory.propose"));
         assert_eq!(workstream.session, Some(crate::chat::ChatSession::HarnessResume));
+    }
+
+    #[test]
+    fn every_chat_surface_has_its_containers_spec() {
+        for surface in ChatSurface::WIRE {
+            let surface = ChatSurface::from_wire(surface).unwrap();
+            assert_eq!(chat_spec(surface).surface, surface);
+        }
+        let design = chat_spec(ChatSurface::Design);
+        assert!(design.composer.harness_picker && !design.composer.queue_while_running);
+        assert_eq!(design.output.as_ref().map(|output| output.file.as_str()), Some("design-artifact.json"));
+        assert!(!chat_spec(ChatSurface::Workstream).harness.allow_per_turn_override);
     }
 
     #[test]

@@ -5,11 +5,13 @@
 pub mod access_grant_store;
 pub mod access_grants;
 pub mod access_inventory;
+pub mod agent_threads;
 pub mod agent_tools;
 pub mod accounts;
 pub mod app_settings;
 pub mod approvals;
 pub mod attachments;
+pub mod chat;
 pub mod client_devices;
 pub mod commands;
 pub mod conductor;

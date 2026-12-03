@@ -31373,8 +31373,8 @@
         "tags": [
           "Commands, stream and snapshot"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/chat-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/chat.rs",
         "security": [
           {
             "operatorToken": []
