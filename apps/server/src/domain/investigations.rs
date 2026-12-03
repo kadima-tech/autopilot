@@ -338,26 +338,6 @@ Whenever something you need is out of reach (a computer or a file on it, a netwo
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relative_paths_resolve_where_the_target_points() {
-        let logs = vec!["/var/log/app/*.log".to_string()];
-        assert_eq!(target_cwd(Some("/srv".into()), &logs, None), Some("/srv".into()));
-        assert_eq!(target_cwd(None, &logs, Some("/data".into())), Some("/var/log/app".into()));
-        assert_eq!(target_cwd(None, &["app.log".to_string()], Some("/data".into())), Some("/data".into()));
-        assert_eq!(target_cwd(None, &[], None), None);
-    }
-
-    #[test]
-    fn behavior_and_level_names_are_the_stored_ones() {
-        assert_eq!(autopilot_contracts::investigate::InvestigationBehavior::Allow.as_str(), "allow");
-        assert_eq!(InvestigationRuleLevel::Computer.as_str(), "computer");
-    }
-}
-
 /// `Investigations.resolveApproval`: a target's approval records its reach;
 /// a command approved with "don't ask again" becomes the user's rule at that
 /// reach. Answers the rule it stored.
@@ -423,4 +403,24 @@ pub async fn resolve_approval(
     .await?;
     audit(db, "investigation.rule.add", "investigation_rule", &id, &format!("allow {prefix}"), actor, json!({ "reach": reach.as_str(), "from": approval_id })).await;
     Ok(Ok(Some(prefix)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_paths_resolve_where_the_target_points() {
+        let logs = vec!["/var/log/app/*.log".to_string()];
+        assert_eq!(target_cwd(Some("/srv".into()), &logs, None), Some("/srv".into()));
+        assert_eq!(target_cwd(None, &logs, Some("/data".into())), Some("/var/log/app".into()));
+        assert_eq!(target_cwd(None, &["app.log".to_string()], Some("/data".into())), Some("/data".into()));
+        assert_eq!(target_cwd(None, &[], None), None);
+    }
+
+    #[test]
+    fn behavior_and_level_names_are_the_stored_ones() {
+        assert_eq!(autopilot_contracts::investigate::InvestigationBehavior::Allow.as_str(), "allow");
+        assert_eq!(InvestigationRuleLevel::Computer.as_str(), "computer");
+    }
 }

@@ -152,7 +152,7 @@ mod tests {
         ];
         assert_eq!(
             branch_fix_message("feature", "", &runs, 1.0, 2.0),
-            "CI failed on this ticket's branch `feature` at `unknown` (automatic retry 1 of 2).\n\nFix the failure and push to the same branch so the pull request's checks run again. Do not force-push, do not skip or disable checks, and do not merge.\n\nFailing runs:\n- test (failure) https://ci/1\n- lint\n\nLogs:\n### test\nboom secret=[redacted]"
+            "CI failed on this ticket's branch `feature` at `unknown` (automatic retry 1 of 2).\nFix the failure and push to the same branch so the pull request's checks run again. Do not force-push, do not skip or disable checks, and do not merge.\nFailing runs:\n- test (failure) https://ci/1\n- lint\n\nLogs:\n### test\nboom secret=[redacted]"
         );
         assert!(branch_fix_message("b", "abc", &[], 2.0, 3.0).ends_with("No individual failing run was named."));
     }

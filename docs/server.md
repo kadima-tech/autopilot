@@ -672,7 +672,7 @@ counts, expires and recovers nothing.
   surface's messages (`DESIGN_ACCESS`); a credential this runtime cannot
   open leaves it queued with its `waiting` reason and a `turn.status` row;
   then `claim_turn` (a new epoch, a run token for tool approvals), the
-  billing and broker capability on the turn (`issue_turn_broker_capability`),
+  billing and broker capability on the turn (`credential_broker::bill_turn`),
   the reviewer's images, the grounding pack's screenshots
   (`design_grounding.rs`, `deliverDesignGrounding`), up to eight earlier
   images, the playbook and the scratch workspace. The server sends the frame,
