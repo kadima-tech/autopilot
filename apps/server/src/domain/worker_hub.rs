@@ -413,9 +413,7 @@ impl WorkerHub {
             return;
         }
         if let Some(design) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(design_agent::DESIGN)) {
-            if self.design_message(conn, &runtime_id, design.kind, &message).await {
-                self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
-            }
+            self.design_message(conn, &runtime_id, design.kind, message).await;
             return;
         }
         if let (Some(lease), Some(context)) = (&lease, self.runs.get()) {
@@ -464,25 +462,38 @@ impl WorkerHub {
     }
 
     /// A design turn's lease message (`design_agent`): heartbeats and events
-    /// are fenced and stored here; a completion is fenced here and true when
-    /// the TypeScript hub should record what it means for the review.
-    async fn design_message(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) -> bool {
-        let fenced = match kind {
-            LeaseMessageKind::Complete => design_agent::fence_completion(&self.db, runtime_id, message).await,
-            _ => design_agent::on_message(&self.db, runtime_id, message).await,
+    /// are fenced and stored before the worker's next frame is read; a
+    /// completion is recorded in a task of its own, then the TypeScript hub
+    /// frees the agent slot it counted (`released`) and dispatch runs.
+    async fn design_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let stale = |hub: &WorkerHub| {
+            let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+            hub.error(conn, &format!("stale lease epoch for run {run}"));
         };
-        match fenced {
-            Ok(true) => kind == LeaseMessageKind::Complete,
-            Ok(false) => {
-                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                self.error(conn, &format!("stale lease epoch for run {run}"));
-                false
+        if kind != LeaseMessageKind::Complete {
+            match design_agent::on_message(&self.db, runtime_id, &message).await {
+                Ok(true) => {}
+                Ok(false) => stale(self),
+                Err(err) => self.error(conn, &format!("{err:#}")),
             }
-            Err(err) => {
-                self.error(conn, &format!("{err:#}"));
-                false
-            }
+            return;
         }
+        let Some(data_dir) = self.runs.get().map(|context| context.data_dir.clone()) else { return };
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        tokio::spawn(async move {
+            match design_agent::complete(&hub.db, &data_dir, &runtime_id, &message).await {
+                Ok(Some(review_id)) => {
+                    hub.chat_turn_released(&runtime_id, design_agent::DESIGN, &review_id);
+                    hub.wake();
+                }
+                Ok(None) => {
+                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                    hub.error(conn, &format!("stale lease epoch for run {run}"));
+                }
+                Err(err) => hub.error(conn, &format!("{err:#}")),
+            }
+        });
     }
 
     /// End the design turns no worker can still be running after a restart; once this server grants them.

@@ -3,6 +3,7 @@ import { Investigations, type InvestigateHub } from "./investigate";
 import {
   createConfiguredScreenCapture,
   createDesignGroundingCollector,
+  ensureDesignGrounding,
   type DesignGroundingCollector,
 } from "./design-grounding";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2023,6 +2024,8 @@ export class CommandService {
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
       case "discovery.request":
         return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
+      case "design.grounding":
+        return ensureDesignGrounding(this.db, text("reviewId"), this.designStageExecution().grounding);
       default:
         throw new Error(`Unknown call: ${method}`);
     }

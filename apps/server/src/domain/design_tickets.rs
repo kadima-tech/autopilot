@@ -22,7 +22,7 @@ use crate::stream;
 
 #[path = "design_requests.rs"]
 mod requests;
-pub use requests::{clear_design_ticket, design_work_started, ensure_design_ticket, reenable_design_gate, request_design_ticket};
+pub use requests::{clear_design_ticket, design_work_started, ensure_design_ticket, normalize_design_context, reenable_design_gate, request_design_ticket};
 
 pub fn normalize_design_intent(value: Option<&Value>) -> &'static str {
     if value.and_then(Value::as_str) == Some("iteration") {
@@ -204,5 +204,95 @@ pub async fn skip_design_gate(db: &PgPool, input: &ProjectTaskSkipDesign, actor:
     stream::publish_hint(&mut tx, StreamHintKind::Projects).await?;
     tx.commit().await?;
     Ok(Ok(json!({ "taskId": input.task_id })))
+}
+
+/// `setDesignTicketStatus`: move a design ticket to `status`, last in that column.
+pub async fn set_design_ticket_status(conn: &mut sqlx::PgConnection, task_id: &str, status: &str) -> sqlx::Result<()> {
+    let Some(task) = sqlx::query("select kind, status from project_tasks where id = $1").bind(task_id).fetch_optional(&mut *conn).await? else {
+        return Ok(());
+    };
+    if task.try_get::<Option<String>, _>("kind")?.as_deref() != Some("design") || task.try_get::<Option<String>, _>("status")?.as_deref() == Some(status) {
+        return Ok(());
+    }
+    let sort_order = next_order(&mut *conn, status).await?;
+    sqlx::query("update project_tasks set status = $2, sort_order = $3, updated_at = now() where id = $1")
+        .bind(task_id)
+        .bind(status)
+        .bind(sort_order)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// The pinned spec a G3 handoff attaches to the implementation ticket.
+pub struct PinnedSpec<'a> {
+    pub id: &'a str,
+    pub version: i64,
+    pub title: &'a str,
+    pub mode: &'a str,
+}
+
+/// `attachPinnedSpecToImplementation`: the review's implementation ticket
+/// (created once when the review predates the link) gets the pinned spec.
+pub async fn attach_pinned_spec_to_implementation(conn: &mut sqlx::PgConnection, review: &Map<String, Value>, spec: &PinnedSpec<'_>) -> sqlx::Result<String> {
+    let review_id = js_text(review.get("id"));
+    let mut target: Option<Map<String, Value>> = None;
+    if let Some(id) = js::to_string(review.get("design_for_task_id")) {
+        target = sqlx::query("select * from project_tasks where id = $1").bind(&id).fetch_optional(&mut *conn).await?.as_ref().map(node_row);
+    }
+    if target.is_none() {
+        if let Some(id) = js::to_string(review.get("project_task_id")) {
+            let candidate = sqlx::query("select * from project_tasks where id = $1").bind(&id).fetch_optional(&mut *conn).await?.as_ref().map(node_row);
+            target = candidate.filter(|candidate| ticket_kind(candidate) != "design");
+        }
+    }
+    let target = match target {
+        Some(target) => target,
+        None => {
+            let id = new_id("ptask");
+            let sort_order = next_order(&mut *conn, "backlog").await?;
+            sqlx::query(
+                "insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, needs_design)
+                 values ($1,$2,$3,$4,'backlog',$5,'feature',true)",
+            )
+            .bind(&id)
+            .bind(js_text(review.get("project_id")))
+            .bind(js::truncate(&format!("Implement design: {}", js_text(review.get("title"))), 300))
+            .bind(format!("Implementation of the pinned design spec from design review `{review_id}`."))
+            .bind(sort_order)
+            .execute(&mut *conn)
+            .await?;
+            sqlx::query("select * from project_tasks where id = $1").bind(&id).fetch_one(&mut *conn).await.map(|row| node_row(&row))?
+        }
+    };
+    let target_id = js_text(target.get("id"));
+    let marker = format!("<!-- design-spec:{review_id}:{} -->", spec.id);
+    let note = [
+        "## Pinned design spec".to_string(),
+        String::new(),
+        marker.clone(),
+        format!("The approved **{}** (version {}, {}) is attached to this ticket from design review `{review_id}`.", spec.title, spec.version, spec.mode),
+        String::new(),
+        "Open the design ticket to read the pinned artifact. A later draft cannot replace this version.".into(),
+    ]
+    .join("\n");
+    let current = js::to_string(target.get("objective")).unwrap_or_default();
+    let objective = if current.contains(&marker) {
+        current
+    } else if js::trim(&current).is_empty() {
+        note
+    } else {
+        format!("{}\n\n{note}", js::trim(&current))
+    };
+    sqlx::query(
+        "update project_tasks set needs_design = true, design_spec_version_id = $2, design_spec_review_id = $3, objective = $4, updated_at = now() where id = $1",
+    )
+    .bind(&target_id)
+    .bind(spec.id)
+    .bind(&review_id)
+    .bind(&objective)
+    .execute(&mut *conn)
+    .await?;
+    Ok(target_id)
 }
 

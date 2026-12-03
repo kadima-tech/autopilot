@@ -611,11 +611,41 @@ counts, expires and recovers nothing.
   renews it); the agent stream is stored in the design chat and
   `run.progress` sets the turn's progress. A stale fence gets `stale lease
   epoch for run …`.
-- **The completion** is fenced here, then forwarded over the link as the
-  worker's frame: what it means for the review (the questions it asks, the
-  artifact `runDesignStage` validates and records, the Directions stage that
-  follows a Critique) is still `DesignAgentService.handle`, since
-  `runDesignStage` is the one stage engine every design command also uses.
+- **The completion** is handled here (`design_agent::complete`) and nothing
+  is forwarded: the fence locks the turn's row until the turn is finished;
+  the questions a turn stopped on (`design_artifact_errors.rs`, the port of
+  `parseHarnessQuestions` with zod's issues read back into the same
+  sentences) finish it waiting for answers; an artifact is repaired,
+  validated and recorded by the stage engine (`design_stage.rs`, the port of
+  `runDesignStage`) as a `harness-v2` version with its prototype link and
+  grounding (`attach_grounding_to_artifact`); a Critique that needs no gate
+  queues the Directions turn. Then `released` with `surface: "design"`
+  frees the TypeScript hub's agent slot and dispatch runs.
+- **The stage engine** (`design_stage.rs`) is the one every design command
+  uses: the locks, the mode and pack checks, the design surface's
+  `resolveHarness` (`harness_resolver::resolve_design_harness`, over the
+  harnesses qualified for the mode and pack that have an account) and the
+  account check, then either the queued turn (`DesignAgentService.enqueue`:
+  the turn and the reviewer's message in one write, its objective the
+  prompt, the output contract (`design_artifact_contract.rs`) and the
+  context JSON byte for byte, versions keeping the key order Postgres
+  returns their artifacts in), a recorded artifact, or a spec compiled here
+  for a picked design (`design_artifacts.rs`, which also compiles the
+  handoff a pinned spec becomes). Collecting a grounding pack (the
+  repository inventory and screenshots taken through the worker hub) is
+  still TypeScript: a stage that would collect one asks the TypeScript API
+  over the link (`call` with `design.grounding`, `ensureDesignGrounding`
+  with its collector), which stores it on the review; a review that already
+  has a usable pack, and a stage without a collector, are handled here.
+- **The design commands** run here (`design_commands.rs`):
+  `design.ticket.start` (and the board's start of a design ticket),
+  `design.review.start`, `design.stage.run`, `design.prototype.run`,
+  `design.message.send` and `chat.send` on a design review (the engine's
+  request-key claim, then the design handler's reply), `design.design.pick`
+  and `design.gate.decide` (G3 pins the spec, attaches it to the
+  implementation ticket and hands it off). `chat.decide`'s gate and pick
+  widgets are still TypeScript and run the TypeScript commands, which write
+  the same rows.
 - **Expiry** fails a turn whose lease ran out (`released` with `surface:
   "design"` frees the TypeScript counter and announces the chat); **at boot**
   every running design turn is failed, as the TypeScript `recover` did.
@@ -628,7 +658,12 @@ TypeScript hub, the Rust hub with the TypeScript source and the Rust source
 under both stream values, and requires the same frames and rows: the grant
 with its images and grounding, heartbeats and events, a stale and a forged
 fence, a completion recording a question, a stopped turn, an expired lease, a
-failed completion and turns refused at the grant.
+failed completion, turns refused at the grant, a completion recording an
+HTML spec with its prototype link, a Critique continued by a Directions turn
+(leased at once, its objective compared in full) and an artifact refused for
+its format. `tests/parity_design_runs.rs` holds the design commands to the
+TypeScript commands' recorded answers with the versions, gates, turns,
+tickets and transcript rows each leaves (`design-runs`).
 
 ### The lease table
 
@@ -757,10 +792,10 @@ In the TypeScript API's memory, and so the reason most of it has not moved:
    completions over the worker link, and counts its slots from `chat_turns`
    itself instead of asking `dispatch-state`. Workstream runs already have
    their lease table in Postgres; their grant and completion move with "Runs"
-   (below). Design's grant, events, fence, expiry, recovery, slot count and
-   `chat.stop` are Rust with both switches ("A design turn's lifecycle"); its
-   completion's bookkeeping (`runDesignStage`) and `chat.send`, which queues
-   the next stage through the same `runDesignStage`, are what is left.
+   (below). Design is Rust with both switches ("A design turn's
+   lifecycle"): its grant, events, completion, fence, expiry, recovery, slot
+   count, `chat.stop`, `chat.send` and every design command; what is left is
+   collecting a grounding pack and `chat.decide`'s design widgets.
 4. **The engine's writes for that surface**: `chat.send`, `chat.stop`,
    `chat.decide`, `chat.pending.deliver`, a steering `chat.pending.update`,
    the request-key claim (`chat_requests`), per-chat serialised delivery (a
@@ -785,14 +820,15 @@ move with that service, not with the engine.
 | `chat.pending.update` | Rust for an edit or a switch to queue. Forwarded when `mode` is `steer` (`commands::runs_here`): it stops the running turn and delivers the message, both in-memory turns |
 | `chat.pending.remove` | Rust: a row and the chat hint |
 | `chat.pending.deliver` | TypeScript: delivering starts the next turn (`deliverNext` → the handler's `enqueue`) |
-| `chat.send` | TypeScript: it starts a turn (or queues and steers), runs the supervisor agent, and claims the request key around that |
+| `chat.send` | Rust on a design review with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` (`design_commands::send_from_chat`). Otherwise TypeScript: it starts a turn (or queues and steers), runs the supervisor agent, and claims the request key around that |
 | `chat.stop` | Rust on a design review with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` (`design_agent::stop`). Otherwise TypeScript: it cancels the in-memory turn (`cancelPlanningRun`, `cancelTurn`, the supervisor agent) or runs `run.cancel` / the steering interrupt |
 | `chat.decide` | TypeScript: each widget runs a TypeScript service (`approval.resolve`, `planning.applyAction`/`dismiss`/`decideRefinement`, `design.gate.decide`, `design.design.pick`) |
 
 With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`,
 `chat.send`, `chat.stop`, `chat.pending.deliver` and a steering
 `chat.pending.update` on a planning, breakout or canvas chat are Rust
-(below); `chat.decide` stays TypeScript there too.
+(below), and so are `chat.send` and `chat.stop` on a design review ("A
+design turn's lifecycle"); `chat.decide` stays TypeScript there too.
 
 ### Planning, breakout and canvas turns in Rust
 
@@ -1152,9 +1188,8 @@ with either switch at `typescript` these are forwarded and nothing changes):
   run), the tracker's automatic-start setting and claim (`tracker.forTask`,
   then `tracker.call` `parseConfig`, `autoStart` and `claim` with `db` and
   `notify`), `tasks::create_task`, the `project_task.started` event and the
-  card's last start. Starts run one at a time. A design ticket's start still
-  queues its turn through the TypeScript `design.ticket.start` (the design
-  turn source).
+  card's last start. Starts run one at a time. A design ticket's start
+  queues its turn here (`design_commands::start_design_ticket`).
 - **The commands** (`hosted_commands::BOARD_START_COMMANDS`):
   `projectTask.update` (with `ensure_design_ticket` and
   `clear_design_ticket` on a design ticket's edits) and `reorder`
@@ -1171,9 +1206,9 @@ with either switch at `typescript` these are forwarded and nothing changes):
   commands and starts (`commands.execute`, `tasks.start`; `board_start::execute_command`
   runs a command here when it is ported, else in the TypeScript API).
 - **Calls back into the TypeScript API** go over the hub's link as `call`
-  (`CommandService.serverCall`): an unported command (`design.ticket.start`,
-  `approval.resolve`, `workstream.message`) and `discovery.request` for a
-  blocked verdict. Archiving the discovery workstream after a decision is
+  (`CommandService.serverCall`): an unported command (`approval.resolve`,
+  `workstream.message`), `discovery.request` for a blocked verdict, and
+  `design.grounding` for a design stage's grounding pack. Archiving the discovery workstream after a decision is
   `workstream_lifecycle::archive`, and a run's repository switch or
   investigation hand-off (`run_completion.rs`) starts its ticket through this
   start; the `start-project-task` link request is gone.
@@ -1198,10 +1233,9 @@ fence, a failed completion the discovery plugin records on the ticket, and an
 expiry.
 
 Still TypeScript: Engineering's `ci.failed` handler (`handleBranchFailed`,
-the CI responder's wording and redaction), the design turn the design start
-queues, cancelling a node turn (`cancelTurn`), and the starts that run in
-process there (planning's delegations and access grants, the MCP endpoint,
-voice).
+the CI responder's wording and redaction), cancelling a node turn
+(`cancelTurn`), and the starts that run in process there (planning's
+delegations and access grants, the MCP endpoint, voice).
 
 The lease grant is built here with `AUTOPILOT_PLUGIN_HOST=rust` and the Rust
 hub ("A workstream run's lifecycle with the plugin host"); the run's events
@@ -1300,7 +1334,7 @@ until the hub moves.
 | Credential broker (`GET /api/broker/settings`; `POST /api/broker/vault-key`, `…/accounts`, `…/accounts/:id/reconnect`, `revoke`, `billing-evidence`) | Rust, held to recorded answers with their audit entries. A connect, reconnect or revoke pushes the vault to connected workers (directly, or through the stream bridge's `push-vault` to the TypeScript hub). `POST /api/broker/mint` is Rust too (`domain/credential_broker/mint.rs`, `tests/parity_leftovers.rs` with the vendor's endpoint stubbed): the capability against its lease, chat turn or node turn, the runtime's approval and the account generation; the cache; the vendor refresh under the durable refresh lease (`broker_refresh_leases`, one owner id per process), with the `in_flight` attempt that turns a crash into a reconnect. Still TypeScript: billing resolution for grants, and `mintUsageToken` (a runtime reading its allowance over its socket, in the hub), which keeps its copy of the refresh path; the refresh lease keeps the two processes from spending one lineage at once |
 | Harnesses (`GET /api/harnesses`; `harness.profile.create`, `update`, `delete`) | Rust, held to recorded answers. The TypeScript API keeps its own `listHarnessViews` and profile reader for planning, run pausing and choosing an account; importing a profile from a config folder (`harness.profile.import`) reads that machine's files and stays TypeScript |
 | Design capabilities (`GET /api/design/capabilities`) | Rust, held to recorded answers. The TypeScript API keeps `loadDesignCapabilities` for starting and running reviews |
-| Design reviews (`GET /api/design/reviews`, `…/:id`; `design.count.set`, `design.direction.decide`) | Rust, held to recorded answers (`tests/parity_design.rs`). Each read first runs the legacy design-review migration (`design_tickets::ensure_legacy_design_reviews_migrated`). The TypeScript API keeps `loadDesignReviewView` for the commands that still run there and the design chat. Design turns themselves (grant, events, expiry, slots, `chat.stop`) are Rust with both switches ("A design turn's lifecycle"). Still TypeScript: `design.ticket.start`, `design.review.start`, `design.stage.run`, `design.prototype.run` and `design.message.send` (they queue design turns through `runDesignStage`, which also records a completion's artifact), `design.design.pick` (it runs the spec stage) and `design.gate.decide` (it captures grounding, compiles the handoff and queues the next stage) |
+| Design reviews (`GET /api/design/reviews`, `…/:id`; `design.count.set`, `design.direction.decide`) | Rust, held to recorded answers (`tests/parity_design.rs`). Each read first runs the legacy design-review migration (`design_tickets::ensure_legacy_design_reviews_migrated`). The TypeScript API keeps `loadDesignReviewView` for the commands that still run there and the design chat. Design turns (grant, events, completion, expiry, slots, `chat.stop`, `chat.send`) and the commands that run stages (`design.ticket.start`, `design.review.start`, `design.stage.run`, `design.prototype.run`, `design.message.send`, `design.design.pick`, `design.gate.decide`) are Rust with both switches ("A design turn's lifecycle", `tests/parity_design_turns.rs`, `tests/parity_design_runs.rs`); TypeScript otherwise. Collecting a grounding pack is asked of the TypeScript API over the link |
 | Workstream events (`GET /api/workstreams/:id/events`) | Rust, held to recorded answers |
 | Workstream reads (`GET /api/workstreams`, `…/:id`), attachments (`GET /api/attachments/:id`) and the stored debug reads (`GET /api/debug/leases`, `…/runs/:id`, `…/projection/:id`) | Rust, held to recorded answers (`tests/parity_workstreams.rs`). The TypeScript API keeps `listWorkstreamViews`/`loadWorkstreamView` for the snapshot, planning, the supervisor and voice. `…/task-snapshot` is Rust too (`tests/parity_board.rs`); capturing a snapshot stays with the run start. Still TypeScript: the watching bar (`…/investigations/watches`, `POST /api/investigations/watches/:id/stop`): a watch is an entry in the TypeScript `Investigations` memory holding the request it sent over the worker hub and the output lines that arrived, and stopping one asks the hub to stop that request, so the watches move with the investigation tool and the requests that wait on a worker. `GET /api/debug/memory` (the TypeScript process's Node heap and its event-bus listeners) was removed: nothing read it, and it described only the child process |
 | Importing from Conductor (`GET /api/import/conductor`, `project.importConductor`, `project.syncConductor`, and the sync at start) | Rust only (`domain/conductor.rs`, `routes/conductor.rs`). Conductor's SQLite catalog is read with `rusqlite` (bundled SQLite), read-only and with `immutable=1` when its journal cannot be shared; the columns are discovered as before. The sync that adopts each open workspace with its history, chat and images (`store::append_workstream_at`, which keeps each message's time, and the attachments module) runs when this server starts, after the TypeScript API applied the schema; the TypeScript API no longer runs it. `tests/parity_conductor.rs` builds a catalog with the columns the reader looks for and holds the status, both commands, their refusals and skips, and the sync at a restart to the TypeScript answers, with the rows each leaves |

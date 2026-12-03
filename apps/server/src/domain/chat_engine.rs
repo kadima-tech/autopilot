@@ -3,7 +3,8 @@
 //! breakout and canvas. Port of `ChatEngine.send`, `stop`, `deliverNext`,
 //! `turnEnded`, `updatePending` (a steer), `deliverPending` and
 //! `resumePending` (`apps/api/src/domain/chat/engine.ts`) with the planning
-//! handler (`handlers/planning.ts`).
+//! handler (`handlers/planning.ts`). A design review's `send` runs here too,
+//! with the design handler's reply (`design_commands::send_from_chat`).
 //!
 //! One delivery at a time per chat: the TypeScript engine chained promises
 //! by chat in its memory; here a delivery holds a Postgres advisory lock on
@@ -35,6 +36,7 @@ use crate::domain::worker_hub::WorkerHub;
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
 const STOPPED: &str = "Stopped by user";
 const BUSY: &str = "The PM is still responding. Wait or stop this turn before sending another message.";
+const DESIGN_BUSY: &str = "Wait for the design agent to finish before sending another message.";
 const PENDING_WAIT: Duration = Duration::from_secs(10);
 /// A pending request older than this was abandoned by a crashed process.
 const PENDING_STALE_MS: f64 = 120_000.0;
@@ -54,7 +56,8 @@ pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bo
         "chat.pending.update" => crate::domain::chat::update_steers(payload),
         _ => false,
     };
-    engine && owns(hub, surface)
+    let design_send = kind == "chat.send" && surface == "design" && hub.is_some_and(|hub| hub.run_context().is_some());
+    engine && owns(hub, surface) || design_send
 }
 
 fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
@@ -147,7 +150,10 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
         if let Some(prior) = claim_request(db, surface, id, key).await? {
             return Ok(duplicate(prior));
         }
-        let existing: Option<String> = sqlx::query_scalar("select id from chat_turns where conversation_id = $1 and request_key = $2").bind(id).bind(key).fetch_optional(db).await?;
+        let existing: Option<String> = match surface {
+            ChatSurface::Design => None,
+            _ => sqlx::query_scalar("select id from chat_turns where conversation_id = $1 and request_key = $2").bind(id).bind(key).fetch_optional(db).await?,
+        };
         if let Some(turn) = existing {
             let result = json!({ "turnId": turn });
             finish_request(db, surface, id, key, &result).await?;
@@ -158,7 +164,14 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
     let sent = async {
         let active = turn_store::active_turn(db, surface.as_str(), id).await?;
         if active.is_some() && !spec.composer.queue_while_running {
-            return Err(chat_error(StatusCode::CONFLICT, BUSY));
+            return Err(chat_error(StatusCode::CONFLICT, if surface == ChatSurface::Design { DESIGN_BUSY } else { BUSY }));
+        }
+        if surface == ChatSurface::Design {
+            let data_dir = &hub.run_context().ok_or_else(|| anyhow::anyhow!("The design turns are not this server's"))?.data_dir;
+            let choice = (input.adapter.as_deref(), input.model.as_deref().filter(|model| !model.is_empty()), input.profile_id.as_deref());
+            return crate::domain::design_commands::send_from_chat(hub, data_dir, id, &input.text, &input.attachments, choice)
+                .await?
+                .map_err(|error| chat_error(StatusCode::BAD_REQUEST, &error));
         }
         send_pending(hub, surface, id, input, active.is_some()).await
     };

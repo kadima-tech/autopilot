@@ -326,9 +326,9 @@ export class WorkerHub {
   }
 
   /**
-   * The Rust server also grants design turns, takes their events, counts
-   * their slots and expires them (`AUTOPILOT_PLUGIN_HOST=rust`); a fenced
-   * completion still reaches this hub. Set before `recover`.
+   * The Rust server also grants design turns, takes their events and
+   * completions, counts their slots and expires them
+   * (`AUTOPILOT_PLUGIN_HOST=rust`). Set before `recover`.
    */
   useServerDesignTurns() {
     if (this.design) this.design.serverOwnsTurns = true;

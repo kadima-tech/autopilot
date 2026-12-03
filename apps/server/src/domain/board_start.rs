@@ -10,11 +10,11 @@
 //! gates, the agent slots of the connected computers (`dispatch::capacity_refusal`),
 //! the tracker's automatic-start setting and claim (`tracker.call` on the
 //! plugin host), and `tasks::create_task`. A design ticket's start queues its
-//! design turn through the TypeScript `design.ticket.start`, since the design
-//! turn source still runs there. Starts run one at a time, as `serializeBoardStart`.
+//! design turn here (`design_commands::start_design_ticket`). Starts run one
+//! at a time, as `serializeBoardStart`.
 
 use anyhow::{anyhow, Result};
-use autopilot_contracts::commands::{parse_command, TaskCreate};
+use autopilot_contracts::commands::{parse_command, DesignTicketStart, TaskCreate};
 use autopilot_contracts::domain::Risk;
 use autopilot_contracts::js;
 use autopilot_contracts::planning::PlanningAutonomy;
@@ -306,9 +306,10 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         if let Some(full) = capacity_refusal(reach).await? {
             return attempt.refuse(reach, full).await;
         }
-        let started = typescript_command(reach, "design.ticket.start", json!({ "taskId": task_id }), actor).await?;
-        if started["ok"] != Value::Bool(true) {
-            let error = js::to_string(started.get("error")).filter(|error| !error.is_empty()).unwrap_or_else(|| "The design ticket could not be started.".into());
+        let hub = reach.hub.ok_or_else(|| anyhow!("The worker hub is not running"))?;
+        let design = crate::domain::design_commands::Design::of(hub, reach.data_dir);
+        let input = DesignTicketStart { task_id: task_id.to_string(), harness: None, notes: String::new() };
+        if let Err(error) = crate::domain::design_commands::start_design_ticket(&design, &input).await? {
             return attempt.refuse(reach, error).await;
         }
         let outcome = Outcome {
