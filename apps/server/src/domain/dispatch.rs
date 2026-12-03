@@ -3,12 +3,13 @@
 //! queued run. Port of `WorkerHub.dispatch`, `claimFairly` and the candidate
 //! selection of `WorkstreamTurnSource.claimNext`.
 //!
-//! The grant itself is still built by the TypeScript hub, which this asks
-//! over the link (`grant`): a lease is built from some thirty TypeScript
-//! modules, including forge plugin code. A slot counts the connection's
-//! active `leases` rows plus the planning, design, node and supervisor turns
-//! the TypeScript sources hold in memory, which the TypeScript hub reports at
-//! the start of every pass (`dispatch-state`). See "Dispatch" in `docs/server.md`.
+//! With `AUTOPILOT_PLUGIN_HOST=rust` workstream runs and design turns are
+//! granted here (`workstream_grant.rs`, `design_agent.rs`); the other
+//! sources' grants are built by the TypeScript hub, which this asks over the
+//! link (`grant`). A slot counts the connection's active `leases` rows, its
+//! running design turns when they are granted here, and the turns the
+//! TypeScript sources hold in memory, which the TypeScript hub reports at the
+//! start of every pass (`dispatch-state`). See "Dispatch" in `docs/server.md`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +18,9 @@ use autopilot_contracts::computers::agents_per_computer;
 use serde_json::{json, Value};
 use sqlx::Row;
 
+use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
 use crate::domain::runtime_capabilities::offered_capabilities;
+use crate::domain::turn_store::running_per_runtime;
 use crate::domain::worker_hub::{Answered, WorkerHub};
 use crate::domain::workstream_grant::{self, ClaimOptions};
 
@@ -94,6 +97,11 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
     .await?
     .into_iter()
     .collect();
+    let turns_here: HashMap<String, i64> = if hub.run_context().is_some() {
+        running_per_runtime(db, &[DESIGN]).await?.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
     let deployment_default = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
 
     let mut slots: Vec<Slot> = connections
@@ -104,7 +112,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
             let offered = offered_capabilities(&capabilities);
             Slot {
                 max: agents_per_computer(setting.map(Value::from).as_ref(), Some(&capabilities), deployment_default.as_ref()),
-                active: leases.get(&runtime_id).copied().unwrap_or(0) + turns,
+                active: leases.get(&runtime_id).copied().unwrap_or(0) + turns + turns_here.get(&runtime_id).copied().unwrap_or(0),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
                 git: mode == "git",
@@ -133,6 +141,10 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
             match claim_fairly(hub, slot, &fleet).await {
                 Some(lease) => {
                     hub.send_text(slot.conn, lease.to_string());
+                    if lease["purpose"] == DESIGN && hub.run_context().is_some() {
+                        hub.leased(&slot.runtime_id, lease["workstreamId"].as_str().unwrap_or_default());
+                        design_agent::announce_lease(db, &lease).await?;
+                    }
                     slot.active += 1;
                     granted = true;
                     progress = true;
@@ -153,7 +165,11 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
     for offset in 0..sources.len() {
         let index = (cursor + offset) % sources.len();
         let source = &sources[index];
-        let claimed = if source == WORKSTREAM { claim_workstream(hub, slot, fleet).await } else { grant(hub, slot, fleet, source, None).await };
+        let claimed = match (source.as_str(), hub.run_context()) {
+            (WORKSTREAM, _) => claim_workstream(hub, slot, fleet).await,
+            (DESIGN, Some(context)) => claim_design(hub, slot, context).await,
+            _ => grant(hub, slot, fleet, source, None).await,
+        };
         match claimed {
             Ok(Some(lease)) => {
                 hub.set_cursor((index + 1) % sources.len());
@@ -203,6 +219,16 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
         }
     }
     Ok(None)
+}
+
+/// A design turn granted here, put the way this connection reaches the workspace.
+async fn claim_design(hub: &WorkerHub, slot: &Slot, context: &crate::domain::worker_hub::RunContext) -> Result<Option<Value>> {
+    let lease_context = DesignLeaseContext { data_dir: &context.data_dir, public_url: &context.public_url };
+    let mut lease = design_agent::lease(hub.db(), &lease_context, &slot.runtime_id, &slot.adapters).await?;
+    if let (Some(lease), true) = (&mut lease, slot.git) {
+        lease["workspace"]["transport"] = json!("git");
+    }
+    Ok(lease)
 }
 
 /// Ask the TypeScript hub to lease one turn to this connection: the frame to send, or none.

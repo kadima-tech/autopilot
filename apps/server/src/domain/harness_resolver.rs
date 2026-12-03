@@ -269,9 +269,60 @@ pub struct HarnessAccount {
     pub sandbox_requested: bool,
 }
 
+/// What a surface says when its account check refuses (the account half of `HarnessMessages`).
+pub struct AccessMessages {
+    pub not_allowed: fn(&str) -> String,
+    pub account_missing: fn(&str, bool) -> String,
+    pub account_mismatch: fn(&str, &str, bool) -> String,
+    /// Refuses an account that asks for an OpenShell sandbox; `None` allows it.
+    pub open_shell_refused: Option<&'static str>,
+}
+
+pub const WORKSTREAM_ACCESS: AccessMessages = AccessMessages {
+    not_allowed: |adapter| {
+        format!("\"{adapter}\" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness.")
+    },
+    account_missing: |adapter, explicit| {
+        if explicit {
+            "Unknown harness profile".into()
+        } else {
+            format!("The account this project assigns to \"{adapter}\" no longer exists. Choose another account in the project's Harnesses tab.")
+        }
+    },
+    account_mismatch: |adapter, harness, explicit| {
+        if explicit {
+            format!("Profile belongs to \"{harness}\" but this task routes to \"{adapter}\"")
+        } else {
+            format!("The account this project assigns to \"{adapter}\" belongs to \"{harness}\". Update the project's Harnesses tab.")
+        }
+    },
+    open_shell_refused: None,
+};
+
+const DESIGN_ACCOUNT_ERROR: &str = "The project's design harness account is missing or belongs to another harness.";
+
+pub const DESIGN_ACCESS: AccessMessages = AccessMessages {
+    not_allowed: |_| "This design harness is no longer allowed by the project.".into(),
+    account_missing: |_, _| DESIGN_ACCOUNT_ERROR.into(),
+    account_mismatch: |_, _, _| DESIGN_ACCOUNT_ERROR.into(),
+    open_shell_refused: Some("Design stages require a native harness account. Choose a native account in project Harnesses settings."),
+};
+
 /// `resolveHarnessAccount` for the workstream surface: an explicit profile,
 /// then the project's account for the harness, then its first configured one.
 pub async fn resolve_harness_account(
+    db: &PgPool,
+    adapter: &str,
+    explicit_profile_id: Option<&str>,
+    project_profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<HarnessAccount, String>> {
+    resolve_harness_account_for(&WORKSTREAM_ACCESS, db, adapter, explicit_profile_id, project_profile_id, accounts).await
+}
+
+/// `resolveHarnessAccount` with a surface's messages.
+pub async fn resolve_harness_account_for(
+    messages: &AccessMessages,
     db: &PgPool,
     adapter: &str,
     explicit_profile_id: Option<&str>,
@@ -290,25 +341,19 @@ pub async fn resolve_harness_account(
         return Ok(Err(account_required(adapter)));
     };
     let Some(profile) = load_profile(db, &profile_id).await? else {
-        return Ok(Err(if explicit {
-            "Unknown harness profile".into()
-        } else {
-            format!("The account this project assigns to \"{adapter}\" no longer exists. Choose another account in the project's Harnesses tab.")
-        }));
+        return Ok(Err((messages.account_missing)(adapter, explicit)));
     };
     if profile.harness_id != adapter {
-        let harness = &profile.harness_id;
-        return Ok(Err(if explicit {
-            format!("Profile belongs to \"{harness}\" but this task routes to \"{adapter}\"")
-        } else {
-            format!("The account this project assigns to \"{adapter}\" belongs to \"{harness}\". Update the project's Harnesses tab.")
-        }));
+        return Ok(Err((messages.account_mismatch)(adapter, &profile.harness_id, explicit)));
     }
     if adapter != "scripted" && !configured.contains(&profile_id) {
         return Ok(Err(account_not_configured(adapter)));
     }
     let openshell = profile.settings.get("openshell");
     let sandbox_requested = openshell == Some(&Value::Bool(true)) || js::to_string(openshell).as_deref() == Some("true");
+    if let (true, Some(refused)) = (sandbox_requested, messages.open_shell_refused) {
+        return Ok(Err(refused.into()));
+    }
     Ok(Ok(HarnessAccount { profile_id: Some(profile_id), sandbox_requested }))
 }
 
@@ -321,16 +366,26 @@ pub async fn check_harness_access(
     profile_id: Option<&str>,
     accounts: &HarnessAccounts,
 ) -> sqlx::Result<Result<HarnessAccount, String>> {
+    check_harness_access_for(&WORKSTREAM_ACCESS, db, policy, adapter, profile_id, accounts).await
+}
+
+/// `checkHarnessAccess` with a surface's messages.
+pub async fn check_harness_access_for(
+    messages: &AccessMessages,
+    db: &PgPool,
+    policy: &ProjectHarnessPolicy,
+    adapter: &str,
+    profile_id: Option<&str>,
+    accounts: &HarnessAccounts,
+) -> sqlx::Result<Result<HarnessAccount, String>> {
     if !project_allows_harness(policy, adapter) {
-        return Ok(Err(format!(
-            "\"{adapter}\" is no longer assigned to this project. Assign it in the project's Harnesses tab, or send a follow-up to run on an assigned harness."
-        )));
+        return Ok(Err((messages.not_allowed)(adapter)));
     }
     let explicit = profile_id.is_some() && profile_id != project_harness_account(policy, adapter);
     if explicit {
-        resolve_harness_account(db, adapter, profile_id, None, accounts).await
+        resolve_harness_account_for(messages, db, adapter, profile_id, None, accounts).await
     } else {
-        resolve_harness_account(db, adapter, None, profile_id, accounts).await
+        resolve_harness_account_for(messages, db, adapter, None, profile_id, accounts).await
     }
 }
 

@@ -7,11 +7,17 @@ import type { EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, Le
 export class DesignTurnSource implements TurnSource {
   readonly surface = "design" as const;
   readonly handles = ["design"] as const;
+  /**
+   * The Rust server grants, counts, expires and recovers these turns
+   * (`apps/server/src/domain/design_agent.rs`); a completion it fenced is
+   * still finished here.
+   */
+  serverOwnsTurns = false;
 
   constructor(private db: Db, private design: DesignAgentService) {}
 
-  activeTotal() { return this.design.activeCount; }
-  activeForRuntime(runtimeId: string) { return this.design.activeForRuntime(runtimeId); }
+  activeTotal() { return this.serverOwnsTurns ? 0 : this.design.activeCount; }
+  activeForRuntime(runtimeId: string) { return this.serverOwnsTurns ? 0 : this.design.activeForRuntime(runtimeId); }
 
   claimNext(runtimeId: string, adapters: string[]): Promise<LeaseGrant | null> {
     return this.design.lease(runtimeId, adapters);
@@ -32,11 +38,12 @@ export class DesignTurnSource implements TurnSource {
     return turn ? { surface: "design", id: turn.chat_id } : null;
   }
 
-  expire(): Promise<EndedTurn[]> {
-    return this.design.expireTurns();
+  async expire(): Promise<EndedTurn[]> {
+    return this.serverOwnsTurns ? [] : this.design.expireTurns();
   }
 
   async recover() {
+    if (this.serverOwnsTurns) return 0;
     const running = await this.db.one<{ n: number }>(`select count(*)::int as n from chat_turns where status = 'running' and surface = 'design'`);
     await this.design.recover();
     return Number(running?.n ?? 0);

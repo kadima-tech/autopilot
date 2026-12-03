@@ -10,7 +10,7 @@
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::CommandInput;
 use autopilot_contracts::configuration::ConfigurationRequestView;
-use autopilot_contracts::stream::{cancel_run, ticket_access, StreamHintKind};
+use autopilot_contracts::stream::{cancel_run as stream_cancel_run, ticket_access, StreamHintKind};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
@@ -158,8 +158,13 @@ async fn run_workstream(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<Opt
 /// bridge's `cancel-run`, whichever side holds the socket: it alone knows
 /// whether a steering stop asked the worker to keep its work.
 pub async fn cancel_run_command(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Value> {
+    Ok(if cancel_run(db, run_id, actor_id, "cancelled by user").await? { json!({ "ok": true }) } else { refused("Unknown run") })
+}
+
+/// [`cancel_run_command`] with the reason the cancellation records; false for an unknown run.
+pub async fn cancel_run(db: &PgPool, run_id: &str, actor_id: &str, reason: &str) -> anyhow::Result<bool> {
     let mut tx = db.begin().await?;
-    let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(refused("Unknown run")) };
+    let Some(workstream_id) = run_workstream(&mut tx, run_id).await? else { return Ok(false) };
     lock_workstream(&mut tx, &workstream_id).await?;
     let cancelling: Option<String> =
         sqlx::query_scalar("update runs set finished_at = now() where id = $1 and status not in ('completed','failed','cancelled') returning id")
@@ -167,11 +172,11 @@ pub async fn cancel_run_command(db: &PgPool, run_id: &str, actor_id: &str) -> an
             .fetch_optional(&mut *tx)
             .await?;
     if cancelling.is_some() {
-        append_workstream(&mut tx, &workstream_id, &[("run.cancelled", json!({ "runId": run_id, "reason": "cancelled by user" }))], actor_id).await?;
+        append_workstream(&mut tx, &workstream_id, &[("run.cancelled", json!({ "runId": run_id, "reason": reason }))], actor_id).await?;
     }
-    stream::publish(&mut tx, &cancel_run(run_id)).await?;
+    stream::publish(&mut tx, &stream_cancel_run(run_id)).await?;
     tx.commit().await?;
-    Ok(json!({ "ok": true }))
+    Ok(true)
 }
 
 /// `messageRun`: a message for a run, recorded on its workstream.

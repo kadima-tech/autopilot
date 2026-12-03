@@ -47,18 +47,6 @@ async fn jev_stub() -> u16 {
     port
 }
 
-/// `gh` and `glab` that know no account, first on the `PATH`.
-fn failing_clis(dir: &Path) -> String {
-    for name in ["gh", "glab"] {
-        let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
-    }
-    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
-}
-
 fn records_here(host: &str) -> bool {
     let wanted = |group: &str| match mode(group) {
         Mode::Verify => true,
@@ -85,7 +73,7 @@ async fn start_answers_as_recorded(host: &str) {
     let Some(database) = Database::open().await else { return };
     let jev = jev_stub().await;
     let bin = tempfile::tempdir().unwrap();
-    let path = failing_clis(bin.path());
+    let path = support::failing_clis(bin.path());
     let jev_url = format!("http://127.0.0.1:{jev}/v1/systemone");
     let server = start_with(
         &database.data_dir(),

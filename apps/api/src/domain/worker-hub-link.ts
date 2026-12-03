@@ -51,29 +51,33 @@ export interface HubLinkEvents {
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
   closed(socket: LinkSocket): void;
-  /** The server expired a workstream lease this runtime held. */
-  released(runtimeId: string, workstreamId: string): void;
+  /** The server expired a lease this runtime held: a workstream run's, or a design turn's (`surface`). */
+  released(runtimeId: string, workstreamId: string, surface: "workstream" | "design"): void;
   /** What the server's dispatcher needs of this hub for each connection it holds. */
   dispatchState(): Promise<DispatchState[]>;
   /** The server's dispatcher chose this runtime and source (for a workstream, the run): the lease frame to send, or null. */
   grant(request: GrantRequest): Promise<Record<string, unknown> | null>;
-  /** The server granted a workstream run's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
+  /** The server granted a workstream run's or design turn's lease itself (`AUTOPILOT_PLUGIN_HOST=rust`): count the slot. */
   leased(runtimeId: string, workstreamId: string): void;
-  /** The server took a workstream run's events and fenced its completion: finish it here (`completeRun`). */
-  completeRun(request: LinkedCompletion): Promise<void>;
+  /** The server ended a design turn this runtime held (`chat.stop`): free its slot. */
+  freed(runtimeId: string): void;
+  /**
+   * The server finished a workstream run whose ticket starts again from it
+   * (a repository switch or an investigation's hand-off): start the ticket
+   * through the board's start path, which stays here.
+   */
+  startProjectTask(request: ProjectTaskStartRequest): Promise<unknown>;
   /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
   prepareWorkstream(workstreamId: string): void;
 }
 
-export interface LinkedCompletion {
-  runtimeId: string;
-  workstreamId: string;
-  runId: string;
-  status: "completed" | "failed" | "cancelled";
-  summary: string;
-  error?: string | null;
-  usage?: Record<string, unknown> | null;
-  report: Record<string, unknown>;
+export interface ProjectTaskStartRequest {
+  taskId: string;
+  actorId: string;
+  trigger: string;
+  repoId?: string;
+  objective?: string;
+  replacesWorker?: boolean;
 }
 
 export interface DispatchState {
@@ -159,6 +163,7 @@ export class HubLink {
         runtimeId?: string;
         workstreamId?: string;
         remoteUrl?: string | null;
+        surface?: string;
       };
       try {
         frame = JSON.parse(String(raw));
@@ -178,15 +183,16 @@ export class HubLink {
         this.answer(frame.type, frame.id, async () => ({ env: await forgeGitEnv(frame.remoteUrl ?? null) }));
         return;
       }
-      if (frame.type === "complete-run") {
-        this.answer(frame.type, frame.id, async () => {
-          await this.events.completeRun(frame as unknown as LinkedCompletion);
-          return {};
-        });
+      if (frame.type === "start-project-task") {
+        this.answer(frame.type, frame.id, async () => ({ outcome: await this.events.startProjectTask(frame as unknown as ProjectTaskStartRequest) }));
         return;
       }
       if (frame.type === "leased") {
         this.events.leased(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        return;
+      }
+      if (frame.type === "freed") {
+        this.events.freed(String(frame.runtimeId ?? ""));
         return;
       }
       if (frame.type === "prepare-workstream") {
@@ -194,7 +200,7 @@ export class HubLink {
         return;
       }
       if (frame.type === "released") {
-        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""));
+        this.events.released(String(frame.runtimeId ?? ""), String(frame.workstreamId ?? ""), frame.surface === "design" ? "design" : "workstream");
         return;
       }
       if (frame.type === "connected") {

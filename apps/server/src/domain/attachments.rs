@@ -288,6 +288,55 @@ pub async fn run_input_attachment_ids(db: &PgPool, task_id: &str) -> sqlx::Resul
     Ok(earlier)
 }
 
+fn attachment_ref(value: &Value) -> Option<Value> {
+    use autopilot_contracts::schema::Contract;
+    autopilot_contracts::attachments::AttachmentRef::schema().parse(value).ok()
+}
+
+/// `attachmentRefsForTurn`: the images a turn's user message recorded.
+pub async fn attachment_refs_for_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let attachments: Option<Option<Value>> = sqlx::query_scalar(
+        "select payload->'attachments' from events
+          where chat_surface = $1 and chat_id = $2 and turn_id = $3 and type = 'user.message'
+          order by seq desc limit 1",
+    )
+    .bind(surface)
+    .bind(chat_id)
+    .bind(turn_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(match attachments.flatten() {
+        Some(Value::Array(items)) => items.iter().filter_map(attachment_ref).collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// `attachmentRefsBeforeTurn`: the images sent in a chat's other turns, oldest first, each once.
+pub async fn attachment_refs_before_turn(db: &PgPool, surface: &str, chat_id: &str, turn_id: &str) -> sqlx::Result<Vec<Value>> {
+    let rows: Vec<Option<Value>> = sqlx::query_scalar(
+        "select payload->'attachments' from events
+          where chat_surface = $1 and chat_id = $2 and turn_id <> $3 and type = 'user.message'
+          order by seq asc",
+    )
+    .bind(surface)
+    .bind(chat_id)
+    .bind(turn_id)
+    .fetch_all(db)
+    .await?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(rows
+        .into_iter()
+        .flatten()
+        .filter_map(|value| match value {
+            Value::Array(items) => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|value| attachment_ref(&value))
+        .filter(|reference| seen.insert(reference["id"].as_str().unwrap_or_default().to_string()))
+        .collect())
+}
+
 /// `attachmentPayloads`: what a lease hands its worker, as base64; an unreadable one is left out.
 pub async fn attachment_payloads(db: &PgPool, data_dir: &Path, ids: &[String]) -> sqlx::Result<Vec<Value>> {
     let mut payloads = Vec::new();

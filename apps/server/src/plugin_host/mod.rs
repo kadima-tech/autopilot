@@ -135,6 +135,9 @@ pub struct Forge {
     /// Whether its CI names a repository's default target (`ci.defaultTarget`).
     #[serde(default)]
     pub ci_default_target: bool,
+    /// What it calls a change request ("merge request"); "pull request" when unset.
+    #[serde(default)]
+    pub change_noun: Option<String>,
     /// Whether it reads deployments, releases and tags (`RepoProvider.deployments`).
     #[serde(default)]
     pub deployments: bool,
@@ -858,6 +861,11 @@ impl PluginHost {
     /// `method` (a dotted path: `ci.runs`) on a forge in effect.
     pub async fn forge_call(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
         self.trusted_call("forge.call", json!({ "forge": forge, "method": method, "args": args })).await
+    }
+
+    /// [`Self::forge_call`] with the built-in host's database added to the first argument, an options object.
+    pub async fn forge_call_with_db(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
+        self.trusted_call("forge.call", json!({ "forge": forge, "method": method, "args": args, "db": true })).await
     }
 
     /// Tell the CI plugin a workstream's branch CI newly read as failed (`setBranchCiFailedListener`).

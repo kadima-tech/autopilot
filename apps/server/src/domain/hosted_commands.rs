@@ -30,6 +30,17 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineUpdate",
 ];
 
+/// Whether this server runs one request with the plugin host: one of
+/// [`COMMANDS`], or a command on a chat whose turns are granted here (the
+/// design chat's `chat.stop`, with this server's hub owning its runs).
+pub fn runs_here(kind: &str, payload: Option<&Value>, hub: Option<&WorkerHub>) -> bool {
+    if COMMANDS.contains(&kind) {
+        return true;
+    }
+    let owns_turns = hub.is_some_and(|hub| hub.run_context().is_some());
+    owns_turns && kind == "chat.stop" && payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str) == Some("design")
+}
+
 /// What these commands reach besides the database.
 pub struct Reach<'a> {
     pub db: &'a PgPool,
@@ -68,6 +79,10 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
         CommandInput::ForgeRepositoryCreate(input) => answer(project_repositories::create_forge_repository(reach, input).await?),
         CommandInput::TaskCreate(input) => answer(tasks::create_task(reach, input, actor_id).await?),
         CommandInput::TaskRetry(input) => answer(tasks::retry_task(reach.db, &input.run_id, actor_id).await?),
+        CommandInput::ChatStop(input) => match reach.hub {
+            Some(hub) => answer(crate::domain::design_agent::stop(reach.db, hub, &input.r#ref.id).await?),
+            None => refused("This control plane does not hold the workers' connections"),
+        },
         other => answer(board_commands::execute(reach, other).await?),
     })
 }

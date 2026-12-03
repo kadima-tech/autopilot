@@ -2696,6 +2696,12 @@ export const MIGRATIONS: string[] = [
  expires_at timestamptz not null,
  created_at timestamptz not null default now()
 );`,
+  // A run a steering message stopped: its completion keeps the partial work
+  // (commands.ts → completeRun, or the Rust server's run_completion.rs).
+  `create table if not exists run_steering_interrupts (
+ run_id text primary key references runs(id) on delete cascade,
+ created_at timestamptz not null default now()
+);`,
   // The Verify step running for a workstream (checkout-provisioning.ts); the
   // Rust server answers verify-status from it.
   `create table if not exists verify_activity (
