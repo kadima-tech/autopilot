@@ -35,8 +35,6 @@ use anyhow::Result;
 use autopilot_contracts::commands::CommandInput;
 use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_env};
 use autopilot_contracts::harnesses::{harness_definitions_problem, HarnessDefinition};
-use autopilot_contracts::views::ForgeInEffect;
-use indexmap::IndexMap;
 use autopilot_contracts::stream::{plugins_changed, StreamHintKind};
 use autopilot_contracts::tools::ToolRole;
 use autopilot_contracts::workspace::{
@@ -734,13 +732,6 @@ impl PluginHost {
         self.trusted_call("ci.branchFailed", json!({ "workstreamId": workstream_id })).await.map(|_| ())
     }
 
-    /// `tracker.method(...args)` on a tracker in effect. With `db` the call
-    /// gets the built-in host's database first, as the drivers that read
-    /// their connection (`ticketImages`, `claim`) take it.
-    pub async fn tracker_call(&self, provider: &str, method: &str, args: Vec<Value>, db: bool) -> Result<Value, CallError> {
-        self.trusted_call("tracker.call", json!({ "provider": provider, "method": method, "args": args, "db": db })).await
-    }
-
     /// Whether `forge` is in effect and offers a repository catalog (`getProvider(id)?.repositories`).
     pub fn creates_repositories(&self, forge: &str) -> bool {
         self.forges().iter().any(|entry| entry.id == forge && entry.repositories)
@@ -849,21 +840,6 @@ impl PluginHost {
             .collect();
         let id = crate::domain::providers::provider_for_remote(&described, Some(remote_url), None);
         forges.into_iter().find(|forge| forge.id == id).map(|forge| (forge.id, forge.label))
-    }
-
-    /// `forgeGitEnv`, never failing: what git needs to reach `remote_url`, from
-    /// the forge that owns it; nothing for the local mirror, a forge without
-    /// `gitEnv`, or a call that failed.
-    pub async fn forge_git_env(&self, remote_url: &str) -> IndexMap<String, String> {
-        let Some((forge, _)) = self.forge_for_remote(remote_url) else { return IndexMap::new() };
-        let answer = self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await;
-        answer
-            .ok()
-            .and_then(|env| env.as_object().cloned())
-            .into_iter()
-            .flatten()
-            .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
-            .collect()
     }
 
     /// Where to forward a request one of the built-in plugins' routes serves,

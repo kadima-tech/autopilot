@@ -9,6 +9,7 @@
 //! The TypeScript cases stay for the callers that start work in process
 //! (planning delegations, the MCP endpoint, follow-ups and continues).
 
+use crate::plugin_host::TrackerCall;
 use autopilot_contracts::commands::TaskCreate;
 use autopilot_contracts::harness::empty_harness_model_catalog;
 use autopilot_contracts::harnesses::harness_fallback_order;
@@ -238,7 +239,7 @@ async fn ticket_images(reach: &Reach<'_>, ticket: &Map<String, Value>, objective
         return Vec::new();
     }
     let markdown = format!("{objective}\n\n{}", text(ticket, "objective"));
-    let Ok(Value::Array(images)) = reach.host.tracker_call(&provider, "ticketImages", vec![Value::Object(ticket.clone()), json!(markdown)], true).await else {
+    let Ok(Value::Array(images)) = reach.host.tracker_call(&provider, "ticketImages", vec![Value::Object(ticket.clone()), json!(markdown)], TrackerCall { db: true, notify: false }).await else {
         return Vec::new();
     };
     images
@@ -257,7 +258,7 @@ async fn work_link(reach: &Reach<'_>, ticket: &Map<String, Value>, title: &str, 
     if provider.is_empty() {
         return None;
     }
-    let link = reach.host.tracker_call(&provider, "workLink", vec![Value::Object(ticket.clone()), json!(title), json!(workstream_id)], false).await.ok()?;
+    let link = reach.host.tracker_call(&provider, "workLink", vec![Value::Object(ticket.clone()), json!(title), json!(workstream_id)], TrackerCall::default()).await.ok()?;
     let link = link.as_object()?;
     Some((js::to_string(link.get("branch")).unwrap_or_default(), js::to_string(link.get("externalId").filter(|id| !id.is_null())), provider))
 }
