@@ -5,6 +5,7 @@ mod access_grants;
 mod agent_tools;
 mod attachments;
 mod broker;
+mod chat;
 mod client_devices;
 mod commands;
 mod debug;
@@ -47,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .merge(agent_tools::routes())
         .merge(attachments::routes())
         .merge(broker::routes())
+        .merge(chat::routes())
         .merge(client_devices::routes())
         .merge(commands::routes())
         .merge(debug::routes())

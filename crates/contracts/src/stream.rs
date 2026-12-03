@@ -77,6 +77,11 @@ pub fn hint(kind: StreamHintKind, fields: Map<String, Value>) -> Value {
     Value::Object(message)
 }
 
+/// `{ kind: "chat", surface, id }`: one chat changed without a new row (`ChatEngine.changed`).
+pub fn chat_hint(surface: &str, id: &str) -> Value {
+    json!({ "kind": "chat", "surface": surface, "id": id })
+}
+
 /// What the worker hub does about one runtime after this server decided about it.
 #[contract(rename_all = "kebab-case")]
 pub enum RuntimeControlAction {
@@ -190,7 +195,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
                 return Some(BridgedMessage::ChatRow(seq));
             }
             let (surface, id) = (text(message, "surface")?, text(message, "id")?);
-            Some(BridgedMessage::Publish(json!({ "kind": "chat", "surface": surface, "id": id })))
+            Some(BridgedMessage::Publish(chat_hint(surface, id)))
         }
         Some(kind) if STREAM_HINT_KINDS.contains(&kind) => Some(BridgedMessage::Publish(value.clone())),
         _ => None,

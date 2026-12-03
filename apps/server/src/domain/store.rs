@@ -1,12 +1,12 @@
 //! The event log. Port of `EventStore.append` (with its projection),
-//! `appendChat`, `forWorkstreamPage` and the stream's readers in
+//! `appendChat`, `forWorkstreamPage`, `readChat` and the stream's readers in
 //! `apps/api/src/domain/store.ts`.
 //! Every row is announced through the stream bridge in the transaction that
 //! stored it; the TypeScript API reads it back and publishes what its own bus
 //! would have.
 
 use anyhow::{anyhow, Result};
-use autopilot_contracts::chat::ChatSurface;
+use autopilot_contracts::chat::{ChatEventRow, ChatSurface};
 use autopilot_contracts::events::{cap_event_payload, cap_stored_event, event_payload_schema, StoredEvent};
 use autopilot_contracts::stream::{self, chat_pointer, event_pointer, workstream_pointer};
 use serde_json::{json, Map, Value};
@@ -163,6 +163,101 @@ fn chat_stored_event(row: &PgRow) -> sqlx::Result<Value> {
         "actorId": row.try_get::<Option<String>, _>("actor_id")?,
         "createdAt": iso(row.try_get("created_at")?),
     }))
+}
+
+fn chat_row(row: &PgRow) -> sqlx::Result<ChatEventRow> {
+    let kind: String = row.try_get("type")?;
+    let payload = match row.try_get::<Option<Value>, _>("payload")? {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    Ok(ChatEventRow {
+        seq: row.try_get("seq")?,
+        payload: cap_event_payload(&kind, &payload),
+        kind,
+        created_at: iso(row.try_get("created_at")?),
+        turn_id: row.try_get("turn_id")?,
+    })
+}
+
+/// One page of a chat, oldest first, ending just before `before` (or at the
+/// newest), and whether older rows remain (`readChat`). With `align`, a page
+/// whose oldest row is one of those activity types grows back to the start
+/// of its burst, so one burst is never split across pages.
+pub async fn read_chat(
+    db: &PgPool,
+    surface: ChatSurface,
+    chat_id: &str,
+    before: Option<i64>,
+    limit: i64,
+    align: &[&str],
+) -> sqlx::Result<(Vec<ChatEventRow>, bool)> {
+    let limit = limit.clamp(1, 2000);
+    let rows = sqlx::query(&format!(
+        "select {CHAT_COLUMNS} from events
+          where chat_surface = $1 and chat_id = $2 and ($3::bigint is null or seq < $3)
+          order by seq desc limit $4"
+    ))
+    .bind(surface.as_str())
+    .bind(chat_id)
+    .bind(before)
+    .bind(limit + 1)
+    .fetch_all(db)
+    .await?;
+    let mut has_more = rows.len() as i64 > limit;
+    let mut page = rows.iter().take(limit as usize).map(chat_row).collect::<sqlx::Result<Vec<_>>>()?;
+    page.reverse();
+    if let Some(oldest) = page.first().filter(|row| align.contains(&row.kind.as_str())) {
+        let (mut burst, older) = activity_burst_start(db, surface, chat_id, oldest.seq, align).await?;
+        burst.append(&mut page);
+        page = burst;
+        has_more = older;
+    }
+    Ok((page, has_more))
+}
+
+/// The rows of the activity burst that ends just before `before`, oldest
+/// first, and whether a row older than the burst remains.
+async fn activity_burst_start(
+    db: &PgPool,
+    surface: ChatSurface,
+    chat_id: &str,
+    before: i64,
+    activity: &[&str],
+) -> sqlx::Result<(Vec<ChatEventRow>, bool)> {
+    const CHUNK: usize = 500;
+    let mut events = Vec::new();
+    let mut cursor = before;
+    loop {
+        let rows = sqlx::query(&format!(
+            "select {CHAT_COLUMNS} from events where chat_surface = $1 and chat_id = $2 and seq < $3 order by seq desc limit $4"
+        ))
+        .bind(surface.as_str())
+        .bind(chat_id)
+        .bind(cursor)
+        .bind(CHUNK as i64 + 1)
+        .fetch_all(db)
+        .await?
+        .iter()
+        .map(chat_row)
+        .collect::<sqlx::Result<Vec<_>>>()?;
+        let burst = rows.iter().take_while(|row| activity.contains(&row.kind.as_str())).count();
+        if burst < rows.len() {
+            events.extend(rows.into_iter().take(burst));
+            events.reverse();
+            return Ok((events, true));
+        }
+        let last = rows.last().map(|row| row.seq);
+        let ended = rows.len() <= CHUNK;
+        events.extend(rows);
+        match last {
+            Some(seq) if !ended => cursor = seq,
+            _ => {
+                events.reverse();
+                return Ok((events, false));
+            }
+        }
+    }
 }
 
 /// A stored workstream row as `/api/stream` sends it; `None` when `seq` is no workstream row.

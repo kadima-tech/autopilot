@@ -38,6 +38,15 @@ pub struct ChatRef {
     pub id: String,
 }
 
+/// The query of `GET /api/chat/:surface/:id`: the page of rows before `before` (a seq), at most `limit`.
+#[contract]
+pub struct ChatPageQuery {
+    #[contract(coerce, positive)]
+    pub before: Option<i64>,
+    #[contract(coerce, min = 1, max = 1000, default = 200)]
+    pub limit: i64,
+}
+
 #[contract]
 pub enum ToolGrantId {
     #[contract(rename = "pr.open")]
