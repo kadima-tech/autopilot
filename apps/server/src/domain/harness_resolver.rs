@@ -482,7 +482,6 @@ pub async fn check_planning_access(
     Ok(Ok((account.profile_id, profile)))
 }
 
-/// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.
 /* The design surface (`HARNESS_SPECS.design`): its candidates are the harnesses qualified for the review's mode and pack. */
 
 /// A harness qualified for a design stage, with an account configured.
@@ -554,6 +553,7 @@ pub fn resolve_design_harness(
     }
 }
 
+/// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.
 pub fn queued_without_account(adapter: &str) -> String {
     format!("This run was queued without an account for \"{adapter}\". Send it again to run on a configured account.")
 }
