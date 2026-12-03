@@ -335,9 +335,9 @@ mod tests {
         let mut decoder = Utf8Stream::default();
         let bytes = "é·".as_bytes();
         assert_eq!(decoder.write(&bytes[..1]), "");
-        assert_eq!(decoder.write(&bytes[1..3]), "é");
+        assert_eq!(decoder.write(&bytes[1..2]), "é");
         assert_eq!(decoder.write(&[0xff, b'a']), "\u{FFFD}a");
-        assert_eq!(decoder.write(&bytes[3..4]), "");
+        assert_eq!(decoder.write(&bytes[2..3]), "");
         assert_eq!(decoder.end(), "\u{FFFD}");
     }
 
