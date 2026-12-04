@@ -103,18 +103,21 @@ async fn without_the_typescript_api_the_server_boots_alone_and_names_what_it_can
     let (status, projects) = server.call(Side::Rust, "GET", "/api/projects", None).await;
     assert_eq!((status, projects), (200, json!({ "projects": [] })));
 
-    let (status, refused) = server.call(Side::Rust, "GET", "/api/voice/turns", None).await;
+    // Whatever this server has no route for would be forwarded.
+    let (status, refused) = server.call(Side::Rust, "POST", "/api/not-served-here", None).await;
     assert_eq!(status, 501);
     assert_eq!(
         refused,
-        json!({ "ok": false, "error": "GET /api/voice/turns is served by the TypeScript API, which this control plane does not run (AUTOPILOT_LEGACY=off)" })
+        json!({ "ok": false, "error": "POST /api/not-served-here is served by the TypeScript API, which this control plane does not run (AUTOPILOT_LEGACY=off)" })
     );
 
     let mut worker = Worker::connect(&server).await;
     worker.hello("inc_alone").await;
     let ok = worker.until(Some("hello.ok")).await;
     assert_eq!(ok["heartbeatMs"], json!(5000));
-    assert!(ok.get("workspaceProbe").is_none(), "{ok}");
+    // This server writes its own workspace probe, so a worker can still show it shares the disk.
+    let probe = ok["workspaceProbe"].as_str().unwrap_or_else(|| panic!("a workspace probe in {ok}"));
+    assert_eq!(std::path::Path::new(probe), data_dir.join("install-id"));
 
     drop(server);
     database.close().await;

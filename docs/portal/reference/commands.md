@@ -4,7 +4,7 @@
 
 Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
 
-104 command types, 49 of them served by Rust.
+104 command types, 53 of them served by Rust.
 
 | Group | Commands |
 | --- | --- |
@@ -215,7 +215,7 @@ Served by the TypeScript API.
 
 ### harness.profile.import
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1293,7 +1293,7 @@ Capture a note from anywhere, with no project required.
 
 The command returns the accepted `pending` record immediately; routing happens in the background. An inline `#project` token is optional and is interpreted by the server, never by a picker.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1304,7 +1304,7 @@ Served by the TypeScript API.
 
 Answer an ambiguous/unknown route by choosing the destination yourself.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1315,7 +1315,7 @@ Served by the TypeScript API.
 
 Re-run the router for a capture whose processing failed.
 
-Served by the TypeScript API.
+Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

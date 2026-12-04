@@ -21,6 +21,11 @@ use support::{start_with, Database, Server, Side, TOKEN};
 const RUST: &str = "rust";
 const TS: &str = "typescript";
 
+/// Who answers a diff that needs the forge plugin: the plugin host that runs it.
+fn forge_owner() -> &'static str {
+    if std::env::var("AUTOPILOT_PLUGIN_HOST").as_deref() == Ok("rust") { RUST } else { TS }
+}
+
 /// What `ensureMirrorConfig` leaves, so the mirror is answered without a write.
 fn configure_mirror(mirror: &Path) {
     git(mirror, &["config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
@@ -254,7 +259,7 @@ async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> 
         ("ws_merged_nofork", RUST),
         ("ws_unready", RUST),
         ("ws_norepo", RUST),
-        ("ws_forge", TS),
+        ("ws_forge", forge_owner()),
         ("ws_home", RUST),
         ("ws_external", RUST),
         ("ws_external_nobase", RUST),
@@ -281,7 +286,7 @@ async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> 
         ("run_badbase", RUST),
         ("run_nullbase", RUST),
         ("run_norepo", RUST),
-        ("run_forge", TS),
+        ("run_forge", forge_owner()),
         ("run_unknown", RUST),
     ] {
         steps.read(&format!("/api/runs/{id}/diff"), owner).await;
@@ -387,8 +392,8 @@ async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Pat
 
     for (path, token, owner) in [
         ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-valid"), RUST),
-        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-unknown"), TS),
-        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", None, TS),
+        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-unknown"), RUST),
+        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", None, RUST),
         ("/api/git/repo_m.git/HEAD", Some("tok-valid"), RUST),
         ("/api/git/repo_m.git/info/refs", Some("tok-valid"), RUST),
         ("/api/git/.hidden.git/info/refs?service=git-upload-pack", Some("tok-valid"), RUST),

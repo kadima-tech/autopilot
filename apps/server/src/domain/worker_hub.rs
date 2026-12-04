@@ -1387,7 +1387,7 @@ impl WorkerHub {
         }
         let conns: Vec<u64> = {
             let state = self.state();
-            state.live.values().filter(|live| live.approved && live.mode.as_deref() == Some("git")).map(|live| live.conn).collect()
+            state.live.values().filter(|live| live.approved && live.mode == Some("git")).map(|live| live.conn).collect()
         };
         for conn in conns {
             self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
