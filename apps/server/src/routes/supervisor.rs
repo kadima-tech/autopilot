@@ -53,12 +53,12 @@ fn delivery_failure(err: &anyhow::Error) -> Response {
 }
 
 /// The body as `req.body` read it: `null` when there is none.
-async fn body_of(request: Request) -> Result<Value, Response> {
-    let bytes = to_bytes(request.into_body(), BODY_LIMIT).await.map_err(|err| crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &err.to_string()))?;
+async fn body_of(request: Request) -> Result<Value, Box<Response>> {
+    let bytes = to_bytes(request.into_body(), BODY_LIMIT).await.map_err(|err| Box::new(crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &err.to_string())))?;
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Value::Null);
     }
-    serde_json::from_slice(&bytes).map_err(|err| crate::http::error(StatusCode::BAD_REQUEST, &format!("Body is not valid JSON: {err}")))
+    serde_json::from_slice(&bytes).map_err(|err| Box::new(crate::http::error(StatusCode::BAD_REQUEST, &format!("Body is not valid JSON: {err}"))))
 }
 
 fn invalid(message: &str) -> anyhow::Error {
@@ -103,7 +103,7 @@ async fn supervise(State(state): State<AppState>, request: Request) -> Response 
     let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
     match body_of(request).await {
         Ok(body) => answered(send_to_head_of_product(&hub, &body).await),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
@@ -112,7 +112,7 @@ async fn speak(State(state): State<AppState>, request: Request) -> Response {
     let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
     match body_of(request).await {
         Ok(body) => answered(send_to_voice(&hub, &body).await),
-        Err(response) => response,
+        Err(response) => *response,
     }
 }
 
