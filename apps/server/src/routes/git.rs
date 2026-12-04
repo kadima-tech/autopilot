@@ -1,19 +1,20 @@
 //! `/api/git/<repoId>.git/...`, git's smart HTTP for `git` transport workers
 //! (`domain/git_http.rs`). Outside the operator-token check
-//! (`auth::is_public_route`): each request is authorised by its lease token.
-//! A token that is neither a workstream lease's nor a checkout lease's, and
-//! every request while this git has no `http-backend`, is answered by the
-//! TypeScript API.
+//! (`auth::is_public_route`): each request is authorised by its lease token,
+//! a workstream lease's or a checkout lease's; any other is refused with 401,
+//! as `GitHttpBackend.handle` did. Without an `http-backend` the TypeScript
+//! API registered no such route, so it is answered as a route that does not
+//! exist.
 
 use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 
 use crate::domain::checkout_provisioning::authorize_checkout_lease;
 use crate::domain::git_http::{authorize_workstream, find_http_backend, hooks_dir, presented_token, repo_id_of, serve, service_for, text, GitGrant, GitRequest, GitService};
-use crate::proxy;
+use crate::http::route_not_found;
 use crate::state::AppState;
 
 async fn authorize(state: &AppState, token: &str, repo_id: &str) -> sqlx::Result<Option<GitGrant>> {
@@ -24,7 +25,7 @@ async fn authorize(state: &AppState, token: &str, repo_id: &str) -> sqlx::Result
 }
 
 async fn git(State(state): State<AppState>, Path((repo, rest)): Path<(String, String)>, request: Request) -> Response {
-    let Some(backend) = find_http_backend().await else { return proxy::forward(State(state), request).await };
+    let Some(backend) = find_http_backend().await else { return route_not_found(&request) };
     let method = request.method().as_str().to_string();
     let query = request.uri().query().unwrap_or("").to_string();
     let (Some(repo_id), Some(service)) = (repo_id_of(&repo), service_for(&method, &rest, &query)) else {
@@ -37,7 +38,10 @@ async fn git(State(state): State<AppState>, Path((repo, rest)): Path<(String, St
         },
         None => None,
     };
-    let Some(grant) = grant else { return proxy::forward(State(state), request).await };
+    let Some(grant) = grant else {
+        let challenge = [(header::WWW_AUTHENTICATE, "Basic realm=\"autopilot\""), (header::CONTENT_TYPE, "text/plain")];
+        return (StatusCode::UNAUTHORIZED, challenge, "A current lease token for this repository is required.\n").into_response();
+    };
     if grant.read_only && service == GitService::ReceivePack {
         return text(StatusCode::FORBIDDEN, "This lease may only fetch.\n");
     }

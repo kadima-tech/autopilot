@@ -2,12 +2,13 @@
 //! `apps/api/src/routes.ts`, including the mirror writes a read makes first
 //! (`repo_manager::Mirrors`).
 //!
-//! The TypeScript handlers stay for what needs the forge plugin, and such a
-//! request is forwarded: a `forge` workstream (the forge's comparison), a
-//! linked change request's own diff, and a fetch or clone from a forge's
-//! remote while the TypeScript API is not linked to lend its credential. A
-//! mirror write made before the forward is one the TypeScript handler would
-//! repeat as a no-op.
+//! What needs the forge plugin (a `forge` workstream's comparison, a linked
+//! change request's own diff) is read through the plugin host's `forge.call`
+//! with `AUTOPILOT_PLUGIN_HOST=rust`; otherwise such a request is forwarded to
+//! the TypeScript handler, as is a fetch or clone from a forge's remote while
+//! the TypeScript API is not linked to lend its credential. A mirror write
+//! made before the forward is one the TypeScript handler would repeat as a
+//! no-op.
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,7 @@ use crate::domain::repo_manager::{
     DiffResult, Mirrors, NumstatEntry, WriteError, GIT_NETWORK_TIMEOUT_MS,
 };
 use crate::domain::worker_hub::WorkerHub;
+use crate::plugin_host::{PluginHost, Provider};
 
 pub enum DiffAnswer {
     Json(StatusCode, Value),
@@ -114,6 +116,104 @@ async fn mirror_payload(repo: &Path, base: &str, head: &str, base_json: Value, h
     Ok(read_payload(diff, numstat, commits, base_json, head_json))
 }
 
+/// `comparisonDiff`: a forge's comparison as a diff answer.
+fn comparison_diff(label: &str, comparison: &Value, base: &str, head: &str) -> Value {
+    let files = comparison["files"].as_array().cloned().unwrap_or_default();
+    let sum = |key: &str| files.iter().map(|file| file[key].as_i64().unwrap_or(0)).sum::<i64>();
+    let numstat: Vec<Value> = files.iter().map(|file| json!({ "path": file["path"], "additions": file["additions"], "deletions": file["deletions"] })).collect();
+    let mut diff = json!({
+        "patch": comparison["patch"], "files": files.len(), "additions": sum("additions"), "deletions": sum("deletions"), "numstat": numstat,
+        "commits": comparison["commits"], "base": base, "head": head, "compareUrl": comparison["url"],
+    });
+    if autopilot_contracts::js::truthy(comparison.get("truncated")) {
+        diff["truncated"] = json!(true);
+        let url = autopilot_contracts::js::to_string(comparison.get("url")).unwrap_or_else(|| "undefined".into());
+        diff["note"] = json!(format!("{label} returned only part of this change ({} files). See all of it at {url}", files.len()));
+    }
+    diff
+}
+
+fn provider(host: &PluginHost, ws: &PgRow, repo: &PgRow) -> Provider {
+    let explicit = truthy(ws, "pr_provider").or_else(|| truthy(repo, "provider"));
+    host.provider_for_remote(truthy(repo, "remote_url").as_deref(), explicit.as_deref())
+}
+
+/// `readChangeRequestDiff`: a linked change request's own diff, which still
+/// answers after a merge, when the forge may have deleted the branch; the
+/// forge's label with it, or why it cannot be read.
+async fn read_change_request_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow) -> Result<(Value, String), String> {
+    let remote = truthy(repo, "remote_url");
+    let pr_number = ws.try_get::<Option<i32>, _>("pr_number").ok().flatten().map(f64::from);
+    let number = autopilot_contracts::change_request::change_request_number(pr_number, truthy(ws, "pr_url").as_deref()).or_else(|| {
+        crate::domain::views::parse_stored_change(ws.try_get::<Option<Value>, _>("pr_status").ok().flatten()).and_then(|change| change.get("number").and_then(Value::as_i64))
+    });
+    let (Some(remote), Some(number)) = (remote, number) else { return Err("This workstream has no linked change request.".into()) };
+    let provider = provider(host, ws, repo);
+    let label = provider.label().to_string();
+    let Provider::Forge(forge) = &provider else { return Err(format!("{label} cannot read a change request's diff.")) };
+    let noun = forge.change_noun.clone().unwrap_or_else(|| "change request".into());
+    match host.forge_call(&forge.id, "changeRequestDiff", json!([remote, number])).await {
+        Ok(mut comparison) => {
+            if let Some(url) = truthy(ws, "pr_url") {
+                comparison["url"] = json!(url);
+            }
+            Ok((comparison, label))
+        }
+        Err(error) if error.message == "It has no changeRequestDiff" => Err(format!("{label} cannot read a {noun}'s diff.")),
+        Err(error) => Err(format!("{label} could not read {noun} #{number}: {}", error.message)),
+    }
+}
+
+/// `forgeDiff`: a forge workspace's changes, from the forge's comparison. An
+/// empty comparison (the branch was merged) or a failed one (the forge
+/// deleted the branch) falls back to the linked change request's own diff.
+async fn forge_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow, base: &str, head: &str) -> Value {
+    let Some(remote) = truthy(repo, "remote_url") else { return unavailable_diff("This repository has no remote to compare on.", base, head) };
+    if head.is_empty() {
+        return match read_change_request_diff(host, ws, repo).await {
+            Ok((comparison, label)) => comparison_diff(&label, &comparison, base, head),
+            Err(error) => unavailable_diff(&error, base, head),
+        };
+    }
+    let provider = provider(host, ws, repo);
+    let label = provider.label().to_string();
+    let compared = match &provider {
+        Provider::Forge(forge) => host.forge_call(&forge.id, "compare", json!([remote, base, head])).await.map_err(|error| error.message),
+        Provider::Local => Err("the local mirror has no forge to compare branches on".to_string()),
+    };
+    match compared {
+        Ok(comparison) => {
+            if comparison["files"].as_array().is_none_or(Vec::is_empty) {
+                if let Ok((change, label)) = read_change_request_diff(host, ws, repo).await {
+                    return comparison_diff(&label, &change, base, head);
+                }
+            }
+            comparison_diff(&label, &comparison, base, head)
+        }
+        Err(message) => match read_change_request_diff(host, ws, repo).await {
+            Ok((change, label)) => comparison_diff(&label, &change, base, head),
+            Err(error) => unavailable_diff(&format!("Could not read the changes from {label}: {message}. {error}"), base, head),
+        },
+    }
+}
+
+/// A linked change request's diff where the mirror cannot answer, or
+/// `unavailable` with `note` and why the change request cannot either;
+/// forwarded when only the TypeScript plugin host could read it.
+async fn change_request_or(host: Option<&PluginHost>, ws: &PgRow, repo: &PgRow, note: &str, base: &str, head: &str) -> Result<DiffAnswer, sqlx::Error> {
+    let remote = truthy(repo, "remote_url");
+    let Some(host) = host else {
+        if reads_change_request(ws, &remote) {
+            return Ok(DiffAnswer::Forward);
+        }
+        return answer(unavailable_diff(&format!("{note} This workstream has no linked change request."), base, head));
+    };
+    match read_change_request_diff(host, ws, repo).await {
+        Ok((comparison, label)) => answer(settle(comparison_diff(&label, &comparison, base, head))),
+        Err(error) => answer(unavailable_diff(&format!("{note} {error}"), base, head)),
+    }
+}
+
 /// Whether `readChangeRequestDiff` would ask the forge plugin: a remote and a linked change request.
 fn reads_change_request(ws: &PgRow, remote: &Option<String>) -> bool {
     remote.is_some()
@@ -133,7 +233,7 @@ macro_rules! unless_unlinked {
 }
 
 /// The workstream's changes, from the fork point its branch recorded once merged.
-pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHub>, id: &str) -> Result<DiffAnswer, sqlx::Error> {
+pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHub>, host: Option<&PluginHost>, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(ws) = row(db, "workstreams", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown workstream" })));
     };
@@ -144,7 +244,10 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
     let base = truthy(&ws, "base_branch").or_else(|| truthy(&repo, "default_branch")).unwrap_or_else(|| "main".into());
     let head = truthy(&ws, "branch").unwrap_or_default();
     if text(&ws, "workspace_mode").as_deref() == Some("forge") {
-        return Ok(DiffAnswer::Forward);
+        return match host {
+            Some(host) => answer(settle(forge_diff(host, &ws, &repo, &base, &head).await)),
+            None => Ok(DiffAnswer::Forward),
+        };
     }
     if ws.try_get::<Option<bool>, _>("repo_ready").ok().flatten() == Some(false) {
         return answer(unavailable_diff("The repository is not prepared for this workstream yet.", &base, &head));
@@ -175,7 +278,6 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
         }
     };
 
-    let no_change_request = "This workstream has no linked change request.";
     let branch_ref = format!("refs/heads/{head}");
     if let Some(local_source) = &local_source {
         let _ = unless_unlinked!(mirrors.fetch_branch(&mirror, local_source, &head).await);
@@ -185,10 +287,7 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
         }
     }
     if !has_ref(&mirror, &branch_ref).await {
-        if reads_change_request(&ws, &remote) {
-            return Ok(DiffAnswer::Forward);
-        }
-        return answer(unavailable_diff(&format!("The branch {head} is not available locally yet. {no_change_request}"), &base, &head));
+        return change_request_or(host, &ws, &repo, &format!("The branch {head} is not available locally yet."), &base, &head).await;
     }
 
     let mut base_ref = format!("refs/heads/{base}");
@@ -220,16 +319,8 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
         if text(&ws, "status").as_deref() != Some("done") {
             return answer(empty_diff("No changes on this branch.", &base, &head));
         }
-        if reads_change_request(&ws, &remote) {
-            return Ok(DiffAnswer::Forward);
-        }
-        return answer(unavailable_diff(
-            &format!(
-                "This workstream is merged; its pre-merge base was not recorded, so its changes cannot be reconstructed. {no_change_request}"
-            ),
-            &base,
-            &head,
-        ));
+        let note = "This workstream is merged; its pre-merge base was not recorded, so its changes cannot be reconstructed.";
+        return change_request_or(host, &ws, &repo, note, &base, &head).await;
     }
     let compare_base = match fork {
         Some(fork) => fork,
@@ -251,7 +342,7 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
 }
 
 /// One run's changes: its base commit to its branch, in the mirror.
-pub async fn run_diff(db: &PgPool, id: &str) -> Result<DiffAnswer, sqlx::Error> {
+pub async fn run_diff(db: &PgPool, host: Option<&PluginHost>, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(run) = row(db, "runs", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown run" })));
     };
@@ -266,10 +357,13 @@ pub async fn run_diff(db: &PgPool, id: &str) -> Result<DiffAnswer, sqlx::Error> 
 
     let base = text(&run, "base_sha").or_else(|| text(&ws, "base_branch"));
     let head = text(&run, "branch").or_else(|| text(&ws, "branch"));
-    if text(&ws, "workspace_mode").as_deref() == Some("forge") {
-        return Ok(DiffAnswer::Forward);
-    }
     let js = |value: &Option<String>| value.clone().unwrap_or_else(|| "null".into());
+    if text(&ws, "workspace_mode").as_deref() == Some("forge") {
+        return match host {
+            Some(host) => answer(settle(forge_diff(host, &ws, &repo, &js(&base), &js(&head)).await)),
+            None => Ok(DiffAnswer::Forward),
+        };
+    }
     let (base_text, head_text) = (js(&base), js(&head));
     let mirror = text(&repo, "mirror_path").map(PathBuf::from);
     let has_head = match &mirror {
