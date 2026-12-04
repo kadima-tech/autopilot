@@ -73,6 +73,17 @@ pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str
 
 /// As [`start_with`], in another working directory: the checkout the updater reads and pulls.
 pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
+    // A port found free can be taken before the server binds it (another test's TypeScript child,
+    // say); a server that exits before it is healthy is started again on another.
+    for _ in 0..5 {
+        if let Some(server) = healthy(spawn_server(cwd, data_dir, database_url, envs)).await {
+            return server;
+        }
+    }
+    panic!("autopilot-server exited before it became healthy, five times");
+}
+
+fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
     let port = free_port();
     // `AUTOPILOT_SERVER_BIN` runs a copied build, as the contract tests allow, when several checkouts share one target directory.
     let binary = std::env::var("AUTOPILOT_SERVER_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_autopilot-server").to_string());
@@ -96,14 +107,21 @@ pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(
         .stdin(Stdio::null())
         .spawn()
         .expect("starting autopilot-server");
-    let server = Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() };
+    Server { child, base: format!("http://127.0.0.1:{port}"), http: reqwest::Client::new() }
+}
+
+/// The server once `/api/health` answers, or `None` when it exited first.
+async fn healthy(mut server: Server) -> Option<Server> {
     // Booting with the plugin host compiles its process; parallel tests on a loaded machine need the room.
     let deadline = Instant::now() + Duration::from_secs(600);
     loop {
         if let Ok(response) = server.http.get(format!("{}/api/health", server.base)).send().await {
             if response.status().is_success() {
-                return server;
+                return Some(server);
             }
+        }
+        if let Ok(Some(_)) = server.child.try_wait() {
+            return None;
         }
         assert!(Instant::now() < deadline, "autopilot-server did not become healthy");
         tokio::time::sleep(Duration::from_millis(250)).await;
