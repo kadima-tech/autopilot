@@ -2,10 +2,9 @@
 //! that decide what they may run or read, and each project's mode. Every
 //! change is audited. The run brief's section on the tool
 //! (`investigatePrompt`) is here too, and deciding an investigation approval
-//! (`resolve_approval`). The agent's own tool and the watches a
-//! run holds open are still the TypeScript API's
-//! (`apps/api/src/domain/investigate.ts`): they run commands on a worker
-//! through its live connection.
+//! (`resolve_approval`). The agent's own tool and the watches a run holds
+//! open are `investigate.rs`, since they run commands on a worker through
+//! this server's hub.
 
 use std::collections::HashMap;
 
@@ -28,11 +27,11 @@ use crate::domain::settings_audit::{self, AuditInput};
 pub type Outcome = Result<Value, String>;
 
 /// A trimmed string field cut to `max` UTF-16 units; anything else is empty.
-fn text(value: Option<&Value>, max: usize) -> String {
+pub(crate) fn text(value: Option<&Value>, max: usize) -> String {
     value.and_then(Value::as_str).map(|text| js::truncate(js::trim(text), max)).unwrap_or_default()
 }
 
-async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashMap<String, String>> {
+pub(crate) async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashMap<String, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -42,7 +41,7 @@ async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashM
 }
 
 /// Where relative paths resolve: what the agent named, else the first log's folder, else the data folder.
-fn target_cwd(cwd: Option<String>, logs: &[String], data_dir: Option<String>) -> Option<String> {
+pub(crate) fn target_cwd(cwd: Option<String>, logs: &[String], data_dir: Option<String>) -> Option<String> {
     if cwd.is_some() {
         return cwd;
     }
@@ -102,7 +101,7 @@ fn target(row: &PgRow, projects: &HashMap<String, String>, computers: &HashMap<S
     })
 }
 
-async fn targets(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationTargetView>> {
+pub(crate) async fn targets(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationTargetView>> {
     let mut runtime_ids: Vec<String> = Vec::new();
     let mut project_ids: Vec<String> = Vec::new();
     for row in rows {
@@ -180,7 +179,7 @@ pub async fn overview(db: &PgPool) -> sqlx::Result<Value> {
 }
 
 /// Appended without failing the change it records, as the TypeScript side did.
-async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
+pub(crate) async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
     let _ = settings_audit::record(db, AuditInput { action, subject_kind, subject_id, subject_label: label, actor_id: actor, detail }).await;
 }
 

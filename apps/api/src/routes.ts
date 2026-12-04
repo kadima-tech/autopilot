@@ -657,7 +657,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps) {
 
   // `autopilot investigate <op>`: targets, requests, reads, commands and watches.
   // `status` is the Rust server's (apps/server/src/routes/agent_tools.rs), with
-  // the other run-scoped tools that only read and write rows.
+  // the other run-scoped tools that only read and write rows; with
+  // AUTOPILOT_WORKER_HUB=rust every operation and the watching bar are.
   app.post("/api/agent/tools/investigate/:op", async (req: FastifyRequest<{ Params: { op: string } }>, reply: FastifyReply) => {
     const body = { ...((req.body ?? {}) as Record<string, unknown>) };
     const result = await commands.investigateTool({ token: runToken(req.headers as Record<string, unknown>, body), op: req.params.op, body });

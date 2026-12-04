@@ -1,0 +1,3671 @@
+[
+  {
+    "step": "POST /api/agent/tools/investigate/targets",
+    "request": {},
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/targets",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "computers": [
+          {
+            "arch": "x64",
+            "commit": null,
+            "current": true,
+            "name": "Build box",
+            "online": false,
+            "os": "linux",
+            "runtimeId": "rt_build",
+            "user": false
+          },
+          {
+            "arch": "arm64",
+            "commit": "0123456789abcdef0123",
+            "current": false,
+            "name": "Home Mac",
+            "online": false,
+            "os": "darwin",
+            "runtimeId": "rt_home",
+            "user": false
+          }
+        ],
+        "mode": "ask",
+        "targets": [],
+        "userComputer": null
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/nope",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown investigate operation: nope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "A target needs a name, such as \"MyApp (dev build)\".",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "target": "MyApp"
+    },
+    "status": 400,
+    "response": {
+      "error": "Say what you want to investigate and why (--scope).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "computer": "nowhere",
+      "scope": "Why",
+      "target": "MyApp"
+    },
+    "status": 400,
+    "response": {
+      "error": "No approved computer is called nowhere. `autopilot investigate targets` lists them.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "scope": "Why it crashes",
+      "target": "MyApp"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve this target in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "computer": "Home Mac",
+      "dataDir": "~/Library/Application Support/MyApp",
+      "logs": [
+        "~/Library/Logs/MyApp/*.log",
+        " ",
+        7.0
+      ],
+      "port": "8080",
+      "process": "MyApp",
+      "scope": "See the crash",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve this target in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "computer": "Home Mac",
+      "dataDir": "~/Library/Application Support/MyApp",
+      "logs": [
+        "~/Library/Logs/MyApp/*.log",
+        " ",
+        7.0
+      ],
+      "port": "8080",
+      "process": "MyApp",
+      "scope": "See the crash",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve this target.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "computer": "rt_build",
+      "kind": "computer",
+      "logs": "/var/log/syslog",
+      "name": "Build box",
+      "scope": "Disk"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve this target in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "kind": "login",
+      "login": "ftp"
+    },
+    "status": 400,
+    "response": {
+      "error": "Name the login with --login: aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "kind": "login",
+      "scope": "Read logs",
+      "target": "GCloud login"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "This is the first use of the user's gcloud login on Build box; waiting for their approval in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "kind": "control-plane"
+    },
+    "status": 400,
+    "response": {
+      "error": "Say what you want to look at in the control plane and why (--scope).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "kind": "control-plane",
+      "scope": "Which computers run"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve the control plane as a target in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "kind": "control-plane",
+      "scope": "Again"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve this target.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "grant": "nothing",
+      "kind": "system",
+      "scope": "Rows",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "No environment grant of this project matches --grant. Propose an agent identity for it first, then request the system again once the user has set it up; the user's own login is never used for a grant:\n  autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]",
+      "needsYou": "Propose an agent identity for this environment",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "grant": "Staging",
+      "kind": "system",
+      "scope": "Rows",
+      "target": "Stage DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "Awaiting identity approval. Remaining: Approve the agent identity",
+      "needsYou": "Approve the agent identity",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "env": "lower",
+      "grant": "gnt_ready",
+      "kind": "system",
+      "scope": "Rows",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "--env names the variable the credential is put in, in capitals, such as DATABASE_URL (not lower).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "env": "DATABASE_URL",
+      "grant": "Production",
+      "kind": "system",
+      "scope": "Rows",
+      "target": "Prod DB"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Prod DB is approved through the grant for Production. Each command gets its credential in $DATABASE_URL; read-only queries run without asking, writes ask the user each time.",
+        "state": "approved",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "grantId": "gnt_ready",
+      "kind": "system",
+      "name": "Prod DB",
+      "scope": "Rows again"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Prod DB is approved through Production; read and run against it.",
+        "state": "approved",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/propose",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "An environment name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/propose",
+    "request": {
+      "environment": "Acme / Billing",
+      "identity": "autopilot-billing",
+      "kind": "database",
+      "setupMode": "manual",
+      "steps": [
+        {
+          "owner": "DBA",
+          "text": "Create the role"
+        }
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "grantId": "<gnt>",
+        "grantState": "awaiting_identity",
+        "message": "Asked the user to approve autopilot-billing for Acme / Billing (<gnt>, Awaiting identity approval). Remaining: Approve the agent identity. Once the user has set it up, reach it with: autopilot investigate request --kind system --target \"<name>\" --grant <gnt> --scope \"<what and why>\"",
+        "proposalId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/propose",
+    "request": {
+      "environment": "Acme / Billing",
+      "identity": "autopilot-billing",
+      "kind": "database"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "grantId": "<gnt>",
+        "grantState": "awaiting_identity",
+        "message": "Already proposed: autopilot-billing for Acme / Billing (<gnt>, Awaiting identity approval). Remaining: Approve the agent identity. Once the user has set it up, reach it with: autopilot investigate request --kind system --target \"<name>\" --grant <gnt> --scope \"<what and why>\""
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/propose",
+    "request": {
+      "environment": "Production",
+      "identity": "autopilot-reader",
+      "kind": "postgres"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "grantId": "gnt_ready",
+        "grantState": "ready",
+        "message": "autopilot-reader for Production is already set up. Reach it with: autopilot investigate request --kind system --target \"<name>\" --grant gnt_ready --scope \"<what and why>\""
+      }
+    }
+  },
+  {
+    "step": "after the requests",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "dataDir": null,
+            "declineLabel": "Decline",
+            "kind": "app",
+            "logs": [],
+            "port": null,
+            "process": null,
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Why it crashes",
+            "target": "MyApp",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "dataDir": "~/Library/Application Support/MyApp",
+            "declineLabel": "Decline",
+            "kind": "app",
+            "logs": [
+              "~/Library/Logs/MyApp/*.log"
+            ],
+            "port": 8080.0,
+            "process": "MyApp",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "See the crash",
+            "target": "MyApp (dev)",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "dataDir": null,
+            "declineLabel": "Decline",
+            "kind": "computer",
+            "logs": [
+              "/var/log/syslog"
+            ],
+            "port": null,
+            "process": null,
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Disk",
+            "target": "Build box",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Allow this login",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "declineLabel": "Decline",
+            "kind": "login",
+            "login": "gcloud",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Read logs",
+            "target": "gcloud login",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Control plane",
+            "declineLabel": "Decline",
+            "kind": "control_plane",
+            "project": "Recorded",
+            "reach": "project",
+            "reaches": [],
+            "scope": "Which computers run",
+            "target": "Autopilot control plane",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "access_identity",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve agent identity",
+            "declineLabel": "Decline identity",
+            "environment": "Acme / Billing",
+            "explanation": "Set up this agent identity through manual steps. Read access becomes retained after setup verification.",
+            "grantId": "<gnt>",
+            "identity": "autopilot-billing"
+          },
+          "status": "pending"
+        }
+      ],
+      "audit": [
+        {
+          "action": "investigation.target.approve",
+          "actor_id": "local-user",
+          "detail": {
+            "grantId": "gnt_ready",
+            "reach": "project"
+          },
+          "subject_kind": "investigation_target",
+          "subject_label": "Prod DB"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "args": {
+              "command": "make test"
+            },
+            "name": "Bash",
+            "ok": false,
+            "output": "boom\n  failed   here",
+            "phase": "completed"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "args": {
+              "command": "ls"
+            },
+            "name": "Bash",
+            "ok": true,
+            "phase": "completed"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "MyApp · Build box · Recorded\nWhy it crashes\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "dataDir": null,
+              "declineLabel": "Decline",
+              "kind": "app",
+              "logs": [],
+              "port": null,
+              "process": null,
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Why it crashes",
+              "target": "MyApp",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded\nSee the crash\nLog: ~/Library/Logs/MyApp/*.log\nData folder: ~/Library/Application Support/MyApp\nProcess: MyApp\nPort: 8080\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "dataDir": "~/Library/Application Support/MyApp",
+              "declineLabel": "Decline",
+              "kind": "app",
+              "logs": [
+                "~/Library/Logs/MyApp/*.log"
+              ],
+              "port": 8080.0,
+              "process": "MyApp",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "See the crash",
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "Build box · Build box · Recorded\nDisk\nLog: /var/log/syslog\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "dataDir": null,
+              "declineLabel": "Decline",
+              "kind": "computer",
+              "logs": [
+                "/var/log/syslog"
+              ],
+              "port": null,
+              "process": null,
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Disk",
+              "target": "Build box",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "gcloud login · Build box · Recorded\nRead logs\nLet agents use your gcloud login on Build box. Commands run through the worker on Build box under that login; it is never copied or stored.\nApproving lets later reads through it run without asking. Every write through it still asks.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Allow this login",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "declineLabel": "Decline",
+              "kind": "login",
+              "login": "gcloud",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Read logs",
+              "target": "gcloud login",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Let agents use your gcloud login on Build box"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "Autopilot control plane · Recorded\nWhich computers run\nReads: Computers with their capabilities and worker version\nReads: Where this project's repositories are checked out\nReads: Recent failed tool calls in this project\nApproving keeps these reads for later runs in this project. The control plane changes nothing through them.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Control plane",
+              "declineLabel": "Decline",
+              "kind": "control_plane",
+              "project": "Recorded",
+              "reach": "project",
+              "reaches": [],
+              "scope": "Which computers run",
+              "target": "Autopilot control plane",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "message": "Live system Prod DB · through Production (autopilot-reader) · reads retained with the grant, every write asks.",
+            "runId": "run_rec"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "access_identity",
+            "approvalId": "<generated>",
+            "detail": "Environment: Acme / Billing\nAgent identity: autopilot-billing\nGrant: <gnt> · Awaiting identity approval\n\nSet up this agent identity through manual steps. Read access becomes retained after setup verification.\n\nProposed setup:\n1. DBA: Create the role\n2. Environment administrator: Store the issued agent credential for this environment in the vault.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve agent identity",
+              "declineLabel": "Decline identity",
+              "environment": "Acme / Billing",
+              "explanation": "Set up this agent identity through manual steps. Read access becomes retained after setup verification.",
+              "grantId": "<gnt>",
+              "identity": "autopilot-billing"
+            },
+            "severity": "normal",
+            "title": "Approve agent identity"
+          },
+          "type": "approval.requested"
+        }
+      ],
+      "grants": [
+        {
+          "id": "<gnt>",
+          "state": "awaiting_identity",
+          "used": false
+        },
+        {
+          "id": "gnt_ready",
+          "state": "ready",
+          "used": false
+        },
+        {
+          "id": "gnt_stage",
+          "state": "awaiting_identity",
+          "used": false
+        }
+      ],
+      "targets": [
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {},
+          "kind": "control_plane",
+          "last_used_for": null,
+          "name": "Autopilot control plane",
+          "name_key": "autopilot-control-plane",
+          "reach": "project",
+          "runtime_id": "control-plane",
+          "scope": "Which computers run",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [
+              "/var/log/syslog"
+            ],
+            "port": null,
+            "process": null
+          },
+          "kind": "computer",
+          "last_used_for": null,
+          "name": "Build box",
+          "name_key": "build-box",
+          "reach": "computer",
+          "runtime_id": "rt_build",
+          "scope": "Disk",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [],
+            "port": null,
+            "process": null
+          },
+          "kind": "app",
+          "last_used_for": null,
+          "name": "MyApp",
+          "name_key": "myapp",
+          "reach": "computer",
+          "runtime_id": "rt_build",
+          "scope": "Why it crashes",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": "~/Library/Application Support/MyApp",
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [
+              "~/Library/Logs/MyApp/*.log"
+            ],
+            "port": 8080.0,
+            "process": "MyApp"
+          },
+          "kind": "app",
+          "last_used_for": null,
+          "name": "MyApp (dev)",
+          "name_key": "myapp-dev",
+          "reach": "computer",
+          "runtime_id": "rt_home",
+          "scope": "See the crash",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": true,
+          "approved_by": "local-user",
+          "asked": false,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": "AUTOPILOT_ACCESS_CREDENTIAL",
+            "environment": "Production",
+            "grantId": "gnt_ready",
+            "login": null,
+            "logs": [],
+            "port": null,
+            "process": null
+          },
+          "kind": "system",
+          "last_used_for": null,
+          "name": "Prod DB",
+          "name_key": "prod-db",
+          "reach": "project",
+          "runtime_id": "rt_build",
+          "scope": "Rows again",
+          "state": "approved"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "login": "gcloud"
+          },
+          "kind": "login",
+          "last_used_for": null,
+          "name": "gcloud login",
+          "name_key": "gcloud-login",
+          "reach": "computer",
+          "runtime_id": "rt_build",
+          "scope": "Read logs",
+          "state": "awaiting_approval"
+        }
+      ],
+      "ticket": [
+        {
+          "asked": [
+            "MyApp · refused: Say what you want to investigate and why (--scope).",
+            "MyApp on nowhere · refused: No approved computer is called nowhere. `autopilot investigate targets` lists them.",
+            "MyApp · asked the user",
+            "MyApp (dev) on Home Mac · asked the user",
+            "MyApp (dev) on Home Mac · asked the user",
+            "Build box on rt_build · asked the user",
+            "ftp login · refused: Name the login with --login: aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel.",
+            "GCloud login login · asked the user",
+            "Autopilot control plane · refused: Say what you want to look at in the control plane and why (--scope).",
+            "Autopilot control plane · asked the user",
+            "Autopilot control plane · asked the user",
+            "Prod DB through nothing · refused: No environment grant of this project matches --grant. Propose an agent identity for it first, then request the system again once the user has set it up; the user's own login is never used for a grant:\n  autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\"",
+            "Stage DB through Staging · refused: Awaiting identity approval. Remaining: Approve the agent identity",
+            "Prod DB through gnt_ready · refused: --env names the variable the credential is put in, in capitals, such as DATABASE_URL (not lower).",
+            "Prod DB through Production · approved",
+            "Prod DB through an environment · approved",
+            "agent identity (unnamed) for an environment · refused: An environment name is required",
+            "agent identity autopilot-billing for Acme / Billing · asked",
+            "agent identity autopilot-billing for Acme / Billing · asked",
+            "agent identity autopilot-reader for Production · asked"
+          ],
+          "investigation": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "why": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "This run is not an investigation of a repeat report, so there is no note to write.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Say why the earlier fixes didn't hold (--why), or name the missing access (--missing-access).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "why": 5.0
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid investigation note: why Invalid input: expected string, received number",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "evidence": [
+        "ok",
+        "  "
+      ],
+      "why": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid investigation note: evidence.1 Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "evidence": "one",
+      "why": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid investigation note: evidence Invalid input: expected array, received string",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "missingAccess": null,
+      "why": "Because"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid investigation note: missingAccess Invalid input: expected string, received null",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "why": "Because"
+    },
+    "status": 400,
+    "response": {
+      "error": "Investigate first: this run has not used `autopilot investigate read`, `run` or `watch`. Look where the failure happens, then write the note. If you cannot reach it, record --missing-access.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "missingAccess": " The VPN "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. Stop now: nothing is implemented until the access is supplied and the ticket is started again.",
+        "status": "blocked"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "why": "Because"
+    },
+    "status": 400,
+    "response": {
+      "error": "This run is not the ticket's investigation run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "runtimes",
+      "target": "Autopilot control plane"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "output": "Build box (rt_build) · offline · linux/x64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nHome Mac (rt_home) · offline, last seen <time> · darwin/arm64 · worker 0123456789ab, protocol 2 · harnesses codex 1.2 · workspaces shared, git · investigates\nNew laptop (rt_new) · offline · approval pending · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nlocal-runtime (rt_local) · offline · approval pending · darwin/arm64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate",
+        "runtimes": [
+          {
+            "approval": "approved",
+            "arch": "x64",
+            "capabilities": {
+              "adapters": [],
+              "checkoutOnDemand": false,
+              "harnesses": [],
+              "investigate": false,
+              "investigateLive": false,
+              "maxConcurrent": null,
+              "workspaces": [
+                "shared"
+              ]
+            },
+            "host": null,
+            "lastSeen": null,
+            "machineId": "machine-build",
+            "name": "Build box",
+            "online": false,
+            "os": "linux",
+            "runtimeId": "rt_build",
+            "worker": {
+              "commit": null,
+              "protocol": 1.0,
+              "updateNote": null
+            }
+          },
+          {
+            "approval": "approved",
+            "arch": "arm64",
+            "capabilities": {
+              "adapters": [],
+              "checkoutOnDemand": false,
+              "harnesses": [
+                {
+                  "id": "codex",
+                  "installed": true,
+                  "status": null,
+                  "version": "1.2"
+                }
+              ],
+              "investigate": true,
+              "investigateLive": false,
+              "maxConcurrent": null,
+              "workspaces": [
+                "shared",
+                "git"
+              ]
+            },
+            "host": "home.local",
+            "lastSeen": "<time>",
+            "machineId": "machine-home",
+            "name": "Home Mac",
+            "online": false,
+            "os": "darwin",
+            "runtimeId": "rt_home",
+            "worker": {
+              "commit": "0123456789abcdef0123",
+              "protocol": 2.0,
+              "updateNote": null
+            }
+          },
+          {
+            "approval": "pending",
+            "arch": null,
+            "capabilities": {
+              "adapters": [],
+              "checkoutOnDemand": false,
+              "harnesses": [],
+              "investigate": false,
+              "investigateLive": false,
+              "maxConcurrent": null,
+              "workspaces": [
+                "shared"
+              ]
+            },
+            "host": null,
+            "lastSeen": null,
+            "machineId": null,
+            "name": "New laptop",
+            "online": false,
+            "os": null,
+            "runtimeId": "rt_new",
+            "worker": {
+              "commit": null,
+              "protocol": 1.0,
+              "updateNote": null
+            }
+          },
+          {
+            "approval": "pending",
+            "arch": "arm64",
+            "capabilities": {
+              "adapters": [
+                "scripted",
+                "opencode"
+              ],
+              "checkoutOnDemand": false,
+              "harnesses": [],
+              "investigate": false,
+              "investigateLive": false,
+              "maxConcurrent": null,
+              "workspaces": [
+                "shared"
+              ]
+            },
+            "host": "localhost",
+            "lastSeen": null,
+            "machineId": null,
+            "name": "local-runtime",
+            "online": false,
+            "os": "darwin",
+            "runtimeId": "rt_local",
+            "worker": {
+              "commit": null,
+              "protocol": 1.0,
+              "updateNote": null
+            }
+          }
+        ],
+        "view": "runtimes"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "Checkouts",
+      "target": "Autopilot control plane"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "checkouts": [
+          {
+            "checkouts": [
+              {
+                "computer": "Home Mac",
+                "machineId": "machine-home",
+                "path": "/Users/me/web",
+                "runtimeId": "rt_home",
+                "updatedAt": "<time>"
+              },
+              {
+                "computer": null,
+                "machineId": "machine-gone",
+                "path": "/srv/web",
+                "runtimeId": null,
+                "updatedAt": "<time>"
+              }
+            ],
+            "defaultBranch": "main",
+            "name": "web",
+            "remote": "https://example.com/web.git",
+            "repoId": "repo_rec",
+            "sourcePath": null
+          },
+          {
+            "checkouts": [],
+            "defaultBranch": "main",
+            "name": "api",
+            "remote": null,
+            "repoId": "repo_bare",
+            "sourcePath": null
+          }
+        ],
+        "decision": "allow",
+        "output": "web (repo_rec) · https://example.com/web.git\n  Home Mac · /Users/me/web · recorded <time>\n  machine machine-gone · /srv/web · recorded <time>\napi (repo_bare)\n  No checkout is recorded on any computer.",
+        "view": "checkouts"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "tool-errors",
+      "target": "Autopilot control plane"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "output": "<time> · workstream · Recorded · Bash · {\"command\":\"make test\"} · boom failed here",
+        "toolErrors": [
+          {
+            "args": "{\"command\":\"make test\"}",
+            "at": "<time>",
+            "chatId": null,
+            "error": "boom\n  failed   here",
+            "runId": "run_rec",
+            "surface": "workstream",
+            "tool": "Bash",
+            "workstream": "Recorded",
+            "workstreamId": "ws_rec"
+          }
+        ],
+        "view": "tool-errors"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "secrets",
+      "target": "Autopilot control plane"
+    },
+    "status": 400,
+    "response": {
+      "error": "Read one of runtimes, checkouts, tool-errors from the control plane.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "ls",
+      "target": "autopilot control plane"
+    },
+    "status": 400,
+    "response": {
+      "error": "The control plane answers reads: `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>`.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/watch",
+    "request": {
+      "path": "/tmp/x",
+      "target": "Autopilot control plane"
+    },
+    "status": 400,
+    "response": {
+      "error": "The control plane answers reads: `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>`.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "ls"
+    },
+    "status": 400,
+    "response": {
+      "error": "Name the target with --target. `autopilot investigate targets` lists them; `investigate request` proposes one.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "ls",
+      "target": "Nothing"
+    },
+    "status": 400,
+    "response": {
+      "error": "No approved target is called Nothing in this project. Propose it with `autopilot investigate request`.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "/tmp",
+      "target": "MyApp"
+    },
+    "status": 400,
+    "response": {
+      "error": "MyApp is waiting for the user's approval.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "computer": "Build box",
+      "path": "x",
+      "target": "MyApp (dev)"
+    },
+    "status": 400,
+    "response": {
+      "error": "MyApp (dev) is approved for Home Mac only. Request it for Build box with `autopilot investigate request`.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "computer": "Mars",
+      "path": "x",
+      "target": "MyApp (dev)"
+    },
+    "status": 400,
+    "response": {
+      "error": "No approved computer is called Mars. `autopilot investigate targets` lists them.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "target": "MyApp (dev)"
+    },
+    "status": 400,
+    "response": {
+      "error": "Give the path or URL to read.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "target": "MyApp (dev)"
+    },
+    "status": 400,
+    "response": {
+      "error": "Give the command to run after --.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "lines": "20",
+      "path": "~/Library/Logs/MyApp/today.log",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "crash.log",
+      "target": "myapp-dev"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "ls -la /tmp",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "This needs the user's decision in Autopilot.",
+        "parts": [
+          {
+            "decision": "ask",
+            "reason": "Reads /tmp, outside the approved target",
+            "rule": null,
+            "text": "ls -la /tmp"
+          }
+        ],
+        "prefix": "Read(/**)"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "ls -la /tmp",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Waiting for the user's decision in Autopilot."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "approvalId": "<generated>",
+      "command": "ls -la /tmp",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Waiting for the user's decision in Autopilot."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "approvalId": "<generated>",
+      "command": "ls -la /tmp",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "approvalId": "<generated>",
+      "command": "ls -la /tmp",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "This needs the user's decision in Autopilot.",
+        "parts": [
+          {
+            "decision": "ask",
+            "reason": "Reads /tmp, outside the approved target",
+            "rule": null,
+            "text": "ls -la /tmp"
+          }
+        ],
+        "prefix": "Read(/**)"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "path": "/etc/hosts",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "This needs the user's decision in Autopilot.",
+        "parts": [
+          {
+            "decision": "ask",
+            "reason": "Outside the approved target",
+            "rule": null,
+            "text": "/etc/hosts"
+          }
+        ],
+        "prefix": "Read(/etc/**)"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/read",
+    "request": {
+      "approvalId": "<generated>",
+      "path": "/etc/hosts",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "The user declined this and said what to do instead: Read the app log instead",
+        "note": "Read the app log instead"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "curl -s http://localhost:8080 | head -5 > out.txt",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "This needs the user's decision in Autopilot.",
+        "parts": [
+          {
+            "decision": "ask",
+            "reason": "Not covered by a rule",
+            "rule": null,
+            "text": "curl -s http://localhost:8080"
+          },
+          {
+            "decision": "allow",
+            "reason": "Read-only command",
+            "rule": null,
+            "text": "head -5"
+          },
+          {
+            "decision": "ask",
+            "reason": "Uses substitution or a file redirect",
+            "rule": null,
+            "text": "curl -s http://localhost:8080 | head -5 > out.txt"
+          }
+        ],
+        "prefix": null
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "rm -rf /tmp/x",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "deny",
+        "message": "Denied: rm -rf /tmp/x (Deny rule Run(rm:*)). No approval can allow it; the user changes the rule in Settings › Access if it should run."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "gcloud logging read x",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "login": "gcloud",
+        "message": "This is the first use of the user's gcloud login on Home Mac; waiting for their approval in Autopilot."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "uptime",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "df -h",
+      "target": "Build box"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_build is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "du -sh /var",
+      "target": "Build box"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "decision": "allow",
+        "detail": "The computer rt_build is not online. Ask the user to start Autopilot's worker there.",
+        "output": "",
+        "ran": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "psql \"$DATABASE_URL\" -c \"select 1\"",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "The grant's credential is not in the vault",
+      "needsYou": "Store the issued credential in the vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+      "target": "Prod DB"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "This writes to a live system, so the user approves it once in Autopilot. Run the same command with --approval <id> after they do.",
+        "parts": [
+          {
+            "decision": "ask",
+            "reason": "Writes to a live system: always asks",
+            "rule": null,
+            "text": "psql $DATABASE_URL -c delete from users",
+            "write": true
+          }
+        ],
+        "write": true
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+      "target": "Prod DB"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Waiting for the user's decision on this write in Autopilot."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "approvalId": "<generated>",
+      "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+      "target": "Prod DB"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "Waiting for the user's decision on this write in Autopilot."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "approvalId": "<generated>",
+      "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "The grant's credential is not in the vault",
+      "needsYou": "Store the issued credential in the vault",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "approvalId": "<generated>",
+      "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "This write approval was already used; ask again for another write",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "psql \"$DATABASE_URL\" -c \"delete from orders\"",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "Revoked. A write needs a ready grant.",
+      "needsYou": "Propose a new agent identity",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "psql \"$DATABASE_URL\" -c \"select 2\"",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "Production: Revoked. Remaining: Propose a new agent identity",
+      "needsYou": "Propose a new agent identity",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/watch",
+    "request": {
+      "target": "MyApp (dev)"
+    },
+    "status": 400,
+    "response": {
+      "error": "Watch a log with --log <path>, or a command after --.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/watch",
+    "request": {
+      "path": "~/Library/Logs/MyApp/today.log",
+      "target": "MyApp (dev)"
+    },
+    "status": 400,
+    "response": {
+      "error": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/watch",
+    "request": {
+      "command": "tail -f /var/log/system.log",
+      "target": "MyApp (dev)"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "decision": "pending",
+        "message": "This needs the user's decision in Autopilot.",
+        "parts": [
+          {
+            "decision": "ask",
+            "reason": "Reads /var/log/system.log, outside the approved target",
+            "rule": null,
+            "text": "tail -f /var/log/system.log"
+          }
+        ],
+        "prefix": "Read(/var/log/**)"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/output",
+    "request": {
+      "watchId": "<iwt>"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown watch",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/stop",
+    "request": {
+      "watchId": "<iwt>"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown watch",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/stop",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Unknown watch",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_rec/investigations/watches",
+    "request": null,
+    "status": 200,
+    "response": {
+      "watches": []
+    }
+  },
+  {
+    "step": "POST /api/investigations/watches/<iwt>/stop",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown watch"
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "evidence": [
+        "today.log: crash at 10:02"
+      ],
+      "why": " The cache outlived the fix "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded on the ticket. Stop now: the platform starts the engineering run with this note when this run ends.",
+        "status": "recorded"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/note",
+    "request": {
+      "why": "Again"
+    },
+    "status": 400,
+    "response": {
+      "error": "The investigation note is already on the ticket. Stop now.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/targets",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "computers": [
+          {
+            "arch": "x64",
+            "commit": null,
+            "current": true,
+            "name": "Build box",
+            "online": false,
+            "os": "linux",
+            "runtimeId": "rt_build",
+            "user": false
+          },
+          {
+            "arch": "arm64",
+            "commit": "0123456789abcdef0123",
+            "current": false,
+            "name": "Home Mac",
+            "online": false,
+            "os": "darwin",
+            "runtimeId": "rt_home",
+            "user": true
+          }
+        ],
+        "mode": "ask",
+        "targets": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "computer": "Build box",
+            "createdAt": "<time>",
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "id": "<itg>",
+            "kind": "app",
+            "lastUsedAt": null,
+            "lastUsedFor": null,
+            "login": null,
+            "logs": [],
+            "name": "MyApp",
+            "port": null,
+            "process": null,
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "computer",
+            "runtimeId": "rt_build",
+            "scope": "Why it crashes",
+            "state": "awaiting_approval"
+          },
+          {
+            "approvedAt": "<time>",
+            "approvedBy": "local-user",
+            "computer": "Home Mac",
+            "createdAt": "<time>",
+            "cwd": "~/Library/Logs/MyApp",
+            "dataDir": "~/Library/Application Support/MyApp",
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "id": "<itg>",
+            "kind": "app",
+            "lastUsedAt": "<time>",
+            "lastUsedFor": "run: uptime",
+            "login": null,
+            "logs": [
+              "~/Library/Logs/MyApp/*.log"
+            ],
+            "name": "MyApp (dev)",
+            "port": 8080.0,
+            "process": "MyApp",
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "computer",
+            "runtimeId": "rt_home",
+            "scope": "See the crash",
+            "state": "approved"
+          },
+          {
+            "approvedAt": "<time>",
+            "approvedBy": "local-user",
+            "computer": "Build box",
+            "createdAt": "<time>",
+            "cwd": "/var/log",
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "id": "<itg>",
+            "kind": "computer",
+            "lastUsedAt": "<time>",
+            "lastUsedFor": "run: du -sh /var",
+            "login": null,
+            "logs": [
+              "/var/log/syslog"
+            ],
+            "name": "Build box",
+            "port": null,
+            "process": null,
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "computer",
+            "runtimeId": "rt_build",
+            "scope": "Disk",
+            "state": "approved"
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "computer": "Build box",
+            "createdAt": "<time>",
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "id": "<itg>",
+            "kind": "login",
+            "lastUsedAt": null,
+            "lastUsedFor": null,
+            "login": "gcloud",
+            "logs": [],
+            "name": "gcloud login",
+            "port": null,
+            "process": null,
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "computer",
+            "runtimeId": "rt_build",
+            "scope": "Read logs",
+            "state": "awaiting_approval"
+          },
+          {
+            "approvedAt": "<time>",
+            "approvedBy": "local-user",
+            "computer": "Control plane",
+            "createdAt": "<time>",
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "id": "<itg>",
+            "kind": "control_plane",
+            "lastUsedAt": "<time>",
+            "lastUsedFor": "read: tool-errors",
+            "login": null,
+            "logs": [],
+            "name": "Autopilot control plane",
+            "port": null,
+            "process": null,
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "project",
+            "runtimeId": "control-plane",
+            "scope": "Which computers run",
+            "state": "approved"
+          },
+          {
+            "approvedAt": "<time>",
+            "approvedBy": "local-user",
+            "computer": "Build box",
+            "createdAt": "<time>",
+            "cwd": null,
+            "dataDir": null,
+            "envVar": "AUTOPILOT_ACCESS_CREDENTIAL",
+            "environment": "Production",
+            "grantId": "gnt_ready",
+            "id": "<itg>",
+            "kind": "system",
+            "lastUsedAt": null,
+            "lastUsedFor": null,
+            "login": null,
+            "logs": [],
+            "name": "Prod DB",
+            "port": null,
+            "process": null,
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "project",
+            "runtimeId": "rt_build",
+            "scope": "Rows again",
+            "state": "approved"
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "computer": "Home Mac",
+            "createdAt": "<time>",
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "id": "<itg>",
+            "kind": "login",
+            "lastUsedAt": null,
+            "lastUsedFor": null,
+            "login": "gcloud",
+            "logs": [],
+            "name": "gcloud login",
+            "port": null,
+            "process": null,
+            "projectId": "proj_rec",
+            "projectName": "Recorded",
+            "reach": "computer",
+            "runtimeId": "rt_home",
+            "scope": "Commands that use gcloud",
+            "state": "awaiting_approval"
+          }
+        ],
+        "userComputer": {
+          "name": "Home Mac",
+          "runtimeId": "rt_home"
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "scope": "Sync",
+      "target": "Notes app"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "Waiting for the user to approve this target in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "kind": "login",
+      "login": "aws login"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "approvalId": "<generated>",
+        "message": "This is the first use of the user's aws login on Home Mac; waiting for their approval in Autopilot.",
+        "state": "pending",
+        "targetId": "<itg>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/request",
+    "request": {
+      "scope": "Sync",
+      "target": "Notes app"
+    },
+    "status": 400,
+    "response": {
+      "error": "The user's computer runs no Autopilot worker, so nothing can run there. Ask the user to start one on it (in the checkout: `AUTOPILOT_REMOTE_URL=<control plane> AUTOPILOT_REMOTE_WORKER=1 pnpm dev`) and approve it, or to name another computer with --computer.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/investigate/run",
+    "request": {
+      "command": "psql -c \"select 3\"",
+      "target": "Prod DB"
+    },
+    "status": 400,
+    "response": {
+      "error": "The user's computer runs no Autopilot worker, so nothing can run there. Ask the user to start one on it (in the checkout: `AUTOPILOT_REMOTE_URL=<control plane> AUTOPILOT_REMOTE_WORKER=1 pnpm dev`) and approve it, or to name another computer with --computer.",
+      "ok": false
+    }
+  },
+  {
+    "step": "after the calls",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "dataDir": null,
+            "declineLabel": "Decline",
+            "kind": "app",
+            "logs": [],
+            "port": null,
+            "process": null,
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Why it crashes",
+            "target": "MyApp",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "dataDir": "~/Library/Application Support/MyApp",
+            "declineLabel": "Decline",
+            "kind": "app",
+            "logs": [
+              "~/Library/Logs/MyApp/*.log"
+            ],
+            "port": 8080.0,
+            "process": "MyApp",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "See the crash",
+            "target": "MyApp (dev)",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "dataDir": null,
+            "declineLabel": "Decline",
+            "kind": "computer",
+            "logs": [
+              "/var/log/syslog"
+            ],
+            "port": null,
+            "process": null,
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Disk",
+            "target": "Build box",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Allow this login",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "declineLabel": "Decline",
+            "kind": "login",
+            "login": "gcloud",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Read logs",
+            "target": "gcloud login",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Control plane",
+            "declineLabel": "Decline",
+            "kind": "control_plane",
+            "project": "Recorded",
+            "reach": "project",
+            "reaches": [],
+            "scope": "Which computers run",
+            "target": "Autopilot control plane",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "access_identity",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve agent identity",
+            "declineLabel": "Decline identity",
+            "environment": "Acme / Billing",
+            "explanation": "Set up this agent identity through manual steps. Read access becomes retained after setup verification.",
+            "grantId": "<gnt>",
+            "identity": "autopilot-billing"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_command",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Yes",
+            "command": "ls -la /tmp",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "No, tell the agent what to do instead",
+            "mode": "ask",
+            "modeLabel": "Ask mode",
+            "op": "run",
+            "parts": [
+              {
+                "decision": "ask",
+                "reason": "Reads /tmp, outside the approved target",
+                "rule": null,
+                "text": "ls -la /tmp"
+              }
+            ],
+            "prefix": "Read(/**)",
+            "prefixLabel": "/**",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "target": "MyApp (dev)",
+            "targetId": "<itg>",
+            "used": true
+          },
+          "status": "approved"
+        },
+        {
+          "action": "investigate_command",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Yes",
+            "command": "ls -la /tmp",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "No, tell the agent what to do instead",
+            "mode": "ask",
+            "modeLabel": "Ask mode",
+            "op": "run",
+            "parts": [
+              {
+                "decision": "ask",
+                "reason": "Reads /tmp, outside the approved target",
+                "rule": null,
+                "text": "ls -la /tmp"
+              }
+            ],
+            "prefix": "Read(/**)",
+            "prefixLabel": "/**",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "target": "MyApp (dev)",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_command",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Yes",
+            "command": "/etc/hosts",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "No, tell the agent what to do instead",
+            "mode": "ask",
+            "modeLabel": "Ask mode",
+            "op": "read",
+            "parts": [
+              {
+                "decision": "ask",
+                "reason": "Outside the approved target",
+                "rule": null,
+                "text": "/etc/hosts"
+              }
+            ],
+            "prefix": "Read(/etc/**)",
+            "prefixLabel": "/etc/**",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "target": "MyApp (dev)",
+            "targetId": "<itg>"
+          },
+          "status": "denied"
+        },
+        {
+          "action": "investigate_command",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Yes",
+            "command": "curl -s http://localhost:8080 | head -5 > out.txt",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "No, tell the agent what to do instead",
+            "mode": "ask",
+            "modeLabel": "Ask mode",
+            "op": "run",
+            "parts": [
+              {
+                "decision": "ask",
+                "reason": "Not covered by a rule",
+                "rule": null,
+                "text": "curl -s http://localhost:8080"
+              },
+              {
+                "decision": "allow",
+                "reason": "Read-only command",
+                "rule": null,
+                "text": "head -5"
+              },
+              {
+                "decision": "ask",
+                "reason": "Uses substitution or a file redirect",
+                "rule": null,
+                "text": "curl -s http://localhost:8080 | head -5 > out.txt"
+              }
+            ],
+            "prefix": null,
+            "prefixLabel": null,
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "target": "MyApp (dev)",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Allow this login",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "Decline",
+            "kind": "login",
+            "login": "gcloud",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Commands that use gcloud",
+            "target": "gcloud login",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "access_write",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve one write",
+            "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+            "computer": "Build box",
+            "computerId": "rt_build",
+            "declineLabel": "Decline write",
+            "environment": "Production",
+            "grantId": "gnt_ready",
+            "identity": "autopilot-reader",
+            "investigation": true,
+            "op": "run",
+            "operation": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+            "parts": [
+              {
+                "decision": "ask",
+                "reason": "Writes to a live system: always asks",
+                "rule": null,
+                "text": "psql $DATABASE_URL -c delete from users",
+                "write": true
+              }
+            ],
+            "performedAt": "<time>",
+            "target": "Prod DB · Build box",
+            "targetId": "<itg>"
+          },
+          "status": "approved"
+        },
+        {
+          "action": "investigate_command",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Yes",
+            "command": "tail -f /var/log/system.log",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "No, tell the agent what to do instead",
+            "mode": "ask",
+            "modeLabel": "Ask mode",
+            "op": "run",
+            "parts": [
+              {
+                "decision": "ask",
+                "reason": "Reads /var/log/system.log, outside the approved target",
+                "rule": null,
+                "text": "tail -f /var/log/system.log"
+              }
+            ],
+            "prefix": "Read(/var/log/**)",
+            "prefixLabel": "/var/log/**",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "target": "MyApp (dev)",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Approve",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "dataDir": null,
+            "declineLabel": "Decline",
+            "kind": "app",
+            "logs": [],
+            "port": null,
+            "process": null,
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Sync",
+            "target": "Notes app",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        },
+        {
+          "action": "investigate_target",
+          "scope": {
+            "alwaysAsk": true,
+            "approveLabel": "Allow this login",
+            "computer": "Home Mac",
+            "computerId": "rt_home",
+            "declineLabel": "Decline",
+            "kind": "login",
+            "login": "aws",
+            "project": "Recorded",
+            "reach": "computer",
+            "reaches": [
+              "computer",
+              "project"
+            ],
+            "scope": "Commands that use aws",
+            "target": "aws login",
+            "targetId": "<itg>"
+          },
+          "status": "pending"
+        }
+      ],
+      "audit": [
+        {
+          "action": "investigation.target.approve",
+          "actor_id": "local-user",
+          "detail": {
+            "grantId": "gnt_ready",
+            "reach": "project"
+          },
+          "subject_kind": "investigation_target",
+          "subject_label": "Prod DB"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "args": {
+              "command": "make test"
+            },
+            "name": "Bash",
+            "ok": false,
+            "output": "boom\n  failed   here",
+            "phase": "completed"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "args": {
+              "command": "ls"
+            },
+            "name": "Bash",
+            "ok": true,
+            "phase": "completed"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "MyApp · Build box · Recorded\nWhy it crashes\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "dataDir": null,
+              "declineLabel": "Decline",
+              "kind": "app",
+              "logs": [],
+              "port": null,
+              "process": null,
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Why it crashes",
+              "target": "MyApp",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded\nSee the crash\nLog: ~/Library/Logs/MyApp/*.log\nData folder: ~/Library/Application Support/MyApp\nProcess: MyApp\nPort: 8080\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "dataDir": "~/Library/Application Support/MyApp",
+              "declineLabel": "Decline",
+              "kind": "app",
+              "logs": [
+                "~/Library/Logs/MyApp/*.log"
+              ],
+              "port": 8080.0,
+              "process": "MyApp",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "See the crash",
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "Build box · Build box · Recorded\nDisk\nLog: /var/log/syslog\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "dataDir": null,
+              "declineLabel": "Decline",
+              "kind": "computer",
+              "logs": [
+                "/var/log/syslog"
+              ],
+              "port": null,
+              "process": null,
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Disk",
+              "target": "Build box",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "gcloud login · Build box · Recorded\nRead logs\nLet agents use your gcloud login on Build box. Commands run through the worker on Build box under that login; it is never copied or stored.\nApproving lets later reads through it run without asking. Every write through it still asks.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Allow this login",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "declineLabel": "Decline",
+              "kind": "login",
+              "login": "gcloud",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Read logs",
+              "target": "gcloud login",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Let agents use your gcloud login on Build box"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "Autopilot control plane · Recorded\nWhich computers run\nReads: Computers with their capabilities and worker version\nReads: Where this project's repositories are checked out\nReads: Recent failed tool calls in this project\nApproving keeps these reads for later runs in this project. The control plane changes nothing through them.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Control plane",
+              "declineLabel": "Decline",
+              "kind": "control_plane",
+              "project": "Recorded",
+              "reach": "project",
+              "reaches": [],
+              "scope": "Which computers run",
+              "target": "Autopilot control plane",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "message": "Live system Prod DB · through Production (autopilot-reader) · reads retained with the grant, every write asks.",
+            "runId": "run_rec"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "access_identity",
+            "approvalId": "<generated>",
+            "detail": "Environment: Acme / Billing\nAgent identity: autopilot-billing\nGrant: <gnt> · Awaiting identity approval\n\nSet up this agent identity through manual steps. Read access becomes retained after setup verification.\n\nProposed setup:\n1. DBA: Create the role\n2. Environment administrator: Store the issued agent credential for this environment in the vault.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve agent identity",
+              "declineLabel": "Decline identity",
+              "environment": "Acme / Billing",
+              "explanation": "Set up this agent identity through manual steps. Read access becomes retained after setup verification.",
+              "grantId": "<gnt>",
+              "identity": "autopilot-billing"
+            },
+            "severity": "normal",
+            "title": "Approve agent identity"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Investigation · Needs you · Missing access to investigate\nEarlier attempts: #12 Capture fails\nMissing access: The VPN\nNothing is implemented until the investigation can look where the failure happens.",
+            "runId": "run_rec"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Control plane",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "runtimes",
+              "target": "Autopilot control plane"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "Build box (rt_build) · offline · linux/x64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nHome Mac (rt_home) · offline, last seen <time> · darwin/arm64 · worker 0123456789ab, protocol 2 · harnesses codex 1.2 · workspaces shared, git · investigates\nNew laptop (rt_new) · offline · approval pending · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate\nlocal-runtime (rt_local) · offline · approval pending · darwin/arm64 · worker commit unknown, protocol 1 · no harnesses reported · workspaces shared · cannot investigate",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Control plane",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "checkouts",
+              "target": "Autopilot control plane"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "web (repo_rec) · https://example.com/web.git\n  Home Mac · /Users/me/web · recorded <time>\n  machine machine-gone · /srv/web · recorded <time>\napi (repo_bare)\n  No checkout is recorded on any computer.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Control plane",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "tool-errors",
+              "target": "Autopilot control plane"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "<time> · workstream · Recorded · Bash · {\"command\":\"make test\"} · boom failed here",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Home Mac",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "~/Library/Logs/MyApp/today.log",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Home Mac",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "crash.log",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_command",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded · Ask mode\nls -la /tmp\nAsk ls -la /tmp · Reads /tmp, outside the approved target",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Yes",
+              "command": "ls -la /tmp",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "No, tell the agent what to do instead",
+              "mode": "ask",
+              "modeLabel": "Ask mode",
+              "op": "run",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Reads /tmp, outside the approved target",
+                  "rule": null,
+                  "text": "ls -la /tmp"
+                }
+              ],
+              "prefix": "Read(/**)",
+              "prefixLabel": "/**",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve a command"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "ls -la /tmp",
+              "computer": "Home Mac",
+              "decision": "ask",
+              "mode": "ask",
+              "op": "run",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_command",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded · Ask mode\nls -la /tmp\nAsk ls -la /tmp · Reads /tmp, outside the approved target",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Yes",
+              "command": "ls -la /tmp",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "No, tell the agent what to do instead",
+              "mode": "ask",
+              "modeLabel": "Ask mode",
+              "op": "run",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Reads /tmp, outside the approved target",
+                  "rule": null,
+                  "text": "ls -la /tmp"
+                }
+              ],
+              "prefix": "Read(/**)",
+              "prefixLabel": "/**",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve a command"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_command",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded · Ask mode\n/etc/hosts\nAsk /etc/hosts · Outside the approved target",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Yes",
+              "command": "/etc/hosts",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "No, tell the agent what to do instead",
+              "mode": "ask",
+              "modeLabel": "Ask mode",
+              "op": "read",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Outside the approved target",
+                  "rule": null,
+                  "text": "/etc/hosts"
+                }
+              ],
+              "prefix": "Read(/etc/**)",
+              "prefixLabel": "/etc/**",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve a read"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_command",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded · Ask mode\ncurl -s http://localhost:8080 | head -5 > out.txt\nAsk curl -s http://localhost:8080 · Not covered by a rule\nAllow head -5 · Read-only command\nAsk curl -s http://localhost:8080 | head -5 > out.txt · Uses substitution or a file redirect",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Yes",
+              "command": "curl -s http://localhost:8080 | head -5 > out.txt",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "No, tell the agent what to do instead",
+              "mode": "ask",
+              "modeLabel": "Ask mode",
+              "op": "run",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Not covered by a rule",
+                  "rule": null,
+                  "text": "curl -s http://localhost:8080"
+                },
+                {
+                  "decision": "allow",
+                  "reason": "Read-only command",
+                  "rule": null,
+                  "text": "head -5"
+                },
+                {
+                  "decision": "ask",
+                  "reason": "Uses substitution or a file redirect",
+                  "rule": null,
+                  "text": "curl -s http://localhost:8080 | head -5 > out.txt"
+                }
+              ],
+              "prefix": null,
+              "prefixLabel": null,
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve a command"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "rm -rf /tmp/x",
+              "computer": "Home Mac",
+              "decision": "deny",
+              "mode": "ask",
+              "op": "run",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "Denied: rm -rf /tmp/x (Deny rule Run(rm:*)). No approval can allow it; the user changes the rule in Settings › Access if it should run.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "gcloud login · Home Mac · Recorded\nCommands that use gcloud\nLet agents use your gcloud login on Home Mac. Commands run through the worker on Home Mac under that login; it is never copied or stored.\nApproving lets later reads through it run without asking. Every write through it still asks.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Allow this login",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "Decline",
+              "kind": "login",
+              "login": "gcloud",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Commands that use gcloud",
+              "target": "gcloud login",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Let agents use your gcloud login on Home Mac"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "uptime",
+              "computer": "Home Mac",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "run",
+              "target": "MyApp (dev)"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_home is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "message": "Investigation on this project runs in bypass mode: commands run without asking unless a deny rule blocks them.",
+            "runId": "run_rec"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "df -h",
+              "computer": "Build box",
+              "decision": "allow",
+              "mode": "bypass",
+              "op": "run",
+              "target": "Build box"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_build is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "du -sh /var",
+              "computer": "Build box",
+              "decision": "allow",
+              "mode": "bypass",
+              "op": "run",
+              "target": "Build box"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_build is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_rec"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "access_write",
+            "approvalId": "<generated>",
+            "detail": "Environment: Production\nAgent identity: autopilot-reader\nGrant: gnt_ready · Read access retained\n\nTarget: Prod DB · Build box\nOperation: psql \"$DATABASE_URL\" -c \"delete from users\"\n\nOne write. It is performed only if you approve it, and it is not retained.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve one write",
+              "command": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+              "computer": "Build box",
+              "computerId": "rt_build",
+              "declineLabel": "Decline write",
+              "environment": "Production",
+              "grantId": "gnt_ready",
+              "identity": "autopilot-reader",
+              "investigation": true,
+              "op": "run",
+              "operation": "psql \"$DATABASE_URL\" -c \"delete from users\"",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Writes to a live system: always asks",
+                  "rule": null,
+                  "text": "psql $DATABASE_URL -c delete from users",
+                  "write": true
+                }
+              ],
+              "target": "Prod DB · Build box",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve one write"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_command",
+            "approvalId": "<generated>",
+            "detail": "MyApp (dev) · Home Mac · Recorded · Ask mode\ntail -f /var/log/system.log\nAsk tail -f /var/log/system.log · Reads /var/log/system.log, outside the approved target",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Yes",
+              "command": "tail -f /var/log/system.log",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "No, tell the agent what to do instead",
+              "mode": "ask",
+              "modeLabel": "Ask mode",
+              "op": "run",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Reads /var/log/system.log, outside the approved target",
+                  "rule": null,
+                  "text": "tail -f /var/log/system.log"
+                }
+              ],
+              "prefix": "Read(/var/log/**)",
+              "prefixLabel": "/var/log/**",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "target": "MyApp (dev)",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve a command"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Investigation · Investigated · Earlier fixes explained\nEarlier attempts: #12 Capture fails\nWhy the earlier fixes didn't hold: The cache outlived the fix\nEvidence: today.log: crash at 10:02",
+            "runId": "run_rec"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "Notes app · Home Mac · Recorded\nSync\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "dataDir": null,
+              "declineLabel": "Decline",
+              "kind": "app",
+              "logs": [],
+              "port": null,
+              "process": null,
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Sync",
+              "target": "Notes app",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "aws login · Home Mac · Recorded\nCommands that use aws\nLet agents use your aws login on Home Mac. Commands run through the worker on Home Mac under that login; it is never copied or stored.\nApproving lets later reads through it run without asking. Every write through it still asks.",
+            "runId": "run_rec",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Allow this login",
+              "computer": "Home Mac",
+              "computerId": "rt_home",
+              "declineLabel": "Decline",
+              "kind": "login",
+              "login": "aws",
+              "project": "Recorded",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Commands that use aws",
+              "target": "aws login",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Let agents use your aws login on Home Mac"
+          },
+          "type": "approval.requested"
+        }
+      ],
+      "grants": [
+        {
+          "id": "<gnt>",
+          "state": "awaiting_identity",
+          "used": false
+        },
+        {
+          "id": "gnt_ready",
+          "state": "revoked",
+          "used": false
+        },
+        {
+          "id": "gnt_stage",
+          "state": "awaiting_identity",
+          "used": false
+        }
+      ],
+      "targets": [
+        {
+          "approved": true,
+          "approved_by": "local-user",
+          "asked": true,
+          "details": {},
+          "kind": "control_plane",
+          "last_used_for": "read: tool-errors",
+          "name": "Autopilot control plane",
+          "name_key": "autopilot-control-plane",
+          "reach": "project",
+          "runtime_id": "control-plane",
+          "scope": "Which computers run",
+          "state": "approved"
+        },
+        {
+          "approved": true,
+          "approved_by": "local-user",
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [
+              "/var/log/syslog"
+            ],
+            "port": null,
+            "process": null
+          },
+          "kind": "computer",
+          "last_used_for": "run: du -sh /var",
+          "name": "Build box",
+          "name_key": "build-box",
+          "reach": "computer",
+          "runtime_id": "rt_build",
+          "scope": "Disk",
+          "state": "approved"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [],
+            "port": null,
+            "process": null
+          },
+          "kind": "app",
+          "last_used_for": null,
+          "name": "MyApp",
+          "name_key": "myapp",
+          "reach": "computer",
+          "runtime_id": "rt_build",
+          "scope": "Why it crashes",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": true,
+          "approved_by": "local-user",
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": "~/Library/Application Support/MyApp",
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [
+              "~/Library/Logs/MyApp/*.log"
+            ],
+            "port": 8080.0,
+            "process": "MyApp"
+          },
+          "kind": "app",
+          "last_used_for": "run: uptime",
+          "name": "MyApp (dev)",
+          "name_key": "myapp-dev",
+          "reach": "computer",
+          "runtime_id": "rt_home",
+          "scope": "See the crash",
+          "state": "approved"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": null,
+            "environment": null,
+            "grantId": null,
+            "login": null,
+            "logs": [],
+            "port": null,
+            "process": null
+          },
+          "kind": "app",
+          "last_used_for": null,
+          "name": "Notes app",
+          "name_key": "notes-app",
+          "reach": "computer",
+          "runtime_id": "rt_home",
+          "scope": "Sync",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": true,
+          "approved_by": "local-user",
+          "asked": false,
+          "details": {
+            "cwd": null,
+            "dataDir": null,
+            "envVar": "AUTOPILOT_ACCESS_CREDENTIAL",
+            "environment": "Production",
+            "grantId": "gnt_ready",
+            "login": null,
+            "logs": [],
+            "port": null,
+            "process": null
+          },
+          "kind": "system",
+          "last_used_for": null,
+          "name": "Prod DB",
+          "name_key": "prod-db",
+          "reach": "project",
+          "runtime_id": "rt_build",
+          "scope": "Rows again",
+          "state": "approved"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "login": "aws"
+          },
+          "kind": "login",
+          "last_used_for": null,
+          "name": "aws login",
+          "name_key": "aws-login",
+          "reach": "computer",
+          "runtime_id": "rt_home",
+          "scope": "Commands that use aws",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "login": "gcloud"
+          },
+          "kind": "login",
+          "last_used_for": null,
+          "name": "gcloud login",
+          "name_key": "gcloud-login",
+          "reach": "computer",
+          "runtime_id": "rt_build",
+          "scope": "Read logs",
+          "state": "awaiting_approval"
+        },
+        {
+          "approved": false,
+          "approved_by": null,
+          "asked": true,
+          "details": {
+            "login": "gcloud"
+          },
+          "kind": "login",
+          "last_used_for": null,
+          "name": "gcloud login",
+          "name_key": "gcloud-login",
+          "reach": "computer",
+          "runtime_id": "rt_home",
+          "scope": "Commands that use gcloud",
+          "state": "awaiting_approval"
+        }
+      ],
+      "ticket": [
+        {
+          "asked": [
+            "MyApp (dev) on Home Mac · asked the user",
+            "MyApp (dev) on Home Mac · asked the user",
+            "Build box on rt_build · asked the user",
+            "ftp login · refused: Name the login with --login: aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel.",
+            "GCloud login login · asked the user",
+            "Autopilot control plane · refused: Say what you want to look at in the control plane and why (--scope).",
+            "Autopilot control plane · asked the user",
+            "Autopilot control plane · asked the user",
+            "Prod DB through nothing · refused: No environment grant of this project matches --grant. Propose an agent identity for it first, then request the system again once the user has set it up; the user's own login is never used for a grant:\n  autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\"",
+            "Stage DB through Staging · refused: Awaiting identity approval. Remaining: Approve the agent identity",
+            "Prod DB through gnt_ready · refused: --env names the variable the credential is put in, in capitals, such as DATABASE_URL (not lower).",
+            "Prod DB through Production · approved",
+            "Prod DB through an environment · approved",
+            "agent identity (unnamed) for an environment · refused: An environment name is required",
+            "agent identity autopilot-billing for Acme / Billing · asked",
+            "agent identity autopilot-billing for Acme / Billing · asked",
+            "agent identity autopilot-reader for Production · asked",
+            "Notes app · asked the user",
+            "aws login login · asked the user",
+            "Notes app · refused: The user's computer runs no Autopilot worker, so nothing can run there. Ask the user to start one on it (in the checkout: `AUTOPILOT_REMOTE_URL=<control plane> AUTOPILOT_REMOTE_WORKER=1 pnpm dev`) and approve it, or to name another computer with --computer."
+          ],
+          "investigation": {
+            "earlier": [
+              "#12 Capture fails"
+            ],
+            "evidence": [
+              "today.log: crash at 10:02"
+            ],
+            "missingAccess": null,
+            "status": "recorded",
+            "whyEarlierFixesDidNotHold": "The cache outlived the fix",
+            "workstreamId": "ws_rec"
+          }
+        }
+      ]
+    }
+  }
+]

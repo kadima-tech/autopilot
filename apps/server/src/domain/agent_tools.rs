@@ -5,8 +5,8 @@
 //! `attachImage`, `reportImageUnavailable`, `accessTool`, `recordDiscoveryTool`,
 //! `discoveryAccessStatus` and the `status` operation of `investigateTool`).
 //! The TypeScript API keeps `activeRunForToken` for the tools still there
-//! (the pull-request tools, the desktop tool with the TypeScript hub,
-//! investigations) and `publishRunImage` for a reviewer's capture.
+//! (the pull-request tools, the desktop and investigation tools with the
+//! TypeScript hub) and `publishRunImage` for a reviewer's capture.
 
 use std::path::Path;
 
@@ -372,12 +372,17 @@ pub async fn discovery_access_status(db: &PgPool, token: &str, approval_id: Opti
 /// `autopilot investigate status`: the decision on an approval this run asked for.
 pub async fn investigate_status(db: &PgPool, token: &str, approval_id: Option<&Value>) -> Result<ToolAnswer> {
     let run = run_or_refuse!(tool_run(db, token, "The run has already finished", Some("investigate")));
+    investigation_decision(db, &run.run_id, &js::to_string(approval_id).unwrap_or_default()).await
+}
+
+/// `Investigations.status`: where an investigation approval of this run stands.
+pub async fn investigation_decision(db: &PgPool, run_id: &str, approval_id: &str) -> Result<ToolAnswer> {
     let approval = sqlx::query(
         "select status, note, action from approvals
           where id = $1 and run_id = $2 and action in ('investigate_target', 'investigate_command', 'access_write')",
     )
-    .bind(js::to_string(approval_id).unwrap_or_default())
-    .bind(&run.run_id)
+    .bind(approval_id)
+    .bind(run_id)
     .fetch_optional(db)
     .await?;
     let Some(approval) = approval.map(|row| node_row(&row)) else { return Ok(Err(Refusal::new("Unknown approval"))) };

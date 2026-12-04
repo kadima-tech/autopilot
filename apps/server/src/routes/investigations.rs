@@ -1,17 +1,21 @@
 //! Settings › Access: investigation targets, rules and each project's mode.
 //! A refusal answers 400 with `{ error }`, as the TypeScript routes did. The
-//! watching bar (`…/investigations/watches`) is still the TypeScript API's:
-//! a watch lives in the connection to the worker that runs it.
+//! watching bar (`…/investigations/watches`) is answered here when this
+//! server holds the workers' sockets (a watch lives in the connection to the
+//! worker that runs it) and forwarded to the TypeScript hub otherwise.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
 
+use crate::domain::investigate::Investigate;
 use crate::domain::investigations::{self, Outcome};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
-use crate::http::{json_response, ok, ApiResult, JsonBody};
+use crate::http::{json_response, ok, ApiError, ApiResult, JsonBody};
+use crate::proxy;
 use crate::state::AppState;
 
 fn answer(outcome: Outcome) -> ApiResult {
@@ -55,8 +59,31 @@ async fn mode(State(state): State<AppState>, JsonBody(body): JsonBody) -> ApiRes
     answer(investigations::set_mode(&state.db, &project_id, body.get("mode"), SETTINGS_ACTOR).await?)
 }
 
+/// The run's watching bar: the watches this server's hub holds open.
+async fn watches(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    let Some(hub) = state.hub.clone() else { return proxy::forward(State(state), request).await };
+    match (Investigate { db: &state.db, hub: &hub }).active_watches(&id).await {
+        Ok(watches) => ok(&json!({ "watches": watches })),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+async fn stop_watch(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    let Some(hub) = state.hub.clone() else { return proxy::forward(State(state), request).await };
+    match (Investigate { db: &state.db, hub: &hub }).stop_watch(&id, true, None).await {
+        Ok(Ok(mut stopped)) => {
+            stopped["ok"] = json!(true);
+            ok(&stopped)
+        }
+        Ok(Err(refusal)) => json_response(StatusCode::BAD_REQUEST, &json!({ "error": refusal.error })),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/workstreams/{id}/investigations/watches", get(watches))
+        .route("/api/investigations/watches/{id}/stop", post(stop_watch))
         .route("/api/investigations", get(overview))
         .route("/api/investigations/targets/{id}", post(target_reach))
         .route("/api/investigations/targets/{id}/revoke", post(revoke_target))
