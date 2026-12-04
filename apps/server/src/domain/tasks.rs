@@ -263,8 +263,20 @@ async fn work_link(reach: &Reach<'_>, ticket: &Map<String, Value>, title: &str, 
     Some((js::to_string(link.get("branch")).unwrap_or_default(), js::to_string(link.get("externalId").filter(|id| !id.is_null())), provider))
 }
 
+/// A new workstream that carries on another's branch and change request (`Continuing`).
+pub struct Continuing {
+    pub branch: String,
+    /// The `change.opened` payload of the change request it keeps.
+    pub change: Option<Value>,
+}
+
 /// `task.create`: one workstream on a repository of the project, its task and first run.
 pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
+    create_task_continuing(reach, payload, actor_id, None).await
+}
+
+/// [`create_task`], optionally on the branch (and change request) of the workstream it continues.
+pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str, continuing: Option<&Continuing>) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let project_id = payload.project_id.clone();
     let mut title = payload.title.clone();
@@ -375,7 +387,7 @@ pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str
         Some(ticket) => work_link(reach, ticket, &title, &workstream_id).await,
         None => None,
     };
-    let branch = link.as_ref().map(|(branch, _, _)| branch.clone()).unwrap_or_else(|| {
+    let branch = continuing.map(|continuing| continuing.branch.clone()).or_else(|| link.as_ref().map(|(branch, _, _)| branch.clone())).unwrap_or_else(|| {
         let tail: String = workstream_id.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect();
         format!("agent/{}-{tail}", slugify(&title))
     });
@@ -556,14 +568,17 @@ pub async fn create_task(reach: &Reach<'_>, payload: &TaskCreate, actor_id: &str
         routed["policyVersion"] = json!(route.policy_version);
         routed["nodePath"] = json!(route.node_path);
     }
-    let mut events: Vec<(&str, Value)> = vec![
-        ("workstream.created", json!({ "projectId": project_id, "title": title, "goal": objective, "branch": branch, "baseBranch": base_branch, "repoId": repo_id })),
+    let mut events: Vec<(&str, Value)> = vec![("workstream.created", json!({ "projectId": project_id, "title": title, "goal": objective, "branch": branch, "baseBranch": base_branch, "repoId": repo_id }))];
+    if let Some(change) = continuing.and_then(|continuing| continuing.change.clone()) {
+        events.push(("change.opened", change));
+    }
+    events.extend([
         (
             "task.created",
             json!({ "taskId": task_id, "title": title, "objective": objective, "risk": risk, "requiresApproval": requires_approval, "attachments": references }),
         ),
         ("routing.decided", routed),
-    ];
+    ]);
     if requires_approval {
         events.push(("approval.requested", request_execution_approval(&mut tx, &workstream_id, &task_id, &run_id, &risk, &title, &objective).await?));
     } else {

@@ -50,6 +50,7 @@ use sqlx::PgPool;
 use tokio::sync::OnceCell;
 
 use self::process::{CallError, Launch, PluginProcess, Serve};
+use self::source::normalize;
 use crate::config::{Config, LegacyConfig};
 use crate::domain::commands::{done, refused};
 use crate::domain::providers::{provider_for_remote, LOCAL_PROVIDER};
@@ -240,6 +241,8 @@ struct Provided {
     workflow: Vec<WorkflowBinding>,
     /// The node containers whose turn results it handles (`turns.handle`).
     turns: Vec<String>,
+    /// An installed harness plugin's worker half (`WorkerPluginPackage`), for approved workers to load.
+    worker: Option<Value>,
 }
 
 fn turn_agents(turns: &[Value]) -> Vec<String> {
@@ -555,6 +558,14 @@ impl PluginHost {
                 "It provides a harness but its manifest has no worker code approved with \"{PERMISSION_WORKER_EXECUTE}\""
             ));
         }
+        let worker = match manifest.worker.as_ref().filter(|_| !harnesses.is_empty()) {
+            Some(worker) => {
+                let dir = plugin.dir.clone();
+                let files = tokio::task::spawn_blocking(move || source::read_plugin_files(&dir)).await.map_err(message_of)??;
+                Some(json!({ "id": manifest.id, "version": manifest.version, "entry": worker.entry, "files": files }))
+            }
+            None => None,
+        };
         if !setup.trackers.is_empty() && !asks(PERMISSION_TASKS_WRITE) {
             return Err(format!("It provides a tracker but its manifest does not ask for the \"{PERMISSION_TASKS_WRITE}\" permission"));
         }
@@ -593,6 +604,7 @@ impl PluginHost {
             harnesses,
             workflow,
             turns,
+            worker,
         })
     }
 
@@ -631,6 +643,7 @@ impl PluginHost {
             harnesses,
             workflow: bindings(&setup.workflow),
             turns: turn_agents(&setup.turns),
+            worker: None,
         })
     }
 
@@ -655,6 +668,7 @@ impl PluginHost {
         let mut builtins_in_effect: Vec<String> = Vec::new();
         let mut workflow: Vec<(String, bool, WorkflowBinding)> = Vec::new();
         let mut turns: Vec<(String, String, bool)> = Vec::new();
+        let mut packages: Vec<Value> = Vec::new();
 
         for plugin in &installed {
             let manifest = &plugin.manifest;
@@ -700,6 +714,7 @@ impl PluginHost {
                     harnesses.extend(provided.harnesses);
                     workflow.extend(provided.workflow.into_iter().map(|binding| (manifest.id.clone(), plugin.builtin, binding)));
                     turns.extend(provided.turns.into_iter().map(|agent| (agent, manifest.id.clone(), plugin.builtin)));
+                    packages.extend(provided.worker);
                     if plugin.builtin {
                         builtins_in_effect.push(manifest.id.clone());
                     }
@@ -805,6 +820,9 @@ impl PluginHost {
             }
         }
         *self.detected.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        if let Some(Some(hub)) = self.hub.get() {
+            hub.set_worker_plugins(Value::Array(packages));
+        }
         let mut conn = self.db.acquire().await?;
         crate::stream::publish(&mut conn, &plugins_changed()).await?;
         Ok(())
@@ -1143,21 +1161,6 @@ fn on_path(program: &Path) -> PathBuf {
     std::env::var_os("PATH")
         .and_then(|path| std::env::split_paths(&path).map(|dir| dir.join(program)).find(|candidate| candidate.is_file()))
         .unwrap_or_else(|| program.to_path_buf())
-}
-
-/// `path.resolve` without touching the disk: `.` and `..` folded.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// `toolEntry` for an installed plugin's tool descriptor.

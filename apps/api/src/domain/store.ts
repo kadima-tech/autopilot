@@ -4,6 +4,7 @@ import { capEventPayload, capStoredEvent, parseEvent } from "@autopilot/contract
 import type { Db } from "../db";
 import { toIso } from "../db";
 import { lockWorkstream, refreshWorkstream } from "./projector";
+import { loadNoteCaptureView } from "./note-capture";
 import { loadWorkstreamView } from "./views";
 
 /**
@@ -320,6 +321,14 @@ export class EventStore {
   }
 
   /** Publish a workstream's projection after another process refreshed it. */
+  /** Publish a note capture the Rust server wrote and announced by id. */
+  async publishStoredCapture(captureId: string): Promise<boolean> {
+    const capture = await loadNoteCaptureView(this.db, captureId);
+    if (!capture) return false;
+    this.bus.emit("message", { kind: "note-capture", capture } satisfies StreamMessage);
+    return true;
+  }
+
   async publishStoredWorkstream(workstreamId: string): Promise<boolean> {
     const view = await loadWorkstreamView(this.db, workstreamId);
     if (!view) return false;

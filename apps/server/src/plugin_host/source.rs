@@ -1,12 +1,52 @@
-//! Where an installed plugin's code lives, and fetching it. Port of
-//! `apps/api/src/plugins/source.ts` (but `readPluginFiles`, which packages a
-//! worker half and still runs in the TypeScript copy of the runtime).
+//! Where an installed plugin's code lives, fetching it, and packaging its
+//! worker half for workers. Port of `apps/api/src/plugins/source.ts`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use autopilot_contracts::workspace::{PluginManifest, PluginSource, PLUGIN_MANIFEST_FILE};
-use serde_json::Value;
+use base64::Engine;
+use serde_json::{json, Value};
+
+const PACKAGE_MAX_FILES: usize = 200;
+const PACKAGE_MAX_BYTES: usize = 2 * 1024 * 1024;
+const PACKAGE_SKIPS: &[&str] = &[".git", "node_modules", "target"];
+
+/// `readPluginFiles`: a plugin's folder as files a worker writes out and
+/// loads, base64, bounded so a plugin cannot make every worker download a
+/// repository's worth of data.
+pub fn read_plugin_files(dir: &Path) -> Result<Vec<Value>, String> {
+    fn walk(dir: &Path, relative: &str, files: &mut Vec<Value>, bytes: &mut usize) -> Result<(), String> {
+        let mut entries = std::fs::read_dir(dir.join(relative)).and_then(Iterator::collect::<std::io::Result<Vec<_>>>).map_err(|err| err.to_string())?;
+        // In name order, as Node's `readdir` (libuv's `scandir`) lists them.
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if PACKAGE_SKIPS.contains(&name.as_str()) {
+                continue;
+            }
+            let child = if relative.is_empty() { name } else { format!("{relative}/{name}") };
+            let kind = entry.file_type().map_err(|err| err.to_string())?;
+            if kind.is_dir() {
+                walk(dir, &child, files, bytes)?;
+            } else if kind.is_file() {
+                let content = std::fs::read(dir.join(&child)).map_err(|err| err.to_string())?;
+                *bytes += content.len();
+                if files.len() >= PACKAGE_MAX_FILES || *bytes > PACKAGE_MAX_BYTES {
+                    return Err(format!(
+                        "Its folder is too large to send to workers (over {PACKAGE_MAX_FILES} files or {} MB)",
+                        PACKAGE_MAX_BYTES / 1024 / 1024
+                    ));
+                }
+                files.push(json!({ "path": child, "content": base64::engine::general_purpose::STANDARD.encode(&content) }));
+            }
+        }
+        Ok(())
+    }
+    let (mut files, mut bytes) = (Vec::new(), 0);
+    walk(dir, "", &mut files, &mut bytes)?;
+    Ok(files)
+}
 
 /// A folder name for a revision: what git allows in a ref is wider than what is safe in a path.
 fn safe(value: &str) -> String {
@@ -30,10 +70,14 @@ fn safe(value: &str) -> String {
 }
 
 /// `path.resolve`: absolute against the working directory, `.` and `..` folded.
-fn resolve(path: &str) -> PathBuf {
-    let joined = std::env::current_dir().unwrap_or_default().join(path);
+pub fn resolve(path: &str) -> PathBuf {
+    normalize(&std::env::current_dir().unwrap_or_default().join(path))
+}
+
+/// `path.resolve` of an absolute path, without touching the disk: `.` and `..` folded.
+pub fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
-    for part in joined.components() {
+    for part in path.components() {
         match part {
             std::path::Component::ParentDir => {
                 out.pop();

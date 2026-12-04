@@ -59,8 +59,7 @@ export async function publishBridged(
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
   if (message.kind === "event-row") return store.publishStoredEvent(message.seq);
   if (message.kind === "workstream-view") return store.publishStoredWorkstream(message.workstreamId);
-  // Only this API captures notes, so no other process announces a capture.
-  if (message.kind === "note-capture-view") return false;
+  if (message.kind === "note-capture-view") return store.publishStoredCapture(message.captureId);
   store.bus.emit("message", (message.kind === "message" ? message.message : message) as StreamMessage);
   return true;
 }

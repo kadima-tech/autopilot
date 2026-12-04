@@ -1,8 +1,7 @@
 //! Where a note belongs: the deterministic, lexical router of
 //! `apps/api/src/domain/note-capture.ts` (`parseNoteShorthands`,
 //! `matchProjectReference`, `routeNote`, `loadRouteProjects`). The PM's note
-//! tool files through it here (`pm_notes.rs`); the capture tray's background
-//! routing still runs in the TypeScript API.
+//! tool (`pm_notes.rs`) and the capture tray (`note_capture.rs`) file through it.
 
 use std::sync::LazyLock;
 

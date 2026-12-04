@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use autopilot_contracts::commands::parse_command;
 
-use crate::domain::{commands, conductor, environments, hosted_commands, workstream_lifecycle};
+use crate::domain::{commands, conductor, environments, hosted_commands, runtime_commands, workstream_lifecycle};
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{json_response, ok, ApiResult, BODY_LIMIT};
 use crate::proxy;
@@ -58,6 +58,10 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
             hosted_commands::execute(&reach, &command, SETTINGS_ACTOR).await?
         }
         _ if conductor::COMMANDS.contains(&kind) => conductor::execute(&state.db, &state.config.data_dir, &command).await?,
+        _ if runtime_commands::COMMANDS.contains(&kind) => match state.hub.as_deref() {
+            Some(hub) => runtime_commands::execute(hub, &command).await,
+            None => commands::refused("This control plane does not hold the workers' connections"),
+        },
         _ => commands::execute(&state.db, &command).await?,
     };
     crate::domain::discovery_requests::after_command(state.hub.as_deref(), kind, &result).await;
@@ -101,7 +105,8 @@ async fn command(State(state): State<AppState>, request: Request) -> Response {
                 || owns_lifecycle(&state) && workstream_lifecycle::COMMANDS.contains(&kind))
     };
     let engine = |kind: &str| crate::domain::chat_engine::takes(state.hub.as_deref(), kind, payload);
-    match kind.filter(|kind| commands::runs_here(kind, payload) || conductor::COMMANDS.contains(kind) || hosted(kind) || engine(kind)) {
+    let machine = |kind: &str| state.hub.is_some() && runtime_commands::COMMANDS.contains(&kind);
+    match kind.filter(|kind| commands::runs_here(kind, payload) || conductor::COMMANDS.contains(kind) || hosted(kind) || engine(kind) || machine(kind)) {
         Some(kind) => {
             let key = parts
                 .headers
