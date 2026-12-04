@@ -157,9 +157,11 @@ async function main() {
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
-  // A Verify step in flight ended with the process that ran it.
-  await hub.checkoutLeases.clear();
-  await commands.verifyActivity.clear();
+  // A Verify step in flight ended with the process that ran it; with both Rust switches that is the server, which clears them at its own start.
+  if (!(hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust")) {
+    await hub.checkoutLeases.clear();
+    await commands.verifyActivity.clear();
+  }
 
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);

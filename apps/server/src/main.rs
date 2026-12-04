@@ -66,6 +66,7 @@ async fn run() -> Result<()> {
     let hub = match (config.worker_hub, hub_link) {
         (WorkerHubMode::Rust, link) => {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
+            hub.configure_workspace(&config.data_dir).await;
             hub.recover_leases().await;
             tokio::spawn(hub.clone().run_expiry());
             match link {
@@ -117,6 +118,9 @@ async fn run() -> Result<()> {
         if let Some(host) = &plugin_host {
             hub.own_runs(RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: host.clone() });
             hub.recover_turns().await;
+            if let Err(err) = autopilot_server::domain::checkout_provisioning::clear(&database.pool).await {
+                eprintln!("[server] could not end the Verify steps a restart interrupted: {err}");
+            }
             if let Err(err) = autopilot_server::domain::agent_threads::listen_for_run_ends(&database.url, hub.clone()).await {
                 legacy.stop().await;
                 database.close().await;

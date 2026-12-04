@@ -142,3 +142,4 @@ pub mod workstream_grant;
 pub mod workstream_lifecycle;
 pub mod workstream_messages;
 pub mod workstream_turns;
+pub mod workstream_verify;

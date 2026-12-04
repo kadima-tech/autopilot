@@ -30,8 +30,8 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineUpdate",
 ];
 
-/// Commands that resolve approvals or archive a workstream, which run here only when this server owns the runs too.
-pub const APPROVING_COMMANDS: &[&str] = &["project.update", "workstream.forkTranscript"];
+/// Commands that resolve approvals, fork a workstream's transcript, or ask a worker to run a reviewer's step, which run here only when this server owns the runs too.
+pub const APPROVING_COMMANDS: &[&str] = &["project.update", "workstream.forkTranscript", "workstream.verify"];
 
 /// The commands that may start a ticket through the board's start, which
 /// counts the connected computers' slots: they run here only when this
@@ -99,6 +99,7 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
         CommandInput::ProjectCreate(input) => answer(project_repositories::create_project(reach, input).await?),
         CommandInput::ProjectAddRepository(input) => answer(project_repositories::add_repository(reach, input).await?),
         CommandInput::ProjectUpdate(input) => answer(project_repositories::update_project(reach, input, actor_id).await?),
+        CommandInput::WorkstreamVerify(input) => crate::domain::workstream_verify::verify(reach, input).await?,
         CommandInput::ForgeRepositoryCreate(input) => answer(project_repositories::create_forge_repository(reach, input).await?),
         CommandInput::TaskCreate(input) => answer(tasks::create_task(reach, input, actor_id).await?),
         CommandInput::TaskRetry(input) => answer(tasks::retry_task(reach.db, &input.run_id, actor_id).await?),
