@@ -2012,13 +2012,22 @@ export class CommandService {
     return { repo };
   }
 
+  private serverCalls = new Map<string, (params: Record<string, unknown>) => Promise<unknown>>();
+
+  /** Answer `method` for the Rust server with a service this one does not hold. */
+  attachServerCall(method: string, handler: (params: Record<string, unknown>) => Promise<unknown>) {
+    this.serverCalls.set(method, handler);
+  }
+
   /**
    * What the Rust server asks of this process over the worker hub's link,
-   * for the services still here: a command it has not ported, and a design
-   * review's grounding pack.
+   * for the services still here: a command it has not ported, a design
+   * review's grounding pack, and the attached calls.
    */
   async serverCall(method: string, params: Record<string, unknown>): Promise<unknown> {
     const text = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
+    const attached = this.serverCalls.get(method);
+    if (attached) return attached(params);
     switch (method) {
       case "command":
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");

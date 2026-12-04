@@ -21,7 +21,7 @@ use autopilot_contracts::memory::MemoryAudience;
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
 use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
 use autopilot_contracts::project_mcps::project_mcp_agent;
-use autopilot_contracts::stream::{agent_wake, chat_hint, StreamHintKind};
+use autopilot_contracts::stream::{chat_hint, StreamHintKind};
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
 use autopilot_contracts::workflow_events::chat_spec;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions, LeaseToolUrls};
@@ -658,8 +658,7 @@ async fn continue_with_replies(hub: &WorkerHub, conversation_id: &str) -> Result
 }
 
 /// `AgentThreads.wake`: start the asking agent's turn for replies it has not
-/// read. A PM conversation's turn starts here; the Head of Product's runs in
-/// the TypeScript API, which the bridge tells.
+/// read: a PM conversation's or the Head of Product's (`supervisor_turns.rs`).
 pub(crate) async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
     let woken = async {
         if agent_threads::unread(hub.db(), surface, chat_id).await?.is_none() {
@@ -667,10 +666,7 @@ pub(crate) async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
         }
         match surface {
             "planning" => continue_with_replies(hub, chat_id).await,
-            "supervisor" => {
-                publish(&mut *hub.db().acquire().await?, &agent_wake(surface, chat_id)).await?;
-                Ok(())
-            }
+            "supervisor" => crate::domain::supervisor_turns::continue_with_replies(hub, chat_id).await,
             _ => Ok(()),
         }
     };

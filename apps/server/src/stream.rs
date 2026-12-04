@@ -108,7 +108,6 @@ async fn resolve(db: &PgPool, payload: &str) -> Option<Outgoing> {
     let message: anyhow::Result<Option<Value>> = match read_bridged_message(payload)? {
         BridgedMessage::RuntimeControl(_)
         | BridgedMessage::TicketAccess { .. }
-        | BridgedMessage::AgentWake { .. }
         | BridgedMessage::PluginsChanged => return None,
         BridgedMessage::ChatRow(seq) => store::chat_message_at(db, seq).await.map_err(Into::into),
         BridgedMessage::EventRow(seq) => store::event_message_at(db, seq).await.map_err(Into::into),

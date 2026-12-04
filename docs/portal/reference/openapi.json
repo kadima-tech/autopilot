@@ -41145,8 +41145,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/supervisor-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -41173,8 +41173,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/supervisor-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -42677,8 +42677,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/voice-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []
@@ -42705,8 +42705,8 @@
         "tags": [
           "Planning, supervisor and voice"
         ],
-        "x-served-by": "typescript",
-        "x-source": "apps/api/src/voice-routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/supervisor.rs",
         "security": [
           {
             "operatorToken": []

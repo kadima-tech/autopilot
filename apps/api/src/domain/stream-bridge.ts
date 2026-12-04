@@ -9,7 +9,6 @@ import {
   readBridgedMessage,
   wholeMessage,
   workstreamPointer,
-  type ChatRef,
   type RuntimeControlMessage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -28,18 +27,11 @@ import type { EventStore, StreamMessage } from "./store";
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
 
-/** Starts an asking agent's turn for its unread replies (`AgentThreads.wake`); set once the planning service exists. */
-let agentWaker: ((ref: ChatRef) => Promise<void>) | null = null;
-
 /** The Rust server starts the tickets a saved value unblocked (both switches at `rust`). */
 let serverTicketAccess = false;
 
 export function useServerTicketAccess() {
   serverTicketAccess = true;
-}
-
-export function setAgentWaker(waker: (ref: ChatRef) => Promise<void>) {
-  agentWaker = waker;
 }
 
 export async function publishBridged(
@@ -58,10 +50,6 @@ export async function publishBridged(
   if (message.kind === "runtime-control") {
     if (!runtimeControl) return false;
     await runtimeControl(message);
-    return true;
-  }
-  if (message.kind === "agent-wake") {
-    await agentWaker?.({ surface: message.surface, id: message.id } as ChatRef).catch(() => {});
     return true;
   }
   if (message.kind === "ticket-access") {
