@@ -2013,9 +2013,9 @@ export class CommandService {
   }
 
   /**
-   * What the Rust server's board start asks of this process over the worker
-   * hub's link, for the services still here: a command it has not ported,
-   * and asking the user for what a blocked discovery lacks.
+   * What the Rust server asks of this process over the worker hub's link,
+   * for the services still here: a command it has not ported, and a design
+   * review's grounding pack.
    */
   async serverCall(method: string, params: Record<string, unknown>): Promise<unknown> {
     const text = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
