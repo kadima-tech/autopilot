@@ -1016,7 +1016,12 @@ impl PluginHost {
     /// [`PluginHost::forge_git_env`] with the forge's failure, as the hub link's `git-env` answered it.
     pub async fn try_forge_git_env(&self, remote_url: &str) -> Result<IndexMap<String, String>, CallError> {
         let Some((forge, _)) = self.forge_for_remote(remote_url) else { return Ok(IndexMap::new()) };
-        let env = self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await?;
+        let env = match self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await {
+            Ok(env) => env,
+            // `provider.gitEnv?.()`: a forge without `gitEnv` lends no credential (the host's `It has no gitEnv`).
+            Err(err) if err.message == "It has no gitEnv" => return Ok(IndexMap::new()),
+            Err(err) => return Err(err),
+        };
         Ok(env
             .as_object()
             .into_iter()
