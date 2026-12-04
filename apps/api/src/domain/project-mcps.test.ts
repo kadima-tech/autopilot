@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { SCHEMA, MIGRATIONS } from "../db/schema";
+import { SCHEMA, MIGRATIONS } from "@autopilot/contracts/database";
 import type { Db } from "../db";
 import { openSealedValue, projectMcpOAuthKey, sealedBoxPublicKey } from "@autopilot/contracts";
 import { loadConfigurationValue, storeProjectValue } from "./configuration";

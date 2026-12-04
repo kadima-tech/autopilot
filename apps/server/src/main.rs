@@ -33,10 +33,19 @@ async fn run() -> Result<()> {
 
     println!("[server] starting: open database");
     let database = Database::open(&config).await?;
+    println!("[server] starting: schema");
+    if let Err(err) = prepare_database(&config, &database).await {
+        database.close().await;
+        return Err(err);
+    }
     autopilot_server::domain::app_update::init(&config.data_dir).await;
 
-    println!("[server] starting: TypeScript API");
-    let hub_link = (config.worker_hub == WorkerHubMode::Rust).then(auth::random_secret);
+    if config.legacy_off {
+        println!("[server] TypeScript API off (AUTOPILOT_LEGACY=off): what it would answer is refused with 501");
+    } else {
+        println!("[server] starting: TypeScript API");
+    }
+    let hub_link = (config.worker_hub == WorkerHubMode::Rust && !config.legacy_off).then(auth::random_secret);
     let plugin_link = (config.plugin_host == PluginHostMode::Rust).then(|| PluginLink::new(&config));
     let legacy = match Legacy::start(&config, &database.url, hub_link.as_deref(), plugin_link.as_ref()).await {
         Ok(legacy) => legacy,
@@ -49,15 +58,20 @@ async fn run() -> Result<()> {
     // After the TypeScript API applied the schema, before any request is served, as its boot did.
     autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
 
-    let hub = match hub_link {
-        Some(token) => {
+    let hub = match (config.worker_hub, hub_link) {
+        (WorkerHubMode::Rust, link) => {
             let hub = WorkerHub::new(database.pool.clone(), config.auth.clone());
             hub.recover_leases().await;
             tokio::spawn(hub.clone().run_expiry());
-            tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
+            match link {
+                Some(token) => {
+                    tokio::spawn(hub.clone().run_link(legacy.authority.clone(), token));
+                }
+                None => hub.run_unlinked(),
+            }
             Some(hub)
         }
-        None => None,
+        (WorkerHubMode::TypeScript, _) => None,
     };
     let stream = match config.stream {
         StreamMode::Rust => match StreamHub::listen(&database.url, database.pool.clone()).await {
@@ -100,6 +114,7 @@ async fn run() -> Result<()> {
             hub.recover_turns().await;
             let core = autopilot_server::domain::hosted_commands::Core { db: database.pool.clone(), data_dir: config.data_dir.clone(), host: host.clone(), hub: Some(hub.clone()) };
             autopilot_server::domain::integration::start_change_sync(core);
+            tokio::spawn(hub.clone().run_bridge(database.url.clone()));
         }
         tokio::spawn(hub.clone().run_dispatch());
     }
@@ -157,6 +172,22 @@ async fn run() -> Result<()> {
     }
     legacy.stop().await;
     database.close().await;
+    Ok(())
+}
+
+/// The schema, before anything reads the database: a TypeScript API started
+/// after it finds it current. With no TypeScript API, a database only it can
+/// still move is refused rather than opened half-migrated.
+async fn prepare_database(config: &Config, database: &Database) -> Result<()> {
+    autopilot_server::db::boot_database(&database.pool).await.context("applying the database schema")?;
+    if config.legacy_off {
+        let unmoved = autopilot_server::db::unmoved_chat_tables(&database.pool).await?;
+        anyhow::ensure!(
+            unmoved.is_empty(),
+            "this database still has {} from an older build, which only the TypeScript API moves; start once without AUTOPILOT_LEGACY=off",
+            unmoved.join(", ")
+        );
+    }
     Ok(())
 }
 

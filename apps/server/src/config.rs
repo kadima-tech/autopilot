@@ -30,6 +30,9 @@ pub struct Config {
     pub stream: StreamMode,
     /// Who runs the plugins' server halves (`AUTOPILOT_PLUGIN_HOST`).
     pub plugin_host: PluginHostMode,
+    /// `AUTOPILOT_LEGACY=off`: no TypeScript API at all. Every switch is
+    /// `rust`, and a request this server would forward is answered 501.
+    pub legacy_off: bool,
 }
 
 /// `typescript` (the default): the TypeScript API runs the plugins and
@@ -145,6 +148,17 @@ impl Config {
             None | Some("typescript") => PluginHostMode::TypeScript,
             Some(other) => anyhow::bail!("AUTOPILOT_PLUGIN_HOST={other} is neither rust nor typescript"),
         };
+        let legacy_off = match var("AUTOPILOT_LEGACY").as_deref() {
+            Some("off") => true,
+            None | Some("on") => false,
+            Some(other) => anyhow::bail!("AUTOPILOT_LEGACY={other} is neither on nor off"),
+        };
+        if legacy_off && matches!(legacy, LegacyConfig::External { .. }) {
+            anyhow::bail!("AUTOPILOT_LEGACY=off cannot be combined with AUTOPILOT_LEGACY_API_URL");
+        }
+        // With no TypeScript API, nothing but this server can hold the workers, the stream or the plugins.
+        let (worker_hub, stream, plugin_host) =
+            if legacy_off { (WorkerHubMode::Rust, StreamMode::Rust, PluginHostMode::Rust) } else { (worker_hub, stream, plugin_host) };
         // The link's secret and the stream and plugin switches reach only a TypeScript API this server starts.
         let external = matches!(legacy, LegacyConfig::External { .. });
         let plugin_host = if external { PluginHostMode::TypeScript } else { plugin_host };
@@ -163,6 +177,7 @@ impl Config {
             worker_hub,
             stream,
             plugin_host,
+            legacy_off,
         })
     }
 }

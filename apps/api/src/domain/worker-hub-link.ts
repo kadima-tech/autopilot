@@ -130,6 +130,11 @@ export class HubLink {
     this.frame({ type: "push-vault" });
   }
 
+  /** How a connection reaches workspaces, once its probe is decided; the server's dispatcher reads it. */
+  mode(socket: LinkSocket, mode: WorkspaceTransport | "none" | null) {
+    this.frame({ type: "mode", conn: socket.conn, runtimeId: socket.runtimeId, mode });
+  }
+
   close() {
     this.ws?.close();
     this.wss.close();

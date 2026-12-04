@@ -1089,6 +1089,7 @@ export class WorkerHub {
       }
       const becameGit = mode === "git" && entry.mode !== "git";
       entry.mode = mode;
+      if (ws instanceof LinkSocket) this.link?.mode(ws, mode);
       if (becameGit && entry.approved) void this.releaseFinishedOn(entry);
       if (mode !== "none") this.wake();
       return;
@@ -1488,12 +1489,13 @@ export class WorkerHub {
    * only the limit, which this side keeps, is reread.
    */
   async onRuntimeControl(message: RuntimeControlMessage): Promise<void> {
+    // With the run lifecycle there, the Rust hub hears these on the bridge and tells the workers itself.
     if (message.action === "cancel-run") {
-      await this.cancelRun(message.runId);
+      if (!this.serverChatTurns) await this.cancelRun(message.runId);
       return;
     }
     if (message.action === "release-workspaces") {
-      this.releaseWorkspaces(message.workstreamIds);
+      if (!this.serverChatTurns) this.releaseWorkspaces(message.workstreamIds);
       return;
     }
     if (message.action === "push-vault") {

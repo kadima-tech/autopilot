@@ -120,7 +120,18 @@ async fn relay(state: &AppState, base: &str, request: Request, side: &'static st
     }
 }
 
+/// What a forward answers with no TypeScript API (`AUTOPILOT_LEGACY=off`):
+/// 501 naming the route, logged, so what still needs it can be listed.
+fn not_ported(method: &http::Method, path: &str) -> Response {
+    eprintln!("[server] 501 {method} {path}: forwarded to the TypeScript API, which is off (AUTOPILOT_LEGACY=off)");
+    let message = format!("{method} {path} is served by the TypeScript API, which this control plane does not run (AUTOPILOT_LEGACY=off)");
+    served_by(error(StatusCode::NOT_IMPLEMENTED, &message), "rust")
+}
+
 async fn forward_legacy(state: AppState, request: Request) -> Response {
+    if state.legacy.is_off() {
+        return not_ported(request.method(), request.uri().path());
+    }
     if is_upgrade(request.headers()) {
         return forward_upgrade(state, request).await;
     }
@@ -143,6 +154,9 @@ async fn forward_to_plugins(state: &AppState, base: &str, request: Request) -> R
 /// headers so it passes the same auth: its status and body, or the 502 a
 /// failed forward answers.
 pub async fn ask(state: &AppState, headers: &HeaderMap, method: http::Method, path: &str) -> Result<(StatusCode, Bytes), Box<Response>> {
+    if state.legacy.is_off() {
+        return Err(Box::new(not_ported(&method, path)));
+    }
     let uri: http::Uri =
         format!("{}{path}", state.legacy.base_url).parse().map_err(|err| Box::new(error(StatusCode::BAD_REQUEST, &format!("bad request target: {err}"))))?;
     let mut headers = headers.clone();

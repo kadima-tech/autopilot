@@ -29,9 +29,19 @@ autopilot-server ── ported routes ──────────────
 - **Auth is the same configuration on both sides.** The server checks its own
   routes (`src/auth.rs`, a port of `domain/auth.ts`); the TypeScript API checks
   the ones it is forwarded.
-- **The schema still belongs to the TypeScript API**, which applies it when it
-  starts. The server listens only after that, so its routes always see the
-  current schema. The schema moves to Rust with the last routes.
+- **The server applies the schema** at every start, before anything reads
+  the database and before the TypeScript API starts (`db::boot_database`):
+  the tables, the migrations, then the indexes, from
+  `packages/contracts/src/database` (`schema.sql`, `migrations.sql`, one
+  migration per `-- migration` line), which the TypeScript API reads too
+  (`@autopilot/contracts/database`) and applies again when it starts, a
+  no-op by then. The same boot backfills the workstream chat columns and
+  seeds the tool catalog (`builtin-tools.json`, `tools::seed_tool_catalog`).
+  Moving an older build's `planning_events`, `planning_turns` and
+  `design_executions` into the chat store stays with the TypeScript API
+  (`migrateChatStore`, `migrateChatTurns`); with no TypeScript API
+  ("Running without the TypeScript API") a database that still has them is
+  refused at start.
 
 The Docker image's API target runs `autopilot-server` the same way: it finds
 the checkout at `AUTOPILOT_REPO_ROOT=/app` and starts the TypeScript API from
@@ -68,6 +78,13 @@ and 17 cannot open them. So the first start over such an install copies it:
 `pgdata` is never written, and the files beside it (repositories,
 attachments) stay where they are. If the copy fails, the half-made
 `pgdata-native` is removed so the next start tries again.
+
+The copy is not ported: reading PostgreSQL 18 files needs the WebAssembly
+engine, which only the Node tools load. It is a one-time step for installs
+that predate the native engine, so it goes with `apps/api`: a build without
+the TypeScript API (`AUTOPILOT_LEGACY=off`, and the build after the
+deletion) refuses a data directory whose `pgdata` was never moved and says
+to start it once with a build that has the copy.
 
 The engine's PostgreSQL runtime is unpacked once into the system temp
 directory. macOS's temp cleaner can later remove its files, so a runtime
@@ -391,13 +408,18 @@ With `rust`, the hub is split by what each side can do faithfully today:
   announces the chat. It also sends `config` (the workspace probe path
   `hello.ok` carries, and the turn sources in their round-robin order) and
   `plugins` (the worker halves of the installed plugins, resent on every
-  reload) when the link opens, and `push-vault` for the TypeScript vault and
-  account commands. Dispatch adds two requests the server sends with an `id`
+  reload) when the link opens, `push-vault` for the TypeScript vault and
+  account commands, and `mode` (a connection's workspace mode, when its probe
+  is decided). Dispatch adds two requests the server sends with an `id`
   that the hub answers with the same `type` and `id` (or an `error`):
   `dispatch-state`, `grant` and `start-project-task`; and the hub's `wake`. A mirror fetch or
   clone from a forge's remote asks `git-env` (a `remoteUrl`), answered with
   that forge plugin's git environment (`forgeGitEnv`) for that one command;
-  the server never stores it. The TypeScript callers that run
+  the server never stores it. With `AUTOPILOT_PLUGIN_HOST=rust` too, none of
+  `dispatch-state`, `grant` and `git-env` is sent: dispatch counts every
+  source from its rows and reads the mode the hub keeps per connection, and
+  the git environment comes from this server's plugin host
+  (`PluginHost::try_forge_git_env`). The TypeScript callers that run
   in process (task, cancel, message and archive commands, the chat engine,
   planning, workflow dispatch, approvals) reach a worker exactly as before,
   through the `WorkerHub` methods; only the socket under them is a frame on
@@ -433,7 +455,8 @@ key is in the contracts), for the whole git command:
 
 A fetch or clone needs the remote's credential. The local fallback has none;
 for a remote a forge owns (`plugin_runtime`'s forges, as `providerForRemote`)
-the server asks the TypeScript API over the link (`git-env`). With the
+the server asks its plugin host with `AUTOPILOT_PLUGIN_HOST=rust`, and the
+TypeScript API over the link (`git-env`) otherwise. With the
 `typescript` hub there is no link, so such a request is forwarded to the
 TypeScript handler instead.
 
@@ -491,6 +514,11 @@ hub's `dispatch` does the same steps itself, unchanged. A pass, as
    where it used to dispatch; it still runs its own tick for the turns its
    sources expire and the runs paused on a usage limit. The server also
    dispatches when the link opens. A failed pass is retried two seconds later.
+   With `AUTOPILOT_PLUGIN_HOST=rust` too the server decides it itself
+   (`WorkerHub::run_bridge`): it listens on the stream bridge for `run.queued`
+   and the `board`, `planning` and `design` hints, and dispatches on a hello,
+   an approval, every lease it ends and a five-second sweep; the hub's `wake`
+   then only adds passes.
 
 ### A workstream run's lifecycle with the plugin host
 
@@ -561,7 +589,9 @@ as before.
   `stopForSteering` (`workstream_messages::stop_for_steering` with both
   switches) and read and removed by whichever side completes the run; the
   TypeScript hub reads it for the worker's `keepWork` when it relays the
-  `cancel-run` the stop sends.
+  `cancel-run` the stop sends. With both switches the server hears that
+  `cancel-run` on the bridge itself (`WorkerHub::cancel_run`, the same row
+  for `keepWork`) and the TypeScript hub ignores it.
 
 #### Messages to a workstream
 
@@ -597,7 +627,9 @@ With both switches at `rust` these commands run here
 (`domain/workstream_lifecycle.rs`); otherwise they are forwarded:
 `workstream.archive` and `POST /api/workstreams/:id/archive` (the runs
 cancelled through `cancel-run`, the checkouts released here and on the
-workers through the bridge's `runtime-control` `release-workspaces`, the
+workers through the bridge's `runtime-control` `release-workspaces`, which
+this server hears and sends to every approved `git` computer itself
+(`WorkerHub::release_workspaces`), the
 change request closed on the forge), `workstream.openChange`,
 `workstream.markReady`, `workstream.fixConflicts` and
 `workstream.unpushed.discard`/`retry`. `tests/parity_run_lifecycle.rs`
@@ -769,7 +801,7 @@ decides every race between the two processes:
 | Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | This server |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it | This server |
 | Slots | count `active` rows per runtime | This server (dispatch) |
-| Holder | read `active` rows | TypeScript |
+| Holder | read `active` rows | This server with `AUTOPILOT_PLUGIN_HOST=rust` (`WorkerHub::cancel_run`); otherwise TypeScript |
 | Git token (`/api/git`) | read the `active` row whose `git->>'token'` it is | This server (`domain/git_http.rs`) |
 
 A completion and an expiry cannot both win: the fence wants an unexpired
@@ -785,10 +817,11 @@ reconnect and re-adopt, as before.
 
 `run.cancel` and `run.message` are this server's commands. A cancellation
 sends `{ kind: "runtime-control", action: "cancel-run", runId }` on the
-stream bridge in its transaction, and the TypeScript hub tells the worker
-holding the lease to stop, whichever side holds the socket: it alone knows
-whether a steering stop asked the worker to keep its work (`interrupted`,
-in the `CommandService`'s memory).
+stream bridge in its transaction, and the hub tells the worker holding the
+lease to stop, with `keepWork` when a steering stop left its
+`run_steering_interrupts` row: the TypeScript hub, whichever side holds the
+socket, or with both switches at `rust` this server, which hears the bridge
+itself.
 
 `tests/parity_runs.rs` drives one scripted worker through both values against
 fresh databases (enrolment, approval, a leased run with its heartbeat, events
@@ -1504,6 +1537,22 @@ the worker hub) is absent in the built-in host, as in tests, so a canvas or
 discovery playbook command that runs on a worker needs the TypeScript copy
 until the hub moves.
 
+## Running without the TypeScript API
+
+`AUTOPILOT_LEGACY=off` starts this server with no TypeScript API at all: no
+child is spawned (`legacy.rs`), the three switches are `rust` whatever they
+say, and a request this server would forward is answered `501` with
+`{ ok: false, error: "<METHOD> <path> is served by the TypeScript API, …" }`
+and logged as `[server] 501 <METHOD> <path>`, so what still needs the
+TypeScript API can be listed from a run. The same goes for the requests this
+server sends it itself (`proxy::ask`, the terminals' checkout). The worker
+hub has no link (`WorkerHub::run_unlinked`): hellos are admitted at once with
+`heartbeatMs` 5000 and no workspace probe, so every computer is taken to
+share this disk; a `call` over the link fails with "the TypeScript API is not
+linked". A data directory with an unmoved WebAssembly database, or a database
+with an older build's chat tables, is refused at start ("The database",
+above). It is for finding what is left, not for running an install.
+
 ## Status
 
 | Group | State |
@@ -1555,7 +1604,7 @@ until the hub moves.
 | Installing, enabling and running plugins (`plugin.install`, `enable`, `disable`, `uninstall`; reloads; `plugin_runtime`, the tool library and the integrations' views) | Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("The plugin host"), held to recorded answers under both values (`tests/parity_plugins.rs`); TypeScript with `typescript` (the default). Plugin code stays TypeScript, in plugin processes |
 | Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust`, TypeScript with `typescript` (the default); `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
 | The workstream lease table | In Postgres for both processes (`leases`; "The lease table", above). With `rust` this server fences and renews lease messages, answers heartbeats, expires, adopts and rebuilds at boot (`domain/lease_fence.rs`, `domain/run_checkpoint.rs`); `tests/parity_runs.rs` holds both hubs to the same frames and rows through renewal, a forged and a stale fence, expiry and re-grant, and a restart, and races a completion against an expiry |
-| `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run` and the TypeScript hub (steering's `keepWork` is its in-memory state). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
+| `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run`: the TypeScript hub relays it, or with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` this server's hub sends it (`keepWork` from `run_steering_interrupts`; `tests/parity_hub_link.rs`). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
 | Dispatch (free slots, fairness across sources, which queued workstream run) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/dispatch.rs`, "Dispatch" above), TypeScript with `typescript`; `tests/parity_runs.rs` holds both to the same frames and rows. The grant is still built by the TypeScript hub, which the dispatcher asks over the link |
 | Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, `workstream.integrate`, the agent tool routes still TypeScript (above), the reviewer's Verify step (`workstream.verify`), watches | With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` a workstream run's grant, events and completion are Rust, and so are `workstream.archive`, `openChange`, `markReady`, `fixConflicts`, `unpushed.discard`/`retry`, `approval.resolve`, `workstream.integrate` with the change-request poller, and the pull-request agent tools (`tests/parity_run_hub_rest.rs`) ("A workstream run's lifecycle with the plugin host"; a ticket's restart and the chat's next message are still asked of the TypeScript API). Otherwise still TypeScript, behind the link. The other turn sources and the requests that wait for a worker stay TypeScript. `workstream.verify` asks a worker to run the step through the TypeScript hub (`workspace.exec`) and seals the forge credential with plugin code; what it is doing and its checkout leases are rows (below). Watches are state of the TypeScript process (in-memory activity) |
 | Verify steps and step runs (`GET /api/workstreams/:id/verify-steps`, `POST …/verify-steps/:step/run`, `GET`/`DELETE /api/step-runs/:id`) | Rust only (`routes/verify.rs`, `domain/verify_steps.rs`, `domain/step_runs.rs`), held to answers recorded from the TypeScript handlers (`tests/parity_verify_desktop.rs`: the steps and their refusals, and live runs of a failing, a passing, a stopped and an unstartable step with their output paged by `after`). A step run is a process group this server starts in the checkout and keeps in its memory, its output counted in UTF-16 units as before; the server stops them when it stops |
@@ -1587,6 +1636,7 @@ Known gaps:
 | `AUTOPILOT_REPO_ROOT` | The checkout holding `apps/api` (default: found from the working directory or the binary). |
 | `AUTOPILOT_LEGACY_API_PORT` | A fixed port for the TypeScript API (default: a free one). |
 | `AUTOPILOT_LEGACY_API_URL` | Use a TypeScript API that is already running instead of starting one. |
+| `AUTOPILOT_LEGACY` | `on` (default) or `off`: with `off` no TypeScript API runs at all ("Running without the TypeScript API"). |
 | `AUTOPILOT_WORKER_HUB` | `typescript` (default) or `rust`: who holds the workers' sockets ("The worker hub"). |
 | `AUTOPILOT_STREAM` | `typescript` (default) or `rust`: who serves `/api/stream` ("The stream"). |
 | `AUTOPILOT_PLUGIN_HOST` | `typescript` (default) or `rust`: who runs the plugins ("The plugin host"). |

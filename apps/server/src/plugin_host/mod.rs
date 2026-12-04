@@ -318,9 +318,11 @@ impl PluginHost {
                     .env("DATABASE_URL", &database_url)
                     .env("DATA_DIR", config.data_dir.display().to_string())
                     .env("AUTOPILOT_API_URL", &config.public_url)
-                    // The TypeScript API's copy of the plugins still polls CI; two pollers would open two fixes.
-                    .env("CI_RESPONDER_POLL_MS", "0")
                     .process_group(0);
+                // The TypeScript API's copy of the plugins still polls CI; two pollers would open two fixes.
+                if !config.legacy_off {
+                    command.env("CI_RESPONDER_POLL_MS", "0");
+                }
                 Ok(command)
             };
             let weak = host.clone();
@@ -1008,15 +1010,19 @@ impl PluginHost {
     /// the forge that owns it; nothing for the local mirror, a forge without
     /// `gitEnv`, or a call that failed.
     pub async fn forge_git_env(&self, remote_url: &str) -> IndexMap<String, String> {
-        let Some((forge, _)) = self.forge_for_remote(remote_url) else { return IndexMap::new() };
-        let answer = self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await;
-        answer
-            .ok()
-            .and_then(|env| env.as_object().cloned())
+        self.try_forge_git_env(remote_url).await.unwrap_or_default()
+    }
+
+    /// [`PluginHost::forge_git_env`] with the forge's failure, as the hub link's `git-env` answered it.
+    pub async fn try_forge_git_env(&self, remote_url: &str) -> Result<IndexMap<String, String>, CallError> {
+        let Some((forge, _)) = self.forge_for_remote(remote_url) else { return Ok(IndexMap::new()) };
+        let env = self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await?;
+        Ok(env
+            .as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
-            .collect()
+            .filter_map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_string())))
+            .collect())
     }
 
     /// A tracker's method, on the built-in host (which proxies an installed plugin's tracker to its process).

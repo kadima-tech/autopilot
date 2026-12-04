@@ -145,6 +145,11 @@ async fn open_embedded(config: &Config) -> Result<Database> {
     let data_dir = config.data_dir.as_path();
     let dir = native_dir(data_dir);
     let importing = has_unmoved_wasm_data(data_dir);
+    anyhow::ensure!(
+        !(importing && config.legacy_off),
+        "{} holds a database the WebAssembly PGlite wrote, which only the TypeScript tools copy; start once without AUTOPILOT_LEGACY=off",
+        data_dir.join(WASM_DIR).display()
+    );
     if importing {
         println!(
             "[server] moving the database in {} to the native engine (once); the original is kept",
@@ -205,6 +210,89 @@ impl Database {
             }
         }
     }
+}
+
+/// `bootSchema`: the tables, then every migration, then the indexes (an index
+/// may name a column only a migration adds). Every statement is a no-op once
+/// applied.
+pub async fn apply_schema(pool: &PgPool) -> Result<()> {
+    use autopilot_contracts::database::{migrations, split_schema, SCHEMA};
+    let (tables, indexes) = split_schema(SCHEMA);
+    sqlx::raw_sql(&tables).execute(pool).await.context("applying the tables")?;
+    for (index, migration) in migrations().into_iter().enumerate() {
+        sqlx::raw_sql(migration).execute(pool).await.with_context(|| format!("applying migration {}", index + 1))?;
+    }
+    if !indexes.is_empty() {
+        sqlx::raw_sql(&indexes).execute(pool).await.context("applying the indexes")?;
+    }
+    Ok(())
+}
+
+const CHAT_STORE_BACKFILL_MARKER: &str = "chat_store.workstream_backfill";
+const BACKFILL_RANGE: i64 = 5000;
+/// Tables an older build kept chats and turns in, moved by `migrateChatStore`
+/// and `migrateChatTurns` in the TypeScript API.
+const LEGACY_CHAT_TABLES: [&str; 3] = ["planning_events", "planning_turns", "design_executions"];
+
+/// The workstream half of `migrateChatStore`: give every workstream event its
+/// chat columns, in primary-key ranges, then record that it is done.
+async fn backfill_workstream_chat(pool: &PgPool) -> Result<()> {
+    let done: Option<i32> = sqlx::query_scalar("select 1 from schema_markers where id = $1").bind(CHAT_STORE_BACKFILL_MARKER).fetch_optional(pool).await?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let (lo, hi): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "select min(seq)::bigint, max(seq)::bigint from events where chat_surface is null and workstream_id is not null",
+    )
+    .fetch_one(pool)
+    .await?;
+    let mut total: i64 = 0;
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        let mut from = lo;
+        while from <= hi {
+            let updated = sqlx::query(
+                "update events set chat_surface = 'workstream', chat_id = workstream_id, turn_id = run_id
+                  where seq >= $1 and seq < $2 and chat_surface is null and workstream_id is not null",
+            )
+            .bind(from)
+            .bind(from + BACKFILL_RANGE)
+            .execute(pool)
+            .await?;
+            total += updated.rows_affected() as i64;
+            from += BACKFILL_RANGE;
+        }
+    }
+    sqlx::query("insert into schema_markers (id, detail) values ($1, $2::jsonb) on conflict (id) do nothing")
+        .bind(CHAT_STORE_BACKFILL_MARKER)
+        .bind(serde_json::json!({ "rows": total }))
+        .execute(pool)
+        .await?;
+    if total > 0 {
+        println!("[db] chat store: backfilled {total} workstream event(s)");
+    }
+    Ok(())
+}
+
+/// The legacy chat tables still in this database, which only the TypeScript API moves.
+pub async fn unmoved_chat_tables(pool: &PgPool) -> Result<Vec<&'static str>> {
+    let mut found = Vec::new();
+    for table in LEGACY_CHAT_TABLES {
+        let exists: Option<String> = sqlx::query_scalar("select to_regclass($1)::text").bind(table).fetch_one(pool).await?;
+        if exists.is_some() {
+            found.push(table);
+        }
+    }
+    Ok(found)
+}
+
+/// `bootDatabase`: the schema, the workstream chat backfill and the tool
+/// catalog's seed. Moving an older build's planning chats and turns
+/// (`unmoved_chat_tables`) stays with the TypeScript API.
+pub async fn boot_database(pool: &PgPool) -> Result<()> {
+    apply_schema(pool).await?;
+    backfill_workstream_chat(pool).await.context("backfilling the workstream chat columns")?;
+    crate::domain::tools::seed_tool_catalog(pool).await.context("seeding the tool catalog")?;
+    Ok(())
 }
 
 /// Timestamps as JavaScript's `Date#toISOString` writes them: milliseconds,

@@ -66,14 +66,21 @@ pub fn provider_for_remote(forges: &[ForgeInEffect], remote_url: Option<&str>, e
 }
 
 /// `forgeGitEnv`: what git needs to reach `remote_url`. The local fallback has
-/// no credential; a forge's comes from its plugin in the TypeScript API, asked
-/// over the hub's link for each operation and never stored.
+/// no credential; a forge's comes from its plugin, asked for each operation and
+/// never stored: on this server's plugin host when it runs the run lifecycle,
+/// else from the TypeScript API over the hub's link.
 pub async fn forge_git_env(db: &PgPool, hub: Option<&WorkerHub>, remote_url: &str) -> Result<Vec<(String, String)>, WriteError> {
     let forges = crate::plugins::plugins_in_effect(db).await.map_err(|err| WriteError::Failed(err.to_string()))?.forges;
     if provider_for_remote(&forges, Some(remote_url), None) == LOCAL_PROVIDER {
         return Ok(Vec::new());
     }
     let Some(hub) = hub else { return Err(WriteError::Unlinked) };
+    if let Some(context) = hub.run_context() {
+        return match context.plugin_host.try_forge_git_env(remote_url).await {
+            Ok(env) => Ok(env.into_iter().collect()),
+            Err(err) => Err(WriteError::Failed(err.message)),
+        };
+    }
     match hub.ask(json!({ "type": "git-env", "remoteUrl": remote_url })).await {
         Ok(answer) => Ok(answer
             .get("env")

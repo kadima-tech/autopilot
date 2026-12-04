@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
+use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL};
 use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
@@ -58,6 +59,10 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often expiry looks again while a lease is held, and while none is.
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
+/// How often dispatch runs with no wake, so a missed one strands nothing (`DISPATCH_SWEEP_MS`).
+const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
+/// The heartbeat interval `hello.ok` gives a worker with no TypeScript API to say it (`HEARTBEAT_MS`).
+const HEARTBEAT_MS: u64 = 5000;
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -85,6 +90,8 @@ struct Live {
     since: u64,
     /// The kinds of virtual desktop it runs `desktop.exec` for; empty when it runs none.
     desktop_kinds: Vec<String>,
+    /// How it reaches workspaces (`shared`, `git`, `none`); unknown until its workspace probe is decided.
+    mode: Option<String>,
 }
 
 struct LinkConfig {
@@ -121,6 +128,8 @@ pub struct WorkerHub {
     dispatch_wanted: Notify,
     /// Set with `AUTOPILOT_PLUGIN_HOST=rust`: workstream runs are granted, and their events taken, here.
     runs: OnceLock<RunContext>,
+    /// Set with `AUTOPILOT_LEGACY=off`: there is no TypeScript hub to link to (`run_unlinked`).
+    unlinked: OnceLock<()>,
 }
 
 /// What this server needs to own the workstream run lifecycle: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
@@ -268,6 +277,7 @@ impl WorkerHub {
             ready: watch::channel(false).0,
             dispatch_wanted: Notify::new(),
             runs: OnceLock::new(),
+            unlinked: OnceLock::new(),
         })
     }
 
@@ -302,6 +312,7 @@ impl WorkerHub {
             self.send(conn, &json!({ "type": "cancel", "runId": turn_id }));
         }
         self.to_link(json!({ "type": "freed", "runtimeId": runtime_id }));
+        self.wake();
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -337,6 +348,31 @@ impl WorkerHub {
             entry.closing = true;
             let _ = entry.out.send(Out::Close(code, reason.to_string()));
         }
+    }
+
+    /// A lease this server ended: the TypeScript hub frees its slot and
+    /// announces the chat; with no TypeScript API the chat is announced here.
+    /// Either way the slot is free for dispatch.
+    fn released(&self, frame: Value) {
+        if self.unlinked.get().is_some() {
+            let workstream_id = frame["workstreamId"].as_str().unwrap_or_default().to_string();
+            if !workstream_id.is_empty() {
+                let surface = frame["surface"].as_str().unwrap_or("workstream").to_string();
+                let db = self.db.clone();
+                tokio::spawn(async move {
+                    let announced = async {
+                        let mut conn = db.acquire().await?;
+                        crate::stream::publish(&mut conn, &autopilot_contracts::stream::chat_hint(&surface, &workstream_id)).await
+                    };
+                    if let Err(err) = announced.await {
+                        eprintln!("[server] could not announce the {surface} chat {workstream_id}: {err}");
+                    }
+                });
+            }
+        } else {
+            self.to_link(frame);
+        }
+        self.wake();
     }
 
     fn to_link(&self, frame: Value) {
@@ -613,7 +649,7 @@ impl WorkerHub {
 
     /// Tell the TypeScript hub, which counted a node turn's grant against its runtime, that the slot is free.
     fn node_released(&self, runtime_id: &str) {
-        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
+        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
     }
 
     /// A planning, breakout or canvas turn's heartbeat, event or completion
@@ -672,7 +708,7 @@ impl WorkerHub {
 
     /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
     fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
-        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
+        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
     }
 
     /// A planning turn was granted here: the TypeScript hub counts the agent slot, and the chat's clients refetch.
@@ -719,7 +755,7 @@ impl WorkerHub {
         let finished = run_completion::complete_run(self, &reach, lease, run_completion::Finished::of(message, refused)).await;
         let mut conn = self.db.acquire().await?;
         crate::stream::publish_hint(&mut conn, autopilot_contracts::stream::StreamHintKind::Runtime).await?;
-        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": lease.workstream_id }));
+        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": lease.workstream_id }));
         finished
     }
 
@@ -739,7 +775,7 @@ impl WorkerHub {
             match lease_fence::expire(&self.db).await {
                 Ok(ended) => {
                     for turn in ended {
-                        self.to_link(json!({ "type": "released", "runtimeId": turn.runtime_id, "workstreamId": turn.workstream_id }));
+                        self.released(json!({ "type": "released", "runtimeId": turn.runtime_id, "workstreamId": turn.workstream_id }));
                     }
                 }
                 Err(err) => eprintln!("[server] expiring workstream leases failed: {err:#}"),
@@ -772,7 +808,7 @@ impl WorkerHub {
                     Ok(ended) => {
                         for turn in &ended {
                             let runtime_id = turn.runtime_id.as_deref().unwrap_or_default();
-                            self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
+                            self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
                         }
                         if !ended.is_empty() {
                             self.wake();
@@ -897,7 +933,11 @@ impl WorkerHub {
             let kept = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
             let since = state.live.get(id).map_or(conn, |live| live.since);
             let desktop_kinds = advertised_desktop_kinds(message.get("capabilities"));
-            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since, desktop_kinds });
+            // As `register`: a re-hello on the same socket keeps its decided mode; without a probe every computer shares this disk.
+            let kept_mode = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.mode.clone());
+            let probed = state.config.as_ref().is_some_and(|config| config.workspace_probe.is_some());
+            let mode = kept_mode.or_else(|| (!probed).then(|| "shared".to_string()));
+            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since, desktop_kinds, mode });
             let config = state.config.as_ref();
             (config.map_or(Value::Null, |config| config.heartbeat_ms.clone()), config.and_then(|config| config.workspace_probe.clone()))
         };
@@ -927,6 +967,7 @@ impl WorkerHub {
             entry.linked = true;
         }
         self.to_link(json!({ "type": "connected", "conn": conn, "runtimeId": id, "approved": identity.approved, "text": text }));
+        self.wake();
         Ok(())
     }
 
@@ -995,6 +1036,125 @@ impl WorkerHub {
         }
     }
 
+    /// `cancelRun`: tell the worker holding a cancelled run's lease to stop,
+    /// keeping its work when a steering message stopped it.
+    pub async fn cancel_run(&self, run_id: &str) -> anyhow::Result<()> {
+        let holder: Option<String> =
+            sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")
+                .bind(run_id)
+                .fetch_optional(&self.db)
+                .await?;
+        let Some(runtime_id) = holder else { return Ok(()) };
+        let Some(conn) = self.open_conn(&runtime_id) else { return Ok(()) };
+        let interrupted: Option<i32> = sqlx::query_scalar("select 1 from run_steering_interrupts where run_id = $1").bind(run_id).fetch_optional(&self.db).await?;
+        let mut cancel = json!({ "type": "cancel", "runId": run_id });
+        if interrupted.is_some() {
+            cancel["keepWork"] = json!(true);
+        }
+        self.send(conn, &cancel);
+        Ok(())
+    }
+
+    /// `releaseWorkspaces`: every approved computer that keeps its own
+    /// checkouts (`git`) removes those of these finished workstreams. Their
+    /// kept desktops are released by the lifecycle (`release_desktops`).
+    pub fn release_workspaces(&self, workstream_ids: &[String]) {
+        if workstream_ids.is_empty() {
+            return;
+        }
+        let conns: Vec<u64> = {
+            let state = self.state();
+            state.live.values().filter(|live| live.approved && live.mode.as_deref() == Some("git")).map(|live| live.conn).collect()
+        };
+        for conn in conns {
+            self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
+        }
+    }
+
+    /// The open connection holding a runtime id.
+    fn open_conn(&self, runtime_id: &str) -> Option<u64> {
+        let state = self.state();
+        state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| live.conn)
+    }
+
+    /// With the run lifecycle here, what the TypeScript hub heard on the
+    /// stream bridge: a cancelled run and finished workstreams reach the
+    /// workers from here, and dispatch runs when work is queued (`run.queued`,
+    /// the `planning`, `design` and `board` hints) and every five seconds.
+    pub async fn run_bridge(self: Arc<Self>, url: String) {
+        let sweeper = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(DISPATCH_SWEEP).await;
+                sweeper.wake();
+            }
+        });
+        let mut warned = false;
+        loop {
+            let listening = async {
+                let mut listener = sqlx::postgres::PgListener::connect(&url).await?;
+                listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
+                anyhow::Ok(listener)
+            };
+            match listening.await {
+                Ok(mut listener) => {
+                    warned = false;
+                    // A notification missed while away may have queued work.
+                    self.wake();
+                    while let Ok(Some(notification)) = listener.try_recv().await {
+                        self.on_bridged(notification.payload()).await;
+                    }
+                }
+                Err(err) if !warned => {
+                    eprintln!("[server] worker hub: cannot listen on the stream bridge ({err:#}); retrying");
+                    warned = true;
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn on_bridged(&self, payload: &str) {
+        match read_bridged_message(payload) {
+            Some(BridgedMessage::RuntimeControl(message)) => match message["action"].as_str() {
+                Some(action) if action == RuntimeControlAction::CancelRun.as_str() => {
+                    let run_id = message["runId"].as_str().unwrap_or_default();
+                    if let Err(err) = self.cancel_run(run_id).await {
+                        eprintln!("[server] could not tell the worker to stop run {run_id}: {err:#}");
+                    }
+                }
+                Some(action) if action == RuntimeControlAction::ReleaseWorkspaces.as_str() => {
+                    let ids: Vec<String> = message["workstreamIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                    self.release_workspaces(&ids);
+                }
+                _ => {}
+            },
+            Some(BridgedMessage::EventRow(seq)) => {
+                let kind: Option<String> = sqlx::query_scalar("select type from events where seq = $1").bind(seq).fetch_optional(&self.db).await.ok().flatten();
+                if kind.as_deref() == Some("run.queued") {
+                    self.wake();
+                }
+            }
+            Some(BridgedMessage::Publish(message)) => {
+                let kind = message["kind"].as_str();
+                if [StreamHintKind::Planning, StreamHintKind::Design, StreamHintKind::Board].iter().any(|hint| kind == Some(hint.as_str())) {
+                    self.wake();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// With no TypeScript API (`AUTOPILOT_LEGACY=off`): what the link's
+    /// `config` frame would say comes from here, and hellos are admitted at once.
+    pub fn run_unlinked(&self) {
+        let _ = self.unlinked.set(());
+        self.state().config = Some(LinkConfig { workspace_probe: None, heartbeat_ms: json!(HEARTBEAT_MS) });
+        self.ready.send_replace(true);
+        self.wake();
+    }
+
     /// Act on the committed approval of the live connections (all, or one
     /// runtime's): trust an approved one, close a rejected, removed or
     /// unapproved one.
@@ -1031,6 +1191,7 @@ impl WorkerHub {
                         }
                         self.send_plugins(conn);
                         self.to_link(json!({ "type": "approval", "conn": conn, "approved": true }));
+                        self.wake();
                     }
                 }
                 Some("removed") => self.disconnect(&id, conn, 4004, "runtime removed"),
@@ -1198,8 +1359,8 @@ impl WorkerHub {
         }
     }
 
-    /// The approved, open connections, as `(conn, runtime id, incarnation)` in the order dispatch visits them.
-    pub(crate) fn leasing_connections(&self) -> Vec<(u64, String, Option<String>)> {
+    /// The approved, open connections, as `(conn, runtime id, incarnation, mode)` in the order dispatch visits them.
+    pub(crate) fn leasing_connections(&self) -> Vec<(u64, String, Option<String>, Option<String>)> {
         let state = self.state();
         let mut live: Vec<(&String, &Live)> = state
             .live
@@ -1207,7 +1368,7 @@ impl WorkerHub {
             .filter(|(_, live)| live.approved && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
             .collect();
         live.sort_by_key(|(_, live)| live.since);
-        live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone())).collect()
+        live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone(), live.mode.clone())).collect()
     }
 
     /// Send a request over the link and wait for the TypeScript hub's answer.
@@ -1327,6 +1488,13 @@ impl WorkerHub {
                 self.dispatch_wanted.notify_one();
             }
             Some("wake") => self.dispatch_wanted.notify_one(),
+            Some("mode") => {
+                let runtime_id = text_or(frame.get("runtimeId"), "");
+                let mode = frame.get("mode").and_then(Value::as_str).map(str::to_string);
+                if let Some(live) = self.state().live.get_mut(&runtime_id).filter(|live| live.conn == conn) {
+                    live.mode = mode;
+                }
+            }
             Some("dispatch-state" | "grant" | "git-env" | "prepare-workstream" | "call") => {
                 let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
                 if let Some(waiter) = waiter {
