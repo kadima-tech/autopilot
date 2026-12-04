@@ -228,13 +228,13 @@ async fn workstream_action_target(db: &PgPool, action: &Map<String, Value>, proj
 }
 
 /// The repository new work in a project goes to (`projectRepoChoice`).
-enum RepoChoice {
+pub enum RepoChoice {
     Chosen(Option<String>),
     Ambiguous(Vec<(String, String)>),
     Unknown(Vec<(String, String)>),
 }
 
-async fn repo_choice(db: &PgPool, project_id: &str, requested: Option<&str>) -> Result<RepoChoice> {
+pub async fn repo_choice(db: &PgPool, project_id: &str, requested: Option<&str>) -> Result<RepoChoice> {
     let repos: Vec<(String, String)> =
         sqlx::query_as("select id,name from repos where project_id=$1 order by sort_order asc, created_at asc").bind(project_id).fetch_all(db).await?;
     let wanted = requested.map(js::trim).filter(|wanted| !wanted.is_empty());

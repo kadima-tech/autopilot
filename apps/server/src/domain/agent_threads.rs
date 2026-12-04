@@ -156,6 +156,148 @@ pub async fn answer_from_turn(db: &PgPool, surface: ChatSurface, chat_id: &str, 
     answered(db, &open, false, &failure).await
 }
 
+/// The run events that end a run a worker answers in.
+pub const RUN_ENDS: [&str; 3] = ["run.completed", "run.failed", "run.cancelled"];
+
+/// `runEnded`: a workstream run ended, which answers the question it was
+/// started for (or, when that question queued behind another run, the first
+/// run started after it was asked); then the next waiting question goes.
+pub async fn run_ended(hub: &WorkerHub, workstream_id: &str, run_id: &str, kind: &str, error: Option<&str>) -> anyhow::Result<()> {
+    let db = hub.db();
+    let open: Option<String> = sqlx::query_scalar(
+        "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
+          where t.answerer_kind='workstream' and t.answerer_chat_id=$1 and e.status='asked'
+            and (e.answer_turn_id=$2 or (e.answer_turn_id is null and exists(select 1 from runs r where r.id=$2 and r.created_at>=e.created_at)))
+          order by e.created_at limit 1",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .fetch_optional(db)
+    .await?;
+    if let Some(open) = open {
+        sqlx::query("update agent_exchanges set answer_turn_id=$2 where id=$1").bind(&open).bind(run_id).execute(db).await?;
+        let reply: Option<Option<String>> = sqlx::query_scalar(
+            "select payload->>'text' from events where chat_surface='workstream' and chat_id=$1 and turn_id=$2 and type='agent.message' order by seq desc limit 1",
+        )
+        .bind(workstream_id)
+        .bind(run_id)
+        .fetch_optional(db)
+        .await?;
+        let reply = reply.flatten().unwrap_or_default();
+        let reply = js::trim(&reply);
+        let asker = if kind == "run.completed" && !reply.is_empty() {
+            answered(db, &open, true, reply).await?
+        } else {
+            let failure = match (kind, error.filter(|error| !error.is_empty())) {
+                ("run.cancelled", _) => "Its run was stopped before it answered.",
+                (_, Some(error)) => error,
+                _ => "Its run ended without an answer.",
+            };
+            answered(db, &open, false, failure).await?
+        };
+        if let Some((surface, chat)) = asker {
+            crate::domain::planning_turns::wake_asker(hub, &surface, &chat).await;
+        }
+    }
+    answerer_free(hub, "workstream", workstream_id).await
+}
+
+/// A run's end, as the stream announced it.
+struct RunEnd {
+    workstream_id: String,
+    run_id: String,
+    kind: String,
+    error: Option<String>,
+}
+
+fn run_end_of(event: &Value) -> Option<RunEnd> {
+    let kind = event.get("type")?.as_str()?;
+    if !RUN_ENDS.contains(&kind) {
+        return None;
+    }
+    let payload = event.get("payload").cloned().unwrap_or(Value::Null);
+    let run_id = event.get("runId").and_then(Value::as_str).or_else(|| payload.get("runId").and_then(Value::as_str))?;
+    Some(RunEnd {
+        workstream_id: event.get("workstreamId")?.as_str()?.to_string(),
+        run_id: run_id.to_string(),
+        kind: kind.to_string(),
+        error: payload.get("error").filter(|error| !error.is_null()).map(|error| js::to_string(Some(error)).unwrap_or_default()),
+    })
+}
+
+async fn announced_run_end(db: &PgPool, payload: &str) -> Option<RunEnd> {
+    use autopilot_contracts::stream::{read_bridged_message, BridgedMessage};
+    match read_bridged_message(payload)? {
+        BridgedMessage::EventRow(seq) => match store::event_message_at(db, seq).await {
+            Ok(message) => message.and_then(|message| run_end_of(message.get("event")?)),
+            Err(err) => {
+                eprintln!("[server] agent threads: could not read event {seq}: {err:#}");
+                None
+            }
+        },
+        BridgedMessage::Publish(message) if message.get("kind").and_then(Value::as_str) == Some("event") => run_end_of(message.get("event")?),
+        _ => None,
+    }
+}
+
+/// Answer workstream questions as their runs end, whichever process wrote
+/// the end (`AgentThreads.start`): this server's appends announce
+/// themselves on `autopilot_stream`, the TypeScript API's on its own channel.
+/// The answers are recorded one at a time, in the order the ends committed.
+pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> anyhow::Result<()> {
+    use autopilot_contracts::stream::{STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL};
+    let mut listener = sqlx::postgres::PgListener::connect(url).await?;
+    listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
+    let (sender, mut ends) = tokio::sync::mpsc::unbounded_channel::<RunEnd>();
+    let db = hub.db().clone();
+    tokio::spawn(async move {
+        loop {
+            match listener.try_recv().await {
+                Ok(Some(notification)) => {
+                    if let Some(end) = announced_run_end(&db, notification.payload()).await {
+                        if sender.send(end).is_err() {
+                            return;
+                        }
+                    }
+                }
+                Ok(None) => eprintln!("[server] agent threads: the notification connection dropped; reconnecting"),
+                Err(err) => {
+                    eprintln!("[server] agent threads: listening failed ({err}); retrying");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+            }
+        }
+    });
+    tokio::spawn(async move {
+        while let Some(end) = ends.recv().await {
+            if let Err(err) = run_ended(&hub, &end.workstream_id, &end.run_id, &end.kind, end.error.as_deref()).await {
+                eprintln!("[server] agent threads: could not record a worker's answer for run {}: {err:#}", end.run_id);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// `answererFree`: hand every waiting question of this answerer over, oldest first, until it is busy.
+pub async fn answerer_free(hub: &WorkerHub, surface: &str, chat_id: &str) -> anyhow::Result<()> {
+    let waiting: Vec<String> = sqlx::query_scalar(
+        "select e.id from agent_exchanges e join agent_threads t on t.id=e.thread_id
+          where t.answerer_surface=$1 and t.answerer_chat_id=$2 and e.status='waiting' order by e.created_at, e.id",
+    )
+    .bind(surface)
+    .bind(chat_id)
+    .fetch_all(hub.db())
+    .await?;
+    for exchange in waiting {
+        deliver(hub, &exchange).await?;
+        let status: Option<String> = sqlx::query_scalar("select status from agent_exchanges where id=$1").bind(&exchange).fetch_optional(hub.db()).await?;
+        if status.as_deref() == Some("waiting") {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
 /// The `agent.thread` entries of a projected page, filled with their thread;
 /// a line whose thread is gone is dropped.
 pub async fn with_threads(db: &PgPool, entries: Vec<ChatEntry>) -> sqlx::Result<Vec<ChatEntry>> {

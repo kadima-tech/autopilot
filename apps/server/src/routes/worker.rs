@@ -8,13 +8,11 @@
 //! port, never forwarded from this one.
 
 use axum::extract::{Request, State};
-use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{any, get};
 use axum::Router;
-use serde_json::json;
 
-use crate::http::json_response;
+use crate::http::route_not_found;
 use crate::proxy;
 use crate::state::AppState;
 use crate::ws;
@@ -39,8 +37,7 @@ pub fn routes() -> Router<AppState> {
 
 /// Answered as a route that does not exist.
 async fn link(request: Request) -> Response {
-    let message = format!("Route {}:{} not found", request.method(), request.uri().path());
-    json_response(StatusCode::NOT_FOUND, &json!({ "message": message, "error": "Not Found", "statusCode": 404 }))
+    route_not_found(&request)
 }
 
 /// Under operator auth, like any route.

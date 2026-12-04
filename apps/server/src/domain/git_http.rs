@@ -2,7 +2,7 @@
 //! workers, through `git http-backend`: a port of `apps/api/src/domain/git-http.ts`
 //! for workstream lease tokens, which are `leases` rows, and a Verify step's
 //! checkout lease tokens (`checkout_leases`, read-only; `domain/checkout_provisioning.rs`).
-//! Any other token is answered by the TypeScript API (`routes/git.rs`).
+//! Any other token is refused (`routes/git.rs`).
 //!
 //! Fetches see only the lease's refs, pushes may write only its push ref (the
 //! pre-receive hook, `GIT_PRE_RECEIVE_HOOK`), and the token stops working when

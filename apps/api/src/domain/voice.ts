@@ -24,7 +24,7 @@ import {
   JEV_VOICE_ESCALATE, chooseVoiceIntentWithJev, loadJevCredential, resolveJevVoiceMinConfidence, type JevDeps,
 } from "./jev-routing";
 import {
-  once, spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
+  spokenPending, spokenProjectStatus, spokenScreen, spokenShow, voiceCandidates, voiceConfirmationReply,
   voiceHint, voiceItemTarget, voiceMatchScore, voiceOptions, voiceRoute, voiceScene, type VoiceAction, type VoicePortfolio, type VoiceScene,
 } from "./voice-fast";
 
@@ -230,25 +230,6 @@ export class VoiceService implements VoiceTurns {
     const action = offered.actions.get(chosen.choice);
     if (!action || chosen.confidence === null || chosen.confidence < threshold) return escalate("low_confidence", { jev: { ...jev, threshold }, hint });
     return reply({ tier: 1, intent: chosen.choice, confidence: chosen.confidence, jev }, await this.attempt(() => this.perform(action, turn, scene)));
-  }
-
-  /**
-   * `answer` for a voice message the Rust server sends (`supervisor_turns.rs`):
-   * the fast tiers stay here with the services their actions call, and the
-   * server queues the agent's turn with the `escalated` data.
-   */
-  async serverAnswer(params: Record<string, unknown>) {
-    const input = params as unknown as ChatSendInput;
-    const projects = await this.db.rows<Row>(`select id,name from projects order by sort_order,name,id`);
-    try {
-      return await this.answer(input, {
-        projects: projects.map((project) => ({ id: String(project.id), name: String(project.name) })),
-        overview: once(() => this.supervisor.overview()),
-      });
-    } catch (error) {
-      if (error instanceof ChatError) return { refused: { status: error.status, message: error.message } };
-      throw error;
-    }
   }
 
   /** A refusal a handler raises is the reply; anything else is a failure of the request. */

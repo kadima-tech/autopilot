@@ -62,7 +62,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
             Some(hub) => runtime_commands::execute(hub, &command).await,
             None => commands::refused("This control plane does not hold the workers' connections"),
         },
-        _ => commands::execute(&state.db, &command).await?,
+        _ => commands::execute(&state.db, &command, SETTINGS_ACTOR).await?,
     };
     crate::domain::discovery_requests::after_command(state.hub.as_deref(), kind, &result).await;
     let succeeded = result["ok"] == Value::Bool(true);

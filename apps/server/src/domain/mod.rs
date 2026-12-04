@@ -131,6 +131,8 @@ pub mod vault;
 pub mod verify_steps;
 pub mod views;
 pub mod voice;
+pub mod voice_fast;
+pub mod voice_tools;
 pub mod virtual_desktop;
 pub mod worker_hub;
 pub mod workflow_dispatch;
