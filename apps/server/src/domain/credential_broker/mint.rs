@@ -178,6 +178,30 @@ pub async fn mint_broker_token(db: &PgPool, capability: &str, force_refresh: boo
     mint_for(db, access, account, force_refresh).await
 }
 
+/// The lease id an allowance read is recorded under; it holds no lease.
+const USAGE_LEASE: &str = "usage";
+
+/// A token for an approved runtime to read one account's allowance (`mintUsageToken`, a worker's `broker.token`).
+pub async fn mint_usage_token(db: &PgPool, runtime_id: &str, profile_id: &str) -> anyhow::Result<Minted> {
+    let approval: Option<String> = sqlx::query_scalar("select approval_state from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+    if approval.as_deref() != Some("approved") {
+        return Ok(Err(MintRefusal::of(BrokerErrorCode::CapabilityInvalid)));
+    }
+    let account = if profile_id.is_empty() {
+        None
+    } else {
+        one(db, "select * from broker_accounts where profile_id = $1 and status <> 'revoked' order by created_at desc limit 1", profile_id).await?
+    };
+    let access = LeaseAccess {
+        lease_id: USAGE_LEASE.into(),
+        run_id: USAGE_LEASE.into(),
+        runtime_id: runtime_id.into(),
+        account_id: account.as_ref().map(|account| text(account, "id")).unwrap_or_default(),
+        generation: account.as_ref().map_or(0, |account| number(account, "generation", 0)),
+    };
+    mint_for(db, access, account, false).await
+}
+
 fn needs_reconnect(reason: Option<&str>, harness_id: &str) -> MintRefusal {
     MintRefusal::new(BrokerErrorCode::AccountNeedsReconnect, format!("{} {}", reconnect_reason_label(reason), reconnect_instruction(harness_id)))
 }

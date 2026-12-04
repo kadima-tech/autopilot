@@ -29,7 +29,7 @@ use sqlx::{PgPool, Row};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
-use crate::domain::credential_broker::broker_usage_profiles;
+use crate::domain::credential_broker::{self, broker_usage_profiles};
 use crate::domain::design_agent;
 use crate::domain::{dispatch, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
@@ -37,7 +37,7 @@ use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::{planning_turns, run_completion, supervisor_turns, turn_store, workstream_turns};
+use crate::domain::{planning_turns, run_completion, runtime_reports, supervisor_turns, turn_store, workstream_turns};
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
@@ -58,6 +58,9 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often expiry looks again while a lease is held, and while none is.
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
+const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -99,8 +102,10 @@ struct State {
     link: Option<mpsc::UnboundedSender<String>>,
     /// Sent by the TypeScript API when the link opens; hellos wait for it.
     config: Option<LinkConfig>,
-    /// The worker halves of the installed plugins, as the TypeScript API last sent them.
+    /// The worker halves of the installed plugins: this server's plugin host's, else as the TypeScript API last sent them.
     plugins: Value,
+    /// This server's plugin host packages them, so the TypeScript API's copy is ignored.
+    plugins_here: bool,
     /// The TypeScript turn sources, in the order dispatch takes them round-robin.
     sources: Vec<String>,
     /// Where the next fair claim starts.
@@ -109,6 +114,27 @@ struct State {
     requests: HashMap<u64, oneshot::Sender<Value>>,
     /// Requests this server sent a worker (`desktop.exec`), by request id, until its result arrives.
     runtime_requests: HashMap<String, RuntimeWaiter>,
+}
+
+impl State {
+    /// The connection holding a runtime id, while it is open.
+    fn open(&self, runtime_id: &str) -> Option<(String, u64)> {
+        self.live
+            .get(runtime_id)
+            .filter(|live| self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+            .map(|live| (runtime_id.to_string(), live.conn))
+    }
+
+    /// `rt_local` while it is connected, else the runtime connected longest.
+    fn preferred(&self) -> Option<(String, u64)> {
+        self.open("rt_local").or_else(|| {
+            self.live
+                .iter()
+                .filter(|(_, live)| self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .min_by_key(|(_, live)| live.since)
+                .map(|(id, live)| (id.clone(), live.conn))
+        })
+    }
 }
 
 pub struct WorkerHub {
@@ -424,7 +450,7 @@ impl WorkerHub {
             return;
         }
         let Some(runtime_id) = self.state().conns.get(&conn).and_then(|entry| entry.runtime_id.clone()) else { return };
-        if message.get("type").and_then(Value::as_str) == Some("workspace.exec.result") && self.answered(&runtime_id, &message) {
+        if self.reported(conn, &runtime_id, &message).await {
             return;
         }
         let lease = read_lease_message(message.get("type"), message.get("surface"));
@@ -935,6 +961,24 @@ impl WorkerHub {
         self.send(conn, &json!({ "type": "plugins.update", "plugins": plugins }));
     }
 
+    /// The worker halves this server's plugin host packaged after a reload (`pushWorkerPlugins`).
+    pub fn set_worker_plugins(&self, packages: Value) {
+        self.state().plugins_here = true;
+        self.replace_plugins(packages);
+    }
+
+    /// Keep the worker halves and send them to every approved worker; an unapproved one gets no plugin code.
+    fn replace_plugins(&self, packages: Value) {
+        let approved: Vec<u64> = {
+            let mut state = self.state();
+            state.plugins = packages;
+            state.live.values().filter(|live| live.approved).map(|live| live.conn).collect()
+        };
+        for conn in approved {
+            self.send_plugins(conn);
+        }
+    }
+
     async fn on_closed(&self, conn: u64) {
         let (runtime_id, linked, current) = {
             let mut state = self.state();
@@ -1092,11 +1136,9 @@ impl WorkerHub {
     pub async fn capture_in_workspace(&self, runtime_id: Option<&str>, workstream_id: &str, command: &str, checkout: Option<&str>, route: &str, timeout_ms: u64) -> ExecAnswer {
         let target = {
             let state = self.state();
-            let open = |id: &str| state.live.get(id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| (id.to_string(), live.conn));
-            let first = || state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn));
-            match runtime_id.and_then(open) {
+            match runtime_id.and_then(|id| state.open(id)) {
                 Some(found) => Some((found, true)),
-                None => open("rt_local").or_else(first).map(|found| (found, false)),
+                None => state.preferred().map(|found| (found, false)),
             }
         };
         let Some(((target_id, conn), own)) = target else {
@@ -1116,6 +1158,71 @@ impl WorkerHub {
             message
         };
         self.request_runtime(conn, &target_id, "running the capture command", Duration::from_millis(timeout_ms), timeout_detail, message).await
+    }
+
+    /// `requestRuntime` for a request about a computer rather than a run:
+    /// the named runtime while it is connected, else `rt_local` (the
+    /// machine `pnpm dev` and the desktop app start) or the first connected.
+    async fn request_machine(&self, runtime_id: Option<&str>, doing: &str, nobody: &str, wait: Duration, timeout_detail: &str, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
+        let target = {
+            let state = self.state();
+            match runtime_id {
+                Some(id) => state.open(id),
+                None => state.preferred(),
+            }
+        };
+        let Some((target_id, conn)) = target else {
+            return ExecAnswer::failed(match runtime_id {
+                Some(id) => format!("Runtime {id} is not online. Reconnect it and try again."),
+                None => nobody.to_string(),
+            });
+        };
+        self.request_runtime(conn, &target_id, doing, wait, timeout_detail.to_string(), message).await
+    }
+
+    /// `installSandbox`: install OpenShell on a runtime's host.
+    pub async fn install_sandbox(&self, runtime_id: Option<&str>) -> ExecAnswer {
+        self.request_machine(
+            runtime_id,
+            "installing OpenShell",
+            "No runtime is online, so there is nothing to install OpenShell on.",
+            SANDBOX_INSTALL_TIMEOUT,
+            "The runtime did not finish installing OpenShell within 20 minutes.",
+            |request_id| json!({ "type": "sandbox.install", "requestId": request_id }),
+        )
+        .await
+    }
+
+    /// `refreshModels`: re-read a harness's live model list (or every one's) on a runtime.
+    pub async fn refresh_models(&self, harness_id: Option<&str>, runtime_id: Option<&str>) -> ExecAnswer {
+        self.request_machine(
+            runtime_id,
+            "refreshing models",
+            "No runtime is online, so there is no harness model list to refresh.",
+            MODEL_REFRESH_TIMEOUT,
+            "The runtime did not finish refreshing its model list within 30 seconds. Retry, or check the runtime log.",
+            |request_id| {
+                let mut message = json!({ "type": "models.refresh", "requestId": request_id });
+                if let Some(harness_id) = harness_id.filter(|id| !id.is_empty()) {
+                    message["harnessId"] = json!(harness_id);
+                }
+                message
+            },
+        )
+        .await
+    }
+
+    /// `installHarness`: install one harness CLI on a runtime's machine; it re-registers before it answers.
+    pub async fn install_harness(&self, runtime_id: &str, harness_id: &str) -> ExecAnswer {
+        self.request_machine(
+            Some(runtime_id),
+            &format!("installing {harness_id}"),
+            "",
+            HARNESS_INSTALL_TIMEOUT,
+            "The computer did not finish installing the harness within 10 minutes. Check its worker log.",
+            |request_id| json!({ "type": "harness.install", "requestId": request_id, "harnessId": harness_id }),
+        )
+        .await
     }
 
     /// Whether the run this runtime holds for a workstream reaches the workspace over git, not this server's disk.
@@ -1148,20 +1255,92 @@ impl WorkerHub {
         }
     }
 
-    /// Resolve this server's request a result answers; false when it is not one of them.
-    fn answered(&self, runtime_id: &str, message: &Value) -> bool {
-        let Some(request_id) = message.get("requestId").and_then(Value::as_str) else { return false };
-        let waiter = {
-            let mut state = self.state();
-            if state.runtime_requests.get(request_id).is_none_or(|waiter| waiter.runtime_id != runtime_id) {
-                return false;
+    /// The waiter for this server's request a result answers, removed from the table; `None` when it is not one of them.
+    fn take_waiter(&self, runtime_id: &str, message: &Value) -> Option<RuntimeWaiter> {
+        let request_id = message.get("requestId").and_then(Value::as_str)?;
+        let mut state = self.state();
+        if state.runtime_requests.get(request_id).is_none_or(|waiter| waiter.runtime_id != runtime_id) {
+            return None;
+        }
+        state.runtime_requests.remove(request_id)
+    }
+
+    /// A worker frame this server answers itself whichever side asked for
+    /// it: a result for one of its own requests, a credential or allowance
+    /// report, or `broker.token`. False when the TypeScript hub should see it.
+    async fn reported(&self, conn: u64, runtime_id: &str, message: &Value) -> bool {
+        let kind = message.get("type").and_then(Value::as_str).unwrap_or_default();
+        let outcome = match kind {
+            "workspace.exec.result" | "sandbox.install.result" | "harness.install.result" | "models.refresh.result" => {
+                let Some(waiter) = self.take_waiter(runtime_id, message) else { return false };
+                // Stored before the caller hears, so a panel it refreshes at once never reads the old report.
+                let stored = self.store_result(kind, runtime_id, message).await;
+                let _ = waiter.done.send(ExecAnswer::of(message));
+                stored
             }
-            state.runtime_requests.remove(request_id)
+            "credentials.report" | "credentials.usage" => {
+                let reports = message.get("profiles").and_then(Value::as_array).cloned().unwrap_or_default();
+                let stored = if kind == "credentials.report" {
+                    runtime_reports::record_credential_readiness(&self.db, runtime_id, &reports).await.map_err(anyhow::Error::from)
+                } else {
+                    runtime_reports::record_profile_usage(&self.db, runtime_id, &reports).await
+                };
+                match stored {
+                    Ok(()) => runtime_reports::announce(&self.db).await.map_err(anyhow::Error::from),
+                    Err(err) => Err(err),
+                }
+            }
+            "broker.token" => self.answer_broker_token(conn, runtime_id, message).await,
+            _ => return false,
         };
-        if let Some(waiter) = waiter {
-            let _ = waiter.done.send(ExecAnswer::of(message));
+        if let Err(err) = outcome {
+            eprintln!("[server] worker {runtime_id}: {kind} failed: {err:#}");
         }
         true
+    }
+
+    /// What an install or a model refresh changed on the worker's machine; a failed write never swallows the result.
+    async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
+        let written = match kind {
+            "sandbox.install.result" => match message.get("sandbox").filter(|sandbox| js::truthy(Some(sandbox))) {
+                Some(sandbox) => Some(runtime_reports::record_sandbox(&self.db, runtime_id, sandbox).await),
+                None => None,
+            },
+            "models.refresh.result" => match message.get("catalogs").and_then(Value::as_object).filter(|catalogs| !catalogs.is_empty()) {
+                Some(catalogs) => Some(runtime_reports::record_model_catalogs(&self.db, runtime_id, catalogs).await),
+                None => None,
+            },
+            "harness.install.result" => Some(Ok(())),
+            _ => None,
+        };
+        let Some(written) = written else { return Ok(()) };
+        if let Err(err) = written {
+            eprintln!("[server] could not record what runtime {runtime_id} reported: {err}");
+        }
+        runtime_reports::announce(&self.db).await?;
+        Ok(())
+    }
+
+    /// `answerBrokerToken`: a token for this approved connection to read one account's allowance, sent to this socket only.
+    async fn answer_broker_token(&self, conn: u64, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
+        let Some(request_id) = message.get("requestId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return Ok(()) };
+        let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
+        let minted = if approved {
+            let profile_id = message.get("profileId").and_then(Value::as_str).unwrap_or_default();
+            Some(credential_broker::mint_usage_token(&self.db, runtime_id, profile_id).await?)
+        } else {
+            None
+        };
+        let answer = match minted {
+            Some(Ok(token)) => json!({
+                "type": "broker.token.result", "requestId": request_id, "ok": true, "accessToken": token.access_token,
+                "accountId": Some(token.account_id).filter(|id| !id.is_empty()), "planType": token.plan_type,
+            }),
+            Some(Err(refusal)) => json!({ "type": "broker.token.result", "requestId": request_id, "ok": false, "error": refusal.error }),
+            None => json!({ "type": "broker.token.result", "requestId": request_id, "ok": false, "error": "This runtime is not approved for subscription accounts." }),
+        };
+        self.send(conn, &answer);
+        Ok(())
     }
 
     fn fail_runtime_requests(&self, runtime_id: &str) {
@@ -1333,16 +1512,7 @@ impl WorkerHub {
                     let _ = waiter.send(frame);
                 }
             }
-            Some("plugins") => {
-                let approved: Vec<u64> = {
-                    let mut state = self.state();
-                    state.plugins = frame.get("plugins").cloned().unwrap_or_else(|| json!([]));
-                    state.live.values().filter(|live| live.approved).map(|live| live.conn).collect()
-                };
-                for conn in approved {
-                    self.send_plugins(conn);
-                }
-            }
+            Some("plugins") if !self.state().plugins_here => self.replace_plugins(frame.get("plugins").cloned().unwrap_or_else(|| json!([]))),
             Some("send") => self.send_text(conn, text_or(frame.get("text"), "")),
             Some("close") => {
                 let code = frame.get("code").and_then(Value::as_u64).and_then(|code| u16::try_from(code).ok()).unwrap_or(1000);

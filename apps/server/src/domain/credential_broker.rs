@@ -35,7 +35,7 @@ use crate::plugins::refresh_harness_registry;
 use crate::stream;
 
 mod mint;
-pub use mint::{mint_broker_token, MintRefusal, Minted};
+pub use mint::{mint_broker_token, mint_usage_token, MintRefusal, Minted};
 
 /// The single sealed vault-key row.
 const BROKER_VAULT_ROW: &str = "broker_install";

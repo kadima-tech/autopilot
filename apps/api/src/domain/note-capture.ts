@@ -424,6 +424,12 @@ const CAPTURE_SELECT = `select c.*, p.name as project_name
   from note_captures c
   left join projects p on p.id = c.project_id`;
 
+/** One capture as the tray shows it, for the stream bridge to publish what the Rust server announced. */
+export async function loadNoteCaptureView(db: Db, id: string): Promise<NoteCaptureView | null> {
+  const row = await db.one<Row>(`${CAPTURE_SELECT} where c.id = $1`, [id]);
+  return row ? mapNoteCaptureView(row) : null;
+}
+
 /**
  * The project facts the deterministic router uses.
  *

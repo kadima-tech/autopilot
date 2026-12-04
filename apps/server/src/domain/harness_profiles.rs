@@ -1,15 +1,17 @@
-//! Harness profiles (accounts): their settings, and creating, editing and
-//! deleting one, and what a lease carries of one (`profilePayload`). Port of
-//! `apps/api/src/domain/harness-profiles.ts` except importing a profile from
-//! a config folder (`harness.profile.import`), which reads the TypeScript
-//! API's own machine and stays there.
+//! Harness profiles (accounts): their settings, and creating, importing
+//! (a snapshot of a config folder on this control plane's machine),
+//! editing and deleting one, and what a lease carries of one
+//! (`profilePayload`). Port of `apps/api/src/domain/harness-profiles.ts`.
 
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::LazyLock;
 
 use autopilot_contracts::harness::HarnessProfile;
-use autopilot_contracts::harness_credentials::HarnessCredentialSummary;
+use autopilot_contracts::harness_credentials::{refresh_token_login_file, HarnessCredentialSummary, REFRESH_TOKEN_REFUSAL};
+use regex::Regex;
 use autopilot_contracts::harnesses::{
-    common_harness_settings, harness_catalog, harness_definition, HarnessSettingField, HarnessSettingFieldType,
+    common_harness_settings, harness_catalog, harness_definition, HarnessSettingField, HarnessSettingFieldType, ProfileFiles,
 };
 use autopilot_contracts::js;
 use autopilot_contracts::schema::js_to_number;
@@ -191,6 +193,169 @@ pub async fn update_settings(db: &PgPool, profile_id: &str, settings: &Map<Strin
     let row = load(db, profile_id).await?.ok_or(sqlx::Error::RowNotFound)?;
     let mut credentials: HashMap<_, _> = credential_summaries(db).await?;
     Ok(Ok(map_profile(&row, credentials.remove(profile_id).unwrap_or_default())?))
+}
+
+const MAX_FILE_BYTES: u64 = 512 * 1024;
+const MAX_FILES: usize = 400;
+const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Never imported, whatever the harness's allowlist says.
+static SECRET_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(credential|secret|token|password|api[_-]?key|\.env$|\.pem$|\.key$|auth\.json|cookie)").expect("static pattern"));
+
+/// Text files worth capturing; binaries and caches are noise.
+const TEXT_EXTENSIONS: &[&str] = &["", ".json", ".jsonc", ".md", ".toml", ".yaml", ".yml", ".txt", ".conf", ".ini", ".sh", ".zsh", ".js", ".mjs", ".cjs", ".ts"];
+const SKIP_DIRS: &[&str] = &["node_modules", ".git", "cache", "downloads", "backups", "chrome", "paste-cache", "file-history", "projects", "sessions", "debug"];
+
+/// `path.extname`, lower-cased: a leading dot names a file, not an extension.
+fn extension(name: &str) -> String {
+    let stem = name.trim_start_matches('.');
+    stem.rfind('.').map(|at| stem[at..].to_lowercase()).unwrap_or_default()
+}
+
+#[derive(Default)]
+struct Collected {
+    files: Map<String, Value>,
+    skipped: i64,
+    bytes: u64,
+}
+
+impl Collected {
+    fn full(&self) -> bool {
+        self.files.len() >= MAX_FILES || self.bytes >= MAX_TOTAL_BYTES
+    }
+}
+
+/// The allowlisted configuration under a harness's config folder, three levels deep at most.
+fn collect(allow: &ProfileFiles, root: &Path, current: &Path, depth: usize, acc: &mut Collected) -> std::io::Result<()> {
+    if depth > 3 {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(current)? {
+        if acc.full() {
+            break;
+        }
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let full = current.join(&name);
+        let rel = full.strip_prefix(root).unwrap_or(&full).to_string_lossy().into_owned();
+        let top = rel.split(std::path::MAIN_SEPARATOR).next().unwrap_or_default().to_string();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            if SKIP_DIRS.contains(&name.as_str()) || depth > 0 && !allow.dirs.contains(&top) {
+                continue;
+            }
+            collect(allow, root, &full, depth + 1, acc)?;
+            continue;
+        }
+        if !kind.is_file() || SECRET_PATTERN.is_match(&rel) || !TEXT_EXTENSIONS.contains(&extension(&name).as_str()) {
+            continue;
+        }
+        let included = if depth == 0 { allow.files.contains(&name) } else { allow.dirs.contains(&top) };
+        if !included {
+            continue;
+        }
+        match std::fs::metadata(&full).ok().filter(|info| info.len() <= MAX_FILE_BYTES).and_then(|info| std::fs::read(&full).ok().map(|bytes| (info.len(), bytes))) {
+            Some((size, bytes)) => {
+                acc.files.insert(rel, Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+                acc.bytes += size;
+            }
+            None => acc.skipped += 1,
+        }
+    }
+    Ok(())
+}
+
+/// What an import found: the files, how many were skipped, and whether a cap cut it short.
+fn read_config(harness_id: &str, source: &Path) -> Result<(Map<String, Value>, i64, bool), String> {
+    let shown = source.display();
+    let Ok(info) = std::fs::metadata(source) else { return Err(format!("No such file or directory: {shown}")) };
+    let base = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if info.is_dir() {
+        let allow = harness_definition(harness_id).and_then(|definition| definition.config_layout).and_then(|layout| layout.profile_files);
+        let Some(allow) = allow else { return Ok((Map::new(), 0, false)) };
+        let mut collected = Collected::default();
+        collect(&allow, source, source, 0, &mut collected).map_err(|err| err.to_string())?;
+        let truncated = collected.full();
+        return Ok((collected.files, collected.skipped, truncated));
+    }
+    if !info.is_file() {
+        return Err(format!("{shown} is neither a file nor a directory"));
+    }
+    if refresh_token_login_file(&source.to_string_lossy()).is_some() {
+        return Err(REFRESH_TOKEN_REFUSAL.into());
+    }
+    if SECRET_PATTERN.is_match(&base) {
+        return Err(format!("{base} looks like a credential file and is not imported"));
+    }
+    if info.len() > MAX_FILE_BYTES {
+        return Err(format!("{shown} is too large to import"));
+    }
+    let Ok(bytes) = std::fs::read(source) else { return Err(format!("Could not read {shown} as text")) };
+    let mut files = Map::new();
+    files.insert(base, Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    Ok((files, 0, false))
+}
+
+/// `harness.profile.import`: snapshot a config folder (or one file) on this
+/// machine as a named profile; importing the same name again refreshes it.
+pub async fn import_profile(db: &PgPool, harness_id: &str, path: &str, name: Option<&str>, settings: Option<&Map<String, Value>>) -> anyhow::Result<Result<Value, String>> {
+    if !harness_catalog().iter().any(|spec| spec.id == harness_id) {
+        return Ok(Err(format!("Unknown harness: {harness_id}")));
+    }
+    let source = crate::plugin_host::source::resolve(path);
+    let (files, skipped, truncated) = {
+        let (harness_id, source) = (harness_id.to_string(), source.clone());
+        match tokio::task::spawn_blocking(move || read_config(&harness_id, &source)).await? {
+            Ok(found) => found,
+            Err(error) => return Ok(Err(error)),
+        }
+    };
+    let layout = harness_definition(harness_id).and_then(|definition| definition.config_layout);
+    if files.is_empty() {
+        let expected = layout.as_ref().and_then(|layout| layout.profile_files.as_ref()).map(|allow| allow.files.join(", ")).unwrap_or_default();
+        let expected = if expected.is_empty() { "the harness's config files".to_string() } else { expected };
+        return Ok(Err(format!("No configuration files found in {} — expected one of {expected}", source.display())));
+    }
+    let base = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = js::truncate(name.map(js::trim).filter(|name| !name.is_empty()).unwrap_or(&base), 80);
+    let settings = match resolve_settings(harness_id, settings) {
+        Ok(settings) => settings,
+        Err(error) => return Ok(Err(error)),
+    };
+    let existing: Option<String> =
+        sqlx::query_scalar("select id from harness_profiles where harness_id = $1 and name = $2").bind(harness_id).bind(&name).fetch_optional(db).await?;
+    let id = existing.clone().unwrap_or_else(|| new_id("prof"));
+    let config = json!({ "files": files, "subdir": layout.as_ref().and_then(|layout| layout.subdir.clone()), "skipped": skipped });
+    let config_dir_env = layout.as_ref().and_then(|layout| layout.config_dir_env.clone());
+    let source_path = source.display().to_string();
+    if existing.is_some() {
+        sqlx::query("update harness_profiles set source_path = $2, config_dir_env = $3, config = $4::jsonb, settings = $5::jsonb where id = $1")
+            .bind(&id)
+            .bind(&source_path)
+            .bind(&config_dir_env)
+            .bind(&config)
+            .bind(Value::Object(settings))
+            .execute(db)
+            .await?;
+    } else {
+        sqlx::query(
+            "insert into harness_profiles (id, harness_id, name, source_path, config_dir_env, config, settings) values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)",
+        )
+        .bind(&id)
+        .bind(harness_id)
+        .bind(&name)
+        .bind(&source_path)
+        .bind(&config_dir_env)
+        .bind(&config)
+        .bind(Value::Object(settings))
+        .execute(db)
+        .await?;
+    }
+    let row = load(db, &id).await?.ok_or(sqlx::Error::RowNotFound)?;
+    let mut credentials = credential_summaries(db).await?;
+    let profile = map_profile(&row, credentials.remove(&id).unwrap_or_default())?;
+    Ok(Ok(json!({ "profile": profile, "skipped": skipped, "truncated": truncated })))
 }
 
 /// `false` when there is no such profile.

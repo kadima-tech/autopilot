@@ -30,8 +30,8 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineUpdate",
 ];
 
-/// Commands that resolve approvals, which runs here only when this server owns the runs too.
-pub const APPROVING_COMMANDS: &[&str] = &["project.update"];
+/// Commands that resolve approvals or archive a workstream, which run here only when this server owns the runs too.
+pub const APPROVING_COMMANDS: &[&str] = &["project.update", "workstream.forkTranscript"];
 
 /// The commands that may start a ticket through the board's start, which
 /// counts the connected computers' slots: they run here only when this
@@ -102,6 +102,7 @@ pub async fn execute(reach: &Reach<'_>, command: &CommandInput, actor_id: &str) 
         CommandInput::ForgeRepositoryCreate(input) => answer(project_repositories::create_forge_repository(reach, input).await?),
         CommandInput::TaskCreate(input) => answer(tasks::create_task(reach, input, actor_id).await?),
         CommandInput::TaskRetry(input) => answer(tasks::retry_task(reach.db, &input.run_id, actor_id).await?),
+        CommandInput::WorkstreamForkTranscript(input) => answer(crate::domain::fork_transcript::fork_transcript(reach, input, actor_id).await?),
         CommandInput::ProjectTaskDecideDiscovery(input) => answer_or_refuse(discovery_decisions::decide(reach, input, actor_id).await),
         CommandInput::ProjectTaskChooseDiscoveryOption(input) => answer_or_refuse(discovery_decisions::choose(reach, input, actor_id).await),
         CommandInput::ProjectTaskUpdate(input) => answer_or_refuse(board_commands::update_project_task(reach, input, actor_id).await),

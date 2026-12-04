@@ -1,0 +1,438 @@
+[
+  {
+    "step": "POST /api/commands workstream.forkTranscript",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_missing"
+      },
+      "type": "workstream.forkTranscript"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands workstream.forkTranscript",
+    "request": {
+      "payload": {
+        "adapter": "scripted",
+        "archiveSource": false,
+        "workstreamId": "ws_src"
+      },
+      "type": "workstream.forkTranscript"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "scripted",
+        "archivedSource": false,
+        "branch": "agent/continue-fix-the-login-form-so-that-it-a-<tail>",
+        "from": "ws_src",
+        "model": "scripted/deterministic",
+        "profileId": null,
+        "projectTaskId": "ptask_fork",
+        "repoId": "repo_fork2",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands workstream.forkTranscript",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_imp"
+      },
+      "type": "workstream.forkTranscript"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "archivedSource": true,
+        "branch": "conductor/imp",
+        "from": "ws_imp",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_fork",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands workstream.forkTranscript",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_src"
+      },
+      "type": "workstream.forkTranscript"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "archivedSource": true,
+        "branch": "agent/login",
+        "from": "ws_src",
+        "model": "claude/sonnet",
+        "profileId": "prof_claude",
+        "projectTaskId": "ptask_fork",
+        "repoId": "repo_fork2",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstreams",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "archived": true,
+        "base_branch": "main",
+        "branch": "agent/login",
+        "objective": "Make login work",
+        "pr_number": 7.0,
+        "pr_url": "https://github.com/acme/api/pull/7",
+        "project_id": "proj_fork",
+        "project_task_id": "ptask_fork",
+        "repo_id": "repo_fork2",
+        "title": "Fix the login form so that it accepts every valid email address"
+      },
+      {
+        "archived": true,
+        "base_branch": "trunk",
+        "branch": "conductor/imp",
+        "objective": "",
+        "pr_number": null,
+        "pr_url": null,
+        "project_id": "proj_fork",
+        "project_task_id": null,
+        "repo_id": "repo_fork",
+        "title": "Imported"
+      },
+      {
+        "archived": false,
+        "base_branch": "main",
+        "branch": "agent/continue-fix-the-login-form-so-that-it-a-<tail>",
+        "objective": "# Continuing from \"Fix the login form so that it accepts every valid email address\"\nThis continues workstream `ws_src` (pull request https://github.com/acme/api/pull/7). It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\nMake login work\n## Conversation\n- User: Also check the reset link\n## What the agent reported\n- Validated emails with the RFC grammar\n## Commits on the branch\n- 0123456 Accept plus addresses\n- fedcba9\nThis workstream continues on the same branch, `agent/login` (targeting `main`): your checkout starts from everything pushed there, and its pull request (https://github.com/acme/api/pull/7) stays this workstream's.\nContinue the work from here.",
+        "pr_number": null,
+        "pr_url": null,
+        "project_id": "proj_fork",
+        "project_task_id": "ptask_fork",
+        "repo_id": "repo_fork2",
+        "title": "Continue: Fix the login form so that it accepts every valid"
+      },
+      {
+        "archived": false,
+        "base_branch": "trunk",
+        "branch": "conductor/imp",
+        "objective": "# Continuing from \"Imported\"\nThis continues workstream `ws_imp`. It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\n(none recorded)\nThis workstream continues on the same branch, `conductor/imp` (targeting `trunk`): your checkout starts from everything pushed there.\nContinue the work from here.",
+        "pr_number": null,
+        "pr_url": null,
+        "project_id": "proj_fork",
+        "project_task_id": null,
+        "repo_id": "repo_fork",
+        "title": "Continue: Imported"
+      },
+      {
+        "archived": false,
+        "base_branch": "main",
+        "branch": "agent/login",
+        "objective": "# Continuing from \"Fix the login form so that it accepts every valid email address\"\nThis continues workstream `ws_src` (pull request https://github.com/acme/api/pull/7). It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\nMake login work\n## Conversation\n- User: Also check the reset link\n## What the agent reported\n- Validated emails with the RFC grammar\n## Commits on the branch\n- 0123456 Accept plus addresses\n- fedcba9\nThis workstream continues on the same branch, `agent/login` (targeting `main`): your checkout starts from everything pushed there, and its pull request (https://github.com/acme/api/pull/7) stays this workstream's.\nContinue the work from here.",
+        "pr_number": 7.0,
+        "pr_url": "https://github.com/acme/api/pull/7",
+        "project_id": "proj_fork",
+        "project_task_id": "ptask_fork",
+        "repo_id": "repo_fork2",
+        "title": "Continue: Fix the login form so that it accepts every valid"
+      }
+    ]
+  },
+  {
+    "step": "their runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "model": "sonnet",
+        "profile_id": "prof_claude",
+        "source": true,
+        "status": "completed"
+      },
+      {
+        "adapter": "scripted",
+        "model": "scripted/deterministic",
+        "profile_id": null,
+        "source": false,
+        "status": "queued"
+      },
+      {
+        "adapter": "claude",
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "source": false,
+        "status": "queued"
+      },
+      {
+        "adapter": "claude",
+        "model": "claude/sonnet",
+        "profile_id": "prof_claude",
+        "source": false,
+        "status": "queued"
+      }
+    ]
+  },
+  {
+    "step": "their events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "text": "Also check the reset link"
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "worker",
+        "payload": {
+          "runId": "run_src",
+          "summary": "Validated emails with the RFC grammar"
+        },
+        "type": "run.completed"
+      },
+      {
+        "actor_id": "worker",
+        "payload": {
+          "sha": "0123456789abcdef",
+          "subject": "Accept plus addresses"
+        },
+        "type": "git.commit"
+      },
+      {
+        "actor_id": "worker",
+        "payload": {
+          "sha": "fedcba9876543210"
+        },
+        "type": "git.commit"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "text": ""
+        },
+        "type": "user.message"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/continue-fix-the-login-form-so-that-it-a-<tail>",
+          "goal": "# Continuing from \"Fix the login form so that it accepts every valid email address\"\nThis continues workstream `ws_src` (pull request https://github.com/acme/api/pull/7). It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\nMake login work\n## Conversation\n- User: Also check the reset link\n## What the agent reported\n- Validated emails with the RFC grammar\n## Commits on the branch\n- 0123456 Accept plus addresses\n- fedcba9\nThis workstream continues on the same branch, `agent/login` (targeting `main`): your checkout starts from everything pushed there, and its pull request (https://github.com/acme/api/pull/7) stays this workstream's.\nContinue the work from here.",
+          "projectId": "proj_fork",
+          "repoId": "repo_fork2",
+          "title": "Continue: Fix the login form so that it accepts every valid"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "# Continuing from \"Fix the login form so that it accepts every valid email address\"\nThis continues workstream `ws_src` (pull request https://github.com/acme/api/pull/7). It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\nMake login work\n## Conversation\n- User: Also check the reset link\n## What the agent reported\n- Validated emails with the RFC grammar\n## Commits on the branch\n- 0123456 Accept plus addresses\n- fedcba9\nThis workstream continues on the same branch, `agent/login` (targeting `main`): your checkout starts from everything pushed there, and its pull request (https://github.com/acme/api/pull/7) stays this workstream's.\nContinue the work from here.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Continue: Fix the login form so that it accepts every valid"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "model": "scripted/deterministic",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "conductor/imp",
+          "goal": "# Continuing from \"Imported\"\nThis continues workstream `ws_imp`. It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\n(none recorded)\nThis workstream continues on the same branch, `conductor/imp` (targeting `trunk`): your checkout starts from everything pushed there.\nContinue the work from here.",
+          "projectId": "proj_fork",
+          "repoId": "repo_fork",
+          "title": "Continue: Imported"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "# Continuing from \"Imported\"\nThis continues workstream `ws_imp`. It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\n(none recorded)\nThis workstream continues on the same branch, `conductor/imp` (targeting `trunk`): your checkout starts from everything pushed there.\nContinue the work from here.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Continue: Imported"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "claude/opus",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "reason": "archived by user"
+        },
+        "type": "workstream.archived"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/login",
+          "goal": "# Continuing from \"Fix the login form so that it accepts every valid email address\"\nThis continues workstream `ws_src` (pull request https://github.com/acme/api/pull/7). It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\nMake login work\n## Conversation\n- User: Also check the reset link\n## What the agent reported\n- Validated emails with the RFC grammar\n## Commits on the branch\n- 0123456 Accept plus addresses\n- fedcba9\nThis workstream continues on the same branch, `agent/login` (targeting `main`): your checkout starts from everything pushed there, and its pull request (https://github.com/acme/api/pull/7) stays this workstream's.\nContinue the work from here.",
+          "projectId": "proj_fork",
+          "repoId": "repo_fork2",
+          "title": "Continue: Fix the login form so that it accepts every valid"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "base": "main",
+          "head": "agent/login",
+          "number": 7.0,
+          "provider": "github",
+          "url": "https://github.com/acme/api/pull/7"
+        },
+        "type": "change.opened"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "# Continuing from \"Fix the login form so that it accepts every valid email address\"\nThis continues workstream `ws_src` (pull request https://github.com/acme/api/pull/7). It was closed\nwithout a resumable harness session. This is what happened there, so you do not have to\nrediscover it.\n## Original objective\nMake login work\n## Conversation\n- User: Also check the reset link\n## What the agent reported\n- Validated emails with the RFC grammar\n## Commits on the branch\n- 0123456 Accept plus addresses\n- fedcba9\nThis workstream continues on the same branch, `agent/login` (targeting `main`): your checkout starts from everything pushed there, and its pull request (https://github.com/acme/api/pull/7) stays this workstream's.\nContinue the work from here.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Continue: Fix the login form so that it accepts every valid"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "claude/sonnet",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/sonnet",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "reason": "archived by user"
+        },
+        "type": "workstream.archived"
+      }
+    ]
+  }
+]

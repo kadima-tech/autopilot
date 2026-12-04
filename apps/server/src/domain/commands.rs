@@ -44,6 +44,10 @@ pub const PORTED: &[&str] = &[
     "projectTask.assign",
     "projectTask.delete",
     "note.capture.ack",
+    "note.capture",
+    "note.capture.resolve",
+    "note.capture.retry",
+    "harness.profile.import",
     "harness.profile.create",
     "harness.profile.update",
     "harness.profile.delete",
@@ -231,6 +235,13 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Some(capture) => done(json!({ "capture": capture })),
             None => refused("Unknown note capture"),
         },
+        CommandInput::NoteCapture(input) => answer(note_capture::capture(db, &input.title, &input.body, SETTINGS_ACTOR).await?),
+        CommandInput::NoteCaptureResolve(input) => answer(note_capture::resolve(db, &input.capture_id, &input.project_id, SETTINGS_ACTOR).await?),
+        CommandInput::NoteCaptureRetry(input) => answer(note_capture::retry(db, &input.capture_id).await?),
+        CommandInput::HarnessProfileImport(input) => {
+            crate::plugins::refresh_harness_registry(db).await?;
+            answer(harness_profiles::import_profile(db, &input.harness_id, &input.path, input.name.as_deref(), input.settings.as_ref()).await?)
+        }
         CommandInput::HarnessProfileCreate(input) => {
             crate::plugins::refresh_harness_registry(db).await?;
             answer(harness_profiles::create_profile(db, &input.harness_id, &input.name, input.settings.as_ref()).await?.map(|profile| json!({ "profile": profile })))

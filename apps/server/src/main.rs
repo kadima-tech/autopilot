@@ -48,6 +48,11 @@ async fn run() -> Result<()> {
 
     // After the TypeScript API applied the schema, before any request is served, as its boot did.
     autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
+    match autopilot_server::domain::note_capture::recover(&database.pool).await {
+        Ok(0) => {}
+        Ok(resumed) => println!("[server] resumed routing {resumed} note capture(s)"),
+        Err(err) => eprintln!("[server] could not resume the pending note captures: {err}"),
+    }
 
     let hub = match hub_link {
         Some(token) => {
