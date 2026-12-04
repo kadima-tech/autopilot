@@ -5,8 +5,9 @@
 //! vault. It owns the workstream leases' fence, renewal, heartbeats, expiry,
 //! adoption and rebuild at boot (`domain/lease_fence.rs`), and dispatch
 //! (`domain/dispatch.rs`), and sends `desktop.exec` for the virtual desktop
-//! routes (`domain/virtual_desktop.rs`), taking each answer before the link
-//! sees it. Building a grant, the turn sources, a run's events and completion
+//! routes (`domain/virtual_desktop.rs`) and `investigate.exec` and
+//! `investigate.stop` for the investigation tool (`domain/investigate.rs`),
+//! taking each answer and streamed line before the link sees it. Building a grant, the turn sources, a run's events and completion
 //! and the other requests that wait for an answer are still the TypeScript
 //! `WorkerHub`'s, which it reaches over the link; see "The worker hub" in
 //! `docs/server.md`.
@@ -95,6 +96,10 @@ struct Live {
     desktop_kinds: Vec<String>,
     /// How it reaches workspaces (`shared`, `git`, `none`); unknown until its workspace probe is decided.
     mode: Option<String>,
+    /// It advertised `capabilities.investigate`: it runs `investigate.exec`.
+    investigate: bool,
+    /// It opens grant credentials for live-system investigation commands.
+    investigate_live: bool,
 }
 
 struct LinkConfig {
@@ -156,6 +161,8 @@ pub struct WorkerHub {
     runs: OnceLock<RunContext>,
     /// Set with `AUTOPILOT_LEGACY=off`: there is no TypeScript hub to link to (`run_unlinked`).
     unlinked: OnceLock<()>,
+    /// The investigation watches the runs hold open, which live as long as the sockets they stream from.
+    pub(crate) investigations: crate::domain::investigate::Watches,
 }
 
 /// What this server needs to own the workstream run lifecycle: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
@@ -235,6 +242,30 @@ struct RuntimeWaiter {
     runtime_id: String,
     doing: String,
     done: oneshot::Sender<ExecAnswer>,
+    /// Each `workspace.exec.progress` line, for a request that streams.
+    progress: Option<mpsc::UnboundedSender<String>>,
+}
+
+/// How a request waits: under a given id, and with a listener for its streamed lines.
+#[derive(Default)]
+struct Waiting {
+    request_id: Option<String>,
+    progress: Option<mpsc::UnboundedSender<String>>,
+}
+
+/// One `investigate.exec` for [`WorkerHub::investigate_exec`].
+pub struct InvestigateRequest<'a> {
+    pub runtime_id: &'a str,
+    pub command: &'a str,
+    pub cwd: Option<&'a str>,
+    pub timeout_ms: u64,
+    pub stream: bool,
+    pub env: Option<Value>,
+    /// `{ envVar, ciphertext }` for each grant credential the worker opens.
+    pub credentials: Vec<Value>,
+    /// Use this id, so the caller can stop the request later (`investigate.stop`).
+    pub request_id: Option<String>,
+    pub progress: Option<mpsc::UnboundedSender<String>>,
 }
 
 /// A worker's `workspace.exec.result`, as `RuntimeRequestResult` reads it.
@@ -304,6 +335,7 @@ impl WorkerHub {
             dispatch_wanted: Notify::new(),
             runs: OnceLock::new(),
             unlinked: OnceLock::new(),
+            investigations: Default::default(),
         })
     }
 
@@ -487,6 +519,9 @@ impl WorkerHub {
         }
         let Some(runtime_id) = self.state().conns.get(&conn).and_then(|entry| entry.runtime_id.clone()) else { return };
         if self.reported(conn, &runtime_id, &message).await {
+            return;
+        }
+        if message.get("type").and_then(Value::as_str) == Some("workspace.exec.progress") && self.progressed(&runtime_id, &message) {
             return;
         }
         let lease = read_lease_message(message.get("type"), message.get("surface"));
@@ -959,11 +994,13 @@ impl WorkerHub {
             let kept = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
             let since = state.live.get(id).map_or(conn, |live| live.since);
             let desktop_kinds = advertised_desktop_kinds(message.get("capabilities"));
+            let advertised = |key: &str| message.get("capabilities").and_then(|caps| caps.get(key)) == Some(&Value::Bool(true));
+            let (investigate, investigate_live) = (advertised("investigate"), advertised("investigateLive"));
             // As `register`: a re-hello on the same socket keeps its decided mode; without a probe every computer shares this disk.
             let kept_mode = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.mode.clone());
             let probed = state.config.as_ref().is_some_and(|config| config.workspace_probe.is_some());
             let mode = kept_mode.or_else(|| (!probed).then(|| "shared".to_string()));
-            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since, desktop_kinds, mode });
+            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since, desktop_kinds, mode, investigate, investigate_live });
             let config = state.config.as_ref();
             (config.map_or(Value::Null, |config| config.heartbeat_ms.clone()), config.and_then(|config| config.workspace_probe.clone()))
         };
@@ -1400,11 +1437,103 @@ impl WorkerHub {
         found.unwrap_or(false)
     }
 
+    /// `investigateUnavailable`: why a runtime cannot run investigation commands now, in words for the agent.
+    pub fn investigate_unavailable(&self, runtime_id: &str) -> Option<String> {
+        self.investigate_refusal(runtime_id, false)
+    }
+
+    /// `investigateLiveUnavailable`: why it cannot run one with a grant's credential now.
+    pub fn investigate_live_unavailable(&self, runtime_id: &str) -> Option<String> {
+        self.investigate_refusal(runtime_id, true)
+    }
+
+    fn investigate_refusal(&self, runtime_id: &str, live_system: bool) -> Option<String> {
+        let state = self.state();
+        let Some(live) = state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)) else {
+            return Some(format!("The computer {runtime_id} is not online. Ask the user to start Autopilot's worker there."));
+        };
+        if !live.approved {
+            return Some(format!("The computer {runtime_id} is not approved yet; the user approves it in Settings › Computers."));
+        }
+        if !live.investigate {
+            return Some(format!("The worker on {runtime_id} is too old to investigate; it updates itself to the latest main, or the user updates it."));
+        }
+        if live_system && !live.investigate_live {
+            return Some(format!("The worker on {runtime_id} is too old to use a grant's credential; it updates itself to the latest main, or the user updates it."));
+        }
+        None
+    }
+
+    /// Runtimes that are connected now, by id.
+    pub fn online_runtime_ids(&self) -> std::collections::HashSet<String> {
+        let state = self.state();
+        state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// `WorkerHub.investigateExec`: one investigation command on a runtime, outside any checkout.
+    pub async fn investigate_exec(&self, request: InvestigateRequest<'_>) -> ExecAnswer {
+        let unavailable =
+            if request.credentials.is_empty() { self.investigate_unavailable(request.runtime_id) } else { self.investigate_live_unavailable(request.runtime_id) };
+        if let Some(detail) = unavailable {
+            return ExecAnswer::failed(detail);
+        }
+        let Some(conn) = self.state().live.get(request.runtime_id).map(|live| live.conn) else {
+            return ExecAnswer::failed(format!("Runtime {} is not online. Reconnect it and try again.", request.runtime_id));
+        };
+        let seconds = (request.timeout_ms as f64 / 1000.0).round().max(1.0);
+        let message = |request_id: &str| {
+            let mut message = json!({ "type": "investigate.exec", "requestId": request_id, "command": request.command });
+            if let Some(cwd) = request.cwd.filter(|cwd| !cwd.is_empty()) {
+                message["cwd"] = json!(cwd);
+            }
+            message["timeoutMs"] = json!(request.timeout_ms);
+            message["stream"] = json!(request.stream);
+            if let Some(env) = &request.env {
+                message["env"] = env.clone();
+            }
+            if !request.credentials.is_empty() {
+                message["credentials"] = json!(request.credentials);
+            }
+            message
+        };
+        // A little longer than the worker's own limit, so its answer (with the output so far) arrives first.
+        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let timeout_detail = format!("The computer did not answer within {seconds} seconds.");
+        let waiting = Waiting { request_id: request.request_id, progress: request.progress };
+        self.request_runtime_with(conn, request.runtime_id, "running an investigation command", wait, timeout_detail, waiting, message).await
+    }
+
+    /// End a running `investigate_exec`; its result arrives with the output so far.
+    pub fn stop_investigation(&self, runtime_id: &str, request_id: &str) -> bool {
+        let conn = {
+            let state = self.state();
+            state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| live.conn)
+        };
+        let Some(conn) = conn else { return false };
+        self.send(conn, &json!({ "type": "investigate.stop", "requestId": request_id }));
+        true
+    }
+
     /// `requestRuntime`: send one request to a worker and wait for its result.
     async fn request_runtime(&self, conn: u64, runtime_id: &str, doing: &str, wait: Duration, timeout_detail: String, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
-        let request_id = crate::domain::ids::random_uuid();
+        self.request_runtime_with(conn, runtime_id, doing, wait, timeout_detail, Waiting::default(), message).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn request_runtime_with(
+        &self,
+        conn: u64,
+        runtime_id: &str,
+        doing: &str,
+        wait: Duration,
+        timeout_detail: String,
+        waiting: Waiting,
+        message: impl FnOnce(&str) -> Value,
+    ) -> ExecAnswer {
+        let request_id = waiting.request_id.unwrap_or_else(crate::domain::ids::random_uuid);
         let (done, answer) = oneshot::channel();
-        self.state().runtime_requests.insert(request_id.clone(), RuntimeWaiter { runtime_id: runtime_id.to_string(), doing: doing.to_string(), done });
+        let waiter = RuntimeWaiter { runtime_id: runtime_id.to_string(), doing: doing.to_string(), done, progress: waiting.progress };
+        self.state().runtime_requests.insert(request_id.clone(), waiter);
         self.send(conn, &message(&request_id));
         match tokio::time::timeout(wait, answer).await {
             Ok(Ok(answer)) => answer,
@@ -1502,6 +1631,17 @@ impl WorkerHub {
         };
         self.send(conn, &answer);
         Ok(())
+    }
+
+    /// Hand a streamed line to the request it belongs to; false when it is not one of this server's.
+    fn progressed(&self, runtime_id: &str, message: &Value) -> bool {
+        let Some(request_id) = message.get("requestId").and_then(Value::as_str) else { return false };
+        let state = self.state();
+        let Some(waiter) = state.runtime_requests.get(request_id).filter(|waiter| waiter.runtime_id == runtime_id) else { return false };
+        if let Some(progress) = &waiter.progress {
+            let _ = progress.send(js::to_string(message.get("detail").filter(|detail| !detail.is_null())).unwrap_or_default());
+        }
+        true
     }
 
     fn fail_runtime_requests(&self, runtime_id: &str) {

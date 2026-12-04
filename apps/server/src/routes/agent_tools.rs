@@ -7,11 +7,11 @@
 //! `POST /api/agent/tools`) ask the forge plugin for the provider, so they
 //! are answered here with `AUTOPILOT_PLUGIN_HOST=rust` and forwarded otherwise.
 //!
-//! Still the TypeScript API's, and forwarded:
-//! `desktop/:op` while the TypeScript hub holds the workers' sockets
-//! (`AUTOPILOT_WORKER_HUB=typescript`; with `rust` it is answered here), every
-//! investigation operation but `status` (targets read the hub's live
-//! connections, the rest run on a worker or hold watches in memory).
+//! Forwarded while the TypeScript hub holds the workers' sockets
+//! (`AUTOPILOT_WORKER_HUB=typescript`; with `rust` they are answered here):
+//! `desktop/:op`, and every investigation operation but `status` (targets
+//! read the hub's live connections, the rest run on a worker or hold watches
+//! in memory).
 
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -22,6 +22,7 @@ use autopilot_contracts::js;
 use serde_json::{json, Map, Value};
 
 use crate::domain::agent_tools::{self, tool_body, ImageInput, ToolAnswer};
+use crate::domain::investigate::Investigate;
 use crate::domain::tool_approvals;
 use crate::domain::virtual_desktop::{desktop_tool, DesktopCaller};
 use crate::http::{json_response, ApiResult, JsonBody};
@@ -129,8 +130,10 @@ async fn discovery_status(State(state): State<AppState>, headers: HeaderMap, Jso
     answer(agent_tools::discovery_access_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await)
 }
 
+/// `autopilot investigate <op>`: `status` reads rows; the rest run on a worker
+/// or hold watches open, so they need this server to hold the sockets.
 async fn investigate(State(state): State<AppState>, Path(op): Path<String>, request: Request) -> Response {
-    if op != "status" {
+    if op != "status" && state.hub.is_none() {
         return proxy::forward(State(state), request).await;
     }
     let headers = request.headers().clone();
@@ -138,7 +141,18 @@ async fn investigate(State(state): State<AppState>, Path(op): Path<String>, requ
         Ok(JsonBody(body)) => object(body),
         Err(rejection) => return rejection,
     };
-    answer(agent_tools::investigate_status(&state.db, &run_token(&headers, &body), body.get("approvalId")).await).unwrap_or_else(IntoResponse::into_response)
+    let token = run_token(&headers, &body);
+    let Some(hub) = state.hub.as_ref().filter(|_| op != "status") else {
+        return answer(agent_tools::investigate_status(&state.db, &token, body.get("approvalId")).await).unwrap_or_else(IntoResponse::into_response);
+    };
+    let result = async {
+        let run = match agent_tools::tool_run(&state.db, &token, "The run has already finished", Some("investigate")).await? {
+            Ok(run) => run,
+            Err(refusal) => return anyhow::Ok(Err(refusal)),
+        };
+        Investigate { db: &state.db, hub }.tool(&run, &op, &body).await
+    };
+    answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
 /// `autopilot desktop <op>`: the run's virtual desktop, through the worker hub that holds its computer's socket.

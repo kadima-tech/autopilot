@@ -216,11 +216,17 @@ async fn append_note(tx: &mut PgConnection, run: &AgentRun, message: &str) -> Re
 /// An approval on the run, with the `approval.requested` event that shows it.
 pub async fn request_approval(tx: &mut PgConnection, run: &AgentRun, action: &str, title: &str, detail: &str, scope: Value) -> Result<String> {
     let approval_id = new_id("apv");
+    insert_approval(tx, run, &approval_id, action, title, detail, scope).await?;
+    Ok(approval_id)
+}
+
+/// As [`request_approval`], under an id the caller already stored elsewhere.
+pub async fn insert_approval(tx: &mut PgConnection, run: &AgentRun, approval_id: &str, action: &str, title: &str, detail: &str, scope: Value) -> Result<()> {
     sqlx::query(
         "insert into approvals (id, workstream_id, task_id, run_id, action, scope, status)
          values ($1,$2,$3,$4,$5,$6::jsonb,'pending')",
     )
-    .bind(&approval_id)
+    .bind(approval_id)
     .bind(&run.workstream_id)
     .bind(&run.task_id)
     .bind(&run.run_id)
@@ -238,7 +244,7 @@ pub async fn request_approval(tx: &mut PgConnection, run: &AgentRun, action: &st
         "scope": scope,
     });
     append_workstream(tx, &run.workstream_id, &[("approval.requested", payload)], "worker").await?;
-    Ok(approval_id)
+    Ok(())
 }
 
 /// A needs-you card with exactly one action (`requestFollowup`): a blocked
@@ -291,7 +297,7 @@ fn identity_scope(grant: &AccessGrantView, explanation: &str) -> Value {
 }
 
 /// `requestWriteApproval`: one write, approved once and never retained; `extra` binds an investigation command.
-async fn request_write_approval(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, target: &str, operation: &str, extra: Map<String, Value>) -> Result<String> {
+pub(crate) async fn request_write_approval(tx: &mut PgConnection, run: &AgentRun, grant: &AccessGrantView, target: &str, operation: &str, extra: Map<String, Value>) -> Result<String> {
     let detail = [
         fields(grant),
         format!("Target: {target}\nOperation: {operation}"),
@@ -411,7 +417,7 @@ pub async fn propose_access(db: &PgPool, run: &AgentRun, input: &Map<String, Val
 }
 
 /// The project's grant a call names, by id or environment.
-async fn pick_grant(tx: &mut PgConnection, run: &AgentRun, selector: &Map<String, Value>) -> sqlx::Result<Option<PgRow>> {
+pub(crate) async fn pick_grant(tx: &mut PgConnection, run: &AgentRun, selector: &Map<String, Value>) -> sqlx::Result<Option<PgRow>> {
     let grant_id = text(selector.get("grantId"), 100);
     if !grant_id.is_empty() {
         let row = load_grant_row(&mut *tx, &grant_id).await?;
@@ -431,7 +437,7 @@ async fn pick_grant(tx: &mut PgConnection, run: &AgentRun, selector: &Map<String
     .await
 }
 
-fn grant_remaining_step(grant: &AccessGrantView) -> String {
+pub(crate) fn grant_remaining_step(grant: &AccessGrantView) -> String {
     match grant.state.as_str() {
         "setup_pending" => next_setup_step_text(&grant.setup).unwrap_or_else(|| "Verify the setup".into()),
         "awaiting_identity" => "Approve the agent identity".into(),
