@@ -142,7 +142,7 @@ async fn voice_tool(State(state): State<AppState>, Path(key): Path<String>, requ
     let token = auth.strip_prefix("Bearer ").map(|token| autopilot_contracts::js::trim(token).to_string()).unwrap_or_default();
     let body = match body_of(request).await {
         Ok(body) => body,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     match voice_tools::tool(&hub, &token, &key, &body).await {
         Ok(result) => ok(&result),
