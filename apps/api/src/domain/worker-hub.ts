@@ -323,7 +323,11 @@ export class WorkerHub {
    */
   useServerChatTurns() {
     for (const source of this.sources) if (source instanceof PlanningTurnSource) source.serverOwned = true;
+    this.serverChatTurns = true;
   }
+
+  /** The Rust server runs the workstream lifecycle and releases a finished workstream's desktops itself. */
+  private serverChatTurns = false;
 
   /**
    * The Rust server also grants design turns, takes their events and
@@ -1360,8 +1364,9 @@ export class WorkerHub {
   releaseWorkspaces(workstreamIds: string[]): void {
     if (workstreamIds.length === 0) return;
     // A merged, archived or discarded workstream's kept virtual desktop goes with it, on whichever computer kept it.
+    // With the Rust run lifecycle the Rust hub sends that itself (`WorkerHub::release_desktops`).
     for (const entry of this.sockets.values()) {
-      if (entry.approved && entry.desktopKinds.length > 0) this.send(entry.ws, { type: "desktops.release", workstreamIds });
+      if (!this.serverChatTurns && entry.approved && entry.desktopKinds.length > 0) this.send(entry.ws, { type: "desktops.release", workstreamIds });
     }
     for (const entry of this.sockets.values()) {
       if (entry.approved && entry.mode === "git") this.send(entry.ws, { type: "workspaces.release", workstreamIds });

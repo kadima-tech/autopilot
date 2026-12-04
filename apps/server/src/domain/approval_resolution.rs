@@ -352,7 +352,7 @@ async fn set_project_auto_approve(db: &PgPool, project_id: &str) -> Result<()> {
 /// `releasePendingToolApprovals`: approve every tool call still waiting in a
 /// project that now auto-approves, but the always-ask ones. One whose run
 /// already ended is refused by [`resolve`] and left pending.
-async fn release_pending_tool_approvals(reach: &Reach<'_>, project_id: &str, actor_id: &str) -> Result<()> {
+pub(crate) async fn release_pending_tool_approvals(reach: &Reach<'_>, project_id: &str, actor_id: &str) -> Result<()> {
     let pending: Vec<String> = sqlx::query_scalar(
         "select a.id from approvals a
            left join workstreams w on w.id = a.workstream_id

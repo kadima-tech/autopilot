@@ -97,24 +97,11 @@ export interface PluginsChangedMessage {
   kind: "plugins-changed";
 }
 
-/**
- * A workstream run ended and the Rust server finished its completion: the chat
- * engine delivers the chat's next pending message (`turnEnded`). It follows the
- * completion's rows on the channel, so every event of the run is published first.
- */
-export interface TurnEndedMessage {
-  kind: "turn-ended";
-  surface: string;
-  id: string;
-  status: string;
-}
-
 export type BridgedStreamMessage =
   | RuntimeControlMessage
   | TicketAccessMessage
   | AgentWakeMessage
   | PluginsChangedMessage
-  | TurnEndedMessage
   /** A stored chat row: read it back by `seq` and publish it. */
   | { kind: "chat-row"; seq: number }
   /** A stored workstream row: read it back by `seq` and publish it as `kind: "event"`. */
@@ -169,11 +156,6 @@ export function readBridgedMessage(payload: string): BridgedStreamMessage | null
       : null;
   }
   if (message.kind === "plugins-changed") return { kind: "plugins-changed" };
-  if (message.kind === "turn-ended") {
-    const field = (key: string) => (typeof message[key] === "string" && message[key] ? (message[key] as string) : null);
-    const [surface, id, status] = [field("surface"), field("id"), field("status")];
-    return surface && id && status ? { kind: "turn-ended", surface, id, status } : null;
-  }
   if (message.kind === "event") return isSeq(message.seq) ? { kind: "event-row", seq: message.seq } : null;
   if (message.kind === "workstream") {
     return typeof message.workstreamId === "string" && message.workstreamId

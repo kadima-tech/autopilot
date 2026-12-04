@@ -308,6 +308,26 @@ impl WorkerHub {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A merged, archived or discarded workstream's kept virtual desktop goes
+    /// with it, on whichever approved computer runs desktops (`releaseWorkspaces`).
+    pub fn release_desktops(&self, workstream_ids: &[String]) {
+        if workstream_ids.is_empty() {
+            return;
+        }
+        let conns: Vec<u64> = {
+            let state = self.state();
+            state
+                .live
+                .values()
+                .filter(|live| live.approved && !live.desktop_kinds.is_empty() && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|live| live.conn)
+                .collect()
+        };
+        for conn in conns {
+            self.send(conn, &json!({ "type": "desktops.release", "workstreamIds": workstream_ids }));
+        }
+    }
+
     fn send(&self, conn: u64, message: &Value) {
         self.send_text(conn, message.to_string());
     }

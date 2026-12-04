@@ -23,7 +23,7 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
-import { forwardToStream, listenForBridgedMessages, setAgentWaker } from "./domain/stream-bridge";
+import { forwardToStream, listenForBridgedMessages, setAgentWaker, useServerTicketAccess } from "./domain/stream-bridge";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
@@ -34,7 +34,6 @@ import { PmReporter } from "./domain/pm-reports";
 import { MemoryService } from "./domain/memory";
 import { registerPlanningRoutes } from "./planning-routes";
 import { createChatEngine } from "./domain/chat/create-engine";
-import type { ChatRef } from "@autopilot/contracts";
 import { McpService } from "./domain/mcp";
 import { registerMcpRoutes } from "./mcp-routes";
 import { registerPluginRoutes } from "./plugins/routes";
@@ -136,8 +135,6 @@ async function main() {
   hub.configureAccess(auth, await ensureInstallId(DATA_DIR), { gitTransport: gitBackend !== null });
   commands.attachHub(hub);
   const chat = createChatEngine({ db, store, commands, planning, design, runtime: hub, supervisor });
-  // A workstream run the Rust server finished hands its chat to the next pending message here.
-  bridge?.onTurnEnded((ref, status) => chat.turnEnded(ref as ChatRef, status));
 
   // A restart forgets the in-memory leases. Rebuild them so the same worker
   // process can adopt its runs, and record the interruption on each run before
@@ -145,13 +142,14 @@ async function main() {
   stage("reconcile in-flight runs");
   const hubLinkToken = process.env.AUTOPILOT_WORKER_HUB_LINK_TOKEN?.trim() || undefined;
   if (hubLinkToken) hub.useServerLeases();
-  // With the plugin host too, the Rust server runs design, node, PM, breakout and canvas turns and delivers the planning chats' pending messages.
+  // With the plugin host too, the Rust server runs design, node, PM, breakout and canvas turns and delivers the planning and workstream chats' pending messages.
   if (hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust") {
     hub.useServerDesignTurns();
     hub.useServerNodeTurns();
     hub.useServerChatTurns();
-    chat.useServerSurfaces(PLANNING_SURFACES);
+    chat.useServerSurfaces([...PLANNING_SURFACES, "workstream"]);
     setAgentWaker((ref) => planning.threads.wake(ref));
+    useServerTicketAccess();
   }
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);

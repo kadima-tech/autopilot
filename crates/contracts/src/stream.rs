@@ -147,14 +147,6 @@ pub fn plugins_changed() -> Value {
     json!({ "kind": "plugins-changed" })
 }
 
-/// A workstream run ended (this server finished its completion): the
-/// TypeScript chat engine delivers the chat's next pending message
-/// (`ChatEngine.turnEnded`). Sent after the completion's rows, so its
-/// listener has published every event of the run first.
-pub fn turn_ended(surface: &str, id: &str, status: &str) -> Value {
-    json!({ "kind": "turn-ended", "surface": surface, "id": id, "status": status })
-}
-
 /// A notification's payload as the listener reads it (`readBridgedMessage`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgedMessage {
@@ -166,8 +158,6 @@ pub enum BridgedMessage {
     AgentWake { surface: String, id: String },
     /// For the TypeScript API's copy of the plugin registries, never for clients.
     PluginsChanged,
-    /// For the TypeScript chat engine, never for clients.
-    TurnEnded { surface: String, id: String, status: String },
     /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
     /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
@@ -228,7 +218,6 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
             Some(BridgedMessage::AgentWake { surface, id })
         }
         Some("plugins-changed") => Some(BridgedMessage::PluginsChanged),
-        Some("turn-ended") => Some(BridgedMessage::TurnEnded { surface: id(message, "surface")?, id: id(message, "id")?, status: id(message, "status")? }),
         Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
         Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
         Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
@@ -333,11 +322,6 @@ mod tests {
             Some(BridgedMessage::AgentWake { surface: "supervisor".into(), id: "supervisor".into() })
         );
         assert_eq!(read_bridged_message(r#"{"kind":"agent-wake","surface":"supervisor"}"#), None);
-        assert_eq!(
-            read_bridged_message(&turn_ended("workstream", "ws_1", "completed").to_string()),
-            Some(BridgedMessage::TurnEnded { surface: "workstream".into(), id: "ws_1".into(), status: "completed".into() })
-        );
-        assert_eq!(read_bridged_message(r#"{"kind":"turn-ended","surface":"workstream"}"#), None);
         assert_eq!(
             read_bridged_message(&release_workspaces(&["ws_1".into()]).to_string()),
             Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))

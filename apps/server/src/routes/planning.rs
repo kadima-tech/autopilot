@@ -236,6 +236,7 @@ async fn send(State(state): State<AppState>, Path(id): Path<String>, request: Re
             model: message.model,
             profile_id: message.profile_id,
             request_key: Some(message.request_id),
+            actor_id: "local-user".into(),
         };
         let mut sent = chat_engine::send_message(p.hub, surface, &id, outgoing).await?;
         if let Some(fields) = sent.as_object_mut() {

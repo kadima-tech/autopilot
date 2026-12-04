@@ -45,7 +45,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
     };
     let result = match &state.plugin_host {
         _ if crate::domain::chat_engine::takes(state.hub.as_deref(), kind, payload) => {
-            crate::domain::chat_engine::execute(state.hub.as_deref().expect("taken only with a hub"), &command).await?
+            crate::domain::chat_engine::execute(state.hub.as_deref().expect("taken only with a hub"), &command, SETTINGS_ACTOR).await?
         }
         Some(host) if crate::plugin_host::COMMANDS.contains(&kind) => host.execute(&command).await?,
         Some(host) if environments::COMMANDS.contains(&kind) => environments::execute(&state.db, host, &command, payload, SETTINGS_ACTOR).await?,
@@ -60,6 +60,7 @@ async fn run(state: &AppState, key: Option<String>, kind: &str, payload: Option<
         _ if conductor::COMMANDS.contains(&kind) => conductor::execute(&state.db, &state.config.data_dir, &command).await?,
         _ => commands::execute(&state.db, &command).await?,
     };
+    crate::domain::discovery_requests::after_command(state.hub.as_deref(), kind, &result).await;
     let succeeded = result["ok"] == Value::Bool(true);
     if succeeded && commands::pushes_vault(kind) {
         state.push_vault().await;

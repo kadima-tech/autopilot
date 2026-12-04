@@ -164,6 +164,12 @@ pub async fn typescript_command(reach: &Reach<'_>, kind: &str, payload: Value, a
 pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
     crate::plugins::refresh_harness_registry(reach.db).await?;
     let owns_runs = reach.hub.is_some_and(|hub| hub.run_context().is_some());
+    if let Some(hub) = reach.hub.filter(|_| crate::domain::chat_engine::takes(reach.hub, kind, Some(&payload))) {
+        return match parse_command(kind, Some(&payload)) {
+            Ok(command) => Box::pin(crate::domain::chat_engine::execute(hub, &command, actor)).await,
+            Err(err) => Ok(refused(err.message())),
+        };
+    }
     let lifecycle = owns_runs && workstream_lifecycle::COMMANDS.contains(&kind);
     if lifecycle || hosted_commands::runs_here(kind, Some(&payload), reach.hub) {
         let command = match parse_command(kind, Some(&payload)) {
@@ -177,7 +183,9 @@ pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, acto
             Ok(command) => command,
             Err(err) => return Ok(refused(err.message())),
         };
-        return commands::execute(reach.db, &command).await;
+        let result = commands::execute(reach.db, &command).await?;
+        crate::domain::discovery_requests::after_command(reach.hub, kind, &result).await;
+        return Ok(result);
     }
     typescript_command(reach, kind, payload, actor).await
 }

@@ -495,6 +495,9 @@ pub(crate) async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Re
             }
         }
     }
+    if let Some(hub) = reach.hub.filter(|hub| hub.run_context().is_some()) {
+        hub.release_desktops(std::slice::from_ref(&workstream_id));
+    }
     let mut conn = reach.db.acquire().await?;
     stream::publish(&mut conn, &release_workspaces(std::slice::from_ref(&workstream_id))).await?;
     Ok(())

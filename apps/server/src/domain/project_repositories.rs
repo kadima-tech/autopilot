@@ -7,7 +7,13 @@
 //! credential are the plugin host's. The TypeScript cases stay for the
 //! in-process callers (the MCP endpoint's `create_project`).
 
-use autopilot_contracts::commands::{ForgeRepositoryCreate, ProjectAddRepository, ProjectCreate, RepositoryInput};
+use autopilot_contracts::commands::{ForgeRepositoryCreate, ProjectAddRepository, ProjectCreate, ProjectUpdate, RepositoryInput};
+use autopilot_contracts::domain::ProjectStage;
+use autopilot_contracts::project_workflow::keep_project_workflow;
+use autopilot_contracts::tool_approval::project_auto_approves_tools;
+use sqlx::Row;
+
+use crate::domain::project_playbook::keep_playbook_records;
 use autopilot_contracts::git_access::repository_name_from_remote;
 use autopilot_contracts::js;
 use autopilot_contracts::stream::StreamHintKind;
@@ -153,6 +159,62 @@ async fn insert_repository(conn: &mut PgConnection, repo: &PreparedRepository) -
 /// What node-postgres puts in a failed query's `message`.
 fn database_message(error: &sqlx::Error) -> String {
     error.as_database_error().map_or_else(|| error.to_string(), |db| db.message().to_string())
+}
+
+/// `project.update`: the row, keeping the stored workflow and the agent's
+/// playbook marks; turning on tool auto-approval releases the project's
+/// waiting tool calls (`releasePendingToolApprovals`).
+pub async fn update_project(reach: &Reach<'_>, payload: &ProjectUpdate, actor_id: &str) -> anyhow::Result<Result<Value, String>> {
+    let db = reach.db;
+    let Some(project) = sqlx::query("select name, description, stage, configuration from projects where id = $1").bind(&payload.project_id).fetch_optional(db).await? else {
+        return Ok(Err("Unknown project".into()));
+    };
+    let stored: Option<Value> = project.try_get("configuration")?;
+    let stored = stored.unwrap_or(Value::Null);
+    let name = match &payload.name {
+        Some(name) => js::trim(name).to_string(),
+        None => project.try_get::<String, _>("name")?,
+    };
+    if name.is_empty() {
+        return Ok(Err("A project name is required".into()));
+    }
+    let description = match &payload.description {
+        Some(description) => description.clone(),
+        None => project.try_get::<Option<String>, _>("description")?.unwrap_or_default(),
+    };
+    let stage = match payload.stage {
+        Some(stage) => serde_json::to_value(stage)?.as_str().unwrap_or("active").to_string(),
+        None => project
+            .try_get::<Option<String>, _>("stage")?
+            .filter(|stage| serde_json::from_value::<ProjectStage>(json!(stage)).is_ok())
+            .unwrap_or_else(|| "active".into()),
+    };
+    let previous = crate::db::stored_json(&stored);
+    let configuration = match &payload.configuration {
+        None => match &previous {
+            Value::Object(_) => previous.clone(),
+            _ => json!({}),
+        },
+        Some(next) => Value::Object(keep_project_workflow(&stored, keep_playbook_records(&stored, next.clone()))),
+    };
+    let updated = sqlx::query("update projects set name = $2, description = $3, stage = $4, configuration = $5::jsonb, updated_at = now() where id = $1")
+        .bind(&payload.project_id)
+        .bind(&name)
+        .bind(&description)
+        .bind(&stage)
+        .bind(&configuration)
+        .execute(db)
+        .await;
+    if let Err(err) = updated {
+        return Ok(Err(err.to_string()));
+    }
+    if project_auto_approves_tools(&configuration) && !project_auto_approves_tools(&previous) {
+        crate::domain::approval_resolution::release_pending_tool_approvals(reach, &payload.project_id, actor_id).await?;
+    }
+    let mut conn = db.acquire().await?;
+    stream::publish_hint(&mut conn, StreamHintKind::Projects).await?;
+    drop(conn);
+    Ok(Ok(json!({ "projectId": payload.project_id, "project": load_project_view(db, &payload.project_id).await? })))
 }
 
 /// `project.create`: the project row, then its repositories as a collection (none, one or several).

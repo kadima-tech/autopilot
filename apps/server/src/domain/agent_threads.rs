@@ -462,8 +462,7 @@ async fn ask_pm(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &sqlx
 }
 
 /// A PM's question to a worker: a follow-up run in its workstream, only while
-/// none is in progress there (`askWorker`). The follow-up is the TypeScript
-/// `messageWorkstream`, asked over the hub's link.
+/// none is in progress there (`askWorker`).
 async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &sqlx::postgres::PgRow) -> anyhow::Result<Option<Option<String>>> {
     let db = hub.db();
     let workstream: Option<(String, bool)> = sqlx::query_as("select id,archived from workstreams where id=$1 and project_id=$2")
@@ -484,15 +483,12 @@ async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &
     }
     let question: String = exchange.try_get("question")?;
     let annotation = json!({ "from": from_asker(thread)?, "agentThread": { "threadId": thread.try_get::<String, _>("id")?, "exchangeId": exchange.try_get::<String, _>("id")? } });
-    let params = json!({
-        "workstreamId": workstream,
-        "text": format!("{WORKER_QUESTION_NOTE}\n\n{question}"),
-        "actorId": format!("planning:{}", thread.try_get::<String, _>("asker_chat_id")?),
-        "annotation": annotation,
-    });
-    let result = hub.call_typescript("workstream.ask", params).await?;
-    if result.get("ok") != Some(&Value::Bool(true)) {
-        anyhow::bail!(js::to_string(result.get("error")).unwrap_or_else(|| "The question could not be sent to the worker.".into()));
-    }
-    Ok(Some(result.pointer("/result/runId").and_then(Value::as_str).map(str::to_string)))
+    let text = format!("{WORKER_QUESTION_NOTE}\n\n{question}");
+    let actor = format!("planning:{}", thread.try_get::<String, _>("asker_chat_id")?);
+    let annotation = annotation.as_object().cloned().unwrap_or_default();
+    let result = match crate::domain::workstream_messages::message_workstream(hub, &workstream, &text, &[], &actor, false, "work", &annotation).await? {
+        Ok(result) => result,
+        Err(error) => anyhow::bail!(if error.is_empty() { "The question could not be sent to the worker.".to_string() } else { error }),
+    };
+    Ok(Some(result.get("runId").and_then(Value::as_str).map(str::to_string)))
 }

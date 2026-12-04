@@ -327,7 +327,7 @@ fn require_repository_forge(p: &Planning<'_>, forge: &str) -> Result<()> {
 
 /// Fill an add_repository proposal from the forge, so only a repository the
 /// connected account can see is proposed (`resolveRepositoryProposal`).
-async fn resolve_repository_proposal(p: &Planning<'_>, project_id: &str, forge: &str, full_name: &str) -> Result<Map<String, Value>> {
+pub(crate) async fn resolve_repository_proposal(p: &Planning<'_>, project_id: &str, forge: &str, full_name: &str) -> Result<Map<String, Value>> {
     require_repository_forge(p, forge)?;
     let found = p.reach.host.forge_call(forge, "repositories.list", json!([project_id, full_name])).await.map_err(|err| thrown(err.message))?;
     let lower = full_name.to_lowercase();

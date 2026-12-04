@@ -243,15 +243,15 @@ fn packages_of(value: Option<&Value>) -> Vec<DiscoveryPackage> {
 }
 
 /// The Project Lead's `work.state_changed` (`discovery-lead.ts`): a blocked
-/// verdict asks the user for what its blockers name (the planning service's
-/// flows, in the TypeScript API); a split creates the packages and starts none.
+/// verdict asks the user for what its blockers name (`discovery_requests`); a split creates the packages and starts none.
 async fn planning_state_changed(reach: &Reach<'_>, project_id: &str, payload: &Value) -> Result<Value> {
     let Some(task_id) = payload.get("taskId").and_then(Value::as_str) else { return Ok(Value::Null) };
     match payload.get("verdict").and_then(Value::as_str) {
         Some("blocked") => {
             let hub = reach.hub.ok_or_else(|| anyhow::anyhow!("The worker hub is not running"))?;
-            let params = json!({ "projectId": project_id, "taskId": task_id, "blockers": payload.get("blockers").cloned().unwrap_or(Value::Null) });
-            hub.call_typescript("discovery.request", params).await
+            let requests = crate::domain::discovery_requests::requests_of(payload.get("blockers").unwrap_or(&Value::Null));
+            let p = crate::domain::planning_actions::Planning::new(hub)?;
+            Ok(json!(crate::domain::discovery_requests::request_for_ticket(&p, project_id, task_id, &requests).await?))
         }
         Some("split") => {
             let packages = packages_of(payload.get("children").filter(|children| !children.is_null()).or_else(|| payload.get("packages")));

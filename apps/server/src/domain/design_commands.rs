@@ -148,6 +148,7 @@ async fn send_through_chat(hub: &WorkerHub, input: &DesignMessageSend) -> Result
         model: input.model.clone(),
         profile_id: input.profile_id.clone(),
         request_key: None,
+        actor_id: "local-user".into(),
     };
     Ok(match crate::domain::chat_engine::send_message(hub, ChatSurface::Design, &input.review_id, outgoing).await {
         Ok(result) => done(result),

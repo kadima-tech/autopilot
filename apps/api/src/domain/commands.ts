@@ -158,7 +158,7 @@ import {
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
 import "./discovery-lead";
-import { requestForTicket, requestsOf, ticketAccessChanged } from "./discovery-requests";
+import { ticketAccessChanged } from "./discovery-requests";
 import { ENGINEERING_AGENT, ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
@@ -2022,13 +2022,8 @@ export class CommandService {
     switch (method) {
       case "command":
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
-      case "discovery.request":
-        return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
       case "design.grounding":
         return ensureDesignGrounding(this.db, text("reviewId"), this.designStageExecution().grounding);
-      case "workstream.ask":
-        return this.messageWorkstream(text("workstreamId"), text("text"), [], text("actorId") || "local-user", false, "work",
-          params.annotation && typeof params.annotation === "object" ? (params.annotation as Record<string, unknown>) : {});
       default:
         throw new Error(`Unknown call: ${method}`);
     }

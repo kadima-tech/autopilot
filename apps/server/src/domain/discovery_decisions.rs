@@ -23,7 +23,7 @@ use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
 
-use crate::domain::board_start::{start_project_task, typescript_command, Overrides};
+use crate::domain::board_start::{start_project_task, Overrides};
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
@@ -317,7 +317,7 @@ fn choice_answer(discovery: &ProjectTaskDiscovery, note: Option<&str>) -> String
 
 /// Continue the work in a workstream with the user's message (`messageToWorkstream`, the chat engine's).
 pub(crate) async fn message_workstream(reach: &Reach<'_>, workstream_id: &str, text: &str, actor: &str) -> Result<Result<(), String>> {
-    let sent = typescript_command(reach, "workstream.message", json!({ "workstreamId": workstream_id, "text": text }), actor).await?;
+    let sent = Box::pin(crate::domain::board_start::execute_command(reach, "workstream.message", json!({ "workstreamId": workstream_id, "text": text }), actor)).await?;
     Ok(if sent["ok"] == Value::Bool(true) { Ok(()) } else { Err(js::to_string(sent.get("error")).unwrap_or_default()) })
 }
 

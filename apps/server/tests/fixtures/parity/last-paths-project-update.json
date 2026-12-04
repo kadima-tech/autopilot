@@ -1,0 +1,869 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "x",
+        "projectId": "proj_missing"
+      },
+      "type": "project.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "project.update {\"projectId\":\"proj_missing\",\"name\":\"x\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_a",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_b",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_c",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_d",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        }
+      ],
+      "events": [],
+      "project": [
+        {
+          "configuration": {
+            "keep": 1.0,
+            "playbook": {
+              "build": "pnpm build",
+              "recorded": {
+                "build": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "note": "slow",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                },
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "description": "Before",
+          "name": "Update",
+          "stage": "nonsense"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "name": "   ",
+        "projectId": "proj_up"
+      },
+      "type": "project.update"
+    },
+    "status": 400,
+    "response": {
+      "error": "A project name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "project.update {\"projectId\":\"proj_up\",\"name\":\"   \"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_a",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_b",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_c",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_d",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        }
+      ],
+      "events": [],
+      "project": [
+        {
+          "configuration": {
+            "keep": 1.0,
+            "playbook": {
+              "build": "pnpm build",
+              "recorded": {
+                "build": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "note": "slow",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                },
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "description": "Before",
+          "name": "Update",
+          "stage": "nonsense"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "description": "After",
+        "name": "  Renamed  ",
+        "projectId": "proj_up"
+      },
+      "type": "project.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 1.0,
+          "applications": [],
+          "configuration": {
+            "keep": 1.0,
+            "playbook": {
+              "build": "pnpm build",
+              "recorded": {
+                "build": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "note": "slow",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                },
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "After",
+          "effectiveConfiguration": {
+            "keep": 1.0,
+            "playbook": {
+              "build": "pnpm build",
+              "recorded": {
+                "build": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "note": "slow",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                },
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "hasRemote": false,
+          "id": "proj_up",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Renamed",
+          "openWorkspaces": 0.0,
+          "organization": null,
+          "provider": "local",
+          "repoName": null,
+          "repositories": [],
+          "repositoryCount": 0.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "update",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_up"
+      }
+    }
+  },
+  {
+    "step": "project.update {\"projectId\":\"proj_up\",\"name\":\"  Renamed  \",\"description\":\"After\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_a",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_b",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_c",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_d",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        }
+      ],
+      "events": [],
+      "project": [
+        {
+          "configuration": {
+            "keep": 1.0,
+            "playbook": {
+              "build": "pnpm build",
+              "recorded": {
+                "build": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "note": "slow",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                },
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "description": "After",
+          "name": "Renamed",
+          "stage": "active"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "configuration": {
+          "keep": 2.0,
+          "playbook": {
+            "build": "pnpm build --release",
+            "test": " pnpm test "
+          },
+          "workflow": {
+            "replaced": true
+          }
+        },
+        "projectId": "proj_up",
+        "stage": "paused"
+      },
+      "type": "project.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 1.0,
+          "applications": [],
+          "configuration": {
+            "keep": 2.0,
+            "playbook": {
+              "build": "pnpm build --release",
+              "recorded": {
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": " pnpm test "
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "After",
+          "effectiveConfiguration": {
+            "keep": 2.0,
+            "playbook": {
+              "build": "pnpm build --release",
+              "recorded": {
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": " pnpm test "
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "hasRemote": false,
+          "id": "proj_up",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Renamed",
+          "openWorkspaces": 0.0,
+          "organization": null,
+          "provider": "local",
+          "repoName": null,
+          "repositories": [],
+          "repositoryCount": 0.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "update",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "paused",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_up"
+      }
+    }
+  },
+  {
+    "step": "project.update {\"projectId\":\"proj_up\",\"stage\":\"paused\",\"configuration\":{\"keep\":2,\"workflow\":{\"replaced\":true},\"playbook\":{\"test\":\" pnpm test \",\"build\":\"pnpm build --release\"}}} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_a",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_b",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_c",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_d",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        }
+      ],
+      "events": [],
+      "project": [
+        {
+          "configuration": {
+            "keep": 2.0,
+            "playbook": {
+              "build": "pnpm build --release",
+              "recorded": {
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": " pnpm test "
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "description": "After",
+          "name": "Renamed",
+          "stage": "paused"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "configuration": {
+          "autoApproveTools": true,
+          "keep": 3.0,
+          "playbook": {
+            "test": "pnpm test"
+          }
+        },
+        "projectId": "proj_up"
+      },
+      "type": "project.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 1.0,
+          "applications": [],
+          "configuration": {
+            "autoApproveTools": true,
+            "keep": 3.0,
+            "playbook": {
+              "recorded": {
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "project",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "After",
+          "effectiveConfiguration": {
+            "autoApproveTools": true,
+            "keep": 3.0,
+            "playbook": {
+              "recorded": {
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "hasRemote": false,
+          "id": "proj_up",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Renamed",
+          "openWorkspaces": 0.0,
+          "organization": null,
+          "provider": "local",
+          "repoName": null,
+          "repositories": [],
+          "repositoryCount": 0.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "update",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "paused",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_up"
+      }
+    }
+  },
+  {
+    "step": "project.update {\"projectId\":\"proj_up\",\"configuration\":{\"keep\":3,\"autoApproveTools\":true,\"playbook\":{\"test\":\"pnpm test\"}}} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_a",
+          "note": "auto-approved",
+          "resolved_by": "local-user",
+          "status": "approved"
+        },
+        {
+          "id": "apv_b",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_c",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_d",
+          "note": "auto-approved",
+          "resolved_by": "local-user",
+          "status": "approved"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "approvalId": "apv_a",
+            "decision": "approved",
+            "note": "auto-approved"
+          },
+          "type": "approval.resolved",
+          "workstream_id": "ws_up"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "approvalId": "apv_d",
+            "decision": "approved",
+            "note": "auto-approved"
+          },
+          "type": "approval.resolved",
+          "workstream_id": "ws_up"
+        }
+      ],
+      "project": [
+        {
+          "configuration": {
+            "autoApproveTools": true,
+            "keep": 3.0,
+            "playbook": {
+              "recorded": {
+                "test": {
+                  "at": "<generated>",
+                  "by": "agent",
+                  "runId": "run_old",
+                  "workstreamId": "ws_up"
+                }
+              },
+              "test": "pnpm test"
+            },
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "description": "After",
+          "name": "Renamed",
+          "stage": "paused"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "configuration": {
+          "autoApproveTools": true,
+          "keep": 4.0
+        },
+        "projectId": "proj_up"
+      },
+      "type": "project.update"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": true,
+          "activeWorkstreams": 1.0,
+          "applications": [],
+          "configuration": {
+            "autoApproveTools": true,
+            "keep": 4.0,
+            "playbook": {},
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "project",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "After",
+          "effectiveConfiguration": {
+            "autoApproveTools": true,
+            "keep": 4.0,
+            "playbook": {},
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "hasRemote": false,
+          "id": "proj_up",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Renamed",
+          "openWorkspaces": 0.0,
+          "organization": null,
+          "provider": "local",
+          "repoName": null,
+          "repositories": [],
+          "repositoryCount": 0.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "https://thejevai.com/v1/systemone",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "update",
+          "sortOrder": 0.0,
+          "source": null,
+          "stage": "paused",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "proj_up"
+      }
+    }
+  },
+  {
+    "step": "project.update {\"projectId\":\"proj_up\",\"configuration\":{\"keep\":4,\"autoApproveTools\":true}} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [
+        {
+          "id": "apv_a",
+          "note": "auto-approved",
+          "resolved_by": "local-user",
+          "status": "approved"
+        },
+        {
+          "id": "apv_b",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_c",
+          "note": null,
+          "resolved_by": null,
+          "status": "pending"
+        },
+        {
+          "id": "apv_d",
+          "note": "auto-approved",
+          "resolved_by": "local-user",
+          "status": "approved"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "approvalId": "apv_a",
+            "decision": "approved",
+            "note": "auto-approved"
+          },
+          "type": "approval.resolved",
+          "workstream_id": "ws_up"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "approvalId": "apv_d",
+            "decision": "approved",
+            "note": "auto-approved"
+          },
+          "type": "approval.resolved",
+          "workstream_id": "ws_up"
+        }
+      ],
+      "project": [
+        {
+          "configuration": {
+            "autoApproveTools": true,
+            "keep": 4.0,
+            "playbook": {},
+            "workflow": {
+              "edges": [],
+              "nodes": [],
+              "version": 2.0
+            }
+          },
+          "description": "After",
+          "name": "Renamed",
+          "stage": "paused"
+        }
+      ]
+    }
+  }
+]
