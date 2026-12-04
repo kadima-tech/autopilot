@@ -3,7 +3,6 @@ import { Investigations, type InvestigateHub } from "./investigate";
 import {
   createConfiguredScreenCapture,
   createDesignGroundingCollector,
-  ensureDesignGrounding,
   type DesignGroundingCollector,
 } from "./design-grounding";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2021,8 +2020,8 @@ export class CommandService {
 
   /**
    * What the Rust server asks of this process over the worker hub's link,
-   * for the services still here: a command it has not ported, a design
-   * review's grounding pack, and the attached calls.
+   * for the services still here: a command it has not ported, and the
+   * attached calls.
    */
   async serverCall(method: string, params: Record<string, unknown>): Promise<unknown> {
     const text = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
@@ -2031,8 +2030,6 @@ export class CommandService {
     switch (method) {
       case "command":
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
-      case "design.grounding":
-        return ensureDesignGrounding(this.db, text("reviewId"), this.designStageExecution().grounding);
       default:
         throw new Error(`Unknown call: ${method}`);
     }

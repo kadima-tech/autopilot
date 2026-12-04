@@ -36,7 +36,7 @@ use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, rep
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
 use crate::domain::usage_limit::decide_run_pause;
-use crate::domain::worker_hub::WorkerHub;
+use crate::domain::worker_hub::{ExecRequest, WorkerHub};
 use crate::domain::workstream_lifecycle::{self as lifecycle, append, record_change_failure, record_unpushed_work, requested_change, row, text, unpushed_of, Row};
 use crate::stream;
 
@@ -620,7 +620,20 @@ async fn capture_run_screenshot(hub: &WorkerHub, reach: &Reach<'_>, run: &Row, c
     }
     let mut failures: Vec<String> = Vec::new();
     for (label, command) in &attempts {
-        let result = hub.capture_in_workspace(run.get("runtime_id").and_then(Value::as_str), &workstream_id, command, Some(&checkout), &route, AUTO_CAPTURE_TIMEOUT_MS).await;
+        let result = hub
+            .exec_in_workspace(ExecRequest {
+                runtime_id: run.get("runtime_id").and_then(Value::as_str),
+                workstream_id: &workstream_id,
+                action: "capture",
+                command,
+                workspace: Some(&checkout),
+                workspace_on_runtime: false,
+                route: Some(&route),
+                timeout_ms: AUTO_CAPTURE_TIMEOUT_MS,
+                checkout: None,
+                on_progress: None,
+            })
+            .await;
         if !result.ok {
             let output = result.output.unwrap_or_default();
             let lines: Vec<&str> = js::trim(&output).split('\n').filter(|line| !line.is_empty()).collect();

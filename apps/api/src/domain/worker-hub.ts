@@ -428,7 +428,6 @@ export class WorkerHub {
       this.link = new HubLink(server, linkToken, {
         opened: () => {
           this.link?.config({
-            workspaceProbe: this.workspaceProbe?.path ?? null,
             heartbeatMs: HEARTBEAT_MS,
             sources: this.sources.map((source) => source.surface),
           });
@@ -445,6 +444,12 @@ export class WorkerHub {
           if (entry?.ws !== socket) return;
           entry.approved = approved;
           this.wake();
+        },
+        mode: (socket, mode) => {
+          void socket.registered.then(() => {
+            const entry = socket.runtimeId ? this.sockets.get(socket.runtimeId) : undefined;
+            if (entry?.ws === socket) entry.mode = mode;
+          });
         },
         closed: (socket) => {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);

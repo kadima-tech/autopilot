@@ -68,22 +68,18 @@ struct Fleet {
 /// Every connection that takes leases, with what it holds, and the fleet's workspace modes.
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     let reported = hub.ask(json!({ "type": "dispatch-state" })).await?;
-    let held: HashMap<String, (u64, String, i64)> = reported["runtimes"]
+    let held: HashMap<String, (u64, i64)> = reported["runtimes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|state| {
-            let runtime = state["runtimeId"].as_str()?.to_string();
-            let mode = state["mode"].as_str().unwrap_or_default().to_string();
-            Some((runtime, (state["conn"].as_u64()?, mode, state["turns"].as_i64().unwrap_or(0))))
-        })
+        .filter_map(|state| Some((state["runtimeId"].as_str()?.to_string(), (state["conn"].as_u64()?, state["turns"].as_i64().unwrap_or(0)))))
         .collect();
-    let connections: Vec<(u64, String, Option<String>, String, i64)> = hub
+    let connections: Vec<(u64, String, Option<String>, bool, i64)> = hub
         .leasing_connections()
         .into_iter()
-        .filter_map(|(conn, runtime_id, incarnation)| {
-            let (held_conn, mode, turns) = held.get(&runtime_id)?;
-            (*held_conn == conn && (mode == "shared" || mode == "git")).then(|| (conn, runtime_id, incarnation, mode.clone(), *turns))
+        .filter_map(|(conn, runtime_id, incarnation, git)| {
+            let (held_conn, turns) = held.get(&runtime_id)?;
+            (*held_conn == conn).then_some((conn, runtime_id, incarnation, git, *turns))
         })
         .collect();
     if connections.is_empty() {
@@ -117,7 +113,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
 
     let slots: Vec<Slot> = connections
         .into_iter()
-        .map(|(conn, runtime_id, incarnation, mode, turns)| {
+        .map(|(conn, runtime_id, incarnation, git, turns)| {
             let (setting, reported) = runtimes.get(&runtime_id).cloned().unwrap_or((None, Value::Null));
             let capabilities = crate::db::stored_json(&reported);
             let offered = offered_capabilities(&capabilities);
@@ -129,7 +125,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
                     + nodes.get(&runtime_id).copied().unwrap_or(0),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
-                git: mode == "git",
+                git,
                 conn,
                 runtime_id,
                 incarnation,

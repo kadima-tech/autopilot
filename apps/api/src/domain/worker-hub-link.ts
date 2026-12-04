@@ -50,6 +50,8 @@ export interface HubLinkEvents {
   connected(socket: LinkSocket, approved: boolean, hello: string): void;
   message(socket: LinkSocket, text: string): void;
   approval(socket: LinkSocket, approved: boolean): void;
+  /** The server decided from the worker's workspace probe how it reaches the workspace. */
+  mode(socket: LinkSocket, mode: WorkspaceTransport | "none"): void;
   closed(socket: LinkSocket): void;
   /** A lease this runtime held ended on the server: an expired workstream lease, or a chat turn (`surface`) it ran. */
   released(runtimeId: string, workstreamId: string, surface: ChatSurface): void;
@@ -106,7 +108,7 @@ export class HubLink {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
   }
 
-  config(input: { workspaceProbe: string | null; heartbeatMs: number; sources: string[] }) {
+  config(input: { heartbeatMs: number; sources: string[] }) {
     this.frame({ type: "config", ...input });
   }
 
@@ -151,6 +153,7 @@ export class HubLink {
         workstreamId?: string;
         surface?: string;
         remoteUrl?: string | null;
+        mode?: string;
       };
       try {
         frame = JSON.parse(String(raw));
@@ -207,6 +210,7 @@ export class HubLink {
       if (!socket) return;
       if (frame.type === "message") this.events.message(socket, String(frame.text ?? ""));
       else if (frame.type === "approval") this.events.approval(socket, frame.approved === true);
+      else if (frame.type === "mode") this.events.mode(socket, frame.mode === "shared" || frame.mode === "git" ? frame.mode : "none");
       else if (frame.type === "closed") {
         this.sockets.delete(conn);
         socket.readyState = WebSocket.CLOSED;
