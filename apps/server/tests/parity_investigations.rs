@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::parity::{normalize, rows_json, Check};
-use support::worker::{admit, Worker, KEY, RUNTIME, SETTLE};
+use support::worker::{admit, wait_for, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Server, TOKEN};
 
 /// Ids this module generates, and a worker request's id (a UUID, or a watch's `req_…`).
@@ -45,6 +45,9 @@ fn scrub(value: &Value) -> Value {
 }
 
 async fn seed(db: &PgPool) {
+    // The TypeScript API seeds `rt_local` with the platform it boots on; pin it so a recording made anywhere matches.
+    wait_for(db, "select count(*) = 1 from runtimes where id = 'rt_local'").await;
+    sqlx::query("update runtimes set os = 'darwin', arch = 'arm64' where id = 'rt_local'").execute(db).await.unwrap();
     for statement in [
         "insert into projects (id, name, slug, configuration) values ('proj_rec', 'Recorded', 'recorded', '{}'::jsonb), ('proj_live', 'Live', 'live', '{}'::jsonb)",
         "insert into runtimes (id, name, token, status, approval_state, machine_id, os, arch, host, last_seen, capabilities) values
