@@ -250,6 +250,10 @@ pub struct WorkerHub {
     pub(crate) investigations: crate::domain::investigate::Watches,
     /// The workspace probe and the git transport, set before the link opens.
     access: OnceLock<WorkspaceAccess>,
+    /// This hub, for work it starts in the background.
+    me: std::sync::Weak<WorkerHub>,
+    /// The workstreams whose repository is being prepared (`workstream_prepare`).
+    preparing: Mutex<std::collections::HashSet<String>>,
 }
 
 /// What this server needs to own the workstream run lifecycle: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
@@ -423,7 +427,7 @@ fn text_or(value: Option<&Value>, fallback: &str) -> String {
 
 impl WorkerHub {
     pub fn new(db: PgPool, auth: AuthConfig) -> Arc<WorkerHub> {
-        Arc::new(WorkerHub {
+        Arc::new_cyclic(|me| WorkerHub {
             db,
             auth,
             state: Mutex::new(State { plugins: json!([]), ..State::default() }),
@@ -435,6 +439,8 @@ impl WorkerHub {
             unlinked: OnceLock::new(),
             investigations: Default::default(),
             access: OnceLock::new(),
+            me: me.clone(),
+            preparing: Mutex::default(),
         })
     }
 
@@ -486,9 +492,24 @@ impl WorkerHub {
         self.dispatch_wanted.notify_one();
     }
 
-    /// Ask the TypeScript `CommandService` to prepare a `mirror` workstream's repository; it wakes dispatch when done.
+    /// Prepare a `mirror` workstream's repository in the background; dispatch is woken when it is ready.
     pub(crate) fn prepare_workstream(&self, workstream_id: &str) {
-        self.to_link(json!({ "type": "prepare-workstream", "workstreamId": workstream_id }));
+        if let Some(hub) = self.me.upgrade() {
+            crate::domain::workstream_prepare::prepare(hub, workstream_id.to_string());
+        }
+    }
+
+    /// Whether `workstream_id` was not being prepared yet; it is now.
+    pub(crate) fn start_preparing(&self, workstream_id: &str) -> bool {
+        self.preparing.lock().unwrap_or_else(|p| p.into_inner()).insert(workstream_id.to_string())
+    }
+
+    pub(crate) fn done_preparing(&self, workstream_id: &str) {
+        self.preparing.lock().unwrap_or_else(|p| p.into_inner()).remove(workstream_id);
+    }
+
+    pub(crate) fn pool(&self) -> &PgPool {
+        &self.db
     }
 
     /// Tell the TypeScript hub, which counts agent slots for board starts, about a workstream lease granted here.
@@ -2051,7 +2072,7 @@ impl WorkerHub {
                 self.dispatch_wanted.notify_one();
             }
             Some("wake") => self.dispatch_wanted.notify_one(),
-            Some("dispatch-state" | "grant" | "git-env" | "prepare-workstream" | "call") => {
+            Some("dispatch-state" | "grant" | "git-env" | "call") => {
                 let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
                 if let Some(waiter) = waiter {
                     let _ = waiter.send(frame);

@@ -3,9 +3,10 @@
 //! repository, stream a shell's output as server-sent events, and post its
 //! input, resizes and closing. Every terminal lives in this process.
 //!
-//! Opening one first asks the TypeScript API to prepare the checkout
-//! (`/api/internal/checkouts/…`): that writes the mirror, which the TypeScript
-//! `RepoManager` serialises and fetches with the forge plugin's credentials.
+//! Opening one first prepares the checkout (`ensureHomeCheckout`,
+//! `ensureMainCheckout`) under the mirror's lock, fetching with the forge's
+//! credential through the worker hub. Without the Rust hub that credential is
+//! the TypeScript API's, so it prepares the checkout (`/api/internal/checkouts/…`).
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -19,8 +20,10 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
+use sqlx::Row as _;
 use tokio::sync::mpsc;
 
+use crate::domain::repo_manager::{home_path, HomeCheckout, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::terminals::{CreateTerminalOptions, Subscription, TerminalMessage, TerminalScope};
 use crate::http::{json_response, ok, ApiResult, JsonBody};
 use crate::proxy;
@@ -47,8 +50,67 @@ async fn exists(state: &AppState, table: &str, id: &str) -> Result<bool, sqlx::E
     Ok(found.is_some())
 }
 
-/// The prepared checkout's directory, or the TypeScript API's refusal as it answered it.
-async fn checkout(state: &AppState, headers: &HeaderMap, path: &str) -> Result<String, Box<Response>> {
+/// The prepared checkout's directory, or why it could not be made.
+async fn checkout(state: &AppState, headers: &HeaderMap, scope: &TerminalScope) -> Result<String, Box<Response>> {
+    let Some(hub) = state.hub.as_deref() else {
+        let path = match scope {
+            TerminalScope::Workstream(id) => format!("/api/internal/checkouts/workstreams/{}", urlencode(id)),
+            TerminalScope::Repository(id) => format!("/api/internal/checkouts/repositories/{}", urlencode(id)),
+        };
+        return forwarded_checkout(state, headers, &path).await;
+    };
+    let mirrors = Mirrors { db: &state.db, data_dir: &state.config.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
+    let refused = |message: String| Box::new(json_response(StatusCode::BAD_REQUEST, &json!({ "error": message })));
+    let failed = |err: sqlx::Error| Box::new(crate::http::error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()));
+    match scope {
+        TerminalScope::Workstream(id) => {
+            let row = sqlx::query(
+                "select w.repo_id, w.branch, w.base_branch, r.mirror_path, r.remote_url, r.default_branch
+                   from workstreams w left join repos r on r.id = w.repo_id where w.id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(failed)?;
+            let Some(row) = row else { return Err(Box::new(not_found())) };
+            let text = |column: &str| row.try_get::<Option<String>, _>(column).ok().flatten().filter(|value| !value.is_empty());
+            // A workstream that ran on another computer, or whose checkout was released, has no checkout here.
+            if let (Some(repo_id), Some(stored)) = (text("repo_id"), text("mirror_path")) {
+                let (branch, remote_url) = (text("branch").unwrap_or_default(), text("remote_url"));
+                let base_branch = text("base_branch").or_else(|| text("default_branch")).unwrap_or_else(|| "main".into());
+                let wanted = HomeCheckout {
+                    workstream_id: id,
+                    repo_id: &repo_id,
+                    stored: std::path::Path::new(&stored),
+                    remote_url: remote_url.as_deref(),
+                    branch: &branch,
+                    base_branch: &base_branch,
+                };
+                mirrors.ensure_home_checkout(&wanted).await.map_err(|err| refused(err.message()))?;
+            }
+            Ok(home_path(&state.config.data_dir, id).to_string_lossy().into_owned())
+        }
+        TerminalScope::Repository(id) => {
+            let row = sqlx::query("select mirror_path, remote_url, default_branch from repos where id = $1")
+                .bind(id)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(failed)?;
+            let Some(row) = row else { return Err(Box::new(not_found())) };
+            let text = |column: &str| row.try_get::<Option<String>, _>(column).ok().flatten().filter(|value| !value.is_empty());
+            let (stored, remote_url) = (text("mirror_path").unwrap_or_default(), text("remote_url"));
+            let default_branch = text("default_branch").unwrap_or_else(|| "main".into());
+            let cwd = mirrors
+                .ensure_main_checkout(id, std::path::Path::new(&stored), remote_url.as_deref(), &default_branch)
+                .await
+                .map_err(|err| refused(err.message()))?;
+            Ok(cwd.to_string_lossy().into_owned())
+        }
+    }
+}
+
+/// The checkout the TypeScript API prepared, or its refusal as it answered it.
+async fn forwarded_checkout(state: &AppState, headers: &HeaderMap, path: &str) -> Result<String, Box<Response>> {
     let (status, body) = proxy::ask(state, headers, Method::POST, path).await?;
     let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     match answer.get("cwd").and_then(Value::as_str) {
@@ -58,11 +120,7 @@ async fn checkout(state: &AppState, headers: &HeaderMap, path: &str) -> Result<S
 }
 
 async fn open(state: AppState, headers: HeaderMap, body: Value, scope: TerminalScope) -> Response {
-    let path = match &scope {
-        TerminalScope::Workstream(id) => format!("/api/internal/checkouts/workstreams/{}", urlencode(id)),
-        TerminalScope::Repository(id) => format!("/api/internal/checkouts/repositories/{}", urlencode(id)),
-    };
-    let cwd = match checkout(&state, &headers, &path).await {
+    let cwd = match checkout(&state, &headers, &scope).await {
         Ok(cwd) => cwd,
         Err(response) => return *response,
     };

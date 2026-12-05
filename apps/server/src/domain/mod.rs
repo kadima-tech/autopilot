@@ -139,6 +139,7 @@ pub mod workflow_dispatch;
 pub mod workspace;
 pub mod workstream_brief;
 pub mod workstream_grant;
+pub mod workstream_prepare;
 pub mod workstream_lifecycle;
 pub mod workstream_messages;
 pub mod workstream_turns;
