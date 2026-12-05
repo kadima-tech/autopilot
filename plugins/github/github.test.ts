@@ -913,7 +913,7 @@ test("an issue's images are requested through GitHub with the token, and only fr
   );
 });
 
-test("starting work on a bug report attaches its screenshot, downloaded with the connection's token", async (t) => {
+test("starting work on an issue attaches its images: GitHub's with the connection's token, a bug report's with the store's read key", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-images-"));
   const repoPath = path.join(root, "repo");
   const dataDir = path.join(root, "data");
@@ -929,14 +929,25 @@ test("starting work on a bug report attaches its screenshot, downloaded with the
       res.writeHead(200, { "content-type": "application/octet-stream" });
       return res.end(png);
     }
+    if (req.url === "/store/v1/bug-reports/screenshots/shot_1" && req.headers.authorization === "Bearer store-read-key") {
+      res.writeHead(200, { "content-type": "image/png" });
+      return res.end(png);
+    }
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ message: "Not Found" }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const storeEnv = { AUTOPILOT_BUG_REPORT_STORE_URL: `${base}/store`, AUTOPILOT_BUG_REPORT_READ_KEY: "store-read-key" };
+  const previousEnv = Object.fromEntries(Object.keys(storeEnv).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, storeEnv);
   const db = await openMemoryDb();
   await startBuiltinPlugins(db);
   t.after(async () => {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await commands.preparationSettled();
     await db.close();
@@ -959,6 +970,7 @@ test("starting work on a bug report attaches its screenshot, downloaded with the
     "The merge fails.",
     "### Screenshot",
     `![Screenshot of the reported screen](${base}/acme/web/blob/abc123/screenshots/shot.png?raw=true)`,
+    `![Stored screenshot](${base}/store/v1/bug-reports/screenshots/shot_1)`,
     "![Elsewhere](https://example.invalid/not-sent-the-token.png)",
   ].join("\n\n");
   await db.rows(
@@ -983,12 +995,20 @@ test("starting work on a bug report attaches its screenshot, downloaded with the
   );
   assert.deepEqual(
     rows.map((row) => [row.name, row.mime_type]),
-    [["Screenshot of the reported screen", "image/png"]],
+    [
+      ["Screenshot of the reported screen", "image/png"],
+      ["Stored screenshot", "image/png"],
+    ],
   );
   const stored = await readAttachment(db, String(rows[0]!.id));
   assert.deepEqual(stored?.bytes, png);
-  assert.equal(requests.length, 1, "nothing outside GitHub is fetched");
+  assert.equal(requests.length, 2, "nothing outside GitHub and the store is fetched");
   assert.equal(requests[0]!.accept, "application/vnd.github.raw");
+  assert.deepEqual(
+    requests.map((r) => r.authorization),
+    ["Bearer ghp_test", "Bearer store-read-key"],
+    "each host gets only its own credential",
+  );
 });
 
 test("repository creation posts to the user or the organization and reports GitHub's own reason", async () => {

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   BUG_REPORT_LABEL,
   BUG_REPORT_MARKER,
@@ -16,16 +16,15 @@ import { BUG_REPORT_EARLIER_HEADING, BUG_REPORT_SYMPTOM_PREFIX } from "@autopilo
 import {
   AUTOPILOT_REPOSITORY,
   createGithubClient,
-  githubWebBase,
   isGithubAuthError,
   parseGithubConfig,
   redactGithubSecrets,
   type GithubClient,
   type GithubFetchLike,
 } from "./github";
+import { bugReportStoreFromEnv, submitBugReportScreenshot, type BugReportStore } from "./bug-report-store";
 
 export const BUG_REPORT_REPOSITORY = AUTOPILOT_REPOSITORY;
-export const BUG_REPORT_ASSET_BRANCH = "bug-report-assets";
 export { BUG_REPORT_LABEL, BUG_REPORT_MARKER };
 
 /** GitHub rejects issue bodies longer than 65,536 characters. */
@@ -37,6 +36,8 @@ export interface BugReportDeps {
   repository?: string;
   apiBaseUrl?: string;
   dryRun?: boolean;
+  /** Where screenshots are kept privately; without a URL a report is filed without its screenshot. */
+  store?: BugReportStore;
   now?: () => Date;
 }
 
@@ -45,12 +46,13 @@ export class BugReportInputError extends Error {}
 export interface BugReportOptions {
   repository: string;
   dryRun: boolean;
+  store: BugReportStore;
 }
 
 export function bugReportOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): BugReportOptions {
   const repository = (env.AUTOPILOT_BUG_REPORT_REPO ?? "").trim() || BUG_REPORT_REPOSITORY;
   const dryRun = /^(1|true|yes)$/i.test((env.AUTOPILOT_BUG_REPORT_DRY_RUN ?? "").trim());
-  return { repository, dryRun };
+  return { repository, dryRun, store: bugReportStoreFromEnv(env) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -174,7 +176,13 @@ export function buildBugReportBody(input: {
   if (input.earlier?.length) parts.push(earlierSection(input.earlier));
 
   if (input.screenshotUrl) {
-    parts.push("### Screenshot", `![Screenshot of the reported screen](${input.screenshotUrl})`);
+    // Kept in the private bug report store: it opens with the store's read key,
+    // which is how work started from this issue downloads it.
+    parts.push(
+      "### Screenshot",
+      `![Screenshot of the reported screen](${input.screenshotUrl})`,
+      "_Stored privately in the Autopilot bug report store; opening it needs the store's read key._",
+    );
   }
 
   parts.push(
@@ -271,68 +279,6 @@ function decodeScreenshot(dataUrl: string): { bytes: Buffer; extension: string }
 
 function isNotFound(err: unknown): boolean {
   return err instanceof Error && /not found|HTTP 404/i.test(err.message);
-}
-
-/**
- * The issues API has no image upload, so the screenshot is committed to an
- * orphan branch in the same repository and linked by commit SHA. It inherits
- * the repository's visibility, which a (secret but public) gist would not.
- */
-export async function uploadBugReportScreenshot(
-  client: GithubClient,
-  input: { owner: string; repo: string; webBase: string; dataUrl: string; now: Date },
-): Promise<string> {
-  const { bytes, extension } = decodeScreenshot(input.dataUrl);
-  const repoPath = `/repos/${input.owner}/${input.repo}`;
-  const day = input.now.toISOString().slice(0, 10);
-  const stamp = input.now.toISOString().replace(/[:.]/g, "-");
-  const filePath = `screenshots/${day}/${stamp}-${randomBytes(4).toString("hex")}.${extension}`;
-
-  const blob = await client.request<{ sha: string }>(`${repoPath}/git/blobs`, {
-    method: "POST",
-    body: { content: bytes.toString("base64"), encoding: "base64" },
-  });
-
-  for (let attempt = 0; ; attempt += 1) {
-    const head = await client
-      .request<{ object?: { sha?: string } }>(`${repoPath}/git/ref/heads/${BUG_REPORT_ASSET_BRANCH}`)
-      .then((ref) => ref.object?.sha ?? null)
-      .catch((err) => {
-        if (isNotFound(err)) return null;
-        throw err;
-      });
-    const baseTree = head
-      ? (await client.request<{ tree?: { sha?: string } }>(`${repoPath}/git/commits/${head}`)).tree?.sha
-      : undefined;
-    const tree = await client.request<{ sha: string }>(`${repoPath}/git/trees`, {
-      method: "POST",
-      body: {
-        ...(baseTree ? { base_tree: baseTree } : {}),
-        tree: [{ path: filePath, mode: "100644", type: "blob", sha: blob.sha }],
-      },
-    });
-    const commit = await client.request<{ sha: string }>(`${repoPath}/git/commits`, {
-      method: "POST",
-      body: { message: `Add bug report screenshot ${filePath}`, tree: tree.sha, parents: head ? [head] : [] },
-    });
-    try {
-      if (head) {
-        await client.request(`${repoPath}/git/refs/heads/${BUG_REPORT_ASSET_BRANCH}`, {
-          method: "PATCH",
-          body: { sha: commit.sha, force: false },
-        });
-      } else {
-        await client.request(`${repoPath}/git/refs`, {
-          method: "POST",
-          body: { ref: `refs/heads/${BUG_REPORT_ASSET_BRANCH}`, sha: commit.sha },
-        });
-      }
-      return `${input.webBase}/${input.owner}/${input.repo}/blob/${commit.sha}/${filePath}?raw=true`;
-    } catch (err) {
-      // Another report moved the branch between our read and write; rebuild on the new head once.
-      if (attempt >= 1) throw err;
-    }
-  }
 }
 
 function pullRequestState(issue: any): string {
@@ -459,18 +405,16 @@ export async function fileBugReport(rawInput: unknown, deps: BugReportDeps): Pro
   let screenshotUrl: string | null = null;
   if (input.screenshot) {
     try {
-      screenshotUrl = await uploadBugReportScreenshot(client, {
-        owner: config.owner,
-        repo: config.repo,
-        webBase: githubWebBase(config.apiBaseUrl),
-        dataUrl: input.screenshot,
-        now,
+      const stored = await submitBugReportScreenshot(deps.fetch, deps.store ?? { url: null, readKey: null }, {
+        repository,
+        title: input.title,
+        reportedAt: input.context.reportedAt || now.toISOString(),
+        image: input.screenshot,
       });
+      screenshotUrl = stored.url;
     } catch (err) {
-      const reason = isGithubAuthError(err)
-        ? `the credential cannot write to ${repository} (it needs Contents: write)`
-        : redactGithubSecrets(err instanceof Error ? err.message : String(err));
-      warnings.push(`The screenshot could not be uploaded, so the issue was filed without it: ${reason}`);
+      const reason = redactGithubSecrets(err instanceof Error ? err.message : String(err));
+      warnings.push(`The screenshot could not be stored privately, so the issue was filed without it: ${reason}`);
     }
   }
 
