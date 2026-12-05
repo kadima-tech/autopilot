@@ -129,9 +129,16 @@ export function latestTurn(db: Db, surface: ChatSurface, chatId: string) {
 /** Statuses during which a turn holds its chat. */
 export const ACTIVE_TURN_STATUSES = ["queued", "leased", "running", "pending_approval"] as const;
 
+/**
+ * The turn holding a chat: an active one, or a workstream run stopped for a
+ * steer until its worker reports the end. The steer is delivered then, on top
+ * of the work the stopped run kept.
+ */
 export function activeTurn(db: Db, surface: ChatSurface, chatId: string) {
   return db.one<Row>(
-    `select * from chat_turns_all where surface = $1 and chat_id = $2 and status = any($3::text[])
+    `select * from chat_turns_all where surface = $1 and chat_id = $2
+        and (status = any($3::text[])
+             or surface = 'workstream' and id in (select run_id from run_steering_interrupts))
       order by created_at desc, id desc limit 1`,
     [surface, chatId, ACTIVE_TURN_STATUSES],
   );

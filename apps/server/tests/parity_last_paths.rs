@@ -76,6 +76,25 @@ async fn chat_rows(db: &PgPool) -> Value {
     })
 }
 
+/// A steer waits for the run it stops to end, so it starts on top of the
+/// work that run kept, and starts one run: the stopped run's end does not
+/// queue it again.
+fn steered_once(steps: &[Value]) {
+    let at = |name: &str| steps.iter().find(|step| step["step"] == name).unwrap_or_else(|| panic!("no step {name}"));
+    let objectives = |step: &Value| -> Vec<String> {
+        step["rows"]["runs"].as_array().unwrap().iter().map(|run| run["objective"].as_str().unwrap_or_default().to_string()).collect()
+    };
+    for (stopping, steer) in [("a steer stops the run and keeps its work", "Stop and fix the build"), ("workstream.message steers the running one", "Right away")] {
+        let step = at(stopping);
+        assert!(!objectives(step).iter().any(|objective| objective == steer), "{steer:?} started before the stopped run ended: {step:#}");
+    }
+    let last = objectives(steps.last().unwrap());
+    let mut distinct = last.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), last.len(), "a message started more than one run: {last:?}");
+}
+
 /// The leases the worker received, by run, so a step can end whichever run holds the workstream.
 #[derive(Default)]
 struct Leases(std::collections::HashMap<String, Value>);
@@ -214,6 +233,7 @@ async fn workstream_chat(envs: &[(&str, &str)]) -> Vec<Value> {
     t.step("the steered run ends", &mut worker, json!(null), chat_rows(&db).await);
 
     let steps = t.steps;
+    steered_once(&steps);
     drop(server);
     db.close().await;
     database.close().await;
