@@ -364,6 +364,9 @@ async fn a_full_run_is_the_same_whichever_side_runs_its_lifecycle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_typescript_api_closes_the_workers_and_admits_them_again() {
+    if !support::typescript_runs() {
+        return;
+    }
     let Some(database) = Database::open().await else { return };
     let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", "rust")]).await;
     let mut worker = Worker::connect(&server).await;

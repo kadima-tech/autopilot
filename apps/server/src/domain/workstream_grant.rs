@@ -7,8 +7,8 @@
 //! to resume and the forge credential (through the plugin host).
 //!
 //! Preparing a `mirror` workstream's repository (`prepareWorkstream`, a clone
-//! that can take minutes) is still the TypeScript `CommandService`'s, asked
-//! over the link (`prepare-workstream`); it wakes dispatch when it is done.
+//! that can take minutes) runs in the background (`workstream_prepare`); it
+//! wakes dispatch when it is done.
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex};

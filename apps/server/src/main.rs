@@ -55,6 +55,12 @@ async fn run() -> Result<()> {
         }
     };
 
+    // The demo project a fresh install starts with; the TypeScript API seeds it when it runs.
+    if config.legacy_off {
+        if let Err(err) = autopilot_server::domain::seed::ensure_seed(&database.pool, &config.data_dir).await {
+            eprintln!("[server] could not seed the demo project: {err:#}");
+        }
+    }
     // After the TypeScript API applied the schema, before any request is served, as its boot did.
     autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
     match autopilot_server::domain::note_capture::recover(&database.pool).await {
@@ -120,6 +126,10 @@ async fn run() -> Result<()> {
             hub.recover_turns().await;
             if let Err(err) = autopilot_server::domain::checkout_provisioning::clear(&database.pool).await {
                 eprintln!("[server] could not end the Verify steps a restart interrupted: {err}");
+            }
+            // Repository preparation runs in memory; restart what the previous process left unfinished.
+            if let Err(err) = autopilot_server::domain::workstream_prepare::prepare_pending(hub, &database.pool).await {
+                eprintln!("[server] could not resume preparing repositories: {err}");
             }
             if let Err(err) = autopilot_server::domain::agent_threads::listen_for_run_ends(&database.url, hub.clone()).await {
                 legacy.stop().await;

@@ -43,7 +43,7 @@ use crate::stream;
 const AUTO_CAPTURE_TIMEOUT_MS: u64 = 3 * 60 * 1000;
 
 /// `forgeRefused`: git's own words when a forge refuses the credential or the repository.
-fn forge_refused(error: &str) -> bool {
+pub(crate) fn forge_refused(error: &str) -> bool {
     static REFUSED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)repository not found|authentication failed|could not read (username|password)|permission denied \(|access denied|error: 40[13]\b|invalid username or password")
             .expect("static pattern")

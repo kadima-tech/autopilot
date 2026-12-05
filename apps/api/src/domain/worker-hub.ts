@@ -466,7 +466,6 @@ export class WorkerHub {
           const entry = this.sockets.get(runtimeId);
           if (entry) entry.active = Math.max(0, entry.active - 1);
         },
-        prepareWorkstream: (workstreamId) => void this.commands.prepareWorkstream?.(workstreamId),
         call: (method, params) => this.commands.serverCall(method, params),
       });
     } else {

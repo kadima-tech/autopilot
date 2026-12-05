@@ -166,7 +166,8 @@ async function main() {
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
   // Repository preparation runs in memory; restart what the previous process left unfinished.
-  await commands.preparePending();
+  // With both Rust switches the server prepares them (`workstream_prepare.rs`).
+  if (!(hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust")) await commands.preparePending();
   // Checkouts of merged or archived workstreams that were never removed.
   void commands
     .releaseFinishedCheckouts()

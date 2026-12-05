@@ -91,7 +91,7 @@ test("shared code names no harness: only its own plugin does", () => {
     ":!*.test.ts",
     ":!packages/contracts/src/fixtures/**",
     // Demo seed data for a fresh install, not harness logic.
-    ":!apps/api/src/seed.ts",
+    ":!packages/contracts/src/database/seed-project.json",
   ]);
   assert.equal(out, "", `harness ids in shared code:\n${out}`);
 });

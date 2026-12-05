@@ -63,8 +63,6 @@ export interface HubLinkEvents {
   leased(runtimeId: string, workstreamId: string): void;
   /** The server ended a chat turn this runtime held (`chat.stop`): free its slot. */
   freed(runtimeId: string): void;
-  /** A `mirror` run waits for its repository: prepare it (`prepareWorkstream`). */
-  prepareWorkstream(workstreamId: string): void;
   /** Work the server's board start asks of a service still here (`LinkedCall`). */
   call(method: string, params: Record<string, unknown>): Promise<unknown>;
 }
@@ -186,10 +184,6 @@ export class HubLink {
       }
       if (frame.type === "freed") {
         this.events.freed(String(frame.runtimeId ?? ""));
-        return;
-      }
-      if (frame.type === "prepare-workstream") {
-        this.events.prepareWorkstream(String(frame.workstreamId ?? ""));
         return;
       }
       if (frame.type === "released") {

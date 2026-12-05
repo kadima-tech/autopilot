@@ -57,6 +57,12 @@ pub fn home_path(data_dir: &Path, workstream_id: &str) -> PathBuf {
     data_dir.join("worktrees").join(workstream_id).join("home")
 }
 
+/// `mainPath`: a repository's main-branch checkout, for the planning view's
+/// terminals: beside, never inside, the workstream worktrees.
+pub fn main_path(data_dir: &Path, repo_id: &str) -> PathBuf {
+    data_dir.join("main").join(repo_id)
+}
+
 async fn read_capped(mut pipe: impl tokio::io::AsyncRead + Unpin) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut buffer = vec![0u8; 64 * 1024];
@@ -242,6 +248,17 @@ pub async fn with_mirror_lock<T>(db: &PgPool, mirror: &Path, work: impl std::fut
     Ok(result)
 }
 
+/// What [`Mirrors::ensure_home_checkout`] needs to know of a workstream and its repository.
+pub struct HomeCheckout<'a> {
+    pub workstream_id: &'a str,
+    pub repo_id: &'a str,
+    /// The repository's stored `mirror_path`.
+    pub stored: &'a Path,
+    pub remote_url: Option<&'a str>,
+    pub branch: &'a str,
+    pub base_branch: &'a str,
+}
+
 /// The mirror writes of `RepoManager`, for one control plane's data directory.
 pub struct Mirrors<'a> {
     pub db: &'a PgPool,
@@ -363,6 +380,116 @@ impl Mirrors<'_> {
             }
             git(&at(mirror, &["update-ref", &target, &sha, &old])).await?;
             Ok(sha)
+        })
+        .await
+    }
+
+    /// `usableMirror`: the stored mirror when it is a repository, else this
+    /// control plane's own path, cloned from the remote.
+    async fn usable_mirror(&self, repo_id: &str, stored: &Path, remote_url: Option<&str>) -> Result<PathBuf, WriteError> {
+        if is_repository(stored).await {
+            return Ok(stored.to_path_buf());
+        }
+        let Some(remote_url) = remote_url.filter(|url| !js_trim(url).is_empty()) else {
+            return Err(WriteError::Failed("Autopilot has no copy of this repository yet and no remote to clone it from. Add the repository's remote URL in the project settings and try again.".into()));
+        };
+        self.ensure_mirror(repo_id, Some(remote_url)).await
+    }
+
+    /// `fetchRefspec`: one refspec from the remote, with the forge's credential.
+    async fn fetch_refspec(&self, mirror: &Path, remote_url: &str, refspec: &str) -> Result<(), WriteError> {
+        let env = self.env(remote_url).await?;
+        self.locked(mirror, async {
+            git_with(&at(mirror, &["fetch", "--no-tags", remote_url, refspec]), &env, self.network_timeout_ms).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// `defaultBranchCommit`: a commit for the default branch that exists once
+    /// the mirror has any history: the fetched tracking ref, then (after
+    /// refreshing every branch) the local branch, HEAD, and any branch at all.
+    async fn default_branch_commit(&self, mirror: &Path, remote_url: Option<&str>, default_branch: &str) -> Result<String, WriteError> {
+        if let Some(remote_url) = remote_url.filter(|url| !js_trim(url).is_empty()) {
+            if self.fetch_base(mirror, remote_url, default_branch).await.is_err() {
+                let _ = self.fetch_refspec(mirror, remote_url, "+refs/heads/*:refs/remotes/origin/*").await;
+            }
+        }
+        let mut candidates =
+            vec![base_ref_for(remote_url, default_branch), format!("refs/heads/{default_branch}"), "refs/remotes/origin/HEAD".into(), "HEAD".into()];
+        let others = git(&at(mirror, &["for-each-ref", "--format=%(refname)", "refs/remotes/origin", "refs/heads"])).await.unwrap_or_default();
+        candidates.extend(others.lines().map(js_trim).filter(|line| !line.is_empty() && !line.ends_with("/HEAD")).map(str::to_string));
+        for reference in candidates {
+            let commit = git(&at(mirror, &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")])).await.unwrap_or_default();
+            if !commit.is_empty() {
+                return Ok(commit);
+            }
+        }
+        Err(WriteError::Failed(format!(
+            "Autopilot refreshed this repository's copy but the remote has no commits to open a terminal on (looked for {default_branch}). Push a first commit to the repository, then try again."
+        )))
+    }
+
+    /// `ensureMainCheckout`: a detached worktree of the mirror that follows the
+    /// default branch's latest known commit while it is clean; local edits are kept.
+    pub async fn ensure_main_checkout(&self, repo_id: &str, stored: &Path, remote_url: Option<&str>, default_branch: &str) -> Result<PathBuf, WriteError> {
+        let target = main_path(self.data_dir, repo_id);
+        let mirror = self.usable_mirror(repo_id, stored, remote_url).await?;
+        let commit = self.default_branch_commit(&mirror, remote_url, default_branch).await?;
+        self.locked(&mirror, async {
+            let target_arg = target.to_string_lossy();
+            if target.join(".git").exists() {
+                let dirty = git(&at(&target, &["status", "--porcelain"])).await.unwrap_or_else(|_| "dirty".into());
+                if dirty.is_empty() {
+                    let _ = git(&at(&target, &["checkout", "--detach", "--quiet", &commit])).await;
+                }
+                return Ok(target.clone());
+            }
+            if let Some(parent) = target.parent() {
+                tokio::fs::create_dir_all(parent).await.map_err(|err| WriteError::Failed(err.to_string()))?;
+            }
+            let _ = git(&at(&mirror, &["worktree", "prune"])).await;
+            git(&at(&mirror, &["worktree", "add", "--detach", "--force", &target_arg, &commit])).await?;
+            Ok(target.clone())
+        })
+        .await
+    }
+
+    /// `ensureHomeCheckout`: a workstream's `home` checkout, made when it is
+    /// missing. The branch comes from the remote when it is there; a local
+    /// branch is only fast-forwarded, never rewound; a branch that exists
+    /// nowhere starts from the base branch. An existing checkout is returned untouched.
+    pub async fn ensure_home_checkout(&self, checkout: &HomeCheckout<'_>) -> Result<PathBuf, WriteError> {
+        let home = home_path(self.data_dir, checkout.workstream_id);
+        if home.join(".git").exists() {
+            return Ok(home);
+        }
+        let mirror = self.usable_mirror(checkout.repo_id, checkout.stored, checkout.remote_url).await?;
+        let (local, tracking) = (format!("refs/heads/{}", checkout.branch), format!("refs/remotes/origin/{}", checkout.branch));
+        if let Some(remote_url) = checkout.remote_url.filter(|url| !js_trim(url).is_empty()) {
+            let _ = self.fetch_refspec(&mirror, remote_url, &format!("+{local}:{tracking}")).await;
+        }
+        let remote_sha = git(&at(&mirror, &["rev-parse", "--verify", "--quiet", &format!("{tracking}^{{commit}}")])).await.unwrap_or_default();
+        if !has_ref(&mirror, &local).await {
+            let start = if remote_sha.is_empty() { self.default_branch_commit(&mirror, checkout.remote_url, checkout.base_branch).await? } else { remote_sha };
+            self.locked(&mirror, async { Ok(git(&at(&mirror, &["update-ref", &local, &start])).await?) }).await?;
+        } else if !remote_sha.is_empty() && is_ancestor(&mirror, &local, &remote_sha).await {
+            self.locked(&mirror, async { Ok(git(&at(&mirror, &["update-ref", &local, &remote_sha])).await?) }).await?;
+        }
+        self.reset_to(&mirror, &home, checkout.branch, None).await?;
+        Ok(home)
+    }
+
+    /// `createBranch`: the branch at `base_ref`, unless it exists.
+    pub async fn create_branch(&self, mirror: &Path, branch: &str, base_ref: &str) -> Result<(), WriteError> {
+        self.locked(mirror, async {
+            let local = format!("refs/heads/{branch}");
+            if has_ref(mirror, &local).await {
+                return Ok(());
+            }
+            let sha = rev_parse(mirror, base_ref).await?;
+            git(&at(mirror, &["update-ref", &local, &sha])).await?;
+            Ok(())
         })
         .await
     }
