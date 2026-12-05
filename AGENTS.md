@@ -163,7 +163,11 @@ generated from and checked against this code.
   `autopilot image unavailable`.
   Details: `docs/architecture/03-native-surfaces.md`.
 - Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The parity test
-  starts the server and the TypeScript API, so it needs `pnpm install`. A
+  starts the server and the TypeScript API, so it needs `pnpm install`.
+  `server:test` and `contracts:test` use cargo-nextest when it is installed
+  (`brew install cargo-nextest`): it runs the test binaries at once, about
+  two minutes for the server instead of ten (`.config/nextest.toml`). One
+  test file: `cargo nextest run -p autopilot-server --test parity_<area>`. A
   route the server owns exists only in Rust; the parity test holds it to the
   answers recorded in `apps/server/tests/fixtures/parity`. Changing what such
   a route answers on purpose: re-record (`PARITY_RECORD=rust cargo test -p

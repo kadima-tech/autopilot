@@ -77,3 +77,14 @@ delete the layer subclass. Re-check the pinned macOS helper crates (`objc`,
 - **Recurs:** whenever forge credentials, scopes or repository rules change. A refusal the worker classifies as `other` that keeps repeating is a new kind to add to `push_refusal` in `apps/worker/src/workspace.rs`.
 
 Other candidates to watch: harness CLI upgrades in the worker image (a changed stream format is a change in that harness's crate under `apps/worker/plugins`), token rotation, and bumping `gpui` (re-check the pinned helper crates and `docs/architecture/03-native-surfaces.md`).
+
+### CI's clippy flags a lint the local toolchain does not
+
+- **Trigger:** `server-rust` (or another Rust job) fails only at its clippy step, on code whose tests passed. CI installs the newest stable toolchain (`dtolnay/rust-toolchain@stable`), so a lint new or newly default-on there fails `-D warnings` before anyone's machine has it. Seen three times on 2026-12-04/05: `result_large_err` (a `Result<_, Response>` error), and `drain_collect` (`v.drain(..).collect()` in a test).
+- **How:** run clippy locally with the lints CI's version enforces turned on: `cargo clippy -p autopilot-server --all-targets -- -D warnings -W clippy::result_large_err -W clippy::unnecessary_mut_passed -W clippy::drain_collect`, adding the new lint by name. Fix the code rather than allowing the lint: box a large error (`Box<Response>`, unboxed by the caller), `std::mem::take` instead of draining into a new collection. Check `--all-targets`, since tests are linted too.
+- **Recurs:** with each stable release (every six weeks); add each new lint to the command above.
+
+## Maintenance log
+
+- **2026-12-05:** added cargo-nextest for the Rust suites (`.config/nextest.toml`, `scripts/cargo-test.mjs`, used by `pnpm server:test` and `contracts:test` when installed). The server suite went from about 633 s of serial test time to about 130 s on a 14-core Mac. Tried counting each control-plane test as two threads to ease load: 228 s and no fewer flakes, so it was dropped.
+- **2026-12-05:** fixed CI clippy failures on #852 and #853 (`result_large_err`, `drain_collect`), and a test harness race where a test server lost its port to a parallel test and waited out the ten-minute health deadline (it now starts again on another port).

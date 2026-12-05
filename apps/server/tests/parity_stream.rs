@@ -213,7 +213,7 @@ async fn record(mode: &str) -> Option<Vec<(String, Value)>> {
     // A TypeScript command whose view is sent whole: the capture, then its routing.
     ok(&server, "POST", "/api/commands", Some(command("note.capture", json!({ "title": "Streamed", "body": "Something about the stream" })))).await;
     let frames = stream.until("the routed capture", |frame| frame["message"]["kind"] == "note-capture" && frame["message"]["capture"]["status"] != "pending").await;
-    steps.push(("typescript capture".into(), json!(frames)));
+    steps.push(("typescript capture".into(), json!(last_capture(frames))));
 
     // Rust hints.
     ok(&server, "POST", "/api/commands", Some(command("projectTask.skipDesign", json!({ "taskId": "ptask_stream", "reason": "Stream" })))).await;
@@ -322,6 +322,16 @@ async fn record(mode: &str) -> Option<Vec<(String, Value)>> {
     db.close().await;
     database.close().await;
     Some(steps.into_iter().map(|(step, value)| (step, masked(&value, &data_dir))).collect())
+}
+
+/// Each capture change is announced as a pointer that the bridge republishes
+/// with the row as it is when read, so how many intermediate snapshots (a
+/// `pending` before the `filed`) arrive depends on timing. Keep the last
+/// capture frame and everything else in order.
+fn last_capture(frames: Vec<Value>) -> Vec<Value> {
+    let is_capture = |frame: &Value| frame["message"]["kind"] == "note-capture";
+    let last = frames.iter().rposition(is_capture);
+    frames.into_iter().enumerate().filter(|(index, frame)| !is_capture(frame) || Some(*index) == last).map(|(_, frame)| frame).collect()
 }
 
 /// A GET whose answer does not matter, only what it publishes.
