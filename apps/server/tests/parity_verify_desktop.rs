@@ -1,7 +1,6 @@
 //! A workstream's Verify steps, the step runs they start, the reviewer's
-//! Verify activity and the virtual desktop answer the same as the TypeScript
-//! handlers they replace, whichever side holds the workers' sockets
-//! (`AUTOPILOT_WORKER_HUB`).
+//! Verify activity and the virtual desktop answer as the TypeScript handlers
+//! they replaced did.
 //!
 //! The steps and their refusals, and a live run of each kind of step (one
 //! that fails, one that passes, a service stopped with `DELETE`, a command
@@ -9,9 +8,9 @@
 //! from the TypeScript handlers (`verify-steps`, `step-runs`). The Verify
 //! activity of a `workstream.verify` a scripted worker answers, and a
 //! scripted worker relaying a kept desktop's state, frame and input and the
-//! agent's desktop tool, are compared between the two hub values. A Verify
-//! step's checkout lease token gets the same git access on `/api/git` from
-//! this server as from the TypeScript endpoint.
+//! agent's desktop tool, are held to
+//! `tests/fixtures/parity/live/verify-desktop.json`, with the git access a
+//! Verify step's checkout lease token gets on `/api/git`.
 
 mod support;
 
@@ -24,9 +23,9 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git, git_command};
-use support::parity::{Check, command, compare_transcripts, normalize, typescript_transcript};
+use support::parity::{Check, command, compare_transcript, normalize};
 use support::worker::{admit, Worker, KEY, RUNTIME, SETTLE};
-use support::{start_with, Database, Server, TOKEN};
+use support::{start, Database, Server, TOKEN};
 
 /// An 8×8 PNG.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg==";
@@ -86,7 +85,7 @@ async fn seed(db: &PgPool, data_dir: &std::path::Path) {
 
 /// One request to the side under test, observed scrubbed; answers the body as sent.
 async fn call(check: &mut Check<'_>, scrub: &Scrub, method: &str, path: &str) -> Value {
-    let (status, body) = check.server.call(check.side(), method, path, None).await;
+    let (status, body) = check.server.call(method, path, None).await;
     check.observe(&format!("{method} {}", scrub.text(path)), None, (status, scrub.value(&body)));
     body
 }
@@ -95,7 +94,7 @@ async fn call(check: &mut Check<'_>, scrub: &Scrub, method: &str, path: &str) ->
 async fn settled(check: &mut Check<'_>, scrub: &Scrub, id: &str) -> Value {
     let path = format!("/api/step-runs/{id}");
     for _ in 0..200 {
-        let (status, body) = check.server.call(check.side(), "GET", &path, None).await;
+        let (status, body) = check.server.call("GET", &path, None).await;
         if !matches!(body.pointer("/run/status").and_then(Value::as_str), Some("running" | "stopping")) {
             check.observe(&format!("GET {} once settled", scrub.text(&path)), None, (status, scrub.value(&body)));
             return body;
@@ -147,7 +146,7 @@ async fn step_runs(server: &Server, scrub: &Scrub) -> Vec<String> {
     check.finish()
 }
 
-/// A request on the default route (no `x-autopilot-legacy`), as clients send it: status, type and body.
+/// A request as clients send it: status, type and body.
 async fn request(server: &Server, method: &str, path: &str, body: Option<Value>, token: &str) -> Value {
     let mut request = server.http.request(method.parse().unwrap(), format!("{}{path}", server.base)).bearer_auth(token);
     if let Some(body) = body {
@@ -302,14 +301,11 @@ async fn desktop(server: &Server, db: &PgPool, worker: &mut Worker, t: &mut Tran
 }
 
 /// What git can do on `/api/git` with a Verify step's checkout lease token, answered by one side.
-fn checkout_lease_git(server: &Server, work: &std::path::Path, legacy: bool) -> Value {
+fn checkout_lease_git(server: &Server, work: &std::path::Path) -> Value {
     let run = |token: &str, repo: &str, args: &[&str]| {
         let auth = format!("http.extraHeader=Authorization: Bearer {token}");
         let url = format!("{}/api/git/{repo}.git", server.base);
         let mut all = vec!["-c", auth.as_str()];
-        if legacy {
-            all.extend(["-c", "http.extraHeader=x-autopilot-legacy: 1"]);
-        }
         all.extend(args.iter().map(|arg| if *arg == "URL" { url.as_str() } else { arg }));
         let output = git_command(work, &all).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -346,19 +342,14 @@ async fn checkout_leases(server: &Server, db: &PgPool, data_dir: &std::path::Pat
     .execute(db)
     .await
     .unwrap();
-    let rust = checkout_lease_git(server, &work, false);
-    if support::typescript_runs() {
-        let typescript = checkout_lease_git(server, &work, true);
-        assert_eq!(rust, typescript, "a checkout lease's git access differs from the TypeScript endpoint's");
-    }
-    rust
+    checkout_lease_git(server, &work)
 }
 
 /// Both groups held to their recordings, then the live transcript.
-async fn transcript(hub: &str) -> (Vec<String>, Vec<Value>) {
+async fn transcript() -> (Vec<String>, Vec<Value>) {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db, &data_dir).await;
     let scrub = Scrub { base: server.base.clone(), data_dir: data_dir.display().to_string() };
@@ -382,19 +373,11 @@ async fn transcript(hub: &str) -> (Vec<String>, Vec<Value>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn verify_steps_and_desktops_answer_the_same_whichever_side_holds_the_sockets() {
+async fn verify_steps_and_desktops_answer_as_the_typescript_hub_did() {
     if Database::open().await.is_none() {
         return;
     }
-    let mut failures = Vec::new();
-    let typescript = typescript_transcript("verify-desktop", || async {
-        let (ts_failures, steps) = transcript("typescript").await;
-        failures.extend(ts_failures.into_iter().map(|f| format!("[hub typescript] {f}")));
-        steps
-    })
-    .await;
-    let (rust_failures, rust) = transcript("rust").await;
-    failures.extend(rust_failures.into_iter().map(|f| format!("[hub rust] {f}")));
+    let (failures, steps) = transcript().await;
     assert!(failures.is_empty(), "{} step(s) differ from the recording:\n{}", failures.len(), failures.join("\n"));
-    compare_transcripts("verify-desktop", &typescript, &[("rust", rust)]);
+    compare_transcript("verify-desktop", &steps);
 }

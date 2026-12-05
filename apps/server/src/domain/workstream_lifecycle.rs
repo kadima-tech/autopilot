@@ -1,15 +1,11 @@
-//! What happens to a workstream around its runs when this server owns the
-//! run lifecycle (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`):
-//! opening and updating its change request, archiving it, and the commits a
-//! computer holds unpushed. Port of `openChange`, `openChangeFor`,
-//! `autoOpenChange`, `publishChangeEvent`, `recordChangeFailure`,
-//! `requestedChange`, `setArchived`, `releaseCheckouts`, `closeArchivedChange`,
+//! What happens to a workstream around its runs: opening and updating its
+//! change request, archiving it, and the commits a computer holds unpushed.
+//! Port of `openChange`, `openChangeFor`, `autoOpenChange`,
+//! `publishChangeEvent`, `recordChangeFailure`, `requestedChange`,
+//! `setArchived`, `releaseCheckouts`, `closeArchivedChange`,
 //! `recordUnpushedWork`, `retryUnpushed` and `discardUnpushed` in
 //! `apps/api/src/domain/commands.ts`, and `closeSupersededChangeRequest`
 //! (`change-sync.ts`). Forge code runs on the plugin host.
-//!
-//! The TypeScript copies stay for the TypeScript hub's completion path and its
-//! in-process callers (planning, the chat engine, the MCP endpoint).
 
 use autopilot_contracts::change_request::{change_request_number, readiness_of, ChangeRequestReadiness};
 use autopilot_contracts::follow_ups::clean_follow_ups;
@@ -495,7 +491,7 @@ pub(crate) async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Re
             }
         }
     }
-    if let Some(hub) = reach.hub.filter(|hub| hub.run_context().is_some()) {
+    if let Some(hub) = reach.hub {
         hub.release_desktops(std::slice::from_ref(&workstream_id));
     }
     let mut conn = reach.db.acquire().await?;

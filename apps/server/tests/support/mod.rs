@@ -2,8 +2,8 @@
 //! the server started over it, the way `pnpm dev` starts it.
 //!
 //! Needs the checkout's `node_modules` (`pnpm install`) because the server
-//! starts the TypeScript API; without them `Database::open` answers `None`
-//! with a notice, so `cargo test` works in a Rust-only checkout.
+//! starts the built-in plugin host in Node; without them `Database::open`
+//! answers `None` with a notice, so `cargo test` works in a Rust-only checkout.
 
 #![allow(dead_code)]
 
@@ -58,13 +58,6 @@ impl Drop for Server {
     }
 }
 
-/// Whether the control plane under test runs a TypeScript API to compare
-/// with: not with `AUTOPILOT_LEGACY=off`, where a check of the TypeScript
-/// side itself has nothing to check and is skipped.
-pub fn typescript_runs() -> bool {
-    std::env::var("AUTOPILOT_LEGACY").as_deref() != Ok("off")
-}
-
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
@@ -80,7 +73,7 @@ pub async fn start_with(data_dir: &Path, database_url: &str, envs: &[(&str, &str
 
 /// As [`start_with`], in another working directory: the checkout the updater reads and pulls.
 pub async fn start_in(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, &str)]) -> Server {
-    // A port found free can be taken before the server binds it (another test's TypeScript child,
+    // A port found free can be taken before the server binds it (another test's server,
     // say); a server that exits before it is healthy is started again on another.
     for _ in 0..5 {
         if let Some(server) = healthy(spawn_server(cwd, data_dir, database_url, envs)).await {
@@ -99,7 +92,6 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .env("DATA_DIR", data_dir)
         .env("PORT", port.to_string())
         .env("DATABASE_URL", database_url)
-        .env("AUTOPILOT_PARITY", "1")
         .env("AUTOPILOT_API_TOKEN", TOKEN)
         .env("AUTOPILOT_WORKER_TOKEN", TOKEN)
         .env("AUTOPILOT_REPO_ROOT", repo_root())
@@ -113,7 +105,6 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         // `<server>`), never the developer's own control plane.
         .env_remove("AUTOPILOT_API_URL")
         .env_remove("AUTOPILOT_REMOTE_URL")
-        .env_remove("AUTOPILOT_LEGACY_API_URL")
         .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .spawn()
@@ -139,25 +130,18 @@ async fn healthy(mut server: Server) -> Option<Server> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Side {
-    Rust,
-    TypeScript,
-}
-
 impl Server {
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
 
-    pub async fn call(&self, side: Side, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
-        self.call_with(side, method, path, body, &[]).await
+    pub async fn call(&self, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+        self.call_with(method, path, body, &[]).await
     }
 
     /// As [`Server::call`], with extra request headers.
     pub async fn call_with(
         &self,
-        side: Side,
         method: &str,
         path: &str,
         body: Option<&Value>,
@@ -168,9 +152,6 @@ impl Server {
         // a second header would be appended, and Node would read both joined.
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization")) {
             request = request.bearer_auth(TOKEN);
-        }
-        if side == Side::TypeScript {
-            request = request.header("x-autopilot-legacy", "1");
         }
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -195,10 +176,10 @@ pub struct Database {
 }
 
 impl Database {
-    /// `None` (with a notice) when the TypeScript API cannot start here.
+    /// `None` (with a notice) when the plugin host cannot start here.
     pub async fn open() -> Option<Database> {
         if !repo_root().join("node_modules/tsx/dist/cli.mjs").is_file() {
-            eprintln!("skipped: run `pnpm install` so the TypeScript API can start");
+            eprintln!("skipped: run `pnpm install` so the plugin host can start");
             return None;
         }
         let dir = tempfile::tempdir().unwrap();

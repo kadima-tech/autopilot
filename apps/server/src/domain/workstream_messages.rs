@@ -1,8 +1,7 @@
 //! A message to a workstream's agent: port of `messageWorkstream`,
 //! `stopForSteering` and `interruptWorkstreamRun` in
 //! `apps/api/src/domain/commands.ts`, which the workstream chat handler
-//! (`handlers/workstream.ts`) and an agent thread's question call. Runs with
-//! `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`; the chat
+//! (`handlers/workstream.ts`) and an agent thread's question call. The chat
 //! engine's side of the workstream chat is `chat_engine.rs`.
 
 use anyhow::Result;
@@ -65,7 +64,7 @@ pub async fn message_workstream(
         .await?;
     let active = latest.as_ref().filter(|(_, status)| ACTIVE.contains(&status.as_str())).map(|(id, _)| id.clone());
 
-    let data_dir = &hub.run_context().ok_or_else(|| anyhow::anyhow!("The workstream runs are not this server's"))?.data_dir;
+    let data_dir = &hub.run_context().data_dir;
     let mut tx = db.begin().await?;
     for attachment in &prepared {
         insert_attachment(&mut tx, data_dir, attachment, workstream_id, None, None).await?;

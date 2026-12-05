@@ -1,5 +1,5 @@
-//! The routes this server answers itself. Everything else is forwarded to
-//! the TypeScript API (see `proxy`).
+//! The routes. A path none of them matches is a plugin's route or not found
+//! (see `proxy::unrouted`).
 
 mod access_grants;
 mod agent_tools;
@@ -50,7 +50,6 @@ mod workstreams;
 
 use axum::Router;
 
-use crate::config::StreamMode;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -94,29 +93,16 @@ pub fn router() -> Router<AppState> {
         .merge(verify::routes())
         .merge(workspace::routes())
         .merge(workstreams::routes())
-        .merge(worker::link_routes())
 }
 
-/// `/api/stream` with `AUTOPILOT_STREAM=rust`; with `typescript` it is forwarded unchanged.
-pub fn stream(mode: StreamMode) -> Router<AppState> {
-    match mode {
-        StreamMode::Rust => stream::routes(),
-        StreamMode::TypeScript => Router::new(),
-    }
+/// `/api/stream`.
+pub fn stream() -> Router<AppState> {
+    stream::routes()
 }
 
-/// The routes that call plugin code, with `AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are forwarded unchanged.
-pub fn plugin_host(hosted: bool) -> Router<AppState> {
-    if hosted {
-        providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes()).merge(environments::routes())
-    } else {
-        Router::new()
-    }
-}
-
-/// The TypeScript API's way to the installed plugins' processes, outside operator auth: it shows a secret of its own.
-pub fn plugin_link() -> Router<AppState> {
-    plugin_tools::link_routes()
+/// The routes that call plugin code.
+pub fn plugin_host() -> Router<AppState> {
+    providers::routes().merge(plugin_tools::routes()).merge(forge::routes()).merge(integrations::routes()).merge(environments::routes())
 }
 
 /// The workers' socket, outside operator auth: a worker proves itself in its `hello`.

@@ -1,12 +1,12 @@
-//! `/api/stream` under both values of `AUTOPILOT_STREAM`.
+//! `/api/stream` as the TypeScript route sent it.
 //!
-//! The same writes are made against two fresh control planes, one whose
-//! stream the TypeScript API serves and one whose stream this server serves,
-//! and the ordered messages a client receives must be the same: the opening,
-//! what each write publishes (TypeScript commands and routes, Rust commands,
-//! chat rows, workstream events with their projection, note captures and
-//! hints), a burst from both sides, and what a reconnecting client is
-//! replayed. Generated ids and timestamps are masked.
+//! Writes are made against a fresh control plane, and the ordered messages a
+//! client receives must be those recorded in
+//! `tests/fixtures/parity/live/stream.json`: the opening, what each write
+//! publishes (TypeScript commands and routes, Rust commands, chat rows,
+//! workstream events with their projection, note captures and hints), a
+//! burst, and what a reconnecting client is replayed. Generated ids and
+//! timestamps are masked.
 //!
 //! Needs the checkout's `node_modules` (`pnpm install`).
 
@@ -20,8 +20,8 @@ use autopilot_server::stream::publish_planning;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 
-use support::parity::{command, compare_transcripts, is_host_platform, mode, normalize, typescript_transcript, Mode};
-use support::{start_with, Database, Server, Side, TOKEN};
+use support::parity::{command, compare_transcript, is_host_platform, mode, normalize, recorded_transcript, Mode};
+use support::{start, Database, Server, TOKEN};
 
 /// How long a step's messages may keep arriving after the last one.
 const QUIET: Duration = Duration::from_millis(1500);
@@ -183,14 +183,14 @@ async fn seed(db: &sqlx::PgPool) {
 }
 
 async fn ok(server: &Server, method: &str, path: &str, body: Option<Value>) {
-    let (status, answer) = server.call(Side::Rust, method, path, body.as_ref()).await;
+    let (status, answer) = server.call(method, path, body.as_ref()).await;
     assert!(status < 300, "{method} {path}: {status} {answer}");
 }
 
 /// Everything one control plane's stream sent, step by step.
-async fn record(mode: &str) -> Option<Vec<(String, Value)>> {
+async fn record() -> Option<Vec<(String, Value)>> {
     let database = Database::open().await?;
-    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_STREAM", mode)]).await;
+    let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
     let mut steps: Vec<(String, Value)> = Vec::new();
@@ -240,9 +240,9 @@ async fn record(mode: &str) -> Option<Vec<(String, Value)>> {
     tx.commit().await.unwrap();
     let frames = stream.until("the burst's last hint", |frame| frame["message"]["conversationId"] == format!("burst {}", BURST - 1)).await;
     let kinds: Vec<_> = frames.iter().map(|frame| frame["message"]["kind"].as_str().unwrap_or_default().to_string()).collect();
-    assert_eq!(kinds, (0..BURST).flat_map(|_| ["chat", "planning"]).collect::<Vec<_>>(), "{mode}: a hint overtook its row");
+    assert_eq!(kinds, (0..BURST).flat_map(|_| ["chat", "planning"]).collect::<Vec<_>>(), "a hint overtook its row");
     let seqs: Vec<i64> = frames.iter().filter_map(|frame| frame["message"]["seq"].as_i64()).collect();
-    assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "{mode}: rows out of order: {seqs:?}");
+    assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "rows out of order: {seqs:?}");
     steps.push(("rust burst".into(), json!(frames)));
 
     // A burst from the TypeScript API: concurrent archives; each row comes before its workstream's view.
@@ -262,9 +262,9 @@ async fn record(mode: &str) -> Option<Vec<(String, Value)>> {
         .await;
     for index in 0..WORKSTREAMS {
         let id = format!("ws_burst_{index}");
-        let row = frames.iter().position(|frame| frame["message"]["event"]["workstreamId"] == id.as_str()).unwrap_or_else(|| panic!("{mode}: no row for {id}"));
+        let row = frames.iter().position(|frame| frame["message"]["event"]["workstreamId"] == id.as_str()).unwrap_or_else(|| panic!("no row for {id}"));
         let view = frames.iter().position(|frame| frame["message"]["workstream"]["id"] == id.as_str()).unwrap();
-        assert!(row < view, "{mode}: {id}'s view overtook its row");
+        assert!(row < view, "{id}'s view overtook its row");
     }
     // Concurrent transactions commit in any order, so their seqs differ between
     // runs: what each sent is compared, not how they interleave.
@@ -345,23 +345,23 @@ async fn ok_any(server: &Server, path: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_stream_is_the_same_from_either_side() {
+async fn the_stream_is_as_the_typescript_route_sent_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let as_steps = |steps: Vec<(String, Value)>| steps.into_iter().map(|(step, frames)| json!({ "step": step, "frames": frames })).collect::<Vec<_>>();
-    let typescript = typescript_transcript("stream", || async { as_steps(record("typescript").await.expect("the database opened")) }).await;
-    let rust = as_steps(record("rust").await.expect("the database opened"));
-    if mode("live/stream") == Mode::Record(Side::Rust) {
-        return compare_transcripts("stream", &typescript, &[("rust", rust)]);
+    let steps: Vec<Value> = record().await.expect("the database opened").into_iter().map(|(step, frames)| json!({ "step": step, "frames": frames })).collect();
+    if mode("live/stream") == Mode::Record {
+        return compare_transcript("stream", &steps);
     }
+    // A difference is reported where it is, inside a step's frames.
+    let typescript = recorded_transcript("stream");
     let mut failures = Vec::new();
-    for (expected, actual) in typescript.iter().zip(&rust) {
+    for (expected, actual) in typescript.iter().zip(&steps) {
         if expected != actual {
             let difference = first_difference(&expected["frames"], &actual["frames"], String::new());
             failures.push(format!("{}: {}", expected["step"].as_str().unwrap_or_default(), difference.unwrap_or_else(|| "arrays of different lengths".into())));
         }
     }
-    assert_eq!(typescript.len(), rust.len());
+    assert_eq!(typescript.len(), steps.len());
     assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
 }

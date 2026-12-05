@@ -4,16 +4,14 @@
 //! `routes/memory.rs`.
 //!
 //! The pull-request tools (`open-change` and its aliases, and those names on
-//! `POST /api/agent/tools`) ask the forge plugin for the provider, so they
-//! are answered here with `AUTOPILOT_PLUGIN_HOST=rust` and forwarded otherwise.
+//! `POST /api/agent/tools`) ask the forge plugin for the provider, through
+//! the plugin host.
 //!
-//! Forwarded while the TypeScript hub holds the workers' sockets
-//! (`AUTOPILOT_WORKER_HUB=typescript`; with `rust` they are answered here):
-//! `desktop/:op`, and every investigation operation but `status` (targets
-//! read the hub's live connections, the rest run on a worker or hold watches
-//! in memory).
+//! `desktop/:op` and every investigation operation but `status` go through
+//! the worker hub: targets read its live connections, the rest run on a
+//! worker or hold watches in memory.
 
-use axum::extract::{FromRequest, Path, Request, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -26,7 +24,6 @@ use crate::domain::investigate::Investigate;
 use crate::domain::tool_approvals;
 use crate::domain::virtual_desktop::{desktop_tool, DesktopCaller};
 use crate::http::{json_response, ApiResult, JsonBody};
-use crate::proxy;
 use crate::state::AppState;
 
 /// The body as `(req.body ?? {})` reads it.
@@ -131,38 +128,26 @@ async fn discovery_status(State(state): State<AppState>, headers: HeaderMap, Jso
 }
 
 /// `autopilot investigate <op>`: `status` reads rows; the rest run on a worker
-/// or hold watches open, so they need this server to hold the sockets.
-async fn investigate(State(state): State<AppState>, Path(op): Path<String>, request: Request) -> Response {
-    if op != "status" && state.hub.is_none() {
-        return proxy::forward(State(state), request).await;
-    }
-    let headers = request.headers().clone();
-    let body = match JsonBody::from_request(request, &state).await {
-        Ok(JsonBody(body)) => object(body),
-        Err(rejection) => return rejection,
-    };
+/// or hold watches open through the worker hub.
+async fn investigate(State(state): State<AppState>, Path(op): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
+    let body = object(body);
     let token = run_token(&headers, &body);
-    let Some(hub) = state.hub.as_ref().filter(|_| op != "status") else {
+    if op == "status" {
         return answer(agent_tools::investigate_status(&state.db, &token, body.get("approvalId")).await).unwrap_or_else(IntoResponse::into_response);
-    };
+    }
     let result = async {
         let run = match agent_tools::tool_run(&state.db, &token, "The run has already finished", Some("investigate")).await? {
             Ok(run) => run,
             Err(refusal) => return anyhow::Ok(Err(refusal)),
         };
-        Investigate { db: &state.db, hub }.tool(&run, &op, &body).await
+        Investigate { db: &state.db, hub: &state.hub }.tool(&run, &op, &body).await
     };
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
 /// `autopilot desktop <op>`: the run's virtual desktop, through the worker hub that holds its computer's socket.
-async fn desktop(State(state): State<AppState>, Path(op): Path<String>, request: Request) -> Response {
-    let Some(hub) = state.hub.clone() else { return proxy::forward(State(state), request).await };
-    let headers = request.headers().clone();
-    let body = match JsonBody::from_request(request, &state).await {
-        Ok(JsonBody(body)) => object(body),
-        Err(rejection) => return rejection,
-    };
+async fn desktop(State(state): State<AppState>, Path(op): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
+    let body = object(body);
     let result = async {
         let finished = "The run has already finished; its virtual desktop was deleted with it";
         let run = match agent_tools::tool_run(&state.db, &run_token(&headers, &body), finished, Some("desktop")).await? {
@@ -170,22 +155,16 @@ async fn desktop(State(state): State<AppState>, Path(op): Path<String>, request:
             Err(refusal) => return anyhow::Ok(Err(refusal)),
         };
         let caller = DesktopCaller { project_id: &run.project_id, run_id: &run.run_id, runtime_id: run.runtime_id.as_deref() };
-        Ok(desktop_tool(&state.db, &hub, caller, &op, &body).await?)
+        Ok(desktop_tool(&state.db, &state.hub, caller, &op, &body).await?)
     };
     answer(result.await).unwrap_or_else(IntoResponse::into_response)
 }
 
 /// A worker renews its lease's forge git credential, sealed to the leased
-/// runtime's key, through the forge plugin; forwarded while the TypeScript API
-/// hosts the plugins.
-async fn forge_access(State(state): State<AppState>, request: Request) -> Response {
-    let Some(host) = state.plugin_host.clone() else { return proxy::forward(State(state), request).await };
-    let headers = request.headers().clone();
-    let body = match JsonBody::from_request(request, &state).await {
-        Ok(JsonBody(body)) => object(body),
-        Err(rejection) => return rejection,
-    };
-    let answer = crate::domain::forge_workspace::forge_access_for_run(&state.db, &host, &run_token(&headers, &body)).await;
+/// runtime's key, through the forge plugin.
+async fn forge_access(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
+    let body = object(body);
+    let answer = crate::domain::forge_workspace::forge_access_for_run(&state.db, &state.plugin_host, &run_token(&headers, &body)).await;
     match answer {
         Ok(Ok(access)) => json_response(StatusCode::OK, &json!({ "ok": true, "access": access })),
         Ok(Err(error)) => {
@@ -197,35 +176,22 @@ async fn forge_access(State(state): State<AppState>, request: Request) -> Respon
 }
 
 /// One dispatcher for clients that model tools as a name and arguments.
-async fn dispatch(State(state): State<AppState>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    let bytes = match axum::body::to_bytes(body, crate::http::BODY_LIMIT).await {
-        Ok(bytes) => bytes,
-        Err(err) => return crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &format!("could not read the request: {err}")),
-    };
-    let reread = || Request::from_parts(parts.clone(), axum::body::Body::from(bytes.clone()));
-    let body = match JsonBody::from_request(reread(), &state).await {
-        Ok(JsonBody(body)) => object(body),
-        Err(rejection) => return rejection,
-    };
+async fn dispatch(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
+    let body = object(body);
     let name = autopilot_contracts::js::to_string(body.get("tool").filter(|tool| !tool.is_null()).or_else(|| body.get("name")))
         .unwrap_or_else(|| "open_pull_request".into());
     if ["publish_image", "attach_image", "add_image", "screenshot"].contains(&name.as_str()) {
-        return publish_image(&state, &parts.headers, &body).await.unwrap_or_else(IntoResponse::into_response);
+        return publish_image(&state, &headers, &body).await.unwrap_or_else(IntoResponse::into_response);
     }
     if !["open_pull_request", "open_change", "open_pr", "create_pull_request"].contains(&name.as_str()) {
         return json_response(StatusCode::BAD_REQUEST, &json!({ "ok": false, "error": format!("Unknown tool: {name}") }));
     }
-    if state.plugin_host.is_none() {
-        return proxy::forward(State(state), reread()).await;
-    }
-    request_open_change(&state, &parts.headers, &body).await.unwrap_or_else(IntoResponse::into_response)
+    request_open_change(&state, &headers, &body).await.unwrap_or_else(IntoResponse::into_response)
 }
 
 /// `requestOpenChange`: the agent's pull-request request, recorded for the completion.
 async fn request_open_change(state: &AppState, headers: &HeaderMap, body: &Map<String, Value>) -> ApiResult {
-    let host = state.plugin_host.as_ref().expect("called only with the plugin host");
-    let reach = crate::domain::hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host, hub: state.hub.as_deref() };
+    let reach = crate::domain::hosted_commands::Reach { db: &state.db, data_dir: &state.config.data_dir, host: &state.plugin_host, hub: Some(&state.hub) };
     let input = crate::domain::workstream_lifecycle::ChangeRequestInput::from_body(body);
     let answer = crate::domain::workstream_lifecycle::request_change(&reach, &run_token(headers, body), input).await?;
     answer_command(answer)
@@ -242,17 +208,9 @@ fn answer_command(answer: Result<Value, String>) -> ApiResult {
     })
 }
 
-/// `open-change` and its aliases: forwarded while the TypeScript API hosts the plugins.
-async fn open_change(State(state): State<AppState>, request: Request) -> Response {
-    if state.plugin_host.is_none() {
-        return proxy::forward(State(state), request).await;
-    }
-    let headers = request.headers().clone();
-    let body = match JsonBody::from_request(request, &state).await {
-        Ok(JsonBody(body)) => object(body),
-        Err(rejection) => return rejection,
-    };
-    request_open_change(&state, &headers, &body).await.unwrap_or_else(IntoResponse::into_response)
+/// `open-change` and its aliases.
+async fn open_change(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
+    request_open_change(&state, &headers, &object(body)).await.unwrap_or_else(IntoResponse::into_response)
 }
 
 async fn approval(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> ApiResult {

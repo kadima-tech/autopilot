@@ -1,20 +1,16 @@
 //! The workspace probe, the reviewer's Verify step and a design review's
-//! grounding pack, whichever side runs them: the TypeScript hub and plugins,
-//! the Rust hub with the TypeScript plugins (which still runs `workstream.verify`
-//! and the collector, through the mode the Rust hub decided), and both
-//! switches at `rust`, where the probe's mode, the checkout provisioner, the
-//! Verify step and the collector are this server's.
+//! grounding pack, as the TypeScript hub and plugins ran them.
 //!
 //! A scripted worker that keeps its own checkouts answers the probe from
 //! another machine (it takes leases over git and is told which finished
 //! workstreams to release), prepares a checkout under a checkout lease for a
 //! Verify step whose computer is offline, answers the probe again from this
-//! machine, runs a step in the shared checkout, captures a screenshot the step
-//! keeps on the run, and captures the product for a design review's pack in
-//! the repository checkout recorded on its machine. The frames and rows must
-//! be the same in all three. The `workstream-verify` group holds the Verify
-//! step's refusals with no worker connected to the TypeScript command's
-//! recorded answers.
+//! machine, runs a step in the shared checkout, captures a screenshot the
+//! step keeps on the run, and captures the product for a design review's pack
+//! in the repository checkout recorded on its machine. The frames and rows
+//! must match `tests/fixtures/parity/live/grounding-verify.json`. The
+//! `workstream-verify` group holds the Verify step's refusals with no worker
+//! connected to the TypeScript command's recorded answers.
 
 mod support;
 
@@ -26,9 +22,9 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git};
-use support::parity::{command, normalize, rows_json, Check};
+use support::parity::{command, compare_transcript, normalize, rows_json, Check};
 use support::worker::{mask, Worker, KEY, RUNTIME, SETTLE};
-use support::{repo_root, start_with, Database, Server, Side};
+use support::{repo_root, start_with, Database, Server};
 
 /// An 8×8 PNG with visible detail.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg==";
@@ -114,7 +110,7 @@ async fn refusals(server: &Server) -> Vec<String> {
         check.call("POST", "/api/commands", Some(body)).await;
         // Only this server serves the status; it reads what either side's command wrote.
         let path = "/api/workstreams/ws_v/verify-status";
-        let status = server.call(Side::Rust, "GET", path, None).await;
+        let status = server.call("GET", path, None).await;
         check.observe(&format!("GET {path}"), None, status);
     }
     check.finish()
@@ -156,12 +152,12 @@ impl Transcript {
 }
 
 async fn post(server: &Server, body: &Value) -> Value {
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(body)).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(body)).await;
     json!({ "status": status, "body": answer })
 }
 
 async fn status(server: &Server, workstream: &str) -> Value {
-    server.call(Side::Rust, "GET", &format!("/api/workstreams/{workstream}/verify-status"), None).await.1
+    server.call("GET", &format!("/api/workstreams/{workstream}/verify-status"), None).await.1
 }
 
 async fn leases(db: &PgPool) -> Value {
@@ -203,7 +199,7 @@ async fn live(server: &Server, db: &PgPool, t: &mut Transcript) {
     let mut worker = Worker::connect_as(server, RUNTIME, KEY, capabilities).await;
     worker.hello("inc_probe").await;
     let ok = worker.until(Some("hello.ok")).await;
-    let (code, approved) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{RUNTIME}/approve"), None).await;
+    let (code, approved) = server.call("POST", &format!("/api/runtimes/{RUNTIME}/approve"), None).await;
     assert_eq!(code, 200, "{approved}");
     worker.until(Some("plugins.update")).await;
     worker.received.clear();
@@ -281,15 +277,14 @@ async fn live(server: &Server, db: &PgPool, t: &mut Transcript) {
     t.step("a design review's pack captures the product in the checkout recorded on the worker's machine", &mut worker, left);
 }
 
-async fn transcript(envs: &[(&str, &str)], record_refusals: bool) -> (Vec<String>, Vec<Value>) {
+async fn transcript() -> (Vec<String>, Vec<Value>) {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let mut all = vec![("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("AUTOPILOT_WORKBENCH_URL", ""), ("AUTOPILOT_CHROME_PATH", "")];
-    all.extend_from_slice(envs);
-    let server = start_with(&data_dir, &database.url, &all).await;
+    let envs = [("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("AUTOPILOT_WORKBENCH_URL", ""), ("AUTOPILOT_CHROME_PATH", "")];
+    let server = start_with(&data_dir, &database.url, &envs).await;
     let db = database.pool().await;
     seed(&db, &data_dir).await;
-    let failures = if record_refusals { refusals(&server).await } else { Vec::new() };
+    let failures = refusals(&server).await;
     let running = git(&repo_root(), &["rev-parse", "HEAD"]);
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), running, steps: Vec::new() };
     live(&server, &db, &mut t).await;
@@ -300,18 +295,11 @@ async fn transcript(envs: &[(&str, &str)], record_refusals: bool) -> (Vec<String
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_probe_verify_and_grounding_are_the_same_whichever_side_runs_them() {
+async fn the_probe_verify_and_grounding_are_as_the_typescript_side_ran_them() {
     if Database::open().await.is_none() {
         return;
     }
-    let (_, typescript) = transcript(&[], false).await;
-    let (_, linked) = transcript(&[("AUTOPILOT_WORKER_HUB", "rust")], false).await;
-    let (failures, rust) = transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")], true).await;
+    let (failures, steps) = transcript().await;
     assert!(failures.is_empty(), "{} step(s) differ from the recording:\n{}", failures.len(), failures.join("\n"));
-    for (name, other) in [("rust hub, typescript plugins", &linked), ("rust", &rust)] {
-        for (index, (a, b)) in typescript.iter().zip(other.iter()).enumerate() {
-            assert_eq!(a, b, "live step {index} differs between the typescript side and {name}:\n  typescript {a}\n  {name} {b}");
-        }
-        assert_eq!(typescript.len(), other.len());
-    }
+    compare_transcript("grounding-verify", &steps);
 }

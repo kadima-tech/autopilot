@@ -14,7 +14,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use support::parity::{Check, Mode};
-use support::{start_with, Database, Server, Side, TOKEN};
+use support::{start_with, Database, Server, TOKEN};
 
 fn git(cwd: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -123,11 +123,7 @@ struct Terminals<'a> {
 impl<'a> Terminals<'a> {
     fn request(&self, method: &str, path: &str) -> reqwest::RequestBuilder {
         let server: &Server = self.check.server;
-        let mut request = server.http.request(method.parse().unwrap(), format!("{}{path}", server.base)).bearer_auth(TOKEN);
-        if self.check.side() == Side::TypeScript {
-            request = request.header("x-autopilot-legacy", "1");
-        }
-        request
+        server.http.request(method.parse().unwrap(), format!("{}{path}", server.base)).bearer_auth(TOKEN)
     }
 
     /// Each terminal id as `<term-N>`, numbered in the order the ids appear.

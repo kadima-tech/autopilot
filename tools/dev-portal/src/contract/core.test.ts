@@ -64,17 +64,6 @@ test("core routes answer as documented", async (t) => {
   // The worker's socket: a plain GET is not served, and without the token it is refused first.
   assert.equal((await call("get", "/api/worker")).status, 404);
   assert.equal((await api.call("get", "/api/worker")).status, 401);
-  // The worker hub's link is never reachable on the public port.
-  assert.equal((await call("get", "/api/internal/worker-hub")).status, 404);
-  assert.equal((await api.call("get", "/api/internal/worker-hub")).status, 401);
-  // The plugin host's link takes only the secret the server gave its TypeScript API, whatever the operator token.
-  assert.equal((await call("post", "/api/internal/plugin-host", { body: { pluginId: "x", method: "tool", params: {} } })).status, 401);
-  // Nor is preparing a terminal's checkout, which only the server asks the TypeScript API for.
-  for (const area of ["workstreams", "repositories"]) {
-    const route = `/api/internal/checkouts/${area}/{id}`;
-    assert.equal((await call("post", route, { params: { id: "ws_1" } })).status, 404);
-    assert.equal((await api.call("post", route, { params: { id: "ws_1" } })).status, 401);
-  }
 
   api.done();
 });

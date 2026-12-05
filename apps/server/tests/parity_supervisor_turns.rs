@@ -1,18 +1,16 @@
-//! The Head of Product's and the voice agent's turns are the same whichever
-//! side runs them ("Supervisor and voice turns in Rust" in `docs/server.md`).
+//! The Head of Product's and the voice agent's turns are as the TypeScript
+//! hub ran them ("Supervisor and voice turns in Rust" in `docs/server.md`).
 //!
 //! One scripted worker on Claude Code, which offers the supervisor and voice
 //! roles, takes a Head of Product turn a `POST /api/supervisor/messages`
-//! started; the turn asks the PM a question through its voice tool, the
-//! PM's thread turn answers, and the reply starts the Head of Product's next
-//! turn by itself. A voice message reaches the agent (no Jev key) and is
-//! stopped, and an instruction routed to the PM queues its turn. The frames
-//! and rows must match between the TypeScript hub, the Rust hub with the
-//! TypeScript turn source, and the Rust turn source
-//! (`AUTOPILOT_WORKER_HUB=rust` with `AUTOPILOT_PLUGIN_HOST=rust`).
+//! started; the turn asks the PM a question through its voice tool, the PM's
+//! thread turn answers, and the reply starts the Head of Product's next turn
+//! by itself. A voice message reaches the agent (no Jev key) and is stopped,
+//! and an instruction routed to the PM queues its turn. The frames and rows
+//! must match `tests/fixtures/parity/live/supervisor-turns.json`.
 //!
-//! The `supervisor-routes` group holds the two chats' routes, with no
-//! worker online, to the TypeScript handlers' recorded answers.
+//! The `supervisor-routes` group holds the two chats' routes, with no worker
+//! online, to the TypeScript handlers' recorded answers.
 
 mod support;
 
@@ -23,9 +21,9 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{Check, compare_transcripts, normalize, rows_json, typescript_transcript};
+use support::parity::{Check, compare_transcript, normalize, rows_json};
 use support::worker::{admit, wait_for, Worker, KEY, RUNTIME};
-use support::{start_with, Database, Side};
+use support::{start, Database};
 
 static GENERATED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(sturn|slease|pturn|please|pmsg|pconv|athread|aex|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
@@ -33,7 +31,6 @@ static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d
 /// How long a voice turn took, which no two runs share.
 const CLOCKS: &[&str] = &["ms", "agent", "total", "fast"];
 
-const ALL_RUST: &[(&str, &str)] = &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")];
 
 fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
@@ -107,15 +104,15 @@ async fn seed(db: &PgPool) {
 }
 
 async fn post(server: &support::Server, path: &str, body: Value) -> Value {
-    let (status, answer) = server.call(Side::Rust, "POST", path, Some(&body)).await;
+    let (status, answer) = server.call("POST", path, Some(&body)).await;
     json!({ "status": status, "answer": answer })
 }
 
 /// The supervisor surface's turns against one control plane.
-async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
@@ -208,9 +205,7 @@ async fn supervisor_turns_are_the_same_whichever_side_runs_them() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("supervisor-turns", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    let sides = [("rust hub, TypeScript turns", transcript(&[("AUTOPILOT_WORKER_HUB", "rust")]).await), ("rust turns", transcript(ALL_RUST).await)];
-    compare_transcripts("supervisor-turns", &typescript, &sides);
+    compare_transcript("supervisor-turns", &transcript().await);
 }
 
 /// The two chats' routes with no worker online: each answer and the chat rows it leaves.
@@ -218,7 +213,7 @@ async fn supervisor_turns_are_the_same_whichever_side_runs_them() {
 async fn supervisor_routes() {
     let Some(database) = Database::open().await else { return };
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, ALL_RUST).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
     let chats = "select chat_surface, chat_id, type, payload from events where chat_surface is not null order by seq";

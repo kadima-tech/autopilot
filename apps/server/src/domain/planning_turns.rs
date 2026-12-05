@@ -1,5 +1,4 @@
-//! PM, breakout and canvas turns with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`: queuing a turn for a message, its grant,
+//! PM, breakout and canvas turns: queuing a turn for a message, its grant,
 //! its events, its completion, expiry, cancellation and recovery at boot.
 //! Port of `PlanningService.message`, `queueTurn`, `turnHarness`, `lease`,
 //! `canvasLease`, `handle`, `finish`, `cancel`, `recover`, `expireTurns`,
@@ -83,7 +82,7 @@ fn thrown(err: &anyhow::Error) -> String {
 }
 
 pub(crate) fn context_of(hub: &WorkerHub) -> Result<&RunContext> {
-    hub.run_context().ok_or_else(|| anyhow!("planning turns run here only with the plugin host"))
+    Ok(hub.run_context())
 }
 
 /* Conversations */

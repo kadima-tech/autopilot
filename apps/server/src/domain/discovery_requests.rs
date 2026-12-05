@@ -154,7 +154,7 @@ async fn request(p: &Planning<'_>, project_id: &str, task_id: &str, requests: &[
 /// `ticketAccessChanged` after a value was saved: start the tickets it
 /// unblocked, when this server runs the planning flows.
 pub async fn after_command(hub: Option<&crate::domain::worker_hub::WorkerHub>, kind: &str, result: &Value) {
-    let Some(hub) = hub.filter(|hub| hub.run_context().is_some()) else { return };
+    let Some(hub) = hub else { return };
     if kind != "config.value.save" || result["ok"] != Value::Bool(true) {
         return;
     }

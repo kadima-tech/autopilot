@@ -1,16 +1,13 @@
-//! `approval.resolve` when this server owns the run lifecycle
-//! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`). Port of
-//! `resolveApproval`, `answerDiscoveryAccess`, `approvalProjectId`,
-//! `setProjectAutoApprove` and `releasePendingToolApprovals` in
-//! `apps/api/src/domain/commands.ts`; the investigation, access and discovery
-//! halves are in their own modules (`investigations::resolve_approval`,
+//! `approval.resolve`. Port of `resolveApproval`, `answerDiscoveryAccess`,
+//! `approvalProjectId`, `setProjectAutoApprove` and
+//! `releasePendingToolApprovals` in `apps/api/src/domain/commands.ts`; the
+//! investigation, access and discovery halves are in their own modules
+//! (`investigations::resolve_approval`,
 //! `access_grants::resolve_access_approval`,
 //! `discovery_decisions::answer_choice`).
 //!
 //! [`resolve_approval`] is the one entry point: the command, `chat.decide`
-//! and the board's handlers call it. The TypeScript copy stays for the
-//! TypeScript hub and its in-process callers (voice, the CI responder,
-//! `project.update`).
+//! and the board's handlers call it.
 
 use anyhow::Result;
 use autopilot_contracts::commands::{ApprovalReach, ApprovalResolve};

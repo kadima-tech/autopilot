@@ -6,11 +6,13 @@ The native Rust app in `apps/native` (`pnpm native`) is the only client. The
 TypeScript workbench and the Electron and Tauri shells have been removed. The
 API, worker and contracts remain shared, so a feature that needs new
 control-plane data adds it there and consumes it from native. The worker is
-Rust (`apps/worker`, the `autopilot-worker` binary). The API is moving to
-Rust: `apps/server` (`autopilot-server`) owns the port and the database,
-answers the routes ported so far and forwards the rest to the TypeScript API
-(`apps/api`) it runs behind it. New routes go in `apps/server`; moving one is
-described in `docs/server.md`.
+Rust (`apps/worker`, the `autopilot-worker` binary). The control plane is
+`apps/server` (`autopilot-server`): every route, the database, the workers'
+sockets, the stream and the plugin host (`docs/server.md`). The TypeScript
+API it replaced no longer runs; what is left of `apps/api` is the built-in
+plugin host (`apps/api/src/plugins/host-process.ts`) and the modules the
+built-in plugins import, until they move to a package of their own. New
+routes go in `apps/server`.
 
 ## Code structure: one implementation, reused
 
@@ -162,17 +164,18 @@ generated from and checked against this code.
   without trying this; if it truly fails, give the real error to
   `autopilot image unavailable`.
   Details: `docs/architecture/03-native-surfaces.md`.
-- Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The parity test
-  starts the server and the TypeScript API, so it needs `pnpm install`.
+- Server (Rust): `pnpm server:test`, `pnpm server:clippy`. The tests start
+  the server, whose plugin host runs the built-in plugins on Node, so they
+  need `pnpm install`.
   `server:test` and `contracts:test` use cargo-nextest when it is installed
   (`brew install cargo-nextest`): it runs the test binaries at once, about
   two minutes for the server instead of ten (`.config/nextest.toml`). One
   test file: `cargo nextest run -p autopilot-server --test parity_<area>`. A
   route the server owns exists only in Rust; the parity test holds it to the
   answers recorded in `apps/server/tests/fixtures/parity`. Changing what such
-  a route answers on purpose: re-record (`PARITY_RECORD=rust cargo test -p
-  autopilot-server --test parity`) and review the fixture diff
-  (`docs/server.md`).
+  a route answers on purpose: re-record (`PARITY_RECORD=rust cargo nextest
+  run -p autopilot-server --test parity_<area>`) and review the fixture diff
+  (`docs/server.md`, "Changing a route").
 - Worker (Rust): `pnpm worker:test`, `pnpm worker:clippy`; `pnpm harnesses`
   shows what the worker detects on this machine. `pnpm dev` builds the worker
   before it starts it. What the native app and the worker both need from the

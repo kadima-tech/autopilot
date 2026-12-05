@@ -159,7 +159,7 @@ export function bundleOpenApi(): Bundle {
     }
     documented.add(key);
     const op = ref.operation;
-    op["x-served-by"] = route.rust ? "rust" : "typescript";
+    op["x-served-by"] = route.rust ? "rust" : "plugins";
     op["x-source"] = route.rust ?? route.typescript;
     if (route.kind === "websocket") op["x-websocket"] = true;
     if (route.operator && route.kind !== "websocket") {

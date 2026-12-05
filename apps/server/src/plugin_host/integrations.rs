@@ -1,6 +1,6 @@
-//! `project.integration.save`, `delete` and `sync` with
-//! `AUTOPILOT_PLUGIN_HOST=rust`: the cases of `CommandService.execute`, with
-//! the tracker's own checks and passes called through the plugin host.
+//! `project.integration.save`, `delete` and `sync`: the cases of
+//! `CommandService.execute`, with the tracker's own checks and passes called
+//! through the plugin host.
 
 use anyhow::Result;
 use autopilot_contracts::commands::{ProjectIntegrationRef, ProjectIntegrationSave, ProjectIntegrationSync};

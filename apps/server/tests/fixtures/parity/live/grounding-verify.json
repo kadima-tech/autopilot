@@ -1,0 +1,391 @@
+[
+  {
+    "answer": "<data>/install-id",
+    "step": "the probe path",
+    "worker": []
+  },
+  {
+    "answer": null,
+    "step": "from another machine it takes leases over git and releases finished work",
+    "worker": [
+      {
+        "type": "desktops.release",
+        "workstreamIds": [
+          "ws_merged",
+          "ws_old",
+          "ws_older"
+        ]
+      },
+      {
+        "type": "workspaces.release",
+        "workstreamIds": [
+          "ws_merged",
+          "ws_old",
+          "ws_older"
+        ]
+      }
+    ]
+  },
+  {
+    "answer": {
+      "after": {
+        "leases": [],
+        "status": {
+          "state": "idle"
+        }
+      },
+      "answer": {
+        "body": {
+          "ok": true,
+          "result": {
+            "action": "test",
+            "detail": "Finished successfully.",
+            "imageUrl": null,
+            "output": "12 passing",
+            "runtimeId": "rt_parity",
+            "runtimeName": "Parity worker",
+            "state": "prepared"
+          }
+        },
+        "status": 200.0
+      },
+      "during": {
+        "during": {
+          "leases": [
+            {
+              "id": "<checkout-lease>",
+              "live": true,
+              "read_refs": [
+                "refs/heads/agent/v",
+                "refs/heads/main"
+              ],
+              "repo_id": "repo_v",
+              "runtime_id": "rt_parity",
+              "workstream_id": "ws_v"
+            }
+          ],
+          "status": {
+            "action": "test",
+            "detail": "Preparing a checkout on Parity worker",
+            "runtimeName": "Parity worker",
+            "since": "<generated>",
+            "state": "preparing"
+          }
+        },
+        "progressed": {
+          "action": "test",
+          "detail": "Prepared agent/v at 1234567",
+          "runtimeName": "Parity worker",
+          "since": "<generated>",
+          "state": "running"
+        }
+      }
+    },
+    "step": "it prepares a checkout under a lease for work whose computer is offline",
+    "worker": [
+      {
+        "action": "test",
+        "checkout": {
+          "baseBranch": "main",
+          "expectedHead": "e3ce64f97318552ba736cdd2cf3676e50eb95a5a",
+          "git": {
+            "baseRef": "refs/heads/main",
+            "branch": "agent/v",
+            "headSha": "e3ce64f97318552ba736cdd2cf3676e50eb95a5a",
+            "pushRef": "refs/autopilot/verify/<checkout-lease>",
+            "repoId": "repo_v",
+            "token": "<generated>",
+            "url": "/api/git/repo_v.git"
+          },
+          "leaseId": "<generated>",
+          "ttlMs": 900000.0
+        },
+        "command": "npm test",
+        "detached": false,
+        "requestId": "<request>",
+        "type": "workspace.exec",
+        "workstreamId": "ws_v"
+      }
+    ]
+  },
+  {
+    "answer": null,
+    "step": "from this machine it shares the data directory and releases nothing",
+    "worker": []
+  },
+  {
+    "answer": {
+      "after": {
+        "leases": [],
+        "status": {
+          "state": "idle"
+        }
+      },
+      "answer": {
+        "body": {
+          "error": "The command exited with 1.\nboom\nfailed",
+          "ok": false,
+          "result": {
+            "action": "run",
+            "detail": "The command exited with 1.",
+            "imageUrl": null,
+            "output": "boom\nfailed",
+            "runtimeId": "rt_parity",
+            "runtimeName": "Parity worker",
+            "state": "existing"
+          }
+        },
+        "status": 400.0
+      },
+      "during": {
+        "during": {
+          "leases": [],
+          "status": {
+            "action": "run",
+            "runtimeName": "Parity worker",
+            "since": "<generated>",
+            "state": "running"
+          }
+        },
+        "progressed": {
+          "action": "run",
+          "runtimeName": "Parity worker",
+          "since": "<generated>",
+          "state": "running"
+        }
+      }
+    },
+    "step": "a failing step in the shared checkout",
+    "worker": [
+      {
+        "action": "run",
+        "command": "npm start",
+        "detached": true,
+        "requestId": "<request>",
+        "type": "workspace.exec",
+        "workspace": "<data>/worktrees/ws_v/home",
+        "workstreamId": "ws_v"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "captured": {
+        "after": {
+          "leases": [],
+          "status": {
+            "state": "idle"
+          }
+        },
+        "answer": {
+          "body": {
+            "ok": true,
+            "result": {
+              "action": "capture",
+              "detail": "Captured.",
+              "imageError": "The image was not attached: the screenshot is blank (one flat colour, as a locked or asleep screen produces)",
+              "imageUrl": null,
+              "output": "",
+              "runtimeId": "rt_parity",
+              "runtimeName": "Parity worker",
+              "state": "existing"
+            }
+          },
+          "status": 200.0
+        },
+        "during": {
+          "during": {
+            "leases": [],
+            "status": {
+              "action": "capture",
+              "runtimeName": "Parity worker",
+              "since": "<generated>",
+              "state": "running"
+            }
+          },
+          "progressed": {
+            "action": "capture",
+            "runtimeName": "Parity worker",
+            "since": "<generated>",
+            "state": "running"
+          }
+        }
+      },
+      "images": []
+    },
+    "step": "a capture is kept on the latest run",
+    "worker": [
+      {
+        "action": "capture",
+        "command": "shot --out {out} --screen {route}",
+        "detached": false,
+        "requestId": "<request>",
+        "route": "/settings",
+        "type": "workspace.exec",
+        "workspace": "<data>/worktrees/ws_v/home",
+        "workstreamId": "ws_v"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "after": {
+        "leases": [],
+        "status": {
+          "state": "idle"
+        }
+      },
+      "answer": {
+        "body": {
+          "error": "Another step holds the checkout.",
+          "ok": false,
+          "result": {
+            "action": "test",
+            "detail": "Another step holds the checkout.",
+            "imageUrl": null,
+            "output": "",
+            "runtimeId": "rt_parity",
+            "runtimeName": "Parity worker",
+            "state": "skipped"
+          }
+        },
+        "status": 400.0
+      },
+      "during": {
+        "during": {
+          "leases": [],
+          "status": {
+            "action": "test",
+            "runtimeName": "Parity worker",
+            "since": "<generated>",
+            "state": "running"
+          }
+        },
+        "progressed": {
+          "action": "test",
+          "runtimeName": "Parity worker",
+          "since": "<generated>",
+          "state": "running"
+        }
+      }
+    },
+    "step": "a busy checkout skips the step",
+    "worker": [
+      {
+        "action": "test",
+        "command": "npm test",
+        "detached": false,
+        "requestId": "<request>",
+        "type": "workspace.exec",
+        "workspace": "<data>/worktrees/ws_v/home",
+        "workstreamId": "ws_v"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "answer": 200.0,
+      "attachments": [
+        {
+          "mime_type": "image/png",
+          "name": "product-entry-point-ca1cc97.png",
+          "run_id": null,
+          "size": 76.0,
+          "workstream_id": null
+        }
+      ],
+      "grounding": [
+        {
+          "grounding": {
+            "components": [
+              {
+                "name": "Button",
+                "path": "src/components/Button.tsx"
+              }
+            ],
+            "conventions": [
+              {
+                "evidence": "src/components/Button.tsx: Uses .btn with primary/tiny variants rather than a bespoke button.",
+                "name": "Primary and secondary actions use the shared .btn variants"
+              }
+            ],
+            "missing": [
+              {
+                "detail": "No screens in scope were named on the design ticket; only the product entry point was requested. Name the screens or routes this feature touches.",
+                "kind": "scope"
+              },
+              {
+                "detail": "The running app reports <running>, but the grounding commit is ca1cc97. The screenshots may not match the named commit; verify the running build before trusting the pack.",
+                "kind": "runtime"
+              }
+            ],
+            "notes": [
+              "The running app reports <running>, but the grounding commit is ca1cc97. The screenshots may not match the named commit; verify the running build before trusting the pack."
+            ],
+            "provenance": {
+              "capturedAt": "<generated>",
+              "commit": "ca1cc97e30f9b88b3ba66965fc7600557a2a9a6f",
+              "commitMatchesRuntime": false,
+              "ref": "refs/heads/main",
+              "repository": {
+                "defaultBranch": "main",
+                "id": "repo_v",
+                "name": "web",
+                "remoteUrl": null
+              },
+              "runtimeCommit": "<running>",
+              "runtimeUrl": null,
+              "shortCommit": "ca1cc97"
+            },
+            "provisional": true,
+            "requestedScreens": [
+              {
+                "name": "Product entry point",
+                "route": "/"
+              }
+            ],
+            "screens": [
+              {
+                "alt": "Product entry point at / from web @ ca1cc97",
+                "attachmentId": "att_<generated>",
+                "captured": true,
+                "id": "screen-product-entry-point-screen",
+                "missingReason": null,
+                "name": "Product entry point",
+                "route": "/",
+                "url": "/api/attachments/att_<generated>"
+              }
+            ],
+            "status": "partial",
+            "tokens": [
+              {
+                "name": "--accent",
+                "source": "src/tokens.css",
+                "value": "#3366ff"
+              },
+              {
+                "name": "--space-2",
+                "source": "src/tokens.css",
+                "value": "8px"
+              }
+            ]
+          },
+          "title": "Search"
+        }
+      ]
+    },
+    "step": "a design review's pack captures the product in the checkout recorded on the worker's machine",
+    "worker": [
+      {
+        "action": "capture",
+        "command": "shot --out {out} --screen {route}",
+        "detached": false,
+        "requestId": "<request>",
+        "route": "/",
+        "type": "workspace.exec",
+        "workspace": "/checkouts/web",
+        "workstreamId": "proj_v"
+      }
+    ]
+  }
+]

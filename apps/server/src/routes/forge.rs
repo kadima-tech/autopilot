@@ -1,6 +1,5 @@
-//! A workstream's change request and CI, read live from its forge through
-//! the plugin host (`AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` they are
-//! forwarded). Port of the routes in `apps/api/src/routes.ts`.
+//! A workstream's change request and CI, read live from its forge through the
+//! plugin host. Port of the routes in `apps/api/src/routes.ts`.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -16,7 +15,7 @@ use crate::plugin_host::PluginHost;
 use crate::state::AppState;
 
 fn host(state: &AppState) -> &PluginHost {
-    state.plugin_host.as_deref().expect("routed only with a plugin host")
+    &state.plugin_host
 }
 
 /// `ciError`: a refusal's failure as its status; 401 is never used, a client reads it as "your token is gone".

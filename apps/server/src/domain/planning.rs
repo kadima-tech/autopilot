@@ -1,9 +1,8 @@
 //! The planning reads: port of `PlanningService.detail`, `chatEntries` and
 //! the `reconcileDelegations` they run first (`apps/api/src/domain/planning.ts`).
 //!
-//! With both switches at `rust` the rest of the planning service runs here
-//! too (`planning_turns`, `planning_tools`, `planning_actions`,
-//! `planning_refinement`); otherwise the TypeScript `PlanningService` does
+//! The rest of the planning service is `planning_turns`, `planning_tools`,
+//! `planning_actions`, `planning_refinement` and `planning_projects`
 //! (`docs/server.md`, "The chat engine").
 
 use std::collections::{HashMap, HashSet};

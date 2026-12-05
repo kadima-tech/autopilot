@@ -2,8 +2,7 @@
 //! `workstreamThreads`), and what a PM turn this server finished does with
 //! them (`markRead`, `unread`, `answerFromTurn`): port of
 //! `apps/api/src/domain/agent-threads.ts`; also asking (the PM's `ask` tool)
-//! with both switches at `rust`. A worker's answer from its run stays in the
-//! TypeScript API, which hears the run end on its bus.
+//! and a worker's answer, heard when its run ends (`listen_for_run_ends`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -242,7 +241,7 @@ async fn announced_run_end(db: &PgPool, payload: &str) -> Option<RunEnd> {
 
 /// Answer workstream questions as their runs end, whichever process wrote
 /// the end (`AgentThreads.start`): this server's appends announce
-/// themselves on `autopilot_stream`, the TypeScript API's on its own channel.
+/// themselves on `autopilot_stream`, the built-in plugin host's on its own channel.
 /// The answers are recorded one at a time, in the order the ends committed.
 pub async fn listen_for_run_ends(url: &str, hub: std::sync::Arc<WorkerHub>) -> anyhow::Result<()> {
     use autopilot_contracts::stream::{STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL};
@@ -392,7 +391,7 @@ pub async fn workstream_threads(db: &PgPool, workstream_id: &str) -> sqlx::Resul
     Ok((runs, tasks))
 }
 
-/* Asking, with both switches at `rust` (the PM's `ask` tool) */
+/* Asking (the PM's `ask` tool) */
 
 pub const WORKER_QUESTION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done. Do not change files, commit or open a change request for it. Your final message is sent back to the project manager as your answer.";
 pub const WORKSTREAM_NOT_IN_PROJECT: &str =

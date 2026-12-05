@@ -6,7 +6,7 @@ mod support;
 use serde_json::json;
 
 use support::parity::Check;
-use support::{start, Database, Server, Side};
+use support::{start, Database, Server};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workstream_reads_answer_as_recorded() {
@@ -113,11 +113,7 @@ async fn attachments(server: &Server, data_dir: &std::path::Path) -> Vec<String>
     std::fs::write(&blob, b"PNG bytes").unwrap();
     for id in ["att_file", "att_legacy", "att_text", "att_untyped", "att_gone", "att_empty", "att_missing"] {
         let path = format!("/api/attachments/{id}");
-        let mut request = server.http.get(format!("{}{path}", server.base)).bearer_auth(support::TOKEN);
-        if check.side() == Side::TypeScript {
-            request = request.header("x-autopilot-legacy", "1");
-        }
-        let response = request.send().await.unwrap();
+        let response = server.http.get(format!("{}{path}", server.base)).bearer_auth(support::TOKEN).send().await.unwrap();
         let status = response.status().as_u16();
         let header = |name: &str| response.headers().get(name).map(|value| value.to_str().unwrap().to_string());
         let headers = json!({

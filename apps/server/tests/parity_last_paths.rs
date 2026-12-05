@@ -1,9 +1,7 @@
-//! The last paths the all-rust control plane (`AUTOPILOT_WORKER_HUB=rust`,
-//! `AUTOPILOT_PLUGIN_HOST=rust`) used to ask of the TypeScript API ("What is
-//! left" in `docs/server.md`): a message to a workstream and its chat's
-//! sends, steers, stops and deliveries. Each is held to what the TypeScript
-//! side did, either as a scripted worker's transcript compared between the
-//! TypeScript hub and the all-rust control plane, or as a recorded group.
+//! The last paths the server used to ask of the TypeScript API: a message to
+//! a workstream and its chat's sends, steers, stops and deliveries. Each is
+//! held to what the TypeScript side did, either as a scripted worker's
+//! recorded transcript or as a recorded group.
 
 mod support;
 
@@ -13,11 +11,10 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, compare_transcripts, normalize, rows_json, typescript_transcript};
+use support::parity::{command, compare_transcript, normalize, rows_json};
 use support::worker::{admit, fence, mask, wait_for, with, Worker, SETTLE};
-use support::{start_with, Database, Side};
+use support::{start, start_with, Database};
 
-const ALL_RUST: &[(&str, &str)] = &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")];
 
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(pmsg|att|task|run|lease)_[0-9a-f]{10}\b").unwrap());
 static UUID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b").unwrap());
@@ -113,7 +110,7 @@ impl Leases {
 }
 
 async fn post(server: &support::Server, kind: &str, payload: Value) -> Value {
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
     json!({ "status": status, "answer": answer })
 }
 
@@ -129,10 +126,10 @@ const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN
 /// message queued behind it and a steer that stops the run keeping its work,
 /// the steer and then the queued message delivered as the runs end, a stop,
 /// the `workstream.message` command, and the refusals.
-async fn workstream_chat(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn workstream_chat() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     for statement in [
         "insert into projects (id, name, slug) values ('proj_chat', 'Chat', 'chat')",
@@ -229,9 +226,7 @@ async fn a_workstream_chat_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("workstream-chat", || workstream_chat(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    let all_rust = workstream_chat(ALL_RUST).await;
-    compare_transcripts("workstream-chat", &typescript, &[("all rust", all_rust)]);
+    compare_transcript("workstream-chat", &workstream_chat().await);
 }
 
 const DISCOVERY_AGENT: &str = "autopilot.discovery/agent";
@@ -249,13 +244,12 @@ async fn discovery_rows(db: &PgPool) -> Value {
 /// repository the project lacks: the planning flows ask the user for both
 /// (`discovery.request`), then saving the value starts nothing while the
 /// repository is still missing.
-async fn discovery_requests(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn discovery_requests() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
     let scratch = tempfile::tempdir().unwrap();
     let path = support::failing_clis(scratch.path());
-    let mut envs = envs.to_vec();
-    envs.extend([("PATH", path.as_str()), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("GITLAB_TOKEN", ""), ("GL_TOKEN", ""), ("CI_RESPONDER_POLL_MS", "0")]);
+    let envs = [("PATH", path.as_str()), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("GITLAB_TOKEN", ""), ("GL_TOKEN", ""), ("CI_RESPONDER_POLL_MS", "0")];
     let server = start_with(&data_dir, &database.url, &envs).await;
     let db = database.pool().await;
     for statement in [
@@ -317,9 +311,7 @@ async fn a_blocked_discovery_asks_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("discovery-requests", || discovery_requests(&[])).await;
-    let all_rust = discovery_requests(ALL_RUST).await;
-    compare_transcripts("discovery-requests", &typescript, &[("all rust", all_rust)]);
+    compare_transcript("discovery-requests", &discovery_requests().await);
 }
 
 async fn project_rows(db: &PgPool) -> Value {
@@ -337,7 +329,7 @@ async fn project_rows(db: &PgPool) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn project_update_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("CI_RESPONDER_POLL_MS", "0")]).await;
+    let server = start_with(&database.data_dir(), &database.url, &[("CI_RESPONDER_POLL_MS", "0")]).await;
     let db = database.pool().await;
     let configuration = json!({
         "workflow": { "version": 2, "nodes": [], "edges": [] },

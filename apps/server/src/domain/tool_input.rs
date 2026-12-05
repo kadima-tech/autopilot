@@ -2,9 +2,9 @@
 //! did, and failing with what a thrown `ZodError` says (its issues as
 //! indented JSON), which the planning routes answer with.
 //!
-//! The issues of a nested contract keep their code, path and message; zod's
-//! extra fields (`origin`, `minimum`, …) are written only for the fields
-//! read here.
+//! A contract's issues carry their code, path and message; zod's extra
+//! fields (`expected`, `values`, `origin`, `minimum`, `maximum`,
+//! `inclusive`) are read back out of the message, which zod writes from them.
 
 use autopilot_contracts::schema::{Issue, PathSegment};
 use autopilot_contracts::{js, Contract};
@@ -160,14 +160,58 @@ impl<'a> Fields<'a> {
 
 fn issue_json(issue: &Issue, path: &[PathSegment]) -> Value {
     let mut out = Map::new();
-    let expected = issue.message.strip_prefix("Invalid input: expected ").and_then(|rest| rest.split(',').next()).filter(|_| issue.code.as_str() == "invalid_type");
-    if let Some(expected) = expected {
-        out.insert("expected".into(), json!(expected));
+    let code = issue.code.as_str();
+    let message = issue.message.as_str();
+    match code {
+        "invalid_type" => {
+            if let Some(expected) = message.strip_prefix("Invalid input: expected ").and_then(|rest| rest.split(',').next()) {
+                out.insert("expected".into(), json!(expected));
+            }
+            out.insert("code".into(), json!(code));
+        }
+        "invalid_value" => {
+            out.insert("code".into(), json!(code));
+            if let Some(options) = message.strip_prefix("Invalid option: expected one of ") {
+                let values: Option<Vec<Value>> = options.split('|').map(|option| serde_json::from_str(option).ok()).collect();
+                if let Some(values) = values {
+                    out.insert("values".into(), Value::Array(values));
+                }
+            }
+        }
+        "too_big" | "too_small" => match bound_of(message) {
+            Some((origin, limit, inclusive)) => {
+                out.insert("origin".into(), json!(origin));
+                out.insert("code".into(), json!(code));
+                out.insert(if code == "too_big" { "maximum" } else { "minimum" }.into(), limit);
+                out.insert("inclusive".into(), json!(inclusive));
+            }
+            None => {
+                out.insert("code".into(), json!(code));
+            }
+        },
+        _ => {
+            out.insert("code".into(), json!(code));
+        }
     }
-    out.insert("code".into(), json!(issue.code.as_str()));
     out.insert("path".into(), path_json(path));
-    out.insert("message".into(), json!(issue.message));
+    out.insert("message".into(), json!(message));
     Value::Object(out)
+}
+
+/// The origin, limit and inclusiveness a bound's message names: "Too big:
+/// expected number to be <=8", "Too small: expected string to have >=1
+/// characters", "… array to have <=20 items", "… number to be >0".
+fn bound_of(message: &str) -> Option<(&str, Value, bool)> {
+    let rest = message.split_once(": expected ")?.1;
+    let (origin, rest) = rest.split_once(' ')?;
+    let rest = rest.strip_prefix("to be ").or_else(|| rest.strip_prefix("to have "))?;
+    let (inclusive, rest) = match rest.get(..2) {
+        Some("<=" | ">=") => (true, &rest[2..]),
+        _ => (false, rest.get(1..)?),
+    };
+    let number: f64 = rest.split(' ').next()?.parse().ok()?;
+    let limit = if number.fract() == 0.0 && number.abs() < 9e15 { json!(number as i64) } else { json!(number) };
+    Some((origin, limit, inclusive))
 }
 
 /// `Schema.parse(value)` of a whole input the contracts define.

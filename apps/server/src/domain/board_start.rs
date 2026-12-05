@@ -1,17 +1,15 @@
-//! The board's start, with `AUTOPILOT_PLUGIN_HOST=rust` and
-//! `AUTOPILOT_WORKER_HUB=rust`. Port of `autoStartProjectTaskNow`,
-//! `startProjectTask`, `recordProjectTaskStart` and `capacityRefusal` of
-//! `CommandService` in `apps/api/src/domain/commands.ts`, which keeps them for
-//! the TypeScript callers that still start work in process (planning, the MCP
-//! endpoint, voice).
+//! The board's start. Port of `autoStartProjectTaskNow`, `startProjectTask`,
+//! `recordProjectTaskStart` and `capacityRefusal` of `CommandService` in
+//! `apps/api/src/domain/commands.ts`.
 //!
 //! A feature ticket is offered to the project's workflow first
 //! (`ticket.ready`, then `discovery_gate`); then the design and discovery
-//! gates, the agent slots of the connected computers (`dispatch::capacity_refusal`),
-//! the tracker's automatic-start setting and claim (`tracker.call` on the
-//! plugin host), and `tasks::create_task`. A design ticket's start queues its
-//! design turn here (`design_commands::start_design_ticket`). Starts run one
-//! at a time, as `serializeBoardStart`.
+//! gates, the agent slots of the connected computers
+//! (`dispatch::capacity_refusal`), the tracker's automatic-start setting and
+//! claim (`tracker.call` on the plugin host), and `tasks::create_task`. A
+//! design ticket's start queues its design turn here
+//! (`design_commands::start_design_ticket`). Starts run one at a time, as
+//! `serializeBoardStart`.
 
 use anyhow::{anyhow, Result};
 use autopilot_contracts::commands::{parse_command, DesignTicketStart, TaskCreate};
@@ -30,7 +28,7 @@ use crate::domain::project_task_start::{active_project_task_work, board_start_re
 use crate::domain::repeat_report::{investigation_due, INVESTIGATION_START_NOTE};
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, discovery_gate, workflow_entry_node_id, Gate, WorkflowEvent};
-use crate::domain::{commands, dispatch, store, tasks, workstream_lifecycle};
+use crate::domain::{commands, conductor, dispatch, environments, runtime_commands, store, tasks, workstream_lifecycle};
 use crate::plugin_host::TrackerCall;
 use crate::stream;
 
@@ -153,41 +151,40 @@ pub async fn capacity_refusal(reach: &Reach<'_>) -> Result<Option<String>> {
     }
 }
 
-/// Run a command this server has not ported in the TypeScript API, as `actor`.
-pub async fn typescript_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
-    let hub = reach.hub.ok_or_else(|| anyhow!("The worker hub is not running"))?;
-    hub.call_typescript("command", json!({ "type": kind, "payload": payload, "actorId": actor })).await
+/// Run one command as `actor`. The answer is a `CommandResult`.
+pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
+    run_command(reach, kind, Some(&payload), actor).await
 }
 
-/// Run one command as `actor`, wherever it runs now: here when it is ported,
-/// else in the TypeScript API. The answer is a `CommandResult`.
-pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
+/// Parse `kind` and its payload and run it with the handler that owns it,
+/// as `CommandService.execute` did: a payload that does not parse, or a
+/// command that is not known, is refused.
+pub async fn run_command(reach: &Reach<'_>, kind: &str, payload: Option<&Value>, actor: &str) -> Result<Value> {
+    // Some payload schemas (a credential's kind) are read from the harnesses in effect.
     crate::plugins::refresh_harness_registry(reach.db).await?;
-    let owns_runs = reach.hub.is_some_and(|hub| hub.run_context().is_some());
-    if let Some(hub) = reach.hub.filter(|_| crate::domain::chat_engine::takes(reach.hub, kind, Some(&payload))) {
-        return match parse_command(kind, Some(&payload)) {
-            Ok(command) => Box::pin(crate::domain::chat_engine::execute(hub, &command, actor)).await,
-            Err(err) => Ok(refused(err.message())),
-        };
-    }
-    let lifecycle = owns_runs && workstream_lifecycle::COMMANDS.contains(&kind);
-    if lifecycle || hosted_commands::runs_here(kind, Some(&payload), reach.hub) {
-        let command = match parse_command(kind, Some(&payload)) {
-            Ok(command) => command,
-            Err(err) => return Ok(refused(err.message())),
-        };
-        return if lifecycle { workstream_lifecycle::execute(reach, &command, actor).await } else { hosted_commands::execute(reach, &command, actor).await };
-    }
-    if commands::runs_here(kind, Some(&payload)) {
-        let command = match parse_command(kind, Some(&payload)) {
-            Ok(command) => command,
-            Err(err) => return Ok(refused(err.message())),
-        };
-        let result = commands::execute(reach.db, &command, actor).await?;
-        crate::domain::discovery_requests::after_command(reach.hub, kind, &result).await;
-        return Ok(result);
-    }
-    typescript_command(reach, kind, payload, actor).await
+    let command = match parse_command(kind, payload) {
+        Ok(command) => command,
+        Err(err) => return Ok(refused(err.message())),
+    };
+    let no_hub = || refused("This control plane does not hold the workers' connections");
+    let result = match kind {
+        _ if crate::domain::chat_engine::takes(reach.hub, kind, payload) => match reach.hub {
+            Some(hub) => Box::pin(crate::domain::chat_engine::execute(hub, &command, actor)).await?,
+            None => no_hub(),
+        },
+        _ if crate::plugin_host::COMMANDS.contains(&kind) => reach.host.execute(&command).await?,
+        _ if environments::COMMANDS.contains(&kind) => environments::execute(reach.db, reach.host, &command, payload, actor).await?,
+        _ if workstream_lifecycle::COMMANDS.contains(&kind) => workstream_lifecycle::execute(reach, &command, actor).await?,
+        _ if hosted_commands::runs_here(kind, payload, reach.hub) => hosted_commands::execute(reach, &command, actor).await?,
+        _ if conductor::COMMANDS.contains(&kind) => conductor::execute(reach.db, reach.data_dir, &command).await?,
+        _ if runtime_commands::COMMANDS.contains(&kind) => match reach.hub {
+            Some(hub) => runtime_commands::execute(hub, &command).await,
+            None => no_hub(),
+        },
+        _ => commands::execute(reach.db, &command, actor).await?,
+    };
+    crate::domain::discovery_requests::after_command(reach.hub, kind, &result).await;
+    Ok(result)
 }
 
 /// `tasks.start` from the built-in host: the CI responder starting the ticket it opened.

@@ -1,4 +1,4 @@
-//! The worker hub with `AUTOPILOT_WORKER_HUB=rust`: it holds every worker's
+//! The worker hub: it holds every worker's
 //! socket, admits a `hello` (token, device key, approval, a second process
 //! under one runtime id), keeps the `runtimes` row online, sends `hello.ok`
 //! with the vault copy, acts on the operator's decisions and pushes the
@@ -9,12 +9,8 @@
 //! (`domain/virtual_desktop.rs`), `workspace.exec` for the Verify step,
 //! grounding captures and run captures, and `investigate.exec` and
 //! `investigate.stop` for the investigation tool (`domain/investigate.rs`),
-//! taking each answer and streamed line before the link sees it. Building a grant, the turn sources, a run's events and completion
-//! and the other requests that wait for an answer are still the TypeScript
-//! `WorkerHub`'s, which it reaches over the link; see "The worker hub" in
-//! `docs/server.md`.
-//! With `AUTOPILOT_WORKER_HUB=typescript` none of this runs and
-//! `apps/api/src/domain/worker-hub.ts` answers hellos itself.
+//! taking each answer and streamed line. It grants runs and turns and takes
+//! their events and completion; see "The worker hub" in `docs/server.md`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +26,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Row};
-use tokio::sync::{mpsc, oneshot, watch, Notify};
+use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
 use crate::domain::credential_broker::{self, broker_usage_profiles};
@@ -45,18 +41,10 @@ use crate::domain::{planning_turns, run_completion, runtime_reports, supervisor_
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
-/// Where the TypeScript API accepts the link, and the header carrying its secret.
-pub const LINK_PATH: &str = "/api/internal/worker-hub";
-pub const LINK_HEADER: &str = "x-autopilot-hub-link";
-/// The variable that hands the secret to the TypeScript API this server starts.
-pub const LINK_TOKEN_ENV: &str = "AUTOPILOT_WORKER_HUB_LINK_TOKEN";
-
 /// How long a connected worker has to answer a ping before a newcomer under its runtime id may replace it.
 const DUPLICATE_PING: Duration = Duration::from_secs(3);
 /// A second worker process under a connected runtime id; the worker backs off on it.
 const DUPLICATE_RUNTIME_CLOSE: u16 = 4009;
-/// How long a hello waits for the TypeScript API to link before the worker is told to retry.
-const LINK_WAIT: Duration = Duration::from_secs(30);
 /// How long a closed socket waits for the worker's close reply, as the `ws` package did.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often expiry looks again while a lease is held, and while none is.
@@ -82,8 +70,6 @@ struct Conn {
     out: mpsc::UnboundedSender<Out>,
     pongs: Arc<Mutex<Vec<oneshot::Sender<()>>>>,
     runtime_id: Option<String>,
-    /// The TypeScript hub was told about it, so it hears when it closes.
-    linked: bool,
     closing: bool,
 }
 
@@ -92,7 +78,7 @@ struct Live {
     conn: u64,
     approved: bool,
     incarnation: Option<String>,
-    /// The first connection under this id since it was last free: dispatch visits runtimes in this order, as the TypeScript hub visits its map.
+    /// The first connection under this id since it was last free: dispatch visits runtimes in this order.
     since: u64,
     /// The kinds of virtual desktop it runs `desktop.exec` for; empty when it runs none.
     desktop_kinds: Vec<String>,
@@ -115,10 +101,6 @@ impl Live {
     fn takes_leases(&self) -> bool {
         self.approved && matches!(self.mode, Some("shared" | "git"))
     }
-}
-
-struct LinkConfig {
-    heartbeat_ms: Value,
 }
 
 /// The workspace probe a worker answers, and whether this control plane serves git to one that cannot see its data directory.
@@ -196,19 +178,10 @@ async fn ensure_install_id(data_dir: &std::path::Path) -> std::io::Result<(Strin
 struct State {
     conns: HashMap<u64, Conn>,
     live: HashMap<String, Live>,
-    link: Option<mpsc::UnboundedSender<String>>,
-    /// Sent by the TypeScript API when the link opens; hellos wait for it.
-    config: Option<LinkConfig>,
-    /// The worker halves of the installed plugins: this server's plugin host's, else as the TypeScript API last sent them.
+    /// The worker halves of the installed plugins, as the plugin host packaged them.
     plugins: Value,
-    /// This server's plugin host packages them, so the TypeScript API's copy is ignored.
-    plugins_here: bool,
-    /// The TypeScript turn sources, in the order dispatch takes them round-robin.
-    sources: Vec<String>,
     /// Where the next fair claim starts.
     cursor: usize,
-    /// Link requests waiting for the TypeScript hub's answer.
-    requests: HashMap<u64, oneshot::Sender<Value>>,
     /// Requests this server sent a worker (`desktop.exec`), by request id, until its result arrives.
     runtime_requests: HashMap<String, RuntimeWaiter>,
 }
@@ -239,16 +212,12 @@ pub struct WorkerHub {
     auth: AuthConfig,
     state: Mutex<State>,
     next_conn: AtomicU64,
-    next_request: AtomicU64,
-    ready: watch::Sender<bool>,
     dispatch_wanted: Notify,
-    /// Set with `AUTOPILOT_PLUGIN_HOST=rust`: workstream runs are granted, and their events taken, here.
-    runs: OnceLock<RunContext>,
-    /// Set with `AUTOPILOT_LEGACY=off`: there is no TypeScript hub to link to (`run_unlinked`).
-    unlinked: OnceLock<()>,
+    /// What granting runs and taking their events needs.
+    runs: RunContext,
     /// The investigation watches the runs hold open, which live as long as the sockets they stream from.
     pub(crate) investigations: crate::domain::investigate::Watches,
-    /// The workspace probe and the git transport, set before the link opens.
+    /// The workspace probe and the git transport, set before workers connect.
     access: OnceLock<WorkspaceAccess>,
     /// This hub, for work it starts in the background.
     me: std::sync::Weak<WorkerHub>,
@@ -256,24 +225,12 @@ pub struct WorkerHub {
     preparing: Mutex<std::collections::HashSet<String>>,
 }
 
-/// What this server needs to own the workstream run lifecycle: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
+/// What the workstream run lifecycle needs: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
 pub struct RunContext {
     pub data_dir: std::path::PathBuf,
     pub public_url: String,
     pub plugin_host: Arc<crate::plugin_host::PluginHost>,
 }
-
-/// The TypeScript hub answered a link request with an error, which it has logged.
-#[derive(Debug)]
-pub struct Answered(String);
-
-impl std::fmt::Display for Answered {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Answered {}
 
 /// `preserveLastKnownCatalogs`: the incoming capabilities are authoritative,
 /// except that a harness whose model list failed keeps its last usable list,
@@ -426,17 +383,14 @@ fn text_or(value: Option<&Value>, fallback: &str) -> String {
 }
 
 impl WorkerHub {
-    pub fn new(db: PgPool, auth: AuthConfig) -> Arc<WorkerHub> {
+    pub fn new(db: PgPool, auth: AuthConfig, runs: RunContext) -> Arc<WorkerHub> {
         Arc::new_cyclic(|me| WorkerHub {
             db,
             auth,
             state: Mutex::new(State { plugins: json!([]), ..State::default() }),
             next_conn: AtomicU64::new(1),
-            next_request: AtomicU64::new(1),
-            ready: watch::channel(false).0,
             dispatch_wanted: Notify::new(),
-            runs: OnceLock::new(),
-            unlinked: OnceLock::new(),
+            runs,
             investigations: Default::default(),
             access: OnceLock::new(),
             me: me.clone(),
@@ -446,7 +400,7 @@ impl WorkerHub {
 
     /// `configureAccess` with `ensureInstallId`: the probe a worker reads to
     /// show it shares this data directory, and whether git is served to one
-    /// that does not. Before the link opens.
+    /// that does not. Before workers connect.
     pub async fn configure_workspace(&self, data_dir: &std::path::Path) {
         let probe = match ensure_install_id(data_dir).await {
             Ok(probe) => Some(probe),
@@ -478,17 +432,12 @@ impl WorkerHub {
         }
     }
 
-    /// Own the workstream run lifecycle (`AUTOPILOT_PLUGIN_HOST=rust`); before dispatch starts.
-    pub fn own_runs(&self, context: RunContext) {
-        let _ = self.runs.set(context);
-    }
-
-    pub(crate) fn run_context(&self) -> Option<&RunContext> {
-        self.runs.get()
+    pub(crate) fn run_context(&self) -> &RunContext {
+        &self.runs
     }
 
     /// Ask for a dispatch pass.
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         self.dispatch_wanted.notify_one();
     }
 
@@ -512,18 +461,12 @@ impl WorkerHub {
         &self.db
     }
 
-    /// Tell the TypeScript hub, which counts agent slots for board starts, about a workstream lease granted here.
-    pub(crate) fn leased(&self, runtime_id: &str, workstream_id: &str) {
-        self.to_link(json!({ "type": "leased", "runtimeId": runtime_id, "workstreamId": workstream_id }));
-    }
-
-    /// Tell the worker holding a turn ended here to stop it, and the TypeScript hub, which counts agent slots for board starts, that its slot is free.
+    /// Tell the worker holding a turn ended here to stop it; its slot is free.
     pub(crate) fn cancel_turn(&self, runtime_id: &str, turn_id: &str) {
         let conn = self.state().live.get(runtime_id).map(|live| live.conn);
         if let Some(conn) = conn {
             self.send(conn, &json!({ "type": "cancel", "runId": turn_id }));
         }
-        self.to_link(json!({ "type": "freed", "runtimeId": runtime_id }));
         self.wake();
     }
 
@@ -575,7 +518,6 @@ impl WorkerHub {
                 }
             }
         }
-        self.to_link(json!({ "type": "mode", "conn": conn, "mode": mode }));
         if mode == "git" && previous != Some("git") && approved {
             self.release_finished_on(conn, desktops).await;
         }
@@ -653,35 +595,23 @@ impl WorkerHub {
         }
     }
 
-    /// A lease this server ended: the TypeScript hub frees its slot and
-    /// announces the chat; with no TypeScript API the chat is announced here.
-    /// Either way the slot is free for dispatch.
+    /// A lease this server ended: the chat is announced and the slot is free for dispatch.
     fn released(&self, frame: Value) {
-        if self.unlinked.get().is_some() {
-            let workstream_id = frame["workstreamId"].as_str().unwrap_or_default().to_string();
-            if !workstream_id.is_empty() {
-                let surface = frame["surface"].as_str().unwrap_or("workstream").to_string();
-                let db = self.db.clone();
-                tokio::spawn(async move {
-                    let announced = async {
-                        let mut conn = db.acquire().await?;
-                        crate::stream::publish(&mut conn, &autopilot_contracts::stream::chat_hint(&surface, &workstream_id)).await
-                    };
-                    if let Err(err) = announced.await {
-                        eprintln!("[server] could not announce the {surface} chat {workstream_id}: {err}");
-                    }
-                });
-            }
-        } else {
-            self.to_link(frame);
+        let workstream_id = frame["workstreamId"].as_str().unwrap_or_default().to_string();
+        if !workstream_id.is_empty() {
+            let surface = frame["surface"].as_str().unwrap_or("workstream").to_string();
+            let db = self.db.clone();
+            tokio::spawn(async move {
+                let announced = async {
+                    let mut conn = db.acquire().await?;
+                    crate::stream::publish(&mut conn, &autopilot_contracts::stream::chat_hint(&surface, &workstream_id)).await
+                };
+                if let Err(err) = announced.await {
+                    eprintln!("[server] could not announce the {surface} chat {workstream_id}: {err}");
+                }
+            });
         }
         self.wake();
-    }
-
-    fn to_link(&self, frame: Value) {
-        if let Some(link) = &self.state().link {
-            let _ = link.send(frame.to_string());
-        }
     }
 
     fn error(&self, conn: u64, message: &str) {
@@ -707,7 +637,7 @@ impl WorkerHub {
         let conn = self.next_conn.fetch_add(1, Ordering::SeqCst);
         let (out, mut outgoing) = mpsc::unbounded_channel();
         let pongs: Arc<Mutex<Vec<oneshot::Sender<()>>>> = Arc::default();
-        self.state().conns.insert(conn, Conn { out, pongs: pongs.clone(), runtime_id: None, linked: false, closing: false });
+        self.state().conns.insert(conn, Conn { out, pongs: pongs.clone(), runtime_id: None, closing: false });
         let (mut sink, mut stream) = socket.split();
         let (closed_tx, mut give_up) = oneshot::channel::<()>();
         let writer = tokio::spawn(async move {
@@ -756,7 +686,7 @@ impl WorkerHub {
     async fn on_frame(self: &Arc<Self>, conn: u64, text: &str) {
         let Ok(message) = serde_json::from_str::<Value>(text) else { return };
         if message.get("type").and_then(Value::as_str) == Some("hello") {
-            if let Err(err) = self.hello(conn, &message, text).await {
+            if let Err(err) = self.hello(conn, &message).await {
                 eprintln!("[server] worker hello failed: {err:#}");
                 self.error(conn, &format!("{err:#}"));
             }
@@ -772,41 +702,38 @@ impl WorkerHub {
             _ => {}
         }
         let lease = read_lease_message(message.get("type"), message.get("surface"));
-        if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref().is_some_and(|agent| planning_turns::SURFACES.contains(&agent))) {
+        if let Some(lease) = lease.as_ref().filter(|lease| lease.agent.as_deref().is_some_and(|agent| planning_turns::SURFACES.contains(&agent))) {
             self.planning_message(conn, &runtime_id, lease.kind, message).await;
             return;
         }
-        if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(supervisor_turns::SUPERVISOR)) {
+        if let Some(lease) = lease.as_ref().filter(|lease| lease.agent.as_deref() == Some(supervisor_turns::SUPERVISOR)) {
             self.supervisor_message(conn, &runtime_id, lease.kind, message).await;
             return;
         }
-        if let Some(design) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(design_agent::DESIGN)) {
+        if let Some(design) = lease.as_ref().filter(|lease| lease.agent.as_deref() == Some(design_agent::DESIGN)) {
             self.design_message(conn, &runtime_id, design.kind, message).await;
             return;
         }
-        if let (Some(lease), Some(context)) = (&lease, self.runs.get()) {
+        if let Some(lease) = &lease {
             if let (None, Some(agent)) = (&lease.surface, &lease.agent) {
-                let host = context.plugin_host.clone();
+                let host = self.runs.plugin_host.clone();
                 self.node_message(conn, &runtime_id, &host, agent, lease.kind, message).await;
                 return;
             }
         }
         let lease = lease.filter(|lease| lease.agent.as_deref() == Some("workstream"));
         if let Some(lease) = lease {
-            if self.runs.get().is_some() && lease.kind != LeaseMessageKind::Heartbeat {
+            if lease.kind == LeaseMessageKind::Heartbeat {
+                self.fenced(conn, &runtime_id, lease.kind, &message).await;
+            } else {
                 self.run_message(conn, &runtime_id, lease.kind, message).await;
-                return;
-            }
-            if !self.fenced(conn, &runtime_id, lease.kind, &message).await {
-                return;
             }
         }
-        self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
     }
 
     /// Fence and renew a workstream lease message. A stale one writes
     /// nothing and gets the error that makes the worker abandon the run; a
-    /// heartbeat is answered here. True when the TypeScript hub should see it.
+    /// heartbeat is answered here. True when the message is current.
     async fn fenced(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) -> bool {
         let outcome = async {
             let Some(lease) = lease_fence::fence_lease(&self.db, runtime_id, &Fence::of(message)).await? else { return Ok(None) };
@@ -831,8 +758,8 @@ impl WorkerHub {
 
     /// A design turn's lease message (`design_agent`): heartbeats and events
     /// are fenced and stored before the worker's next frame is read; a
-    /// completion is recorded in a task of its own, then the TypeScript hub
-    /// frees the agent slot it counted (`released`) and dispatch runs.
+    /// completion is recorded in a task of its own, then the slot is free
+    /// (`released`) and dispatch runs.
     async fn design_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
         let stale = |hub: &WorkerHub| {
             let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
@@ -846,7 +773,7 @@ impl WorkerHub {
             }
             return;
         }
-        let Some(data_dir) = self.runs.get().map(|context| context.data_dir.clone()) else { return };
+        let data_dir = self.runs.data_dir.clone();
         let hub = self.clone();
         let runtime_id = runtime_id.to_string();
         tokio::spawn(async move {
@@ -871,12 +798,10 @@ impl WorkerHub {
             Ok(ended) => println!("[server] ended {ended} design turn(s) interrupted by a restart"),
             Err(err) => eprintln!("[server] could not end the interrupted design turns: {err:#}"),
         }
-        if let Some(context) = self.runs.get() {
-            match node_turns::recover(&self.db, &context.plugin_host).await {
-                Ok(0) => {}
-                Ok(ended) => println!("[server] ended {ended} node turn(s) a restart interrupted"),
-                Err(err) => eprintln!("[server] could not end the interrupted node turns: {err:#}"),
-            }
+        match node_turns::recover(&self.db, &self.runs.plugin_host).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} node turn(s) a restart interrupted"),
+            Err(err) => eprintln!("[server] could not end the interrupted node turns: {err:#}"),
         }
         self.recover_chat_turns().await;
     }
@@ -921,7 +846,7 @@ impl WorkerHub {
 
     /// A plugin node turn's heartbeat, event or completion (`NodeTurnSource`).
     /// A completion hands the result to the node's plugin in a task of its
-    /// own, then frees the slot the TypeScript hub counted for the grant.
+    /// own, then frees its slot.
     async fn node_message(self: &Arc<Self>, conn: u64, runtime_id: &str, host: &Arc<PluginHost>, agent: &str, kind: LeaseMessageKind, message: Value) {
         let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
         if !host.handles_turns(agent) {
@@ -955,7 +880,7 @@ impl WorkerHub {
         }
     }
 
-    /// Tell the TypeScript hub, which counted a node turn's grant against its runtime, that the slot is free.
+    /// A node turn left its runtime: the slot is free.
     fn node_released(&self, runtime_id: &str) {
         self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
     }
@@ -1014,14 +939,13 @@ impl WorkerHub {
         }
     }
 
-    /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
+    /// A chat turn left its runtime: the slot is free and the chat hears it changed.
     fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
         self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
     }
 
-    /// A planning turn was granted here: the TypeScript hub counts the agent slot, and the chat's clients refetch.
-    pub(crate) async fn chat_turn_leased(&self, runtime_id: &str, surface: &str, chat_id: &str) {
-        self.leased(runtime_id, chat_id);
+    /// A planning turn was granted here: the chat's clients refetch.
+    pub(crate) async fn chat_turn_leased(&self, surface: &str, chat_id: &str) {
         if let Err(err) = planning_turns::chat_changed(&self.db, surface, chat_id).await {
             eprintln!("[server] announcing a {surface} lease failed: {err:#}");
         }
@@ -1029,9 +953,6 @@ impl WorkerHub {
 
     /// At boot, before any worker is admitted: end the planning turns no worker can still run, and deliver what waited behind completed ones.
     async fn recover_chat_turns(&self) {
-        if self.runs.get().is_none() {
-            return;
-        }
         match planning_turns::recover(self).await {
             Ok(0) => {}
             Ok(ended) => println!("[server] ended {ended} planning turn(s) a restart interrupted"),
@@ -1050,11 +971,11 @@ impl WorkerHub {
     }
 
     /// `onComplete` after the fence: the pushed commit is integrated, the run
-    /// finished (`run_completion`), then the TypeScript hub frees the slot it
-    /// counts for board starts and wakes dispatch (`released`).
+    /// finished (`run_completion`), then its slot is free and dispatch
+    /// wakes (`released`).
     async fn complete_run(&self, runtime_id: &str, lease: &lease_fence::Lease, message: &Value) -> anyhow::Result<()> {
         lease_fence::note_resumed(&self.db, lease).await?;
-        let Some(context) = self.runs.get() else { return Ok(()) };
+        let context = &self.runs;
         let refused = match &lease.git {
             Some(git) => workstream_turns::integrate_pushed(&context.data_dir, lease, git, message.get("headSha").and_then(Value::as_str)).await,
             None => None,
@@ -1076,8 +997,7 @@ impl WorkerHub {
         }
     }
 
-    /// End leases whose time ran out, for as long as the server runs, and
-    /// tell the TypeScript hub which slots they freed.
+    /// End leases whose time ran out, for as long as the server runs.
     pub async fn run_expiry(self: Arc<Self>) {
         loop {
             match lease_fence::expire(&self.db).await {
@@ -1089,57 +1009,54 @@ impl WorkerHub {
                 Err(err) => eprintln!("[server] expiring workstream leases failed: {err:#}"),
             }
             let mut next = lease_fence::next_expiry(&self.db).await.ok().flatten();
-            if self.runs.get().is_some() {
-                match planning_turns::expire(&self).await {
-                    Ok(ended) => {
-                        for (runtime_id, surface, chat) in &ended {
-                            self.chat_turn_released(runtime_id, surface, chat);
-                        }
-                        if !ended.is_empty() {
-                            self.wake();
-                        }
+            match planning_turns::expire(&self).await {
+                Ok(ended) => {
+                    for (runtime_id, surface, chat) in &ended {
+                        self.chat_turn_released(runtime_id, surface, chat);
                     }
-                    Err(err) => eprintln!("[server] expiring planning turns failed: {err:#}"),
-                }
-                match supervisor_turns::expire(&self).await {
-                    Ok(ended) => {
-                        for (runtime_id, chat) in &ended {
-                            self.chat_turn_released(runtime_id, supervisor_turns::SUPERVISOR, chat);
-                        }
-                        if !ended.is_empty() {
-                            self.wake();
-                        }
-                    }
-                    Err(err) => eprintln!("[server] expiring supervisor turns failed: {err:#}"),
-                }
-                match design_agent::expire(&self.db).await {
-                    Ok(ended) => {
-                        for turn in &ended {
-                            let runtime_id = turn.runtime_id.as_deref().unwrap_or_default();
-                            self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
-                        }
-                        if !ended.is_empty() {
-                            self.wake();
-                        }
-                    }
-                    Err(err) => eprintln!("[server] expiring design turns failed: {err:#}"),
-                }
-                let surfaces: Vec<&str> = [design_agent::DESIGN, supervisor_turns::SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
-                if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &surfaces).await {
-                    next = Some(next.map_or(turns, |leases| leases.min(turns)));
-                }
-            }
-            if let Some(context) = self.runs.get() {
-                match node_turns::expire(&self.db, &context.plugin_host).await {
-                    Ok(freed) if !freed.is_empty() => {
-                        for runtime_id in freed {
-                            self.node_released(&runtime_id);
-                        }
+                    if !ended.is_empty() {
                         self.wake();
                     }
-                    Ok(_) => {}
-                    Err(err) => eprintln!("[server] expiring node turns failed: {err:#}"),
                 }
+                Err(err) => eprintln!("[server] expiring planning turns failed: {err:#}"),
+            }
+            match supervisor_turns::expire(&self).await {
+                Ok(ended) => {
+                    for (runtime_id, chat) in &ended {
+                        self.chat_turn_released(runtime_id, supervisor_turns::SUPERVISOR, chat);
+                    }
+                    if !ended.is_empty() {
+                        self.wake();
+                    }
+                }
+                Err(err) => eprintln!("[server] expiring supervisor turns failed: {err:#}"),
+            }
+            match design_agent::expire(&self.db).await {
+                Ok(ended) => {
+                    for turn in &ended {
+                        let runtime_id = turn.runtime_id.as_deref().unwrap_or_default();
+                        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
+                    }
+                    if !ended.is_empty() {
+                        self.wake();
+                    }
+                }
+                Err(err) => eprintln!("[server] expiring design turns failed: {err:#}"),
+            }
+            let surfaces: Vec<&str> = [design_agent::DESIGN, supervisor_turns::SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
+            if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &surfaces).await {
+                next = Some(next.map_or(turns, |leases| leases.min(turns)));
+            }
+            let context = &self.runs;
+            match node_turns::expire(&self.db, &context.plugin_host).await {
+                Ok(freed) if !freed.is_empty() => {
+                    for runtime_id in freed {
+                        self.node_released(&runtime_id);
+                    }
+                    self.wake();
+                }
+                Ok(_) => {}
+                Err(err) => eprintln!("[server] expiring node turns failed: {err:#}"),
             }
             let wait = match next {
                 Some(seconds) => Duration::from_secs_f64(seconds.clamp(0.05, EXPIRY_TICK.as_secs_f64())),
@@ -1149,17 +1066,7 @@ impl WorkerHub {
         }
     }
 
-    async fn wait_for_link(&self) -> bool {
-        let mut ready = self.ready.subscribe();
-        let waited = tokio::time::timeout(LINK_WAIT, ready.wait_for(|ready| *ready)).await;
-        matches!(waited, Ok(Ok(_)))
-    }
-
-    async fn hello(&self, conn: u64, message: &Value, text: &str) -> anyhow::Result<()> {
-        if !self.wait_for_link().await {
-            self.close(conn, 1013, "control plane starting");
-            return Ok(());
-        }
+    async fn hello(&self, conn: u64, message: &Value) -> anyhow::Result<()> {
         let runtime_id = message.get("runtimeId").and_then(Value::as_str);
         let runtime: Option<PgRow> = match runtime_id {
             Some(id) => sqlx::query("select * from runtimes where id = $1").bind(id).fetch_optional(&self.db).await?,
@@ -1262,7 +1169,7 @@ impl WorkerHub {
                     investigate_live,
                 },
             );
-            state.config.as_ref().map_or(Value::Null, |config| config.heartbeat_ms.clone())
+            json!(HEARTBEAT_MS)
         };
         let mut ok = json!({ "type": "hello.ok", "runtimeId": id, "heartbeatMs": heartbeat_ms, "protocol": WORKER_PROTOCOL_VERSION });
         if let Some((path, _)) = self.probe() {
@@ -1286,10 +1193,6 @@ impl WorkerHub {
                 eprintln!("[server] worker {id} re-adopted {adopted} in-flight run(s)");
             }
         }
-        if let Some(entry) = self.state().conns.get_mut(&conn) {
-            entry.linked = true;
-        }
-        self.to_link(json!({ "type": "connected", "conn": conn, "runtimeId": id, "approved": identity.approved, "text": text }));
         self.wake();
         Ok(())
     }
@@ -1301,7 +1204,6 @@ impl WorkerHub {
 
     /// The worker halves this server's plugin host packaged after a reload (`pushWorkerPlugins`).
     pub fn set_worker_plugins(&self, packages: Value) {
-        self.state().plugins_here = true;
         self.replace_plugins(packages);
     }
 
@@ -1318,14 +1220,14 @@ impl WorkerHub {
     }
 
     async fn on_closed(&self, conn: u64) {
-        let (runtime_id, linked, current) = {
+        let (runtime_id, current) = {
             let mut state = self.state();
             let Some(entry) = state.conns.remove(&conn) else { return };
             let current = entry.runtime_id.as_ref().is_some_and(|id| state.live.get(id).is_some_and(|live| live.conn == conn));
             if current {
                 state.live.remove(entry.runtime_id.as_deref().unwrap_or_default());
             }
-            (entry.runtime_id, entry.linked, current)
+            (entry.runtime_id, current)
         };
         if let (Some(id), true) = (&runtime_id, current) {
             self.fail_runtime_requests(id);
@@ -1335,9 +1237,6 @@ impl WorkerHub {
             if let Err(err) = sqlx::query("update runtimes set status='offline' where id = $1").bind(id).execute(&self.db).await {
                 eprintln!("[server] could not mark runtime {id} offline: {err}");
             }
-        }
-        if linked {
-            self.to_link(json!({ "type": "closed", "conn": conn }));
         }
     }
 
@@ -1421,8 +1320,7 @@ impl WorkerHub {
         state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| live.conn)
     }
 
-    /// With the run lifecycle here, what the TypeScript hub heard on the
-    /// stream bridge: a cancelled run and finished workstreams reach the
+    /// What the stream announces that workers must hear: a cancelled run and finished workstreams reach the
     /// workers from here, and dispatch runs when work is queued (`run.queued`,
     /// the `planning`, `design` and `board` hints) and every five seconds.
     pub async fn run_bridge(self: Arc<Self>, url: String) {
@@ -1490,15 +1388,6 @@ impl WorkerHub {
         }
     }
 
-    /// With no TypeScript API (`AUTOPILOT_LEGACY=off`): what the link's
-    /// `config` frame would say comes from here, and hellos are admitted at once.
-    pub fn run_unlinked(&self) {
-        let _ = self.unlinked.set(());
-        self.state().config = Some(LinkConfig { heartbeat_ms: json!(HEARTBEAT_MS) });
-        self.ready.send_replace(true);
-        self.wake();
-    }
-
     /// Act on the committed approval of the live connections (all, or one
     /// runtime's): trust an approved one, close a rejected, removed or
     /// unapproved one.
@@ -1534,7 +1423,6 @@ impl WorkerHub {
                             live.approved = true;
                         }
                         self.send_plugins(conn);
-                        self.to_link(json!({ "type": "approval", "conn": conn, "approved": true }));
                         self.wake();
                     }
                 }
@@ -1550,7 +1438,6 @@ impl WorkerHub {
         if let Some(live) = self.state().live.get_mut(runtime_id) {
             live.approved = false;
         }
-        self.to_link(json!({ "type": "approval", "conn": conn, "approved": false }));
         self.close(conn, code, reason);
     }
 
@@ -1818,9 +1705,8 @@ impl WorkerHub {
         state.runtime_requests.remove(request_id)
     }
 
-    /// A worker frame this server answers itself whichever side asked for
-    /// it: a result for one of its own requests, a credential or allowance
-    /// report, or `broker.token`. False when the TypeScript hub should see it.
+    /// A worker frame this server answers itself: a result for one of its own requests, a credential or allowance
+    /// report, or `broker.token`. False when it is none of those.
     async fn reported(&self, conn: u64, runtime_id: &str, message: &Value) -> bool {
         let kind = message.get("type").and_then(Value::as_str).unwrap_or_default();
         let outcome = match kind {
@@ -1928,10 +1814,6 @@ impl WorkerHub {
         &self.db
     }
 
-    pub(crate) fn sources(&self) -> Vec<String> {
-        self.state().sources.clone()
-    }
-
     pub(crate) fn cursor(&self) -> usize {
         self.state().cursor
     }
@@ -1958,33 +1840,7 @@ impl WorkerHub {
         live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone(), live.mode == Some("git"))).collect()
     }
 
-    /// Send a request over the link and wait for the TypeScript hub's answer.
-    pub(crate) async fn ask(&self, mut request: Value) -> anyhow::Result<Value> {
-        let id = self.next_request.fetch_add(1, Ordering::SeqCst);
-        request["id"] = json!(id);
-        let (done, answer) = oneshot::channel();
-        {
-            let mut state = self.state();
-            let Some(link) = &state.link else { anyhow::bail!("the TypeScript API is not linked") };
-            if link.send(request.to_string()).is_err() {
-                anyhow::bail!("the TypeScript API is not linked");
-            }
-            state.requests.insert(id, done);
-        }
-        let answer = answer.await.map_err(|_| anyhow::anyhow!("the link to the TypeScript API closed"))?;
-        match answer.get("error").and_then(Value::as_str) {
-            Some(error) => Err(Answered(error.to_string()).into()),
-            None => Ok(answer),
-        }
-    }
-
-    /// Ask a service the TypeScript API still runs (`CommandService.serverCall`) and wait for what it answered.
-    pub(crate) async fn call_typescript(&self, method: &str, params: Value) -> anyhow::Result<Value> {
-        let answer = self.ask(json!({ "type": "call", "method": method, "params": params })).await?;
-        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
-    }
-
-    /// Dispatch whenever the TypeScript hub asks for a pass (`wake`), for as long as the server runs.
+    /// Dispatch whenever a pass is asked for (`wake`), for as long as the server runs.
     pub async fn run_dispatch(self: Arc<Self>) {
         loop {
             self.dispatch_wanted.notified().await;
@@ -2003,91 +1859,6 @@ impl WorkerHub {
         }
     }
 
-    /// Keep the link to the TypeScript API open, reconnecting whenever it drops.
-    pub async fn run_link(self: Arc<Self>, authority: String, token: String) {
-        let mut warned = false;
-        loop {
-            match ws::connect(&authority, LINK_PATH, &[(LINK_HEADER, &token)]).await {
-                Ok(socket) => {
-                    warned = false;
-                    self.serve_link(socket).await;
-                    eprintln!("[server] worker hub: the link to the TypeScript API closed; closing worker connections");
-                    self.drop_link();
-                }
-                Err(err) => {
-                    if !warned {
-                        eprintln!("[server] worker hub: cannot link to the TypeScript API yet ({err:#}); retrying");
-                        warned = true;
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-    }
-
-    async fn serve_link(&self, socket: Socket) {
-        let (link, mut outgoing) = mpsc::unbounded_channel::<String>();
-        let (mut sink, mut stream) = socket.split();
-        self.state().link = Some(link);
-        let writer = tokio::spawn(async move {
-            while let Some(text) = outgoing.recv().await {
-                if sink.send(Message::text(text)).await.is_err() {
-                    break;
-                }
-            }
-        });
-        while let Some(Ok(message)) = stream.next().await {
-            if let Message::Text(text) = message {
-                self.on_link_frame(text.as_str()).await;
-            }
-        }
-        writer.abort();
-    }
-
-    fn drop_link(&self) {
-        self.ready.send_replace(false);
-        let conns: Vec<u64> = {
-            let mut state = self.state();
-            state.link = None;
-            state.config = None;
-            state.requests.clear();
-            state.conns.keys().copied().collect()
-        };
-        for conn in conns {
-            self.close(conn, 1012, "control plane restarting");
-        }
-    }
-
-    async fn on_link_frame(&self, text: &str) {
-        let Ok(frame) = serde_json::from_str::<Value>(text) else { return };
-        let conn = frame.get("conn").and_then(Value::as_u64).unwrap_or(0);
-        match frame.get("type").and_then(Value::as_str) {
-            Some("config") => {
-                {
-                    let mut state = self.state();
-                    state.config = Some(LinkConfig { heartbeat_ms: frame.get("heartbeatMs").cloned().unwrap_or(Value::Null) });
-                    state.sources = frame.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
-                }
-                self.ready.send_replace(true);
-                self.dispatch_wanted.notify_one();
-            }
-            Some("wake") => self.dispatch_wanted.notify_one(),
-            Some("dispatch-state" | "grant" | "git-env" | "call") => {
-                let waiter = frame.get("id").and_then(Value::as_u64).and_then(|id| self.state().requests.remove(&id));
-                if let Some(waiter) = waiter {
-                    let _ = waiter.send(frame);
-                }
-            }
-            Some("plugins") if !self.state().plugins_here => self.replace_plugins(frame.get("plugins").cloned().unwrap_or_else(|| json!([]))),
-            Some("send") => self.send_text(conn, text_or(frame.get("text"), "")),
-            Some("close") => {
-                let code = frame.get("code").and_then(Value::as_u64).and_then(|code| u16::try_from(code).ok()).unwrap_or(1000);
-                self.close(conn, code, frame.get("reason").and_then(Value::as_str).unwrap_or(""));
-            }
-            Some("push-vault") => self.push_vault().await,
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]

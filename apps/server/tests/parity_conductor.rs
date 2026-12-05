@@ -154,8 +154,7 @@ impl Masks {
 }
 
 async fn step(check: &mut Check<'_>, masks: &Masks, method: &str, path: &str, body: Option<Value>) -> Value {
-    let side = check.side();
-    let (status, answer) = check.server.call(side, method, path, body.as_ref()).await;
+    let (status, answer) = check.server.call(method, path, body.as_ref()).await;
     check.observe(&format!("{method} {path}"), body.map(|body| masks.apply(&body)), (status, masks.apply(&answer)));
     answer
 }

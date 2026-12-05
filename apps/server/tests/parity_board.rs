@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use support::parity::{command, rows_json, Check};
-use support::{start, Database, Server, Side};
+use support::{start, Database, Server};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_board_answers_as_recorded() {
@@ -46,9 +46,7 @@ fn fingerprint(title: &str, objective: &str, version: Option<&str>) -> String {
 /// worker choices against an online fleet, and a tracker in effect.
 async fn seed(server: &Server, db: &sqlx::PgPool) {
     let (status, answer) = server
-        .call(
-            Side::Rust,
-            "POST",
+        .call("POST",
             "/api/commands",
             Some(&command("project.integration.save", json!({ "projectId": "proj_notes", "provider": "linear", "name": "Linear", "config": { "apiKey": "lin_x", "teamId": "TEAM" } }))),
         )

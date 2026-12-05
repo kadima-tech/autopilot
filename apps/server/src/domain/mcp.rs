@@ -1,8 +1,7 @@
-//! `POST /api/mcp`, the MCP protocol for external clients, with
-//! `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`: the
-//! stateless JSON-RPC transport (`apps/api/src/mcp-protocol.ts`) and its
-//! tools (`McpService`, `apps/api/src/domain/mcp.ts`). A client's bearer token
-//! is resolved before any method runs; every tool call, refused or not, is
+//! `POST /api/mcp`, the MCP protocol for external clients: the stateless
+//! JSON-RPC transport (`apps/api/src/mcp-protocol.ts`) and its tools
+//! (`McpService`, `apps/api/src/domain/mcp.ts`). A client's bearer token is
+//! resolved before any method runs; every tool call, refused or not, is
 //! audited. `propose_work` goes through the PM's delegation ledger
 //! (`planning_actions::propose_external_work`), so the project's autonomy
 //! decides whether it starts.

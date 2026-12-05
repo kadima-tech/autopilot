@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use support::parity::{command, rows_json, Check};
-use support::{start_in, Database, Server, Side};
+use support::{start_in, Database, Server};
 
 /// The broker secret `support::start_in` gives the server, and a vault key sealed to it.
 const BROKER_SECRET: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -102,7 +102,7 @@ fn updatable_checkout(home: &Path) -> PathBuf {
 
 async fn app_update(server: &Server, db: &sqlx::PgPool, checkout: &Path, data_dir: &Path) -> Vec<String> {
     let mut check = Check::new(server, "app-update");
-    let settings = |on: bool| async move { server.call(Side::Rust, "PUT", "/api/settings", Some(&json!({ "autoUpdate": on }))).await };
+    let settings = |on: bool| async move { server.call("PUT", "/api/settings", Some(&json!({ "autoUpdate": on }))).await };
     let restart = data_dir.join("restart.request");
     let request = |check: &mut Check<'_>, label: &str| {
         let text = std::fs::read_to_string(&restart).unwrap_or_default();
@@ -232,9 +232,6 @@ async fn mint(check: &mut Check<'_>, bearer: Option<&str>, body: Value) -> Value
     let mut request = check.server.http.post(format!("{}/api/broker/mint", check.server.base)).json(&body);
     if let Some(token) = bearer {
         request = request.bearer_auth(token);
-    }
-    if check.side() == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
     }
     let response = request.send().await.expect("request");
     let status = response.status().as_u16();
@@ -400,9 +397,6 @@ async fn call(check: &mut Check<'_>, method: &str, path: &str, token: Option<&st
     }
     if let Some(token) = token {
         request = request.bearer_auth(token);
-    }
-    if check.side() == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
     }
     let response = request.send().await.expect("request");
     let status = response.status().as_u16();

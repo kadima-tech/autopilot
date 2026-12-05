@@ -1,7 +1,6 @@
 //! Where changes can go, read live from the forge plugins: `GET
 //! /api/providers` and `GET /api/forges/repository-owners`. Port of the
-//! routes in `apps/api/src/routes.ts`, answered through the plugin host
-//! (`AUTOPILOT_PLUGIN_HOST=rust`); with `typescript` they are forwarded.
+//! routes in `apps/api/src/routes.ts`, answered through the plugin host.
 
 use std::collections::HashMap;
 
@@ -14,13 +13,13 @@ use crate::http::{ok, ApiResult};
 use crate::state::AppState;
 
 async fn providers(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> ApiResult {
-    let host = state.plugin_host.as_ref().expect("routed only with a plugin host");
+    let host = &state.plugin_host;
     let refresh = query.get("refresh").is_some_and(|value| value == "1");
     Ok(ok(&json!({ "providers": host.providers(refresh).await })))
 }
 
 async fn repository_owners(State(state): State<AppState>) -> ApiResult {
-    let host = state.plugin_host.as_ref().expect("routed only with a plugin host");
+    let host = &state.plugin_host;
     Ok(ok(&host.repository_owners().await))
 }
 

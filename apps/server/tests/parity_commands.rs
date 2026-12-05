@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use sqlx::postgres::PgListener;
 
 use support::parity::{command, id_of, rows_json, Check};
-use support::{start, Database, Server, Side, TOKEN};
+use support::{start, Database, Server, TOKEN};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ported_commands_answer_as_recorded() {
@@ -466,9 +466,9 @@ async fn vault_push(server: &Server, db: &sqlx::PgPool) {
     let mut listener = PgListener::connect_with(db).await.unwrap();
     listener.listen("autopilot_stream").await.unwrap();
     let rewrap = |id: &str| command("harness.vault.rewrap", json!({ "recipients": [recipient("runtime", id, json!("rtfp-vault"))] }));
-    let (status, _) = server.call(Side::Rust, "POST", "/api/commands", Some(&rewrap("rt_ghost"))).await;
+    let (status, _) = server.call("POST", "/api/commands", Some(&rewrap("rt_ghost"))).await;
     assert_eq!(status, 400);
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&rewrap("rt_vault"))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&rewrap("rt_vault"))).await;
     assert!(status == 200 && answer["ok"] == true, "{answer}");
     let notification = tokio::time::timeout(Duration::from_secs(10), listener.recv()).await.expect("no notification").unwrap();
     let message: Value = serde_json::from_str(notification.payload()).unwrap();
@@ -500,7 +500,7 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
                     command("initiative.edit", json!({ "projectId": "proj_notes", "change": { "operation": "create", "title": "Streamed" } })),
                     command("projectNote.promote", json!({ "projectId": "proj_notes", "noteId": "note_stream", "title": "Streamed" })),
                 ] {
-                    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&body)).await;
+                    let (status, answer) = server.call("POST", "/api/commands", Some(&body)).await;
                     assert!(status == 200 && answer["ok"] == true, "{answer}");
                 }
             } else if sent {

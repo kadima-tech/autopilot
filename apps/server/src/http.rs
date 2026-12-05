@@ -33,6 +33,20 @@ pub fn error(status: StatusCode, message: &str) -> Response {
     json_response(status, &json!({ "ok": false, "error": message }))
 }
 
+/// Fastify's error body for a failure before or outside a handler (an
+/// unparseable body, an uncaught throw): `{ statusCode, code?, error, message }`,
+/// `error` being the status's reason phrase.
+pub fn fastify_error(status: StatusCode, code: Option<&str>, message: &str) -> Value {
+    let mut body = serde_json::Map::new();
+    body.insert("statusCode".into(), json!(status.as_u16()));
+    if let Some(code) = code {
+        body.insert("code".into(), json!(code));
+    }
+    body.insert("error".into(), json!(status.canonical_reason().unwrap_or_default()));
+    body.insert("message".into(), json!(message));
+    Value::Object(body)
+}
+
 /// What Fastify answers for a route it does not have.
 pub fn route_not_found(request: &Request) -> Response {
     let url = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |url| url.as_str().to_string());
@@ -100,7 +114,8 @@ pub fn query_project_id(query: &std::collections::HashMap<String, String>) -> Op
 }
 
 /// A JSON request body, read leniently like the TypeScript routes read
-/// `req.body`: no body is `null`, never an error.
+/// `req.body`: no body is `null`, never an error; one that does not parse is
+/// refused as Fastify refused it.
 pub struct JsonBody(pub Value);
 
 impl<S: Send + Sync> FromRequest<S> for JsonBody {
@@ -111,9 +126,10 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return Ok(JsonBody(Value::Null));
         }
-        serde_json::from_slice(&bytes)
-            .map(JsonBody)
-            .map_err(|err| error(StatusCode::BAD_REQUEST, &format!("Body is not valid JSON: {err}")))
+        serde_json::from_slice(&bytes).map(JsonBody).map_err(|_| {
+            let message = "Body is not valid JSON but content-type is set to 'application/json'";
+            json_response(StatusCode::BAD_REQUEST, &fastify_error(StatusCode::BAD_REQUEST, Some("FST_ERR_CTP_INVALID_JSON_BODY"), message))
+        })
     }
 }
 

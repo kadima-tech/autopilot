@@ -1,10 +1,7 @@
 //! The PM's tools, the planning action, refinement and breakout routes, the
 //! `messages`/`stop` aliases and `chat.decide` answer as the TypeScript
 //! planning service did ("Planning, breakout and canvas turns in Rust" in
-//! `docs/server.md`). Recorded from the TypeScript API with the default
-//! switches (`PARITY_RECORD=typescript PARITY_RECORD_GROUPS=planning-tools`),
-//! then held to the recording with the default switches (forwarded) and with
-//! `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` (answered here),
+//! `docs/server.md`). Held to the recording made from the TypeScript API,
 //! with the rows and chat events each step leaves.
 
 mod support;
@@ -15,8 +12,8 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, records_here, rows_json, Check, Mode};
-use support::{start_with, Database, Server, Side, TOKEN};
+use support::parity::{command, rows_json, Check};
+use support::{start_with, Database, Server, TOKEN};
 
 const GROUP: &str = "planning-tools";
 const PM_TOKEN: &str = "pm-turn-token-0123456789";
@@ -86,15 +83,12 @@ async fn turns(db: &PgPool) {
     .await;
 }
 
-async fn post(server: &Server, side: Side, path: &str, body: &Value, bearer: Option<&str>) -> (u16, Value) {
+async fn post(server: &Server, path: &str, body: &Value, bearer: Option<&str>) -> (u16, Value) {
     let mut request = server.http.post(format!("{}{path}", server.base)).json(body);
     request = match bearer {
         Some(token) => request.bearer_auth(token),
         None => request.bearer_auth(TOKEN),
     };
-    if side == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
-    }
     let response = request.send().await.expect("request");
     let status = response.status().as_u16();
     let text = response.text().await.unwrap();
@@ -108,7 +102,7 @@ struct Steps<'a> {
 
 impl Steps<'_> {
     async fn call(&mut self, step: &str, path: &str, body: Value, bearer: Option<&str>) -> Value {
-        let (status, answer) = post(self.check.server, self.check.side(), path, &body, bearer).await;
+        let (status, answer) = post(self.check.server, path, &body, bearer).await;
         self.check.observe(step, Some(mask(&body)), (status, mask(&answer)));
         answer
     }
@@ -135,33 +129,20 @@ impl Steps<'_> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn planning_tools_answer_as_recorded_with_the_typescript_planning_service() {
-    planning_answers_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn planning_tools_answer_as_recorded_with_the_rust_hub_and_plugin_host() {
-    planning_answers_as_recorded("rust").await;
-}
-
-async fn planning_answers_as_recorded(side: &str) {
-    if !records_here(GROUP, side) {
-        return;
-    }
+async fn planning_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let envs = [("AUTOPILOT_PLUGIN_HOST", side), ("AUTOPILOT_WORKER_HUB", side), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
+    let envs = [("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
     let server = start_with(&database.data_dir(), &database.url, &envs).await;
     let db = database.pool().await;
     seed(&db).await;
     turns(&db).await;
     let mut steps = Steps { check: Check::new(&server, GROUP), db: &db };
-    assert!(steps.check.mode != Mode::Record(Side::Rust) || side == "rust");
     script(&mut steps).await;
     let failures = steps.check.finish();
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({side}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 async fn script(s: &mut Steps<'_>) {

@@ -1,7 +1,6 @@
-//! The design stage engine with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`: queueing a stage as a design turn, recording
-//! a turn's artifact or questions, compiling a picked design's spec, the
-//! three gates and the handoff. Port of `runDesignStage`, `decideDesignGate`,
+//! The design stage engine: queueing a stage as a design turn, recording a
+//! turn's artifact or questions, compiling a picked design's spec, the three
+//! gates and the handoff. Port of `runDesignStage`, `decideDesignGate`,
 //! `pinApprovedSpec` and `recordDesignQuestions` in
 //! `apps/api/src/domain/design-review.ts`, with `DesignAgentService.enqueue`
 //! (`design-agent.ts`). The commands over it are `design_commands.rs`.

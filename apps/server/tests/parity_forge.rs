@@ -1,6 +1,6 @@
-//! The routes that call the forge and tool plugins answer the same under both
-//! values of `AUTOPILOT_PLUGIN_HOST`, held to the answers the TypeScript
-//! handlers gave (see `docs/server.md`, "The plugin host"):
+//! The routes that call the forge and tool plugins answer as recorded, held
+//! to the answers the TypeScript handlers gave (see `docs/server.md`, "The
+//! plugin host"):
 //!
 //! - `plugin-tools`: the plugin tool route (`POST /api/agent/tools/call/:key`) for
 //!   an installed plugin's tool, with every refusal, the storage it leaves,
@@ -10,9 +10,9 @@
 //!   workstream's and a project's CI, one run, and assigning a CI source.
 //!
 //! The built-in plugins run for real with their network stubbed: GitLab is
-//! pointed at a local server that answers like GitLab's API
-//! (`GITLAB_HOST`), GitHub has no credential, and `gh` and `glab` on the
-//! `PATH` are scripts that fail, so nothing reaches a real forge.
+//! pointed at a local server that answers like GitLab's API (`GITLAB_HOST`),
+//! GitHub has no credential, and `gh` and `glab` on the `PATH` are scripts
+//! that fail, so nothing reaches a real forge.
 
 mod support;
 
@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use support::parity::{command, mode, rows_json, Check, Mode};
-use support::{start_with, Database, Server, Side};
+use support::parity::{command, rows_json, Check};
+use support::{start_with, Database, Server};
 
 const TOOLS: &str = "plugin-tools";
 const FORGE: &str = "forge";
@@ -100,30 +100,8 @@ fn plugin_processes(dir: &Path) -> usize {
         .count()
 }
 
-/// Whether this host value's run writes the recording of `group`.
-fn records_here(group: &str, host: &str) -> bool {
-    match mode(group) {
-        Mode::Verify => true,
-        Mode::Record(Side::TypeScript) => host == "typescript",
-        Mode::Record(Side::Rust) => host == "rust",
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn the_typescript_plugin_runtime_answers_as_recorded() {
-    forge_answers_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_rust_plugin_host_answers_as_recorded() {
-    forge_answers_as_recorded("rust").await;
-}
-
-async fn forge_answers_as_recorded(host: &str) {
-    let (tools_here, forge_here) = (records_here(TOOLS, host), records_here(FORGE, host));
-    if !tools_here && !forge_here {
-        return;
-    }
+async fn forge_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let port = support::http_stub::serve(|_, target, _| gitlab_answer(target)).await.port;
     let scratch = tempfile::tempdir().unwrap();
@@ -134,7 +112,6 @@ async fn forge_answers_as_recorded(host: &str) {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_PLUGIN_HOST", host),
             ("PATH", &path),
             ("GITLAB_HOST", &gitlab),
             ("GITLAB_TOKEN", "stub-token"),
@@ -153,18 +130,13 @@ async fn forge_answers_as_recorded(host: &str) {
     seed(&db).await;
     let masks = Masks { port };
 
-    let mut failures = Vec::new();
-    if tools_here {
-        failures.extend(tools(&server, &db, &hello).await);
-    }
-    if forge_here {
-        failures.extend(forge(&server, &db, &masks).await);
-    }
+    let mut failures = tools(&server, &db, &hello).await;
+    failures.extend(forge(&server, &db, &masks).await);
 
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({host}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// What differs between runs but is not under test: the stub's port.
@@ -182,8 +154,7 @@ impl Masks {
 }
 
 async fn step(check: &mut Check<'_>, masks: &Masks, method: &str, path: &str, body: Option<Value>) -> Value {
-    let side = check.side();
-    let (status, answer) = check.server.call(side, method, path, body.as_ref()).await;
+    let (status, answer) = check.server.call(method, path, body.as_ref()).await;
     check.observe(&format!("{method} {path}"), body.map(|body| masks.apply(&body)), (status, masks.apply(&answer)));
     answer
 }
@@ -197,9 +168,6 @@ async fn tool(check: &mut Check<'_>, key: &str, token: Option<&str>, body: Optio
     }
     if let Some(token) = token {
         request = request.bearer_auth(token);
-    }
-    if check.side() == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
     }
     let response = request.send().await.expect("request");
     let status = response.status().as_u16();
@@ -260,8 +228,7 @@ async fn tools(server: &Server, db: &sqlx::PgPool, hello: &Path) -> Vec<String> 
     let install = command("plugin.install", json!({ "source": { "kind": "path", "path": hello.display().to_string() } }));
     // Installed through the side under test, so that side's runtime starts it. Only the outcome is
     // held: the workspace it answers with is `parity_plugins.rs`'s to check.
-    let side = check.side();
-    let (status, answer) = check.server.call(side, "POST", "/api/commands", Some(&install)).await;
+    let (status, answer) = check.server.call("POST", "/api/commands", Some(&install)).await;
     check.observe("installing Hello", None, (status, json!({ "ok": answer["ok"] })));
     for (lease, role) in [("lease_pinned", "engineering"), ("turn_pm", "pm")] {
         for key in ["example.hello.remember", "example.hello.recall"] {

@@ -1,8 +1,7 @@
 //! The user's viewer of a workstream's kept virtual desktop: its state,
 //! opening (resuming) it, its screen as a PNG, input to it, and suspending it
-//! (`domain/virtual_desktop.rs`). Answered here when this server holds the
-//! workers' sockets (`AUTOPILOT_WORKER_HUB=rust`); with `typescript` the
-//! TypeScript hub holds them and its routes answer.
+//! (`domain/virtual_desktop.rs`). Through the worker hub, which holds the
+//! computer's socket.
 
 use axum::extract::{FromRequest, Path, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
@@ -13,11 +12,10 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::virtual_desktop::{workstream_desktop, ViewerAnswer, ViewerRequest};
 use crate::http::{json_response, ApiError, JsonBody};
-use crate::proxy;
 use crate::state::AppState;
 
 async fn viewer(state: AppState, id: String, op: ViewerRequest, request: Request) -> Response {
-    let Some(hub) = state.hub.clone() else { return proxy::forward(State(state), request).await };
+    let hub = state.hub.clone();
     let body = match JsonBody::from_request(request, &state).await {
         Ok(JsonBody(Value::Object(body))) => body,
         Ok(_) => Map::new(),
