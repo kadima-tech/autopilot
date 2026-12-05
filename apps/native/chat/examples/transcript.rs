@@ -682,7 +682,15 @@ fn model(state: &str) -> ChatViewModel {
     } else if state == "github" {
         (vec![github_approval()], ["apv_github".to_owned()].into_iter().collect())
     } else if state == "discovery-choice" {
-        (vec![discovery_choice()], ["apv_choice".to_owned()].into_iter().collect())
+        // Pinned as the workstream pins it (issue #827): an attention item
+        // with no scope, which takes its options from the transcript's request.
+        let requested = ChatEntry { event_type: Some("approval.requested".into()), ..discovery_choice() };
+        let mut pinned = discovery_choice();
+        if let Some(widget) = pinned.widget.as_mut() {
+            widget.data["scope"] = json!({ "rule": "" });
+        }
+        let pinned = autopilot_shared::chat::fill_pinned_scopes(&[pinned], &[requested]);
+        (pinned, ["apv_choice".to_owned()].into_iter().collect())
     } else if state.starts_with("discovery") {
         (vec![discovery_access()], ["apv_access".to_owned()].into_iter().collect())
     } else if state.starts_with("investigate") {
