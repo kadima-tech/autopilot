@@ -131,14 +131,12 @@ async fn seeded() -> Value {
     let base = server.base.clone();
     drop(server);
     database.close().await;
-    let mut seeded = support::worker::mask(&seeded, &base, &data_dir.display().to_string());
-    // The local runtime is this machine, as `process.platform` and `process.arch` named it.
+    // The local runtime is this machine, as `process.platform` and `process.arch`
+    // named it; the masking then writes `<host>` for both.
     use autopilot_contracts::computers::{process_arch, process_platform};
-    let runtime = &mut seeded["runtimes"][0];
+    let runtime = &seeded["runtimes"][0];
     assert_eq!((&runtime["os"], &runtime["arch"]), (&json!(process_platform(std::env::consts::OS)), &json!(process_arch())), "{runtime}");
-    runtime["os"] = json!("<this machine>");
-    runtime["arch"] = json!("<this machine>");
-    seeded
+    support::worker::mask(&seeded, &base, &data_dir.display().to_string())
 }
 
 #[tokio::test(flavor = "multi_thread")]

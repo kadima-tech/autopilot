@@ -20,8 +20,8 @@
     "runtimes": [
       {
         "id": "rt_local",
-        "os": "<this machine>",
-        "arch": "<this machine>",
+        "os": "<host>",
+        "arch": "<host>",
         "host": "localhost",
         "name": "local-runtime",
         "token": "<generated>",
