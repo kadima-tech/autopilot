@@ -29,9 +29,19 @@ autopilot-server ── ported routes ──────────────
 - **Auth is the same configuration on both sides.** The server checks its own
   routes (`src/auth.rs`, a port of `domain/auth.ts`); the TypeScript API checks
   the ones it is forwarded.
-- **The schema still belongs to the TypeScript API**, which applies it when it
-  starts. The server listens only after that, so its routes always see the
-  current schema. The schema moves to Rust with the last routes.
+- **The server applies the schema** at every start, before anything reads
+  the database and before the TypeScript API starts (`db::boot_database`):
+  the tables, the migrations, then the indexes, from
+  `packages/contracts/src/database` (`schema.sql`, `migrations.sql`, one
+  migration per `-- migration` line), which the TypeScript API reads too
+  (`@autopilot/contracts/database`) and applies again when it starts, a
+  no-op by then. The same boot backfills the workstream chat columns and
+  seeds the tool catalog (`builtin-tools.json`, `tools::seed_tool_catalog`).
+  Moving an older build's `planning_events`, `planning_turns` and
+  `design_executions` into the chat store stays with the TypeScript API
+  (`migrateChatStore`, `migrateChatTurns`); with no TypeScript API
+  ("Running without the TypeScript API") a database that still has them is
+  refused at start.
 
 The Docker image's API target runs `autopilot-server` the same way: it finds
 the checkout at `AUTOPILOT_REPO_ROOT=/app` and starts the TypeScript API from
@@ -68,6 +78,13 @@ and 17 cannot open them. So the first start over such an install copies it:
 `pgdata` is never written, and the files beside it (repositories,
 attachments) stay where they are. If the copy fails, the half-made
 `pgdata-native` is removed so the next start tries again.
+
+The copy is not ported: reading PostgreSQL 18 files needs the WebAssembly
+engine, which only the Node tools load. It is a one-time step for installs
+that predate the native engine, so it goes with `apps/api`: a build without
+the TypeScript API (`AUTOPILOT_LEGACY=off`, and the build after the
+deletion) refuses a data directory whose `pgdata` was never moved and says
+to start it once with a build that has the copy.
 
 The engine's PostgreSQL runtime is unpacked once into the system temp
 directory. macOS's temp cleaner can later remove its files, so a runtime
@@ -367,12 +384,49 @@ With `rust`, the hub is split by what each side can do faithfully today:
   request still waiting when the socket closes is answered as the
   TypeScript hub answered it. With `typescript` these routes are forwarded
   and `virtual-desktop.ts` answers them through the TypeScript hub.
+- **This server answers what a worker says about its computer.** The
+  commands that ask a worker to change its machine and wait
+  (`sandbox.install`, `harness.install`, `harness.models.refresh`;
+  `domain/runtime_commands.rs`) send their request here, to the named
+  runtime or else `rt_local` or the one connected longest, and take the
+  result before the link sees it: an install's sandbox and a refresh's model
+  lists are written into `runtimes.capabilities` (`domain/runtime_reports.rs`)
+  before the command answers, and a disconnect answers `The runtime
+  disconnected while …`. A worker's `credentials.report` and
+  `credentials.usage` are recorded here, and `broker.token` is answered here
+  with `credential_broker::mint_usage_token` (`mintUsageToken`), to that
+  socket only. A result for a request the TypeScript hub sent still goes to
+  it.
+- **This server runs the agent's investigation tool.** Every operation of
+  `POST /api/agent/tools/investigate/:op` (`targets`, `request`, `propose`,
+  `run`, `read`, `watch`, `output`, `stop`, `note`, and `status`, which is
+  Rust under both values) and the watching bar
+  (`GET /api/workstreams/:id/investigations/watches`,
+  `POST /api/investigations/watches/:id/stop`) are answered here
+  (`domain/investigate.rs`, a port of the `Investigations` class): the hub
+  sends `investigate.exec` to an approved connection whose hello advertised
+  `investigate` (`investigateLive` for a command carrying a grant's
+  credential), hands each `workspace.exec.progress` line of a streamed one
+  to its watch, and sends `investigate.stop`; a watch is this process's
+  memory, as it was the TypeScript API's. The user's computer ("my
+  computer") is the machine id the app sends on its own `POST`s
+  (`x-autopilot-machine`), which this server records too
+  (`domain/user_computer.rs`). With `typescript` these routes are forwarded
+  and `investigate.ts` answers them through the TypeScript hub.
 - **The TypeScript API keeps the rest of the runs.** Building a grant, the
   turn sources (workstream runs, plugin nodes, planning,
   design, supervisor), a run's events and completion, the other requests
-  that wait for an answer (`workspace.exec`, `investigate.exec`,
-  installs, model refreshes), subscription tokens (`broker.token`),
-  credential reports and the workspace probe stay in the `WorkerHub` class.
+  that wait for an answer (`workspace.exec`) stay in the `WorkerHub` class.
+- **This server decides the workspace mode.** `hello.ok` names its own
+  probe (`DATA_DIR/install-id`, written as `ensureInstallId` did), and the
+  worker's `workspace.probe` is answered here (`WorkerHub::on_probe`, a port
+  of `modeFor`): `shared` when it read the same id, else `git` when it
+  advertised the git transport and this git has `http-backend`, else `none`
+  (connected, no leases). A connection that just became `git` is sent
+  `desktops.release` (when it runs desktops) and `workspaces.release` for the
+  2000 most recently finished workstreams (`releaseFinishedOn`). The probe
+  frame is not forwarded; the TypeScript hub is told the mode (`mode`) for
+  the grants and relays it still builds.
   A grant is built from some thirty TypeScript modules, including forge
   plugin code (`sealedForgeAccess`), and a completion ends in
   `CommandService.completeRun` and the repository manager's fast-forward;
@@ -388,16 +442,22 @@ With `rust`, the hub is split by what each side can do faithfully today:
   hub keeps a mirror entry per connection whose socket sends `send` and
   `close` frames back. The server also sends `released` (a runtime id and a
   workstream) when it expired a lease, so the hub frees that slot and
-  announces the chat. It also sends `config` (the workspace probe path
+  announces the chat, and `mode` (a connection and its workspace mode) after
+  each probe. The TypeScript hub sends `config` (the heartbeat interval
   `hello.ok` carries, and the turn sources in their round-robin order) and
   `plugins` (the worker halves of the installed plugins, resent on every
-  reload) when the link opens, and `push-vault` for the TypeScript vault and
-  account commands. Dispatch adds two requests the server sends with an `id`
+  reload; ignored with `AUTOPILOT_PLUGIN_HOST=rust`, where this server's
+  plugin host packages them itself) when the link opens, and `push-vault` for
+  the TypeScript vault and account commands. Dispatch adds two requests the server sends with an `id`
   that the hub answers with the same `type` and `id` (or an `error`):
   `dispatch-state`, `grant` and `start-project-task`; and the hub's `wake`. A mirror fetch or
   clone from a forge's remote asks `git-env` (a `remoteUrl`), answered with
   that forge plugin's git environment (`forgeGitEnv`) for that one command;
-  the server never stores it. The TypeScript callers that run
+  the server never stores it. With `AUTOPILOT_PLUGIN_HOST=rust` too, none of
+  `dispatch-state`, `grant` and `git-env` is sent: dispatch counts every
+  source from its rows and reads the mode the hub keeps per connection, and
+  the git environment comes from this server's plugin host
+  (`PluginHost::try_forge_git_env`). The TypeScript callers that run
   in process (task, cancel, message and archive commands, the chat engine,
   planning, workflow dispatch, approvals) reach a worker exactly as before,
   through the `WorkerHub` methods; only the socket under them is a frame on
@@ -433,7 +493,8 @@ key is in the contracts), for the whole git command:
 
 A fetch or clone needs the remote's credential. The local fallback has none;
 for a remote a forge owns (`plugin_runtime`'s forges, as `providerForRemote`)
-the server asks the TypeScript API over the link (`git-env`). With the
+the server asks its plugin host with `AUTOPILOT_PLUGIN_HOST=rust`, and the
+TypeScript API over the link (`git-env`) otherwise. With the
 `typescript` hub there is no link, so such a request is forwarded to the
 TypeScript handler instead.
 
@@ -448,9 +509,8 @@ hub's `dispatch` does the same steps itself, unchanged. A pass, as
 `WorkerHub.dispatch` did it:
 
 1. **Slots.** A connection takes leases when it is approved, open, and its
-   workspace mode (decided by the TypeScript hub from the worker's
-   `workspace.probe`, since it owns the data directory and the git backend)
-   is `shared` or `git`. Its capacity is `agents_per_computer` over the
+   workspace mode (decided here from the worker's `workspace.probe`, "The
+   worker hub" above) is `shared` or `git`. Its capacity is `agents_per_computer` over the
    `runtimes` row and `AUTOPILOT_MAX_CONCURRENT_RUNS`; its adapters are the
    offered ones (`offered_capabilities`). Connections are visited in the
    order their runtime id first connected.
@@ -491,6 +551,11 @@ hub's `dispatch` does the same steps itself, unchanged. A pass, as
    where it used to dispatch; it still runs its own tick for the turns its
    sources expire and the runs paused on a usage limit. The server also
    dispatches when the link opens. A failed pass is retried two seconds later.
+   With `AUTOPILOT_PLUGIN_HOST=rust` too the server decides it itself
+   (`WorkerHub::run_bridge`): it listens on the stream bridge for `run.queued`
+   and the `board`, `planning` and `design` hints, and dispatches on a hello,
+   an approval, every lease it ends and a five-second sweep; the hub's `wake`
+   then only adds passes.
 
 ### A workstream run's lifecycle with the plugin host
 
@@ -561,7 +626,9 @@ as before.
   `stopForSteering` (`workstream_messages::stop_for_steering` with both
   switches) and read and removed by whichever side completes the run; the
   TypeScript hub reads it for the worker's `keepWork` when it relays the
-  `cancel-run` the stop sends.
+  `cancel-run` the stop sends. With both switches the server hears that
+  `cancel-run` on the bridge itself (`WorkerHub::cancel_run`, the same row
+  for `keepWork`) and the TypeScript hub ignores it.
 
 #### Messages to a workstream
 
@@ -597,7 +664,9 @@ With both switches at `rust` these commands run here
 (`domain/workstream_lifecycle.rs`); otherwise they are forwarded:
 `workstream.archive` and `POST /api/workstreams/:id/archive` (the runs
 cancelled through `cancel-run`, the checkouts released here and on the
-workers through the bridge's `runtime-control` `release-workspaces`, the
+workers through the bridge's `runtime-control` `release-workspaces`, which
+this server hears and sends to every approved `git` computer itself
+(`WorkerHub::release_workspaces`), the
 change request closed on the forge), `workstream.openChange`,
 `workstream.markReady`, `workstream.fixConflicts` and
 `workstream.unpushed.discard`/`retry`. `tests/parity_run_lifecycle.rs`
@@ -721,12 +790,18 @@ counts, expires and recovers nothing.
   context JSON byte for byte, versions keeping the key order Postgres
   returns their artifacts in), a recorded artifact, or a spec compiled here
   for a picked design (`design_artifacts.rs`, which also compiles the
-  handoff a pinned spec becomes). Collecting a grounding pack (the
-  repository inventory and screenshots taken through the worker hub) is
-  still TypeScript: a stage that would collect one asks the TypeScript API
-  over the link (`call` with `design.grounding`, `ensureDesignGrounding`
-  with its collector), which stores it on the review; a review that already
-  has a usable pack, and a stage without a collector, are handled here.
+  handoff a pinned spec becomes). A stage that needs a grounding pack
+  collects it here (`design_grounding::collect`, a port of
+  `createDesignGroundingCollector`) and stores it on the review: the primary
+  repository's merged commit read from its mirror, the component, token and
+  convention inventory read with `git ls-tree` and `git show` at that
+  commit, and a screenshot of each requested screen through the project's
+  playbook `capture` command, run in the checkout this server sees
+  (`source_path`), else in the checkout recorded on an online computer
+  (`repo_local_sources`, through `workspace.exec`), else in a checkout of
+  the base branch an online computer prepares under a checkout lease (the
+  tip read with the forge's git environment from the plugin host); with no
+  playbook command, headless Chrome on `AUTOPILOT_WORKBENCH_URL`.
 - **The design commands** run here (`design_commands.rs`):
   `design.ticket.start` (and the board's start of a design ticket),
   `design.review.start`, `design.stage.run`, `design.prototype.run`,
@@ -769,7 +844,7 @@ decides every race between the two processes:
 | Expire | `update … set status = 'expired' where active and expired returning …`; a run whose newer lease is active is left alone | This server |
 | Adopt, rebuild | renew a lease the reconnecting process still runs, or interrupt it | This server |
 | Slots | count `active` rows per runtime | This server (dispatch) |
-| Holder | read `active` rows | TypeScript |
+| Holder | read `active` rows | This server with `AUTOPILOT_PLUGIN_HOST=rust` (`WorkerHub::cancel_run`); otherwise TypeScript |
 | Git token (`/api/git`) | read the `active` row whose `git->>'token'` it is | This server (`domain/git_http.rs`) |
 
 A completion and an expiry cannot both win: the fence wants an unexpired
@@ -785,10 +860,11 @@ reconnect and re-adopt, as before.
 
 `run.cancel` and `run.message` are this server's commands. A cancellation
 sends `{ kind: "runtime-control", action: "cancel-run", runId }` on the
-stream bridge in its transaction, and the TypeScript hub tells the worker
-holding the lease to stop, whichever side holds the socket: it alone knows
-whether a steering stop asked the worker to keep its work (`interrupted`,
-in the `CommandService`'s memory).
+stream bridge in its transaction, and the hub tells the worker holding the
+lease to stop, with `keepWork` when a steering stop left its
+`run_steering_interrupts` row: the TypeScript hub, whichever side holds the
+socket, or with both switches at `rust` this server, which hears the bridge
+itself.
 
 `tests/parity_runs.rs` drives one scripted worker through both values against
 fresh databases (enrolment, approval, a leased run with its heartbeat, events
@@ -886,8 +962,8 @@ In the TypeScript API's memory, and so the reason most of it has not moved:
    their lease table in Postgres; their grant and completion move with "Runs"
    (below). Design is Rust with both switches ("A design turn's
    lifecycle"): its grant, events, completion, fence, expiry, recovery, slot
-   count, `chat.stop`, `chat.send` and every design command; what is left is
-   collecting a grounding pack and `chat.decide`'s design widgets.
+   count, `chat.stop`, `chat.send`, every design command and collecting a
+   grounding pack.
 4. **The engine's writes for that surface**: `chat.send`, `chat.stop`,
    `chat.decide`, `chat.pending.deliver`, a steering `chat.pending.update`,
    the request-key claim (`chat_requests`), per-chat serialised delivery (a
@@ -975,13 +1051,20 @@ With both switches at `rust` this server runs those turns
   `chat.stop`. Asking (`agent_threads::ask`) starts a PM's answering turn
   here; a worker's follow-up run is `workstream_messages::message_workstream`
   with the thread on the message. A thread answers from a PM
-  turn this server finishes; a worker's answer from its run is still heard
-  by the TypeScript agent threads, which also start the continuation for
-  it.
-- **Still TypeScript**, writing the same rows: the Head of Product's voice tool
-  `instruct_pm` sending to a PM, a reply's continuation after a worker answered, and the voice
-  assistant's approvals (`PlanningService.applyAction` there). An
-  invalid tool input answers with zod's issues, but a contract's nested
+  turn this server finishes, and from a worker's run when it ends
+  (`agent_threads::run_ended`, below), which starts the asking chat's next
+  turn here too.
+- **A worker's answer** (`agent_threads::listen_for_run_ends`, a port of
+  `AgentThreads.start` and `runEnded`): this server listens on both stream
+  channels for a workstream run's end, whichever process wrote it. The run a
+  question was started for (or the first run started after it was asked)
+  answers it with its last agent message, or fails it with why the run
+  ended; the asking PM's or Head of Product's next turn starts
+  (`wake_asker`), and the worker's next waiting question is handed over as a
+  follow-up run (`answerer_free`). The TypeScript agent threads stop
+  listening, and with `AUTOPILOT_STREAM=typescript` the TypeScript API sends
+  its own run ends to this server (`forwardRunEnds`).
+- An invalid tool input answers with zod's issues, but a contract's nested
   issues keep only their code, path and message (`tool_input.rs`).
 
 `tests/parity_planning_turns.rs` drives one scripted worker through a PM turn
@@ -1004,11 +1087,11 @@ changes and `SupervisorService`/`SupervisorAgent` do it.
   chat's harness choice, the request-key claim, a key already answered
   (`existing`: the turn or the `supervisor.receipt` it left), and a busy
   chat refused with 409 (the surface keeps no pending messages). Then
-  `enqueue`: a voice message first asks the TypeScript API for its fast
-  tiers over the link (`voice.answer`, `VoiceService.serverAnswer`: a
-  spoken yes or no to a pending confirmation, Jev's choice of one offered
-  action), which write the whole turn there and answer `{ turnId }`, or
-  answer `escalated` with why the agent must answer. The agent's turn is
+  `enqueue`: a voice message first goes through its fast tiers
+  (`voice_tools::answer`, over `voice_fast.rs`: a spoken yes or no to a
+  pending confirmation, Jev's choice of one offered action through
+  `jev_routing::choose_voice_intent_with_jev`), which write the whole turn
+  and answer `{ turnId }`, or say why the agent must answer. The agent's turn is
   then queued here on the composer's harness or the planning routing over
   the runtimes that offer `supervisorChat` (and `voiceChat` for voice),
   passing over accounts whose credential was refused; a voice turn records
@@ -1050,11 +1133,15 @@ changes and `SupervisorService`/`SupervisorAgent` do it.
   question (finished in `planning_turns.rs`) starts its next turn here
   directly; the `agent-wake` bridge message that asked the TypeScript API to
   is gone.
-- **Still TypeScript**: the voice fast tiers and the voice tools
-  (`POST /api/voice/tools/:key`, authorised by a turn's token whichever side
-  granted it), since their actions call TypeScript services (`startProjectTask`,
-  `run.cancel`, `approval.resolve`, `planning.applyAction`, `askPm`), and
-  `GET /api/voice/turns`.
+- **The voice tools** (`POST /api/voice/tools/:key`, `voice_tools.rs`, a
+  port of `VoiceService.tool`), authorised by a running supervisor turn's
+  token: `status`, `pending` (`voice::list_voice_pending`), `show`,
+  `instruct_pm` (`supervisor_turns::delegate`), `ask_pm`
+  (`agent_threads::ask`), `start_work` (the board's start), `stop_work`
+  (`run.cancel`) and `decide` (`approval.resolve`, or applying or
+  dismissing a PM's proposal through `planning_actions`), with the spoken
+  confirmation gate kept on the issuing turn's `data.confirmations`.
+  `GET /api/voice/turns` is answered here whatever the switches.
 
 `tests/parity_supervisor_turns.rs` drives one scripted worker through the
 TypeScript hub, the Rust hub with the TypeScript source and the Rust source,
@@ -1066,6 +1153,14 @@ stop, and an instruction routed to the PM. Its `supervisor-routes` group
 holds both chats' routes with no worker online (refusals, the sourced
 answer, a repeated key, routing to a PM, a target that does not exist, the
 stops) to the TypeScript handlers' recorded answers.
+
+`tests/parity_voice_threads.rs` holds the voice tools (every refusal, each
+tool, the confirmation gate), the fast tiers with Jev stubbed (a spoken yes
+carrying out a confirmed stop, a no declining a confirmed decision, Jev's
+choice with the request it was sent, an escalation) and `GET
+/api/voice/turns` to the TypeScript `VoiceService`'s recorded answers
+(`voice-tools`), and requires the same rows from a stopped run a PM's and
+the Head of Product's questions wait on under each control plane.
 
 `tests/parity_chat.rs` holds the reads (paging, an activity burst kept whole,
 agent-thread lines and the answering run hidden, a queued run's reason, a
@@ -1392,8 +1487,7 @@ with either switch at `typescript` these are forwarded and nothing changes):
   runs a command here when it is ported, else in the TypeScript API).
 - **Calls back into the TypeScript API** go over the hub's link as `call`
   (`CommandService.serverCall`): `command` for a command this server does not
-  run (`board_start::typescript_command`) and `design.grounding` for a design
-  stage's grounding pack. A blocked verdict asks the user for what its
+  run (`board_start::typescript_command`). A blocked verdict asks the user for what its
   blockers name here (`discovery_requests.rs`, a port of `requestForTicket`
   with the planning service's flows: the configuration request and the
   add-repository proposal). Archiving the discovery workstream after a decision is
@@ -1468,11 +1562,11 @@ operator check), and the forge credential renewal's refusals. Its
 ### What is left, in order
 
 1. **The plugin tool route**: done (above).
-2. **The forge and CI reads**: the change and CI reads are done (above).
-   The environments are done ("Environments", below). Left: the diffs Rust still
-   forwards for the forge plugin (a `forge` workstream, a linked change
-   request's own diff, `compare`). The pull-request agent tools are done
-   ("The pull-request agent tools").
+2. **The forge and CI reads**: done: the change and CI reads (above), the
+   environments ("Environments", below), the pull-request agent tools ("The
+   pull-request agent tools") and the diffs that need the forge plugin (a
+   `forge` workstream's `compare`, a linked change request's
+   `changeRequestDiff`, `domain/diffs.rs`).
 3. **Project integrations and sync** (done, above).
 4. **Built-in routes** (done, above). `project.update` is Rust with both
    switches (`project_repositories::update_project`): turning on tool
@@ -1488,8 +1582,10 @@ operator check), and the forge credential renewal's refusals. Its
    switches ("The board's starts and node turns"), and so are the node turn
    grant and Engineering's `ci.failed`. Left: the in-process TypeScript
    starts.
-7. **The worker halves** (`readPluginFiles`, `plugins.update`), when the
-   hub's link goes.
+7. **The worker halves** (done): with `rust` an installed harness
+   plugin's folder is packaged here at each reload
+   (`source::read_plugin_files`, `readPluginFiles`) and sent to every
+   approved worker (`WorkerHub::set_worker_plugins`), and with its `hello`.
 8. **Then the copy goes**: `PluginRuntime`, `isolated.ts` and the switch are
    deleted, the built-in host gets `CI_RESPONDER_POLL_MS` back, and
    `plugin-process.mjs` and `host-process.ts` move out of `apps/api` with the
@@ -1503,6 +1599,22 @@ built-in host but the Rust harness registry still reads built-in plugins only
 the worker hub) is absent in the built-in host, as in tests, so a canvas or
 discovery playbook command that runs on a worker needs the TypeScript copy
 until the hub moves.
+
+## Running without the TypeScript API
+
+`AUTOPILOT_LEGACY=off` starts this server with no TypeScript API at all: no
+child is spawned (`legacy.rs`), the three switches are `rust` whatever they
+say, and a request this server would forward is answered `501` with
+`{ ok: false, error: "<METHOD> <path> is served by the TypeScript API, …" }`
+and logged as `[server] 501 <METHOD> <path>`, so what still needs the
+TypeScript API can be listed from a run. The same goes for the requests this
+server sends it itself (`proxy::ask`, the terminals' checkout). The worker
+hub has no link (`WorkerHub::run_unlinked`): hellos are admitted at once with
+`heartbeatMs` 5000 and no workspace probe, so every computer is taken to
+share this disk; a `call` over the link fails with "the TypeScript API is not
+linked". A data directory with an unmoved WebAssembly database, or a database
+with an older build's chat tables, is refused at start ("The database",
+above). It is for finding what is left, not for running an install.
 
 ## Status
 
@@ -1518,10 +1630,10 @@ until the hub moves.
 | Workstream stages (`GET /api/workstreams/:id/stages`) | Rust only, new here (no TypeScript handler); `tests/stages.rs`. Discovery, the runs and Review, read from `project_tasks.discovery`, `runs` and `node_turns` (`domain/stages.rs`). A control plane running the TypeScript API alone (`AUTOPILOT_API=typescript`) answers 404 and the Stages tab says so |
 | Memory reads and sharing (search, detail, index state, candidates, run contexts; 7 routes) | Rust, held to recorded answers |
 | `GET /api/settings`, and saving them (`PUT`/`POST`) | Rust, held to recorded answers |
-| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `app.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `ignore`, `worker`, `assign`, `delete`, `note.capture.ack`, harness profiles (`harness.profile.create`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) configuration values (`config.value.save`, `revoke`), `workstream.unarchive`, `design.count.set`, `design.direction.decide`, the vault writes (`harness.vault.save`, `rewrap`, `rotate`, `harness.credential.save`, `project.vault.file.save`, `remove`), `initiative.edit`, `projectNote.promote`, `project.assignRepository`, `removeRepository`, `repository.linkCheckout`, `run.cancel` and `run.message`. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
+| `POST /api/commands` | Rust owns the route and runs the ported command types (`domain::commands::PORTED`): `app.settings.update`, `app.update`, `device.register`, `layout.save`, `layout.reset`, the note lifecycle (`projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`), `projectTask.skipDesign`, `ignore`, `worker`, `assign`, `delete`, the capture tray (`note.capture`, `resolve`, `retry`, `ack`), harness profiles (`harness.profile.create`, `import`, `update`, `delete`), `project.application.save`, `project.routing.save`, project MCPs (`project.mcp.save`, `remove`, `credential`, `oauth.disconnect`) configuration values (`config.value.save`, `revoke`), `workstream.unarchive`, `design.count.set`, `design.direction.decide`, the vault writes (`harness.vault.save`, `rewrap`, `rotate`, `harness.credential.save`, `project.vault.file.save`, `remove`), `initiative.edit`, `projectNote.promote`, `project.assignRepository`, `removeRepository`, `repository.linkCheckout`, `run.cancel` and `run.message`. With `AUTOPILOT_WORKER_HUB=rust` also `sandbox.install`, `harness.install` and `harness.models.refresh` (`domain::runtime_commands`), and with both switches `workstream.forkTranscript` (`domain::fork_transcript`, also the PM's `fork_workstream`); under the all-rust configuration only `workstream.verify` is still forwarded. Every other type is forwarded to the TypeScript API byte for byte, with its idempotency key |
 | Memory corrections and index rebuilds | Rust, held to recorded answers, including the chat events they write. A correction's chat row and planning hint reach open clients through the stream bridge |
-| Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`, `promote`) | Rust, held to recorded answers (promotion in `tests/parity_commands.rs`); the `notes`, `note-captures` and `board` hints reach open clients through the stream bridge. Refinement (`projectNote.refineCreate`, `refineUpdate`) is Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("Workflow dispatch"). Still TypeScript: capture, and the read model those and the MCP endpoint use |
-| Capture tray (`GET /api/note-captures`, `…/:id`; `note.capture.ack`) | Rust, held to recorded answers. Still TypeScript: capturing, routing, resolving and retrying a capture (they route in the background and broadcast each capture) |
+| Project notes (`GET /api/projects/:id/notes`, `…/notes/:noteId`; `projectNote.create`, `update`, `shape`, `archive`, `restore`, `transfer`, `promote`) | Rust, held to recorded answers (promotion in `tests/parity_commands.rs`); the `notes`, `note-captures` and `board` hints reach open clients through the stream bridge. Refinement (`projectNote.refineCreate`, `refineUpdate`) is Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("Workflow dispatch"). Capture is Rust (below). Still TypeScript: the read model the MCP endpoint uses with the TypeScript hub |
+| Capture tray (`GET /api/note-captures`, `…/:id`; `note.capture`, `note.capture.resolve`, `note.capture.retry`, `note.capture.ack`) | Rust only (`domain/note_capture.rs` over the lexical router `note_routing.rs`), held to recorded answers with the captures and notes each leaves (`tests/parity_last_commands.rs`). A capture is answered `pending` and routed in a task of its own; each change is announced as a `note-capture` pointer in its transaction, which the TypeScript stream bridge republishes whole (`publishStoredCapture`). Pending captures resume routing at boot |
 | Skipping a ticket's design gate (`projectTask.skipDesign`) | Rust, held to recorded answers; the `board` and `projects` hints reach open clients through the stream bridge |
 | The board (`GET /api/project-tasks`, `…/:id`) and the ticket commands that only write the row (`projectTask.ignore`, `worker`, `assign`, `delete`, each answering with the ticket's card) | Rust, held to recorded answers (`tests/parity_board.rs`), including the legacy design reviews a read moves into tickets first (`design_tickets::ensure_legacy_design_reviews_migrated`) and the rows a delete leaves. Delivery is the contracts' `project_task_delivery` over `plugin_runtime` and `project_integrations.published`; a ticket's worker is checked by the workstream override path of the harness resolver (`domain/harness_resolver.rs`). The `board` and `notes` hints reach open clients through the stream bridge. The TypeScript API keeps `listProjectTaskViews`/`getProjectTaskView` for the commands that answer with a ticket, planning, the MCP endpoint, voice and the run start, and its whole resolver for run starts and chat turns. `projectTask.create` and `reenableDesign` are Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("Workflow dispatch"). `update`, `reorder`, `decideDiscovery` and `chooseDiscoveryOption` are Rust with `AUTOPILOT_PLUGIN_HOST=rust` and `AUTOPILOT_WORKER_HUB=rust` ("The board's starts and node turns", `tests/parity_workflow.rs`), TypeScript otherwise. The discovery plugin's code stays a plugin: with both switches its `ticket.ready` handler runs in the built-in host, its node turn is dispatched, fenced and finished here, and its verdict comes back through `workflow.deliver` |
 | Initiatives (`initiative.edit`) | Rust (`domain/initiatives.rs`), held to recorded answers (`tests/parity_commands.rs`) with the events each change records; every piece of evidence is checked against the stored runs, pull requests, CI readings, worker reports and tickets. The `planning` hint reaches open clients through the stream bridge. The TypeScript API keeps its copy of the rules and the read model for the PM's `initiative` tool and the planning context |
@@ -1529,40 +1641,40 @@ until the hub moves.
 | Client devices (`GET /api/client-devices`, approve, reject, remove; `device.register`) | Rust, held to recorded answers, including the audit entries and the wrapped vault keys a refusal deletes. Runtimes and devices share one decision path (`domain/approvals.rs`) |
 | Usage (`GET /api/usage`) | Rust, held to recorded answers. A duration derived from a run's timestamps keeps its milliseconds (TypeScript dropped them) |
 | Runtimes (`GET /api/runtimes`, approve, reject, remove, limit) | Rust, held to recorded answers; the worker hub is told directly when this server holds the sockets, and through the stream bridge (`runtime-control`, above) for the TypeScript hub and the limit |
-| Settings › Access (`GET /api/investigations`; target reach and revoke; rules add, reach and revoke; mode) | Rust, held to recorded answers with their audit entries. A computer's `online` reads `runtimes.status`, which the hub keeps in step with its connections. Still TypeScript: the agent's investigation tool (but `status`, below) and the watches a run holds open |
+| Settings › Access (`GET /api/investigations`; target reach and revoke; rules add, reach and revoke; mode) | Rust, held to recorded answers with their audit entries. A computer's `online` reads `runtimes.status`, which the hub keeps in step with its connections. The agent's investigation tool and the watches a run holds open are Rust with `AUTOPILOT_WORKER_HUB=rust` ("The worker hub"; `tests/parity_investigations.rs`) and TypeScript otherwise, but `status`, which is Rust under both |
 | Accounts and the vault (`GET /api/accounts`, `/api/vault`, `/api/vault/settings`, `/api/vault/rotation`, `/api/projects/:id/vault`) and the vault writes (`harness.vault.save`, `rewrap`, `rotate`, `harness.credential.save`, `project.vault.file.save`, `remove`) | Rust, held to recorded answers (the writes in `tests/parity_commands.rs`, with the rows and ledger entries each leaves). A vault or credential write pushes the vault to connected workers: directly when this server holds the sockets, and through the stream bridge's `push-vault` for the TypeScript hub. The TypeScript API keeps its writers for its in-process callers |
-| Credential broker (`GET /api/broker/settings`; `POST /api/broker/vault-key`, `…/accounts`, `…/accounts/:id/reconnect`, `revoke`, `billing-evidence`) | Rust, held to recorded answers with their audit entries. A connect, reconnect or revoke pushes the vault to connected workers (directly, or through the stream bridge's `push-vault` to the TypeScript hub). `POST /api/broker/mint` is Rust too (`domain/credential_broker/mint.rs`, `tests/parity_leftovers.rs` with the vendor's endpoint stubbed): the capability against its lease, chat turn or node turn, the runtime's approval and the account generation; the cache; the vendor refresh under the durable refresh lease (`broker_refresh_leases`, one owner id per process), with the `in_flight` attempt that turns a crash into a reconnect. Still TypeScript: billing resolution for grants, and `mintUsageToken` (a runtime reading its allowance over its socket, in the hub), which keeps its copy of the refresh path; the refresh lease keeps the two processes from spending one lineage at once |
-| Harnesses (`GET /api/harnesses`; `harness.profile.create`, `update`, `delete`) | Rust, held to recorded answers. The TypeScript API keeps its own `listHarnessViews` and profile reader for planning, run pausing and choosing an account; importing a profile from a config folder (`harness.profile.import`) reads that machine's files and stays TypeScript |
+| Credential broker (`GET /api/broker/settings`; `POST /api/broker/vault-key`, `…/accounts`, `…/accounts/:id/reconnect`, `revoke`, `billing-evidence`) | Rust, held to recorded answers with their audit entries. A connect, reconnect or revoke pushes the vault to connected workers (directly, or through the stream bridge's `push-vault` to the TypeScript hub). `POST /api/broker/mint` is Rust too (`domain/credential_broker/mint.rs`, `tests/parity_leftovers.rs` with the vendor's endpoint stubbed): the capability against its lease, chat turn or node turn, the runtime's approval and the account generation; the cache; the vendor refresh under the durable refresh lease (`broker_refresh_leases`, one owner id per process), with the `in_flight` attempt that turns a crash into a reconnect. `mintUsageToken` (a worker's `broker.token`) is Rust with `AUTOPILOT_WORKER_HUB=rust` (`mint_usage_token`, over the same path). Still TypeScript: billing resolution for grants with the TypeScript hub, and `mintUsageToken` with the TypeScript hub, which keeps its copy of the refresh path; the refresh lease keeps the two processes from spending one lineage at once |
+| Harnesses (`GET /api/harnesses`; `harness.profile.create`, `import`, `update`, `delete`) | Rust, held to recorded answers (`import`, which snapshots a config folder on this machine, in `tests/parity_last_commands.rs`). The TypeScript API keeps its own `listHarnessViews` and profile reader for planning, run pausing and choosing an account. Installing a harness or OpenShell and refreshing model lists are Rust with `AUTOPILOT_WORKER_HUB=rust` ("The worker hub") |
 | Design capabilities (`GET /api/design/capabilities`) | Rust, held to recorded answers. The TypeScript API keeps `loadDesignCapabilities` for starting and running reviews |
-| Design reviews (`GET /api/design/reviews`, `…/:id`; `design.count.set`, `design.direction.decide`) | Rust, held to recorded answers (`tests/parity_design.rs`). Each read first runs the legacy design-review migration (`design_tickets::ensure_legacy_design_reviews_migrated`). The TypeScript API keeps `loadDesignReviewView` for the commands that still run there and the design chat. Design turns (grant, events, completion, expiry, slots, `chat.stop`, `chat.send`) and the commands that run stages (`design.ticket.start`, `design.review.start`, `design.stage.run`, `design.prototype.run`, `design.message.send`, `design.design.pick`, `design.gate.decide`) are Rust with both switches ("A design turn's lifecycle", `tests/parity_design_turns.rs`, `tests/parity_design_runs.rs`); TypeScript otherwise. Collecting a grounding pack is asked of the TypeScript API over the link |
+| Design reviews (`GET /api/design/reviews`, `…/:id`; `design.count.set`, `design.direction.decide`) | Rust, held to recorded answers (`tests/parity_design.rs`). Each read first runs the legacy design-review migration (`design_tickets::ensure_legacy_design_reviews_migrated`). The TypeScript API keeps `loadDesignReviewView` for the commands that still run there and the design chat. Design turns (grant, events, completion, expiry, slots, `chat.stop`, `chat.send`) and the commands that run stages (`design.ticket.start`, `design.review.start`, `design.stage.run`, `design.prototype.run`, `design.message.send`, `design.design.pick`, `design.gate.decide`) are Rust with both switches ("A design turn's lifecycle", `tests/parity_design_turns.rs`, `tests/parity_design_runs.rs`); TypeScript otherwise. With both switches the grounding pack is collected here too ("A design turn's lifecycle"; `tests/parity_grounding_verify.rs` captures one through a scripted worker under each configuration) |
 | Workstream events (`GET /api/workstreams/:id/events`) | Rust, held to recorded answers |
-| Workstream reads (`GET /api/workstreams`, `…/:id`), attachments (`GET /api/attachments/:id`) and the stored debug reads (`GET /api/debug/leases`, `…/runs/:id`, `…/projection/:id`) | Rust, held to recorded answers (`tests/parity_workstreams.rs`). The TypeScript API keeps `listWorkstreamViews`/`loadWorkstreamView` for the snapshot, planning, the supervisor and voice. `…/task-snapshot` is Rust too (`tests/parity_board.rs`); capturing a snapshot stays with the run start. Still TypeScript: the watching bar (`…/investigations/watches`, `POST /api/investigations/watches/:id/stop`): a watch is an entry in the TypeScript `Investigations` memory holding the request it sent over the worker hub and the output lines that arrived, and stopping one asks the hub to stop that request, so the watches move with the investigation tool and the requests that wait on a worker. `GET /api/debug/memory` (the TypeScript process's Node heap and its event-bus listeners) was removed: nothing read it, and it described only the child process |
+| Workstream reads (`GET /api/workstreams`, `…/:id`), attachments (`GET /api/attachments/:id`) and the stored debug reads (`GET /api/debug/leases`, `…/runs/:id`, `…/projection/:id`) | Rust, held to recorded answers (`tests/parity_workstreams.rs`). The TypeScript API keeps `listWorkstreamViews`/`loadWorkstreamView` for the snapshot, planning, the supervisor and voice. `…/task-snapshot` is Rust too (`tests/parity_board.rs`); capturing a snapshot stays with the run start. The watching bar (`…/investigations/watches`, `POST /api/investigations/watches/:id/stop`) is Rust with `AUTOPILOT_WORKER_HUB=rust` and forwarded otherwise: a watch is an entry in the memory of whichever process holds the workers' sockets, with the request it sent and the output lines that arrived ("The worker hub"). `GET /api/debug/memory` (the TypeScript process's Node heap and its event-bus listeners) was removed: nothing read it, and it described only the child process |
 | Importing from Conductor (`GET /api/import/conductor`, `project.importConductor`, `project.syncConductor`, and the sync at start) | Rust only (`domain/conductor.rs`, `routes/conductor.rs`). Conductor's SQLite catalog is read with `rusqlite` (bundled SQLite), read-only and with `immutable=1` when its journal cannot be shared; the columns are discovered as before. The sync that adopts each open workspace with its history, chat and images (`store::append_workstream_at`, which keeps each message's time, and the attachments module) runs when this server starts, after the TypeScript API applied the schema; the TypeScript API no longer runs it. `tests/parity_conductor.rs` builds a catalog with the columns the reader looks for and holds the status, both commands, their refusals and skips, and the sync at a restart to the TypeScript answers, with the rows each leaves |
 | Appending workstream events with their projection (`domain::store::append_workstream`, `domain/projector.rs`) | Rust, under the same advisory lock as the TypeScript `EventStore`; `tests/parity_workstream_events.rs` holds every projected row to what TypeScript folds from the same events. The rows and the refreshed workstream reach open clients through the stream bridge. The TypeScript API keeps its projector for its own appends and the rebuild at boot |
 | Restoring an archived workstream (`POST /api/workstreams/:id/unarchive`, `workstream.unarchive`) | Rust, held to recorded answers with the event and projection it leaves. Archiving stays TypeScript: it cancels the runs (the worker hub), releases the checkouts and closes the change request on the forge |
 | Project applications, routing and tab order (`project.application.save`, `project.routing.save`, `project.reorder`), moving, removing and locating a repository (`project.assignRepository`, `removeRepository`, `repository.linkCheckout`) | Rust, held to recorded answers (the repository commands in `tests/parity_commands.rs`); the `projects` hint reaches open clients through the stream bridge. `project.create` and `addRepository` are Rust with `AUTOPILOT_PLUGIN_HOST=rust` (`tests/parity_start.rs`). `project.update` is Rust with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` (turning on tool auto-approval releases the waiting tool calls; `tests/parity_last_paths.rs`), TypeScript otherwise. `project.integration.save`, `delete` and `sync`: Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("The plugin host"), TypeScript with `typescript` |
 | Projects (`GET /api/projects`, `GET /api/projects/:id`, `GET /api/projects/:id/integrations`) | Rust, held to recorded answers (`tests/parity_projects.rs`). Forges and trackers come from `plugin_runtime`, each connection's view from `project_integrations.published`. The TypeScript API keeps `listProjectViews` for the commands that answer with a project, planning, the MCP endpoint and the snapshot. `GET /api/providers` and `GET /api/forges/repository-owners`, which probe each forge's credentials over the network: Rust through the plugin host with `AUTOPILOT_PLUGIN_HOST=rust`, held to recorded answers (`tests/parity_plugins.rs`); TypeScript with `typescript` |
 | The snapshot (`GET /api/snapshot`) and the workspace (`GET /api/workspace`) | Rust, held to recorded answers (`tests/parity_reads.rs`). Each plugin's server status and what it provides come from `plugin_runtime` (`PluginsInEffect.plugins`). The TypeScript API keeps `loadSnapshot` for opening `/api/stream` with `AUTOPILOT_STREAM=typescript` |
-| `GET /api/version`, `GET /api/updates`, `app.update` | Rust (`domain/app_update.rs`), held to recorded answers against a throwaway checkout and its remote (`tests/parity_leftovers.rs`). The version is this process's: the commit of the checkout it runs in (its working directory) when it started, else `AUTOPILOT_COMMIT` (the image's, read at run time or compiled in), its branch and start time. An update pulls `origin/main` into that checkout, runs `pnpm install` when the lockfile changed and writes `DATA_DIR/restart.request`, on which `scripts/dev.mjs` rebuilds and restarts the server; the update poll applies it itself when automatic updates are on and no run is active. The TypeScript API keeps `countActiveRuns`/`activeRunRefusal` for the app-bundle route and its own start commit for design grounding |
+| `GET /api/version`, `GET /api/updates`, `app.update` | Rust (`domain/app_update.rs`), held to recorded answers against a throwaway checkout and its remote (`tests/parity_leftovers.rs`). The version is this process's: the commit of the checkout it runs in (its working directory) when it started, else `AUTOPILOT_COMMIT` (the image's, read at run time or compiled in), its branch and start time. An update pulls `origin/main` into that checkout, runs `pnpm install` when the lockfile changed and writes `DATA_DIR/restart.request`, on which `scripts/dev.mjs` rebuilds and restarts the server; the update poll applies it itself when automatic updates are on and no run is active. The TypeScript API keeps `countActiveRuns`/`activeRunRefusal` for the app-bundle route and its own start commit for design grounding with the TypeScript plugin host; with `rust` a grounding pack compares its commit with this process's |
 | Chat pages (`GET /api/chat/:surface/:id`), `GET /api/planning/conversations/:id`, `chat.harness.select`, `chat.pending.update`, `chat.pending.remove` | Rust for every page and the three commands (but a steering update), held to recorded answers with their `/api/stream` hints and the delegations a planning read supersedes (`tests/parity_chat.rs`; "The chat engine", above). Still TypeScript: `chat.send`, `stop`, `decide`, `pending.deliver` (they start or stop turns), and the other planning routes (breakouts, refinement sessions, actions, messages: they start turns or apply actions) |
 | Environment access grants (`GET /api/access-grants`, `GET /api/access-inventory`, revoke, `POST /api/access-grants/:id/credential`, `…/steps/:stepId/complete`) | Rust, held to recorded answers with their audit entries; finishing setup closes the run's "Verify setup" approvals and appends `approval.resolved` with the projection. The agent's access tools are Rust too (below). With both switches the verify step and the identity and write decisions are Rust too (`approval.resolve`, "Resolving approvals"). Still TypeScript: the per-project inventory the run context snapshot reads |
 | Project MCPs and configuration values (`GET /api/projects/:id/mcps`; `project.mcp.save`, `remove`, `credential`, `oauth.start`, `oauth.disconnect`; `GET /api/mcp-oauth/callback`; `config.value.save`, `revoke`) | Rust, held to recorded answers with what each leaves in the credential store, the request ledger and the PM conversation. The `projects` hint and the `config.updated` chat row reach open clients through the stream bridge; a saved value also sends `ticket-access`, on which the planning service starts the tickets it unblocked. The OAuth sign-in (`domain/mcp_oauth.rs`: discovery, dynamic registration, PKCE, the callback's code exchange) is held to answers recorded against a stub authorization server, with every request it received (`tests/parity_integrations.rs`, `mcp-oauth`). Still TypeScript: renewing an OAuth server's tokens (for a run start and the renewal poll), what a run is leased, and the PM's `save_mcp` proposal and configuration requests |
 | Announcing writes to `/api/stream` | The stream bridge ("Announcing writes", above) |
 | `/api/stream` | Rust with `AUTOPILOT_STREAM=rust`, TypeScript with `typescript` (the default); `tests/parity_stream.rs` holds both to the same frames ("The stream", above) |
-| Agent tools (`POST /api/agent/tools/*`: `memory-candidate` and `memory`, `status`, `playbook`, `repo-switch`, `attach-image`/`image`/`screenshot`, `access/propose`, `read`, `write` and `write/:id/status`, `authorize`, `complete`, `discovery`, `discovery/status`, `investigate/status`, and the image names of `POST /api/agent/tools`) | Rust, held to recorded answers (`tests/parity_agent_tools.rs`; recording discovery in `tests/parity_discovery.rs`, with every refusal and the record, approval and events each shape leaves) with the rows and events each leaves, including the token refusals (missing, unknown, expired, a finished run's, a tool the lease was not granted). The run token is checked against its `leases` row (`domain::agent_tools::active_run_for_token`, as `activeRunForToken`); workstream events go through `store::append_workstream` and a recorded playbook entry sends the `projects` hint. Recording discovery reads its schema, rules and wording from the contracts (`discovery::check_discovery_record`, `recorded_discovery`, `discovery_request`; `fixtures/discovery.json` holds both languages to the same answers); its access request or choice is answered through `approval.resolve` (Rust with both switches). The pull-request tools (`open-change`, `open-pull-request`, `open-pr`, `pr` and those names on `POST /api/agent/tools`) are Rust with `AUTOPILOT_PLUGIN_HOST=rust` (`tests/parity_run_hub_rest.rs`, "The pull-request agent tools") and forwarded otherwise. The server owns the paths and forwards what stays TypeScript: `desktop/:op` with `AUTOPILOT_WORKER_HUB=typescript` (the run's VM through the TypeScript hub; with `rust` it is answered here, "The worker hub" above), every other investigation operation (targets read the hub's live connections; the rest run on a worker or hold watches in memory) |
-| Supervisor (`GET /api/supervisor`) | Rust (`domain/supervisor.rs`), held to recorded answers (`tests/parity_chat.rs`). Sending to and stopping the Head of Product and the voice agent (`POST /api/supervisor/messages`, `…/stop`, `POST /api/voice/messages`, `…/stop`) are Rust with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`, with their turns ("Supervisor and voice turns in Rust", `tests/parity_supervisor_turns.rs`), forwarded otherwise. Still TypeScript: the voice fast tiers (asked over the link), the voice tools and `GET /api/voice/turns` |
+| Agent tools (`POST /api/agent/tools/*`: `memory-candidate` and `memory`, `status`, `playbook`, `repo-switch`, `attach-image`/`image`/`screenshot`, `access/propose`, `read`, `write` and `write/:id/status`, `authorize`, `complete`, `discovery`, `discovery/status`, `investigate/status`, and the image names of `POST /api/agent/tools`) | Rust, held to recorded answers (`tests/parity_agent_tools.rs`; recording discovery in `tests/parity_discovery.rs`, with every refusal and the record, approval and events each shape leaves) with the rows and events each leaves, including the token refusals (missing, unknown, expired, a finished run's, a tool the lease was not granted). The run token is checked against its `leases` row (`domain::agent_tools::active_run_for_token`, as `activeRunForToken`); workstream events go through `store::append_workstream` and a recorded playbook entry sends the `projects` hint. Recording discovery reads its schema, rules and wording from the contracts (`discovery::check_discovery_record`, `recorded_discovery`, `discovery_request`; `fixtures/discovery.json` holds both languages to the same answers); its access request or choice is answered through `approval.resolve` (Rust with both switches). The pull-request tools (`open-change`, `open-pull-request`, `open-pr`, `pr` and those names on `POST /api/agent/tools`) are Rust with `AUTOPILOT_PLUGIN_HOST=rust` (`tests/parity_run_hub_rest.rs`, "The pull-request agent tools") and forwarded otherwise. The server owns the paths and forwards, with `AUTOPILOT_WORKER_HUB=typescript`, `desktop/:op` (the run's VM through the TypeScript hub) and every investigation operation but `status` (targets read the hub's live connections; the rest run on a worker or hold watches in memory); with `rust` both are answered here ("The worker hub" above, `tests/parity_investigations.rs`) |
+| Supervisor (`GET /api/supervisor`) | Rust (`domain/supervisor.rs`), held to recorded answers (`tests/parity_chat.rs`). Sending to and stopping the Head of Product and the voice agent (`POST /api/supervisor/messages`, `…/stop`, `POST /api/voice/messages`, `…/stop`) are Rust with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`, with their turns ("Supervisor and voice turns in Rust", `tests/parity_supervisor_turns.rs`), forwarded otherwise. The voice fast tiers and the voice tools are Rust with both switches too, and `GET /api/voice/turns` always (`tests/parity_voice_threads.rs`) |
 | The PM's tools (`POST /api/planning/tools`), the planning action, refinement and breakout routes, their `messages`/`stop` aliases and `chat.decide` | Rust with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` ("Planning, breakout and canvas turns in Rust"), TypeScript otherwise; held to recorded answers with the rows and chat events each leaves (`tests/parity_planning_tools.rs`) |
 | Installing, enabling and running plugins (`plugin.install`, `enable`, `disable`, `uninstall`; reloads; `plugin_runtime`, the tool library and the integrations' views) | Rust with `AUTOPILOT_PLUGIN_HOST=rust` ("The plugin host"), held to recorded answers under both values (`tests/parity_plugins.rs`); TypeScript with `typescript` (the default). Plugin code stays TypeScript, in plugin processes |
 | Worker connections (`/api/worker`: hello, device identity and approval, a second process under one id, `hello.ok` with the vault, `plugins.update`, vault pushes, closing a rejected or removed runtime, `runtimes.status`) | Rust with `AUTOPILOT_WORKER_HUB=rust`, TypeScript with `typescript` (the default); `tests/parity_runs.rs` holds both to the same frames and rows ("The worker hub", above) |
 | The workstream lease table | In Postgres for both processes (`leases`; "The lease table", above). With `rust` this server fences and renews lease messages, answers heartbeats, expires, adopts and rebuilds at boot (`domain/lease_fence.rs`, `domain/run_checkpoint.rs`); `tests/parity_runs.rs` holds both hubs to the same frames and rows through renewal, a forged and a stale fence, expiry and re-grant, and a restart, and races a completion against an expiry |
-| `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run` and the TypeScript hub (steering's `keepWork` is its in-memory state). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
+| `run.cancel`, `run.message` | Rust, held to recorded answers with the events and run rows they leave (`tests/parity_run_commands.rs`). The cancellation reaches the worker through the stream bridge's `cancel-run`: the TypeScript hub relays it, or with `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` this server's hub sends it (`keepWork` from `run_steering_interrupts`; `tests/parity_hub_link.rs`). The TypeScript cases stay for in-process callers (archiving, the chat engine) |
 | Dispatch (free slots, fairness across sources, which queued workstream run) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/dispatch.rs`, "Dispatch" above), TypeScript with `typescript`; `tests/parity_runs.rs` holds both to the same frames and rows. The grant is still built by the TypeScript hub, which the dispatcher asks over the link |
-| Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, `workstream.integrate`, the agent tool routes still TypeScript (above), the reviewer's Verify step (`workstream.verify`), watches | With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` a workstream run's grant, events and completion are Rust, and so are `workstream.archive`, `openChange`, `markReady`, `fixConflicts`, `unpushed.discard`/`retry`, `approval.resolve`, `workstream.integrate` with the change-request poller, and the pull-request agent tools (`tests/parity_run_hub_rest.rs`) ("A workstream run's lifecycle with the plugin host"; a ticket's restart and the chat's next message are still asked of the TypeScript API). Otherwise still TypeScript, behind the link. The other turn sources and the requests that wait for a worker stay TypeScript. `workstream.verify` asks a worker to run the step through the TypeScript hub (`workspace.exec`) and seals the forge credential with plugin code; what it is doing and its checkout leases are rows (below). Watches are state of the TypeScript process (in-memory activity) |
+| Runs: building a grant, the turn sources, a run's events and completion, requests that wait for a worker's answer; `workstream.archive`, `approval.resolve`, `workstream.integrate`, the agent tool routes still TypeScript (above), watches | With `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` a workstream run's grant, events and completion are Rust, and so are `workstream.archive`, `openChange`, `markReady`, `fixConflicts`, `unpushed.discard`/`retry`, `approval.resolve`, `workstream.integrate` with the change-request poller, and the pull-request agent tools (`tests/parity_run_hub_rest.rs`) ("A workstream run's lifecycle with the plugin host"; a ticket's restart and the chat's next message are still asked of the TypeScript API). Otherwise still TypeScript, behind the link. The other turn sources and the requests that wait for a worker stay TypeScript. The reviewer's Verify step (`workstream.verify`) is Rust with both switches too (`domain/workstream_verify.rs`, `domain/checkout_provisioning.rs`, the port of the local checkout provisioner): the computer that has the checkout, else one that prepares it from the branch under a checkout lease, the step run through `workspace.exec` on this server's hub, the forge credential of a forge branch sealed by the plugin host, and a capture kept on the latest run (`tests/parity_grounding_verify.rs`); otherwise the TypeScript command runs it. Investigation commands and watches are this server's with `AUTOPILOT_WORKER_HUB=rust` ("The worker hub") |
 | Verify steps and step runs (`GET /api/workstreams/:id/verify-steps`, `POST …/verify-steps/:step/run`, `GET`/`DELETE /api/step-runs/:id`) | Rust only (`routes/verify.rs`, `domain/verify_steps.rs`, `domain/step_runs.rs`), held to answers recorded from the TypeScript handlers (`tests/parity_verify_desktop.rs`: the steps and their refusals, and live runs of a failing, a passing, a stopped and an unstartable step with their output paged by `after`). A step run is a process group this server starts in the checkout and keeps in its memory, its output counted in UTF-16 units as before; the server stops them when it stops |
-| Verify activity (`GET /api/workstreams/:id/verify-status`) and checkout leases | Rust reads, TypeScript writes: `workstream.verify` keeps what it is doing in `verify_activity` and its checkout leases in `checkout_leases` (`checkout-provisioning.ts`), and the TypeScript API clears both when it starts, since a step in flight ends with that process. This server answers `verify-status` from the row and authorizes a checkout lease's token on `/api/git` (`domain/checkout_provisioning.rs`). `tests/parity_verify_desktop.rs` reads the activity while a scripted worker runs a Verify step, under both hub values |
-| Virtual desktops (the kept desktop's viewer: `GET /api/workstreams/:id/desktop`, `…/frame`, `POST …/resume`, `…/suspend`, `…/input`; `POST /api/agent/tools/desktop/:op`) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/virtual_desktop.rs`, `routes/desktop.rs`; "The worker hub" above), TypeScript with `typescript`, since the relay needs the socket. `tests/parity_verify_desktop.rs` has a scripted worker answer state, resume, input, frames, a refused suspend, the agent's screenshot, command and click, the refusals, a kind the worker does not run, a desktop turned off, and a disconnect while asked, and requires the same answers and worker frames under both values. The run brief (`desktopPrompt`) is built with the Rust grant; with both switches a finished workstream's `desktops.release` is sent by this server (`WorkerHub::release_desktops`) when it archives or integrates it. A computer that was away gets it on its workspace probe, which the TypeScript hub still decides |
-| Git's smart HTTP (`/api/git/<repoId>.git/info/refs`, `git-upload-pack`, `git-receive-pack`) | Rust for a workstream lease's token (`domain/git_http.rs`, `routes/git.rs`): the token must be the active, unexpired `leases` row's for that repository, as in `authorizeGit`, and `git http-backend` runs with the same environment, hidden refs and pre-receive hook (`GIT_PRE_RECEIVE_HOOK`, from the contracts), its input and output streamed. A push only moves the lease's ref; the completion reads it. A Verify step's checkout lease token is served here too: the lease is its `checkout_leases` row (`domain/checkout_provisioning.rs`, as `CheckoutLeases.authorizeGit`), fetch only (a push is refused with 403). Any other token is forwarded and the TypeScript endpoint answers 401; it also serves everything when this git has no `http-backend`. `tests/parity_git.rs` clones, fetches and pushes through both with a valid, unknown, expired, completed and other repository's token, and compares outcomes, refs and lease rows |
-| Diffs (`GET /api/workstreams/:id/diff`, `GET /api/runs/:id/diff`) | Rust (`domain/diffs.rs`, over `domain/repo_manager.rs`), including the mirror writes a read makes first (cloning, the config rewrite, fetching the branch from a local source or the remote, fetching the base), under the mirror lock ("Mirror writes"); held to recorded answers under both hubs (`tests/parity_git.rs`). Forwarded to the TypeScript handler, which stays, when the answer needs the forge plugin (a `forge` workstream, a linked change request's own diff), or a fetch from a forge's remote with the `typescript` hub (no link to lend the credential) |
+| Verify activity (`GET /api/workstreams/:id/verify-status`) and checkout leases | `workstream.verify` keeps what it is doing in `verify_activity` and its checkout leases in `checkout_leases`, written by whichever side runs the step (this server with both switches, which then clears both when it starts; the TypeScript API otherwise, clearing them at its own start), since a step in flight ends with that process. A disconnected computer's checkout leases end with it. This server answers `verify-status` from the row and authorizes a checkout lease's token on `/api/git` (`domain/checkout_provisioning.rs`). `tests/parity_verify_desktop.rs` reads the activity while a scripted worker runs a Verify step, under both hub values |
+| Virtual desktops (the kept desktop's viewer: `GET /api/workstreams/:id/desktop`, `…/frame`, `POST …/resume`, `…/suspend`, `…/input`; `POST /api/agent/tools/desktop/:op`) | Rust with `AUTOPILOT_WORKER_HUB=rust` (`domain/virtual_desktop.rs`, `routes/desktop.rs`; "The worker hub" above), TypeScript with `typescript`, since the relay needs the socket. `tests/parity_verify_desktop.rs` has a scripted worker answer state, resume, input, frames, a refused suspend, the agent's screenshot, command and click, the refusals, a kind the worker does not run, a desktop turned off, and a disconnect while asked, and requires the same answers and worker frames under both values. The run brief (`desktopPrompt`) is built with the Rust grant; with both switches a finished workstream's `desktops.release` is sent by this server (`WorkerHub::release_desktops`) when it archives or integrates it. A computer that was away gets it on its workspace probe, which this server decides with the Rust hub |
+| Git's smart HTTP (`/api/git/<repoId>.git/info/refs`, `git-upload-pack`, `git-receive-pack`) | Rust for a workstream lease's token (`domain/git_http.rs`, `routes/git.rs`): the token must be the active, unexpired `leases` row's for that repository, as in `authorizeGit`, and `git http-backend` runs with the same environment, hidden refs and pre-receive hook (`GIT_PRE_RECEIVE_HOOK`, from the contracts), its input and output streamed. A push only moves the lease's ref; the completion reads it. A Verify step's checkout lease token is served here too: the lease is its `checkout_leases` row (`domain/checkout_provisioning.rs`, as `CheckoutLeases.authorizeGit`), fetch only (a push is refused with 403). Any other token is refused with 401, as the TypeScript endpoint did, and without an `http-backend` the route answers 404 as one that does not exist, so nothing is forwarded. `tests/parity_git.rs` clones, fetches and pushes through both with a valid, unknown, expired, completed and other repository's token, and compares outcomes, refs and lease rows |
+| Diffs (`GET /api/workstreams/:id/diff`, `GET /api/runs/:id/diff`) | Rust (`domain/diffs.rs`, over `domain/repo_manager.rs`), including the mirror writes a read makes first (cloning, the config rewrite, fetching the branch from a local source or the remote, fetching the base), under the mirror lock ("Mirror writes"); held to recorded answers under both hubs (`tests/parity_git.rs`). What needs the forge plugin (a `forge` workstream's comparison, a linked change request's own diff) is read through the plugin host's `forge.call` with `AUTOPILOT_PLUGIN_HOST=rust`, and forwarded to the TypeScript handler otherwise, as is a fetch from a forge's remote with the `typescript` hub (no link to lend the credential) |
 | Terminals (`GET`/`POST /api/workstreams/:id/terminals`, `GET`/`POST /api/repositories/:id/terminals`, `GET /api/terminals/:id/output`, `POST …/input`, `POST …/resize`, `DELETE /api/terminals/:id`) | Rust only (`domain/terminals.rs`, `routes/terminals.rs`): every shell lives in this process, a login `$SHELL -l` in its own session on a pty from `openpty`, with the same environment, sizes, names, 200,000-character replay, output stream, exit codes and hang-up on close and at shutdown. Opening one first asks the TypeScript API, on its loopback port and with the caller's credentials, to prepare the checkout (`POST /api/internal/checkouts/workstreams/:id`, `…/repositories/:id`, answering `{ cwd }`): that writes the mirror, which the TypeScript `RepoManager` serialises and fetches with the forge plugin's credentials. This server never forwards `/api/internal/…`. Terminals were never announced on `/api/stream` and never ran on a worker. `tests/parity_terminals.rs` holds the answers and what a real shell does (typed input, sizes, cwd, environment, UTF-8, resizes, the replay cap, exit, close, shutdown) to what the TypeScript handlers did. Differences: a shell that cannot be started reports `[terminal error: …]` and exits with a null code (the Python helper printed a traceback and exited 1), and the shell no longer inherits the TypeScript child's own variables (its private `PORT`, `DATABASE_URL`, the hub link secret) |
 | A change request's state, CI (`GET /api/workstreams/:id/change`, `…/ci`, `…/ci/runs/:runId`, `PUT …/ci-source`, `GET /api/projects/:id/ci`) | Rust through the plugin host with `AUTOPILOT_PLUGIN_HOST=rust` (`routes/forge.rs`; "The plugin host"), held to answers recorded from the TypeScript handlers with the `change.observed`/`ci.observed` events and the readings they leave (`tests/parity_forge.rs`); TypeScript with `typescript`, whose handlers stay for it. The change-request poller is Rust with the hub too ("Integrating a workstream"); the CI watch stays TypeScript |
 | The plugin tool route (`POST /api/agent/tools/call/:key`) | Rust with `AUTOPILOT_PLUGIN_HOST=rust` (`routes/plugin_tools.rs`), held to recorded answers (`tests/parity_forge.rs`); TypeScript with `typescript` |
@@ -1587,6 +1699,7 @@ Known gaps:
 | `AUTOPILOT_REPO_ROOT` | The checkout holding `apps/api` (default: found from the working directory or the binary). |
 | `AUTOPILOT_LEGACY_API_PORT` | A fixed port for the TypeScript API (default: a free one). |
 | `AUTOPILOT_LEGACY_API_URL` | Use a TypeScript API that is already running instead of starting one. |
+| `AUTOPILOT_LEGACY` | `on` (default) or `off`: with `off` no TypeScript API runs at all ("Running without the TypeScript API"). |
 | `AUTOPILOT_WORKER_HUB` | `typescript` (default) or `rust`: who holds the workers' sockets ("The worker hub"). |
 | `AUTOPILOT_STREAM` | `typescript` (default) or `rust`: who serves `/api/stream` ("The stream"). |
 | `AUTOPILOT_PLUGIN_HOST` | `typescript` (default) or `rust`: who runs the plugins ("The plugin host"). |

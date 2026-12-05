@@ -23,7 +23,7 @@ import { rebuildAllWorkstreams } from "./domain/projector";
 import { reconcileEndedRuns } from "./domain/run-reconcile";
 import { baselineRunStatuses, baselineWorkstreamState } from "./domain/state-baseline";
 import { EventStore } from "./domain/store";
-import { forwardToStream, listenForBridgedMessages, useServerTicketAccess } from "./domain/stream-bridge";
+import { forwardRunEnds, forwardToStream, listenForBridgedMessages, useServerTicketAccess } from "./domain/stream-bridge";
 import { WorkerHub } from "./domain/worker-hub";
 import { registerRoutes } from "./routes";
 import { renewMcpOAuthTokens } from "./domain/mcp-oauth";
@@ -150,13 +150,18 @@ async function main() {
     hub.useServerSupervisorTurns();
     chat.useServerSurfaces([...PLANNING_SURFACES, "workstream"]);
     useServerTicketAccess();
+    // The server answers agent threads as runs end; it hears this API's run ends through Postgres.
+    planning.threads.stop();
+    if (databaseUrl && process.env.AUTOPILOT_STREAM !== "rust") store.forwardTo(forwardRunEnds(db));
   }
   const recovered = await hub.recover("the platform restarted while this run was in flight");
   if (recovered.workstream) console.log(`[api] marked ${recovered.workstream} in-flight run(s) for recovery after a restart`);
   await db.rows(`update runtimes set status = 'offline'`);
-  // A Verify step in flight ended with the process that ran it.
-  await hub.checkoutLeases.clear();
-  await commands.verifyActivity.clear();
+  // A Verify step in flight ended with the process that ran it; with both Rust switches that is the server, which clears them at its own start.
+  if (!(hubLinkToken && process.env.AUTOPILOT_PLUGIN_HOST === "rust")) {
+    await hub.checkoutLeases.clear();
+    await commands.verifyActivity.clear();
+  }
 
   stage("seed");
   await ensureSeed(db, repos, DATA_DIR);
@@ -229,7 +234,6 @@ async function main() {
   registerPlanningRoutes(app, planning, chat);
   registerSupervisorRoutes(app, supervisor, chat);
   const voice = new VoiceService(db, store, supervisor, commands, planning, () => chat, apiBaseUrl);
-  commands.attachServerCall("voice.answer", (params) => voice.serverAnswer(params));
   registerVoiceRoutes(app, voice);
   if (gitBackend) registerGitRoutes(app, gitBackend);
   // External agents authenticate with a per-client token and act only through

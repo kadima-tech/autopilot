@@ -4,6 +4,8 @@
 //! route for is forwarded (see `proxy`) to the TypeScript API, which it starts
 //! on a private loopback port with the shared database's URL and restarts if
 //! it dies. When the last route has moved, this module and `apps/api` go.
+//! With `AUTOPILOT_LEGACY=off` nothing is started and every forward is
+//! refused (`Legacy::is_off`).
 
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -34,6 +36,7 @@ pub struct Legacy {
     child_pid: AtomicI32,
     stopping: AtomicBool,
     exited: Notify,
+    off: bool,
 }
 
 /// A free loopback port other than `taken`: the server's own port is chosen
@@ -91,7 +94,13 @@ impl Legacy {
             child_pid: AtomicI32::new(0),
             stopping: AtomicBool::new(false),
             exited: Notify::new(),
+            off: false,
         }
+    }
+
+    /// No TypeScript API is running (`AUTOPILOT_LEGACY=off`).
+    pub fn is_off(&self) -> bool {
+        self.off
     }
 
     /// Start (or attach to) the TypeScript API and wait until it answers.
@@ -100,6 +109,9 @@ impl Legacy {
     /// `plugin_link` is where its copy of the plugin runtime reaches the
     /// installed plugins' processes this server runs (`AUTOPILOT_PLUGIN_HOST=rust`).
     pub async fn start(config: &Config, database_url: &str, hub_link: Option<&str>, plugin_link: Option<&PluginLink>) -> Result<Arc<Legacy>> {
+        if config.legacy_off {
+            return Ok(Arc::new(Legacy { off: true, ..Legacy::new(0) }));
+        }
         let port = match &config.legacy {
             LegacyConfig::External { url } => {
                 let authority = url.trim_start_matches("http://").to_string();
@@ -240,6 +252,7 @@ mod tests {
             worker_hub: WorkerHubMode::TypeScript,
             stream: StreamMode::TypeScript,
             plugin_host: PluginHostMode::TypeScript,
+            legacy_off: false,
         };
         let command = typescript_command(&config, "maintenance.ts").unwrap();
         let args: Vec<String> = command.as_std().get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();

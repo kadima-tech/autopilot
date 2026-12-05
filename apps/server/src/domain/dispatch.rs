@@ -10,9 +10,10 @@
 //! running design turns when they are granted here, and the turns the
 //! TypeScript sources hold in memory, which the TypeScript hub reports at the
 //! start of every pass (`dispatch-state`). See "Dispatch" in `docs/server.md`.
-//! With the plugin host Rust too, node turns are counted from `node_turns`
-//! and chosen here, and the TypeScript hub only builds the chosen turn's
-//! grant; planning and supervisor turns are leased and counted here.
+//! With the plugin host Rust too every source is granted and counted here
+//! (node turns from `node_turns`, planning and supervisor turns from their
+//! rows), in this module's own order (`SOURCES`), over the workspace mode the
+//! hub keeps per connection, so nothing is asked of the TypeScript hub.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +37,9 @@ pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
 const NODE: &str = "node";
 const PLANNING: &str = "planning";
+/// The turn sources in the order `claimFairly` takes them, as the TypeScript
+/// hub lists them; with the run lifecycle here every one is granted here.
+pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
 /// The runs `WorkstreamTurnSource.claimNext` considers, oldest first.
 const CANDIDATES: &str = "select r.id, r.workstream_id, r.adapter
@@ -67,25 +71,26 @@ struct Fleet {
 
 /// Every connection that takes leases, with what it holds, and the fleet's workspace modes.
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
-    let reported = hub.ask(json!({ "type": "dispatch-state" })).await?;
-    let held: HashMap<String, (u64, String, i64)> = reported["runtimes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|state| {
-            let runtime = state["runtimeId"].as_str()?.to_string();
-            let mode = state["mode"].as_str().unwrap_or_default().to_string();
-            Some((runtime, (state["conn"].as_u64()?, mode, state["turns"].as_i64().unwrap_or(0))))
-        })
-        .collect();
-    let connections: Vec<(u64, String, Option<String>, String, i64)> = hub
-        .leasing_connections()
-        .into_iter()
-        .filter_map(|(conn, runtime_id, incarnation)| {
-            let (held_conn, mode, turns) = held.get(&runtime_id)?;
-            (*held_conn == conn && (mode == "shared" || mode == "git")).then(|| (conn, runtime_id, incarnation, mode.clone(), *turns))
-        })
-        .collect();
+    let connections: Vec<(u64, String, Option<String>, bool, i64)> = if hub.run_context().is_some() {
+        // Every turn is counted from its rows here; the hub decided each connection's workspace mode.
+        hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect()
+    } else {
+        let reported = hub.ask(json!({ "type": "dispatch-state" })).await?;
+        let held: HashMap<String, (u64, i64)> = reported["runtimes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|state| Some((state["runtimeId"].as_str()?.to_string(), (state["conn"].as_u64()?, state["turns"].as_i64().unwrap_or(0)))))
+            .collect();
+        hub
+            .leasing_connections()
+            .into_iter()
+            .filter_map(|(conn, runtime_id, incarnation, git)| {
+                let (held_conn, turns) = held.get(&runtime_id)?;
+                (*held_conn == conn).then_some((conn, runtime_id, incarnation, git, *turns))
+            })
+            .collect()
+    };
     if connections.is_empty() {
         return Ok((Vec::new(), Fleet { forge: false, mirror: false }));
     }
@@ -117,7 +122,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
 
     let slots: Vec<Slot> = connections
         .into_iter()
-        .map(|(conn, runtime_id, incarnation, mode, turns)| {
+        .map(|(conn, runtime_id, incarnation, git, turns)| {
             let (setting, reported) = runtimes.get(&runtime_id).cloned().unwrap_or((None, Value::Null));
             let capabilities = crate::db::stored_json(&reported);
             let offered = offered_capabilities(&capabilities);
@@ -129,7 +134,7 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
                     + nodes.get(&runtime_id).copied().unwrap_or(0),
                 adapters: offered.get("adapters").and_then(Value::as_array).cloned().unwrap_or_default(),
                 forge_workspace: capabilities.get("forgeWorkspace") == Some(&Value::Bool(true)),
-                git: mode == "git",
+                git,
                 conn,
                 runtime_id,
                 incarnation,
@@ -216,7 +221,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
 /// that grants wins and the next claim starts after it. A source that fails
 /// is skipped for this claim.
 async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Value> {
-    let sources = hub.sources();
+    let sources = if hub.run_context().is_some() { SOURCES.iter().map(|source| source.to_string()).collect() } else { hub.sources() };
     let cursor = hub.cursor();
     for offset in 0..sources.len() {
         let index = (cursor + offset) % sources.len();

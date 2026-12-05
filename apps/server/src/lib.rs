@@ -44,6 +44,7 @@ pub fn app(state: AppState) -> Router {
         .merge(routes::plugin_link())
         .fallback(proxy::forward)
         .method_not_allowed_fallback(proxy::forward)
+        .layer(from_fn_with_state(state.clone(), domain::user_computer::remember))
         .layer(from_fn_with_state(state.clone(), proxy::parity))
         .layer(DefaultBodyLimit::max(http::BODY_LIMIT))
         .with_state(state)

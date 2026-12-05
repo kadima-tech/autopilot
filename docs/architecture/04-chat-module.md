@@ -229,7 +229,7 @@ both languages.
 
 ### Turn sources and `chat_turns` (C6, built)
 
-- **`chat_turns`** (`apps/api/src/db/schema.ts`): `id, surface, chat_id,
+- **`chat_turns`** (`packages/contracts/src/database/schema.sql`): `id, surface, chat_id,
   request_key, status, adapter, model, profile_id, runtime_id, lease_id,
   token, epoch, expires_at, attempt, progress, summary, error, data jsonb,
   created_at, started_at, finished_at`. `surface` is `planning`, `breakout` or

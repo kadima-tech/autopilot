@@ -4,9 +4,12 @@
 //! with the vault copy, acts on the operator's decisions and pushes the
 //! vault. It owns the workstream leases' fence, renewal, heartbeats, expiry,
 //! adoption and rebuild at boot (`domain/lease_fence.rs`), and dispatch
-//! (`domain/dispatch.rs`), and sends `desktop.exec` for the virtual desktop
-//! routes (`domain/virtual_desktop.rs`), taking each answer before the link
-//! sees it. Building a grant, the turn sources, a run's events and completion
+//! (`domain/dispatch.rs`), decides each connection's workspace mode from its
+//! `workspace.probe`, and sends `desktop.exec` for the virtual desktop routes
+//! (`domain/virtual_desktop.rs`), `workspace.exec` for the Verify step,
+//! grounding captures and run captures, and `investigate.exec` and
+//! `investigate.stop` for the investigation tool (`domain/investigate.rs`),
+//! taking each answer and streamed line before the link sees it. Building a grant, the turn sources, a run's events and completion
 //! and the other requests that wait for an answer are still the TypeScript
 //! `WorkerHub`'s, which it reaches over the link; see "The worker hub" in
 //! `docs/server.md`.
@@ -20,6 +23,7 @@ use std::time::Duration;
 
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, DesktopKind};
+use autopilot_contracts::stream::{read_bridged_message, BridgedMessage, RuntimeControlAction, StreamHintKind, STREAM_API_NOTIFY_CHANNEL, STREAM_NOTIFY_CHANNEL};
 use autopilot_contracts::worker_protocol::{read_lease_message, LeaseMessageKind, WORKER_PROTOCOL_VERSION};
 use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
@@ -29,7 +33,7 @@ use sqlx::{PgPool, Row};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 use crate::auth::{worker_authorized, AuthConfig};
-use crate::domain::credential_broker::broker_usage_profiles;
+use crate::domain::credential_broker::{self, broker_usage_profiles};
 use crate::domain::design_agent;
 use crate::domain::{dispatch, node_turns};
 use crate::domain::harness_credentials::{credential_probes_for_runtime, vault_envelope_for_runtime};
@@ -37,7 +41,7 @@ use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::{planning_turns, run_completion, supervisor_turns, turn_store, workstream_turns};
+use crate::domain::{planning_turns, run_completion, runtime_reports, supervisor_turns, turn_store, workstream_turns};
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
@@ -58,6 +62,13 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often expiry looks again while a lease is held, and while none is.
 const EXPIRY_TICK: Duration = Duration::from_secs(1);
 const EXPIRY_IDLE: Duration = Duration::from_secs(5);
+/// How often dispatch runs with no wake, so a missed one strands nothing (`DISPATCH_SWEEP_MS`).
+const DISPATCH_SWEEP: Duration = Duration::from_secs(5);
+/// The heartbeat interval `hello.ok` gives a worker with no TypeScript API to say it (`HEARTBEAT_MS`).
+const HEARTBEAT_MS: u64 = 5000;
+const SANDBOX_INSTALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const MODEL_REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
+const HARNESS_INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 static RUNTIME_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{1,64}$").expect("static pattern"));
 
@@ -85,11 +96,100 @@ struct Live {
     since: u64,
     /// The kinds of virtual desktop it runs `desktop.exec` for; empty when it runs none.
     desktop_kinds: Vec<String>,
+    /// How it reaches the workspace (`shared`, `git` or `none`); `None` until it answers the probe.
+    mode: Option<&'static str>,
+    /// What it advertised in `capabilities.workspaces`.
+    transports: Vec<String>,
+    /// It takes forge-workspace leases (`capabilities.forgeWorkspace`).
+    forge_workspace: bool,
+    /// It can prepare a checkout for `workspace.exec` (`capabilities.checkoutOnDemand`).
+    checkout_on_demand: bool,
+    /// It advertised `capabilities.investigate`: it runs `investigate.exec`.
+    investigate: bool,
+    /// It opens grant credentials for live-system investigation commands.
+    investigate_live: bool,
+}
+
+impl Live {
+    /// `leasable`, less the socket check: approved, in a mode that takes leases.
+    fn takes_leases(&self) -> bool {
+        self.approved && matches!(self.mode, Some("shared" | "git"))
+    }
 }
 
 struct LinkConfig {
-    workspace_probe: Option<String>,
     heartbeat_ms: Value,
+}
+
+/// The workspace probe a worker answers, and whether this control plane serves git to one that cannot see its data directory.
+struct WorkspaceAccess {
+    /// `DATA_DIR/install-id` and the id in it (`ensureInstallId`).
+    probe: Option<(String, String)>,
+    git_transport: bool,
+}
+
+/// A connected, approved runtime that takes leases, as `verifyRuntimes` lists it.
+#[derive(Debug, Clone)]
+pub struct VerifyRuntime {
+    pub runtime_id: String,
+    pub name: String,
+    /// `shared` sees this server's data directory; `git` keeps its own checkouts.
+    pub git: bool,
+    pub forge_workspace: bool,
+    pub checkout_on_demand: bool,
+    pub public_key: Option<String>,
+}
+
+/// One `workspace.exec` for [`WorkerHub::exec_in_workspace`].
+pub struct ExecRequest<'a> {
+    /// The computer to run on while it is connected; otherwise `rt_local` or the first connected one.
+    pub runtime_id: Option<&'a str>,
+    pub workstream_id: &'a str,
+    pub action: &'a str,
+    pub command: &'a str,
+    /// A checkout on this server's disk, sent only to a computer that shares it.
+    pub workspace: Option<&'a str>,
+    /// `workspace` is a checkout recorded on the target computer itself, so it is sent whatever its transport.
+    pub workspace_on_runtime: bool,
+    pub route: Option<&'a str>,
+    pub timeout_ms: u64,
+    /// Prepare the checkout first; only for a computer that advertised `checkoutOnDemand`.
+    pub checkout: Option<Value>,
+    /// Told each progress line the computer sends before its result.
+    pub on_progress: Option<Progress>,
+}
+
+/// A request's progress lines, as they arrive.
+pub type Progress = Arc<dyn Fn(String) + Send + Sync>;
+
+/// How many finished workstreams a connecting `git` runtime is told to release.
+const FINISHED_RELEASE_LIMIT: i64 = 2000;
+/// How long a playbook command may run before the request gives up; the worker kills it first. A checkout lease lasts as long.
+pub const WORKSPACE_EXEC_TIMEOUT_MS: u64 = 15 * 60 * 1000;
+
+/// `ensureInstallId`: a random id in the data directory. A runtime that can
+/// read the same value at the same path shares this filesystem.
+async fn ensure_install_id(data_dir: &std::path::Path) -> std::io::Result<(String, String)> {
+    let mut resolved = std::path::PathBuf::new();
+    for part in data_dir.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                resolved.pop();
+            }
+            other => resolved.push(other),
+        }
+    }
+    let file = resolved.join("install-id");
+    let path = file.display().to_string();
+    let existing = tokio::fs::read_to_string(&file).await.map(|value| value.trim().to_string()).unwrap_or_default();
+    if !existing.is_empty() {
+        return Ok((path, existing));
+    }
+    let id = crate::domain::ids::random_uuid();
+    tokio::fs::create_dir_all(&resolved).await?;
+    tokio::fs::write(&file, format!("{id}\n")).await?;
+    Ok((path, id))
 }
 
 #[derive(Default)]
@@ -99,8 +199,10 @@ struct State {
     link: Option<mpsc::UnboundedSender<String>>,
     /// Sent by the TypeScript API when the link opens; hellos wait for it.
     config: Option<LinkConfig>,
-    /// The worker halves of the installed plugins, as the TypeScript API last sent them.
+    /// The worker halves of the installed plugins: this server's plugin host's, else as the TypeScript API last sent them.
     plugins: Value,
+    /// This server's plugin host packages them, so the TypeScript API's copy is ignored.
+    plugins_here: bool,
     /// The TypeScript turn sources, in the order dispatch takes them round-robin.
     sources: Vec<String>,
     /// Where the next fair claim starts.
@@ -109,6 +211,27 @@ struct State {
     requests: HashMap<u64, oneshot::Sender<Value>>,
     /// Requests this server sent a worker (`desktop.exec`), by request id, until its result arrives.
     runtime_requests: HashMap<String, RuntimeWaiter>,
+}
+
+impl State {
+    /// The connection holding a runtime id, while it is open.
+    fn open(&self, runtime_id: &str) -> Option<(String, u64)> {
+        self.live
+            .get(runtime_id)
+            .filter(|live| self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+            .map(|live| (runtime_id.to_string(), live.conn))
+    }
+
+    /// `rt_local` while it is connected, else the runtime connected longest.
+    fn preferred(&self) -> Option<(String, u64)> {
+        self.open("rt_local").or_else(|| {
+            self.live
+                .iter()
+                .filter(|(_, live)| self.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .min_by_key(|(_, live)| live.since)
+                .map(|(id, live)| (id.clone(), live.conn))
+        })
+    }
 }
 
 pub struct WorkerHub {
@@ -121,6 +244,12 @@ pub struct WorkerHub {
     dispatch_wanted: Notify,
     /// Set with `AUTOPILOT_PLUGIN_HOST=rust`: workstream runs are granted, and their events taken, here.
     runs: OnceLock<RunContext>,
+    /// Set with `AUTOPILOT_LEGACY=off`: there is no TypeScript hub to link to (`run_unlinked`).
+    unlinked: OnceLock<()>,
+    /// The investigation watches the runs hold open, which live as long as the sockets they stream from.
+    pub(crate) investigations: crate::domain::investigate::Watches,
+    /// The workspace probe and the git transport, set before the link opens.
+    access: OnceLock<WorkspaceAccess>,
 }
 
 /// What this server needs to own the workstream run lifecycle: the data directory the mirrors and checkouts are in, the address workers reach tools on, and the plugin host for forge code.
@@ -200,6 +329,30 @@ struct RuntimeWaiter {
     runtime_id: String,
     doing: String,
     done: oneshot::Sender<ExecAnswer>,
+    /// Each `workspace.exec.progress` line, for a request that streams.
+    progress: Option<Progress>,
+}
+
+/// How a request waits: under a given id, and with a listener for its streamed lines.
+#[derive(Default)]
+struct Waiting {
+    request_id: Option<String>,
+    progress: Option<Progress>,
+}
+
+/// One `investigate.exec` for [`WorkerHub::investigate_exec`].
+pub struct InvestigateRequest<'a> {
+    pub runtime_id: &'a str,
+    pub command: &'a str,
+    pub cwd: Option<&'a str>,
+    pub timeout_ms: u64,
+    pub stream: bool,
+    pub env: Option<Value>,
+    /// `{ envVar, ciphertext }` for each grant credential the worker opens.
+    pub credentials: Vec<Value>,
+    /// Use this id, so the caller can stop the request later (`investigate.stop`).
+    pub request_id: Option<String>,
+    pub progress: Option<mpsc::UnboundedSender<String>>,
 }
 
 /// A worker's `workspace.exec.result`, as `RuntimeRequestResult` reads it.
@@ -209,6 +362,8 @@ pub struct ExecAnswer {
     pub detail: String,
     pub output: Option<String>,
     pub screenshot: Option<Value>,
+    /// Where the command ran, or why not; absent from an older worker.
+    pub checkout: Option<String>,
     pub exit_code: Option<Value>,
 }
 
@@ -223,6 +378,7 @@ impl ExecAnswer {
             detail: js::to_string(message.get("detail").filter(|detail| !detail.is_null())).unwrap_or_default(),
             output: message.get("output").and_then(Value::as_str).map(str::to_string),
             screenshot: message.get("screenshot").filter(|shot| js::truthy(Some(shot))).cloned(),
+            checkout: message.get("checkout").and_then(Value::as_str).map(str::to_string),
             exit_code: message.get("exitCode").filter(|code| code.is_number()).cloned(),
         }
     }
@@ -252,6 +408,14 @@ fn advertised_desktop_kinds(capabilities: Option<&Value>) -> Vec<String> {
     }
 }
 
+/// `advertisedTransports`: a worker that names none shares the data directory.
+fn advertised_transports(capabilities: Option<&Value>) -> Vec<String> {
+    match capabilities.and_then(|caps| caps.get("workspaces")).and_then(Value::as_array) {
+        None => vec!["shared".into()],
+        Some(listed) => listed.iter().filter_map(Value::as_str).filter(|kind| matches!(*kind, "shared" | "git")).map(str::to_string).collect(),
+    }
+}
+
 /// `String(value ?? fallback)`.
 fn text_or(value: Option<&Value>, fallback: &str) -> String {
     js::to_string(value).unwrap_or_else(|| fallback.to_string())
@@ -268,7 +432,44 @@ impl WorkerHub {
             ready: watch::channel(false).0,
             dispatch_wanted: Notify::new(),
             runs: OnceLock::new(),
+            unlinked: OnceLock::new(),
+            investigations: Default::default(),
+            access: OnceLock::new(),
         })
+    }
+
+    /// `configureAccess` with `ensureInstallId`: the probe a worker reads to
+    /// show it shares this data directory, and whether git is served to one
+    /// that does not. Before the link opens.
+    pub async fn configure_workspace(&self, data_dir: &std::path::Path) {
+        let probe = match ensure_install_id(data_dir).await {
+            Ok(probe) => Some(probe),
+            Err(err) => {
+                eprintln!("[server] could not write the workspace probe: {err}");
+                None
+            }
+        };
+        let git_transport = crate::domain::git_http::find_http_backend().await.is_some();
+        let _ = self.access.set(WorkspaceAccess { probe, git_transport });
+    }
+
+    fn probe(&self) -> Option<&(String, String)> {
+        self.access.get().and_then(|access| access.probe.as_ref())
+    }
+
+    fn git_transport(&self) -> bool {
+        self.access.get().is_some_and(|access| access.git_transport)
+    }
+
+    /// `modeFor`: the shared data directory when the worker can see it,
+    /// otherwise git when both sides support it, otherwise no leases.
+    fn mode_for(&self, transports: &[String], install_id: Option<&str>) -> &'static str {
+        match self.probe() {
+            None => "shared",
+            Some((_, id)) if install_id == Some(id.as_str()) => "shared",
+            Some(_) if self.git_transport() && transports.iter().any(|kind| kind == "git") => "git",
+            Some(_) => "none",
+        }
     }
 
     /// Own the workstream run lifecycle (`AUTOPILOT_PLUGIN_HOST=rust`); before dispatch starts.
@@ -302,6 +503,7 @@ impl WorkerHub {
             self.send(conn, &json!({ "type": "cancel", "runId": turn_id }));
         }
         self.to_link(json!({ "type": "freed", "runtimeId": runtime_id }));
+        self.wake();
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -328,6 +530,97 @@ impl WorkerHub {
         }
     }
 
+    /// A worker answered the workspace probe: how it takes leases from now
+    /// on. One that just became `git` is told which finished workstreams to
+    /// release (it may have been away when they finished), and the TypeScript
+    /// hub, which builds the grants this server does not, hears the mode.
+    async fn on_probe(&self, conn: u64, runtime_id: &str, message: &Value) {
+        let install_id = message.get("installId").and_then(Value::as_str);
+        let (mode, previous, approved, desktops) = {
+            let mut state = self.state();
+            let Some(live) = state.live.get_mut(runtime_id).filter(|live| live.conn == conn) else { return };
+            let mode = self.mode_for(&live.transports, install_id);
+            let previous = live.mode.replace(mode);
+            (mode, previous, live.approved, !live.desktop_kinds.is_empty())
+        };
+        if previous != Some(mode) {
+            let where_ = self.probe().map(|(path, _)| path.as_str()).unwrap_or_default();
+            match mode {
+                "shared" => println!("[server] runtime {runtime_id} shares this data directory; it can take leases"),
+                "git" => println!("[server] runtime {runtime_id} cannot see this data directory ({where_}); it takes leases over git"),
+                _ => {
+                    let why = if self.git_transport() { "does not support the git workspace transport" } else { "this control plane cannot serve git" };
+                    println!("[server] runtime {runtime_id} cannot see this data directory ({where_}) and {why}; it stays connected but receives no leases");
+                }
+            }
+        }
+        self.to_link(json!({ "type": "mode", "conn": conn, "mode": mode }));
+        if mode == "git" && previous != Some("git") && approved {
+            self.release_finished_on(conn, desktops).await;
+        }
+        if mode != "none" {
+            self.wake();
+        }
+    }
+
+    /// `releaseFinishedOn`: the most recently finished workstreams, whose worktrees and kept desktops a `git` runtime may still hold.
+    async fn release_finished_on(&self, conn: u64, desktops: bool) {
+        let ids: Vec<String> = sqlx::query_scalar(&format!(
+            "select id from workstreams where archived = true or status = 'done' order by updated_at desc limit {FINISHED_RELEASE_LIMIT}"
+        ))
+        .fetch_all(&self.db)
+        .await
+        .unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        if desktops {
+            self.send(conn, &json!({ "type": "desktops.release", "workstreamIds": ids }));
+        }
+        self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": ids }));
+    }
+
+    /// `verifyRuntimes`: the approved, connected runtimes that take leases, the local one first.
+    pub async fn verify_runtimes(&self) -> anyhow::Result<Vec<VerifyRuntime>> {
+        let mut open: Vec<(String, u64, VerifyRuntime)> = {
+            let state = self.state();
+            state
+                .live
+                .iter()
+                .filter(|(_, live)| live.takes_leases() && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|(id, live)| {
+                    let runtime = VerifyRuntime {
+                        runtime_id: id.clone(),
+                        name: id.clone(),
+                        git: live.mode == Some("git"),
+                        forge_workspace: live.forge_workspace,
+                        checkout_on_demand: live.checkout_on_demand,
+                        public_key: None,
+                    };
+                    (id.clone(), live.since, runtime)
+                })
+                .collect()
+        };
+        if open.is_empty() {
+            return Ok(Vec::new());
+        }
+        open.sort_by_key(|(id, since, _)| (id != "rt_local", *since));
+        let ids: Vec<&str> = open.iter().map(|(id, ..)| id.as_str()).collect();
+        let rows: Vec<(String, Option<String>, Option<String>)> =
+            sqlx::query_as("select id, name, public_key from runtimes where id = any($1)").bind(&ids).fetch_all(&self.db).await?;
+        let by_id: HashMap<String, (Option<String>, Option<String>)> = rows.into_iter().map(|(id, name, key)| (id, (name, key))).collect();
+        Ok(open
+            .into_iter()
+            .map(|(id, _, mut runtime)| {
+                if let Some((name, key)) = by_id.get(&id) {
+                    runtime.name = name.clone().unwrap_or(id);
+                    runtime.public_key = key.clone().filter(|key| !key.is_empty());
+                }
+                runtime
+            })
+            .collect())
+    }
+
     fn send(&self, conn: u64, message: &Value) {
         self.send_text(conn, message.to_string());
     }
@@ -337,6 +630,31 @@ impl WorkerHub {
             entry.closing = true;
             let _ = entry.out.send(Out::Close(code, reason.to_string()));
         }
+    }
+
+    /// A lease this server ended: the TypeScript hub frees its slot and
+    /// announces the chat; with no TypeScript API the chat is announced here.
+    /// Either way the slot is free for dispatch.
+    fn released(&self, frame: Value) {
+        if self.unlinked.get().is_some() {
+            let workstream_id = frame["workstreamId"].as_str().unwrap_or_default().to_string();
+            if !workstream_id.is_empty() {
+                let surface = frame["surface"].as_str().unwrap_or("workstream").to_string();
+                let db = self.db.clone();
+                tokio::spawn(async move {
+                    let announced = async {
+                        let mut conn = db.acquire().await?;
+                        crate::stream::publish(&mut conn, &autopilot_contracts::stream::chat_hint(&surface, &workstream_id)).await
+                    };
+                    if let Err(err) = announced.await {
+                        eprintln!("[server] could not announce the {surface} chat {workstream_id}: {err}");
+                    }
+                });
+            }
+        } else {
+            self.to_link(frame);
+        }
+        self.wake();
     }
 
     fn to_link(&self, frame: Value) {
@@ -424,8 +742,13 @@ impl WorkerHub {
             return;
         }
         let Some(runtime_id) = self.state().conns.get(&conn).and_then(|entry| entry.runtime_id.clone()) else { return };
-        if message.get("type").and_then(Value::as_str) == Some("workspace.exec.result") && self.answered(&runtime_id, &message) {
+        if self.reported(conn, &runtime_id, &message).await {
             return;
+        }
+        match message.get("type").and_then(Value::as_str) {
+            Some("workspace.probe") => return self.on_probe(conn, &runtime_id, &message).await,
+            Some("workspace.exec.progress") if self.progressed(&runtime_id, &message) => return,
+            _ => {}
         }
         let lease = read_lease_message(message.get("type"), message.get("surface"));
         if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref().is_some_and(|agent| planning_turns::SURFACES.contains(&agent))) {
@@ -613,7 +936,7 @@ impl WorkerHub {
 
     /// Tell the TypeScript hub, which counted a node turn's grant against its runtime, that the slot is free.
     fn node_released(&self, runtime_id: &str) {
-        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
+        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": "", "surface": "workstream" }));
     }
 
     /// A planning, breakout or canvas turn's heartbeat, event or completion
@@ -672,7 +995,7 @@ impl WorkerHub {
 
     /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
     fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
-        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
+        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
     }
 
     /// A planning turn was granted here: the TypeScript hub counts the agent slot, and the chat's clients refetch.
@@ -719,7 +1042,7 @@ impl WorkerHub {
         let finished = run_completion::complete_run(self, &reach, lease, run_completion::Finished::of(message, refused)).await;
         let mut conn = self.db.acquire().await?;
         crate::stream::publish_hint(&mut conn, autopilot_contracts::stream::StreamHintKind::Runtime).await?;
-        self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": lease.workstream_id }));
+        self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": lease.workstream_id }));
         finished
     }
 
@@ -739,7 +1062,7 @@ impl WorkerHub {
             match lease_fence::expire(&self.db).await {
                 Ok(ended) => {
                     for turn in ended {
-                        self.to_link(json!({ "type": "released", "runtimeId": turn.runtime_id, "workstreamId": turn.workstream_id }));
+                        self.released(json!({ "type": "released", "runtimeId": turn.runtime_id, "workstreamId": turn.workstream_id }));
                     }
                 }
                 Err(err) => eprintln!("[server] expiring workstream leases failed: {err:#}"),
@@ -772,7 +1095,7 @@ impl WorkerHub {
                     Ok(ended) => {
                         for turn in &ended {
                             let runtime_id = turn.runtime_id.as_deref().unwrap_or_default();
-                            self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
+                            self.released(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": turn.review_id, "surface": design_agent::DESIGN }));
                         }
                         if !ended.is_empty() {
                             self.wake();
@@ -892,18 +1215,37 @@ impl WorkerHub {
         .execute(&self.db)
         .await?;
 
-        let (heartbeat_ms, workspace_probe) = {
+        let advertised = message.get("capabilities");
+        let heartbeat_ms = {
             let mut state = self.state();
-            let kept = state.live.get(id).filter(|live| live.conn == conn).and_then(|live| live.incarnation.clone());
+            let same = state.live.get(id).filter(|live| live.conn == conn);
+            let kept = same.and_then(|live| live.incarnation.clone());
+            let mode = same.map_or_else(|| self.probe().is_none().then_some("shared"), |live| live.mode);
             let since = state.live.get(id).map_or(conn, |live| live.since);
-            let desktop_kinds = advertised_desktop_kinds(message.get("capabilities"));
-            state.live.insert(id.to_string(), Live { conn, approved: identity.approved, incarnation: incoming.or(kept), since, desktop_kinds });
-            let config = state.config.as_ref();
-            (config.map_or(Value::Null, |config| config.heartbeat_ms.clone()), config.and_then(|config| config.workspace_probe.clone()))
+            let flag = |key: &str| advertised.and_then(|caps| caps.get(key)) == Some(&Value::Bool(true));
+            let investigate = flag("investigate");
+            let investigate_live = flag("investigateLive");
+            state.live.insert(
+                id.to_string(),
+                Live {
+                    conn,
+                    approved: identity.approved,
+                    incarnation: incoming.or(kept),
+                    since,
+                    desktop_kinds: advertised_desktop_kinds(advertised),
+                    mode,
+                    transports: advertised_transports(advertised),
+                    forge_workspace: flag("forgeWorkspace"),
+                    checkout_on_demand: flag("checkoutOnDemand"),
+                    investigate,
+                    investigate_live,
+                },
+            );
+            state.config.as_ref().map_or(Value::Null, |config| config.heartbeat_ms.clone())
         };
         let mut ok = json!({ "type": "hello.ok", "runtimeId": id, "heartbeatMs": heartbeat_ms, "protocol": WORKER_PROTOCOL_VERSION });
-        if let Some(probe) = workspace_probe {
-            ok["workspaceProbe"] = Value::String(probe);
+        if let Some((path, _)) = self.probe() {
+            ok["workspaceProbe"] = Value::String(path.clone());
         }
         ok["approval"] = json!({ "state": identity.state.as_str(), "fingerprint": identity.fingerprint, "keyChanged": identity.key_changed });
         if identity.approved {
@@ -927,12 +1269,31 @@ impl WorkerHub {
             entry.linked = true;
         }
         self.to_link(json!({ "type": "connected", "conn": conn, "runtimeId": id, "approved": identity.approved, "text": text }));
+        self.wake();
         Ok(())
     }
 
     fn send_plugins(&self, conn: u64) {
         let plugins = self.state().plugins.clone();
         self.send(conn, &json!({ "type": "plugins.update", "plugins": plugins }));
+    }
+
+    /// The worker halves this server's plugin host packaged after a reload (`pushWorkerPlugins`).
+    pub fn set_worker_plugins(&self, packages: Value) {
+        self.state().plugins_here = true;
+        self.replace_plugins(packages);
+    }
+
+    /// Keep the worker halves and send them to every approved worker; an unapproved one gets no plugin code.
+    fn replace_plugins(&self, packages: Value) {
+        let approved: Vec<u64> = {
+            let mut state = self.state();
+            state.plugins = packages;
+            state.live.values().filter(|live| live.approved).map(|live| live.conn).collect()
+        };
+        for conn in approved {
+            self.send_plugins(conn);
+        }
     }
 
     async fn on_closed(&self, conn: u64) {
@@ -947,6 +1308,9 @@ impl WorkerHub {
         };
         if let (Some(id), true) = (&runtime_id, current) {
             self.fail_runtime_requests(id);
+            if let Err(err) = crate::domain::checkout_provisioning::end_leases_held_by(&self.db, id).await {
+                eprintln!("[server] could not end the checkout leases of runtime {id}: {err}");
+            }
             if let Err(err) = sqlx::query("update runtimes set status='offline' where id = $1").bind(id).execute(&self.db).await {
                 eprintln!("[server] could not mark runtime {id} offline: {err}");
             }
@@ -995,6 +1359,125 @@ impl WorkerHub {
         }
     }
 
+    /// `cancelRun`: tell the worker holding a cancelled run's lease to stop,
+    /// keeping its work when a steering message stopped it.
+    pub async fn cancel_run(&self, run_id: &str) -> anyhow::Result<()> {
+        let holder: Option<String> =
+            sqlx::query_scalar("select runtime_id from leases where run_id = $1 and status = 'active' order by created_at desc limit 1")
+                .bind(run_id)
+                .fetch_optional(&self.db)
+                .await?;
+        let Some(runtime_id) = holder else { return Ok(()) };
+        let Some(conn) = self.open_conn(&runtime_id) else { return Ok(()) };
+        let interrupted: Option<i32> = sqlx::query_scalar("select 1 from run_steering_interrupts where run_id = $1").bind(run_id).fetch_optional(&self.db).await?;
+        let mut cancel = json!({ "type": "cancel", "runId": run_id });
+        if interrupted.is_some() {
+            cancel["keepWork"] = json!(true);
+        }
+        self.send(conn, &cancel);
+        Ok(())
+    }
+
+    /// `releaseWorkspaces`: every approved computer that keeps its own
+    /// checkouts (`git`) removes those of these finished workstreams. Their
+    /// kept desktops are released by the lifecycle (`release_desktops`).
+    pub fn release_workspaces(&self, workstream_ids: &[String]) {
+        if workstream_ids.is_empty() {
+            return;
+        }
+        let conns: Vec<u64> = {
+            let state = self.state();
+            state.live.values().filter(|live| live.approved && live.mode == Some("git")).map(|live| live.conn).collect()
+        };
+        for conn in conns {
+            self.send(conn, &json!({ "type": "workspaces.release", "workstreamIds": workstream_ids }));
+        }
+    }
+
+    /// The open connection holding a runtime id.
+    fn open_conn(&self, runtime_id: &str) -> Option<u64> {
+        let state = self.state();
+        state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| live.conn)
+    }
+
+    /// With the run lifecycle here, what the TypeScript hub heard on the
+    /// stream bridge: a cancelled run and finished workstreams reach the
+    /// workers from here, and dispatch runs when work is queued (`run.queued`,
+    /// the `planning`, `design` and `board` hints) and every five seconds.
+    pub async fn run_bridge(self: Arc<Self>, url: String) {
+        let sweeper = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(DISPATCH_SWEEP).await;
+                sweeper.wake();
+            }
+        });
+        let mut warned = false;
+        loop {
+            let listening = async {
+                let mut listener = sqlx::postgres::PgListener::connect(&url).await?;
+                listener.listen_all([STREAM_NOTIFY_CHANNEL, STREAM_API_NOTIFY_CHANNEL]).await?;
+                anyhow::Ok(listener)
+            };
+            match listening.await {
+                Ok(mut listener) => {
+                    warned = false;
+                    // A notification missed while away may have queued work.
+                    self.wake();
+                    while let Ok(Some(notification)) = listener.try_recv().await {
+                        self.on_bridged(notification.payload()).await;
+                    }
+                }
+                Err(err) if !warned => {
+                    eprintln!("[server] worker hub: cannot listen on the stream bridge ({err:#}); retrying");
+                    warned = true;
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn on_bridged(&self, payload: &str) {
+        match read_bridged_message(payload) {
+            Some(BridgedMessage::RuntimeControl(message)) => match message["action"].as_str() {
+                Some(action) if action == RuntimeControlAction::CancelRun.as_str() => {
+                    let run_id = message["runId"].as_str().unwrap_or_default();
+                    if let Err(err) = self.cancel_run(run_id).await {
+                        eprintln!("[server] could not tell the worker to stop run {run_id}: {err:#}");
+                    }
+                }
+                Some(action) if action == RuntimeControlAction::ReleaseWorkspaces.as_str() => {
+                    let ids: Vec<String> = message["workstreamIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                    self.release_workspaces(&ids);
+                }
+                _ => {}
+            },
+            Some(BridgedMessage::EventRow(seq)) => {
+                let kind: Option<String> = sqlx::query_scalar("select type from events where seq = $1").bind(seq).fetch_optional(&self.db).await.ok().flatten();
+                if kind.as_deref() == Some("run.queued") {
+                    self.wake();
+                }
+            }
+            Some(BridgedMessage::Publish(message)) => {
+                let kind = message["kind"].as_str();
+                if [StreamHintKind::Planning, StreamHintKind::Design, StreamHintKind::Board].iter().any(|hint| kind == Some(hint.as_str())) {
+                    self.wake();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// With no TypeScript API (`AUTOPILOT_LEGACY=off`): what the link's
+    /// `config` frame would say comes from here, and hellos are admitted at once.
+    pub fn run_unlinked(&self) {
+        let _ = self.unlinked.set(());
+        self.state().config = Some(LinkConfig { heartbeat_ms: json!(HEARTBEAT_MS) });
+        self.ready.send_replace(true);
+        self.wake();
+    }
+
     /// Act on the committed approval of the live connections (all, or one
     /// runtime's): trust an approved one, close a rejected, removed or
     /// unapproved one.
@@ -1031,6 +1514,7 @@ impl WorkerHub {
                         }
                         self.send_plugins(conn);
                         self.to_link(json!({ "type": "approval", "conn": conn, "approved": true }));
+                        self.wake();
                     }
                 }
                 Some("removed") => self.disconnect(&id, conn, 4004, "runtime removed"),
@@ -1085,58 +1569,213 @@ impl WorkerHub {
         self.request_runtime(conn, request.runtime_id, &format!("running desktop {}", request.op), wait, timeout_detail, message).await
     }
 
-    /// `execInWorkspace` with `action: "capture"`: run the project's capture
-    /// command in a run's checkout, on the run's computer while it is
-    /// connected, else on `rt_local` or the first connected one. `checkout`
-    /// is sent only to a computer that shares this server's disk.
-    pub async fn capture_in_workspace(&self, runtime_id: Option<&str>, workstream_id: &str, command: &str, checkout: Option<&str>, route: &str, timeout_ms: u64) -> ExecAnswer {
+    /// `execInWorkspace`: run one playbook command in a workstream's checkout,
+    /// on the computer named while it is connected, else on `rt_local` or the
+    /// first connected one. A computer that keeps its own checkouts (`git`)
+    /// resolves the path itself, so `workspace` goes only to one that shares
+    /// this server's disk, unless it names a checkout on that computer.
+    pub async fn exec_in_workspace(&self, request: ExecRequest<'_>) -> ExecAnswer {
         let target = {
             let state = self.state();
-            let open = |id: &str| state.live.get(id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| (id.to_string(), live.conn));
-            let first = || state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn));
-            match runtime_id.and_then(open) {
+            let open = |id: &str| state.live.get(id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| (id.to_string(), live.conn, live.mode));
+            let first = || state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).min_by_key(|(_, live)| live.since).map(|(id, live)| (id.clone(), live.conn, live.mode));
+            match request.runtime_id.and_then(open) {
                 Some(found) => Some((found, true)),
                 None => open("rt_local").or_else(first).map(|found| (found, false)),
             }
         };
-        let Some(((target_id, conn), own)) = target else {
+        let Some(((target_id, conn, mode), own)) = target else {
             return ExecAnswer::failed("No runtime is online, so there is no checkout to run this in.".into());
         };
-        let shared = if own { !self.holds_git_lease(&target_id, workstream_id).await } else { true };
-        let minutes = ((timeout_ms as f64 / 60_000.0).round() as u64).max(1);
+        let shared = request.workspace_on_runtime || !own || mode != Some("git");
+        let minutes = ((request.timeout_ms as f64 / 60_000.0).round() as u64).max(1);
         let timeout_detail = format!("The runtime did not finish the command within {minutes} minute{}.", if minutes == 1 { "" } else { "s" });
         let message = |request_id: &str| {
-            let mut message = json!({ "type": "workspace.exec", "requestId": request_id, "workstreamId": workstream_id, "action": "capture", "command": command, "detached": false });
-            if let Some(checkout) = checkout.filter(|_| shared) {
-                message["workspace"] = json!(checkout);
+            let mut message = json!({
+                "type": "workspace.exec", "requestId": request_id, "workstreamId": request.workstream_id, "action": request.action,
+                "command": request.command, "detached": !matches!(request.action, "test" | "capture"),
+            });
+            if let Some(workspace) = request.workspace.filter(|workspace| shared && !workspace.is_empty()) {
+                message["workspace"] = json!(workspace);
             }
-            if !route.is_empty() {
+            if let Some(route) = request.route.filter(|route| !route.is_empty()) {
                 message["route"] = json!(route);
+            }
+            if let Some(checkout) = &request.checkout {
+                message["checkout"] = checkout.clone();
             }
             message
         };
-        self.request_runtime(conn, &target_id, "running the capture command", Duration::from_millis(timeout_ms), timeout_detail, message).await
+        let doing = format!("running the {} command", request.action);
+        let wait = Duration::from_millis(request.timeout_ms);
+        self.request_runtime_with(conn, &target_id, &doing, (wait, timeout_detail), Waiting { request_id: None, progress: request.on_progress }, message).await
     }
 
-    /// Whether the run this runtime holds for a workstream reaches the workspace over git, not this server's disk.
-    async fn holds_git_lease(&self, runtime_id: &str, workstream_id: &str) -> bool {
-        let found: Option<bool> = sqlx::query_scalar(
-            "select l.git is not null from leases l join runs r on r.id = l.run_id where l.runtime_id = $1 and r.workstream_id = $2 order by l.created_at desc limit 1",
+    /// `requestRuntime` for a request about a computer rather than a run:
+    /// the named runtime while it is connected, else `rt_local` (the
+    /// machine `pnpm dev` and the desktop app start) or the first connected.
+    async fn request_machine(&self, runtime_id: Option<&str>, doing: &str, nobody: &str, wait: Duration, timeout_detail: &str, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
+        let target = {
+            let state = self.state();
+            match runtime_id {
+                Some(id) => state.open(id),
+                None => state.preferred(),
+            }
+        };
+        let Some((target_id, conn)) = target else {
+            return ExecAnswer::failed(match runtime_id {
+                Some(id) => format!("Runtime {id} is not online. Reconnect it and try again."),
+                None => nobody.to_string(),
+            });
+        };
+        self.request_runtime(conn, &target_id, doing, wait, timeout_detail.to_string(), message).await
+    }
+
+    /// `installSandbox`: install OpenShell on a runtime's host.
+    pub async fn install_sandbox(&self, runtime_id: Option<&str>) -> ExecAnswer {
+        self.request_machine(
+            runtime_id,
+            "installing OpenShell",
+            "No runtime is online, so there is nothing to install OpenShell on.",
+            SANDBOX_INSTALL_TIMEOUT,
+            "The runtime did not finish installing OpenShell within 20 minutes.",
+            |request_id| json!({ "type": "sandbox.install", "requestId": request_id }),
         )
-        .bind(runtime_id)
-        .bind(workstream_id)
-        .fetch_optional(&self.db)
         .await
-        .ok()
-        .flatten();
-        found.unwrap_or(false)
+    }
+
+    /// `refreshModels`: re-read a harness's live model list (or every one's) on a runtime.
+    pub async fn refresh_models(&self, harness_id: Option<&str>, runtime_id: Option<&str>) -> ExecAnswer {
+        self.request_machine(
+            runtime_id,
+            "refreshing models",
+            "No runtime is online, so there is no harness model list to refresh.",
+            MODEL_REFRESH_TIMEOUT,
+            "The runtime did not finish refreshing its model list within 30 seconds. Retry, or check the runtime log.",
+            |request_id| {
+                let mut message = json!({ "type": "models.refresh", "requestId": request_id });
+                if let Some(harness_id) = harness_id.filter(|id| !id.is_empty()) {
+                    message["harnessId"] = json!(harness_id);
+                }
+                message
+            },
+        )
+        .await
+    }
+
+    /// `installHarness`: install one harness CLI on a runtime's machine; it re-registers before it answers.
+    pub async fn install_harness(&self, runtime_id: &str, harness_id: &str) -> ExecAnswer {
+        self.request_machine(
+            Some(runtime_id),
+            &format!("installing {harness_id}"),
+            "",
+            HARNESS_INSTALL_TIMEOUT,
+            "The computer did not finish installing the harness within 10 minutes. Check its worker log.",
+            |request_id| json!({ "type": "harness.install", "requestId": request_id, "harnessId": harness_id }),
+        )
+        .await
+    }
+
+    /// `investigateUnavailable`: why a runtime cannot run investigation commands now, in words for the agent.
+    pub fn investigate_unavailable(&self, runtime_id: &str) -> Option<String> {
+        self.investigate_refusal(runtime_id, false)
+    }
+
+    /// `investigateLiveUnavailable`: why it cannot run one with a grant's credential now.
+    pub fn investigate_live_unavailable(&self, runtime_id: &str) -> Option<String> {
+        self.investigate_refusal(runtime_id, true)
+    }
+
+    fn investigate_refusal(&self, runtime_id: &str, live_system: bool) -> Option<String> {
+        let state = self.state();
+        let Some(live) = state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)) else {
+            return Some(format!("The computer {runtime_id} is not online. Ask the user to start Autopilot's worker there."));
+        };
+        if !live.approved {
+            return Some(format!("The computer {runtime_id} is not approved yet; the user approves it in Settings › Computers."));
+        }
+        if !live.investigate {
+            return Some(format!("The worker on {runtime_id} is too old to investigate; it updates itself to the latest main, or the user updates it."));
+        }
+        if live_system && !live.investigate_live {
+            return Some(format!("The worker on {runtime_id} is too old to use a grant's credential; it updates itself to the latest main, or the user updates it."));
+        }
+        None
+    }
+
+    /// Runtimes that are connected now, by id.
+    pub fn online_runtime_ids(&self) -> std::collections::HashSet<String> {
+        let state = self.state();
+        state.live.iter().filter(|(_, live)| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// `WorkerHub.investigateExec`: one investigation command on a runtime, outside any checkout.
+    pub async fn investigate_exec(&self, request: InvestigateRequest<'_>) -> ExecAnswer {
+        let unavailable =
+            if request.credentials.is_empty() { self.investigate_unavailable(request.runtime_id) } else { self.investigate_live_unavailable(request.runtime_id) };
+        if let Some(detail) = unavailable {
+            return ExecAnswer::failed(detail);
+        }
+        let Some(conn) = self.state().live.get(request.runtime_id).map(|live| live.conn) else {
+            return ExecAnswer::failed(format!("Runtime {} is not online. Reconnect it and try again.", request.runtime_id));
+        };
+        let seconds = (request.timeout_ms as f64 / 1000.0).round().max(1.0);
+        let message = |request_id: &str| {
+            let mut message = json!({ "type": "investigate.exec", "requestId": request_id, "command": request.command });
+            if let Some(cwd) = request.cwd.filter(|cwd| !cwd.is_empty()) {
+                message["cwd"] = json!(cwd);
+            }
+            message["timeoutMs"] = json!(request.timeout_ms);
+            message["stream"] = json!(request.stream);
+            if let Some(env) = &request.env {
+                message["env"] = env.clone();
+            }
+            if !request.credentials.is_empty() {
+                message["credentials"] = json!(request.credentials);
+            }
+            message
+        };
+        // A little longer than the worker's own limit, so its answer (with the output so far) arrives first.
+        let wait = Duration::from_millis(request.timeout_ms + 15_000);
+        let timeout_detail = format!("The computer did not answer within {seconds} seconds.");
+        let progress = request.progress.map(|lines| -> Progress {
+            Arc::new(move |line| {
+                let _ = lines.send(line);
+            })
+        });
+        let waiting = Waiting { request_id: request.request_id, progress };
+        self.request_runtime_with(conn, request.runtime_id, "running an investigation command", (wait, timeout_detail), waiting, message).await
+    }
+
+    /// End a running `investigate_exec`; its result arrives with the output so far.
+    pub fn stop_investigation(&self, runtime_id: &str, request_id: &str) -> bool {
+        let conn = {
+            let state = self.state();
+            state.live.get(runtime_id).filter(|live| state.conns.get(&live.conn).is_some_and(|conn| !conn.closing)).map(|live| live.conn)
+        };
+        let Some(conn) = conn else { return false };
+        self.send(conn, &json!({ "type": "investigate.stop", "requestId": request_id }));
+        true
     }
 
     /// `requestRuntime`: send one request to a worker and wait for its result.
     async fn request_runtime(&self, conn: u64, runtime_id: &str, doing: &str, wait: Duration, timeout_detail: String, message: impl FnOnce(&str) -> Value) -> ExecAnswer {
-        let request_id = crate::domain::ids::random_uuid();
+        self.request_runtime_with(conn, runtime_id, doing, (wait, timeout_detail), Waiting::default(), message).await
+    }
+
+    async fn request_runtime_with(
+        &self,
+        conn: u64,
+        runtime_id: &str,
+        doing: &str,
+        (wait, timeout_detail): (Duration, String),
+        waiting: Waiting,
+        message: impl FnOnce(&str) -> Value,
+    ) -> ExecAnswer {
+        let request_id = waiting.request_id.unwrap_or_else(crate::domain::ids::random_uuid);
         let (done, answer) = oneshot::channel();
-        self.state().runtime_requests.insert(request_id.clone(), RuntimeWaiter { runtime_id: runtime_id.to_string(), doing: doing.to_string(), done });
+        let waiter = RuntimeWaiter { runtime_id: runtime_id.to_string(), doing: doing.to_string(), done, progress: waiting.progress };
+        self.state().runtime_requests.insert(request_id.clone(), waiter);
         self.send(conn, &message(&request_id));
         match tokio::time::timeout(wait, answer).await {
             Ok(Ok(answer)) => answer,
@@ -1148,18 +1787,106 @@ impl WorkerHub {
         }
     }
 
-    /// Resolve this server's request a result answers; false when it is not one of them.
-    fn answered(&self, runtime_id: &str, message: &Value) -> bool {
-        let Some(request_id) = message.get("requestId").and_then(Value::as_str) else { return false };
-        let waiter = {
-            let mut state = self.state();
-            if state.runtime_requests.get(request_id).is_none_or(|waiter| waiter.runtime_id != runtime_id) {
-                return false;
+    /// The waiter for this server's request a result answers, removed from the table; `None` when it is not one of them.
+    fn take_waiter(&self, runtime_id: &str, message: &Value) -> Option<RuntimeWaiter> {
+        let request_id = message.get("requestId").and_then(Value::as_str)?;
+        let mut state = self.state();
+        if state.runtime_requests.get(request_id).is_none_or(|waiter| waiter.runtime_id != runtime_id) {
+            return None;
+        }
+        state.runtime_requests.remove(request_id)
+    }
+
+    /// A worker frame this server answers itself whichever side asked for
+    /// it: a result for one of its own requests, a credential or allowance
+    /// report, or `broker.token`. False when the TypeScript hub should see it.
+    async fn reported(&self, conn: u64, runtime_id: &str, message: &Value) -> bool {
+        let kind = message.get("type").and_then(Value::as_str).unwrap_or_default();
+        let outcome = match kind {
+            "workspace.exec.result" | "sandbox.install.result" | "harness.install.result" | "models.refresh.result" => {
+                let Some(waiter) = self.take_waiter(runtime_id, message) else { return false };
+                // Stored before the caller hears, so a panel it refreshes at once never reads the old report.
+                let stored = self.store_result(kind, runtime_id, message).await;
+                let _ = waiter.done.send(ExecAnswer::of(message));
+                stored
             }
-            state.runtime_requests.remove(request_id)
+            "credentials.report" | "credentials.usage" => {
+                let reports = message.get("profiles").and_then(Value::as_array).cloned().unwrap_or_default();
+                let stored = if kind == "credentials.report" {
+                    runtime_reports::record_credential_readiness(&self.db, runtime_id, &reports).await.map_err(anyhow::Error::from)
+                } else {
+                    runtime_reports::record_profile_usage(&self.db, runtime_id, &reports).await
+                };
+                match stored {
+                    Ok(()) => runtime_reports::announce(&self.db).await.map_err(anyhow::Error::from),
+                    Err(err) => Err(err),
+                }
+            }
+            "broker.token" => self.answer_broker_token(conn, runtime_id, message).await,
+            _ => return false,
         };
-        if let Some(waiter) = waiter {
-            let _ = waiter.done.send(ExecAnswer::of(message));
+        if let Err(err) = outcome {
+            eprintln!("[server] worker {runtime_id}: {kind} failed: {err:#}");
+        }
+        true
+    }
+
+    /// What an install or a model refresh changed on the worker's machine; a failed write never swallows the result.
+    async fn store_result(&self, kind: &str, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
+        let written = match kind {
+            "sandbox.install.result" => match message.get("sandbox").filter(|sandbox| js::truthy(Some(sandbox))) {
+                Some(sandbox) => Some(runtime_reports::record_sandbox(&self.db, runtime_id, sandbox).await),
+                None => None,
+            },
+            "models.refresh.result" => match message.get("catalogs").and_then(Value::as_object).filter(|catalogs| !catalogs.is_empty()) {
+                Some(catalogs) => Some(runtime_reports::record_model_catalogs(&self.db, runtime_id, catalogs).await),
+                None => None,
+            },
+            "harness.install.result" => Some(Ok(())),
+            _ => None,
+        };
+        let Some(written) = written else { return Ok(()) };
+        if let Err(err) = written {
+            eprintln!("[server] could not record what runtime {runtime_id} reported: {err}");
+        }
+        runtime_reports::announce(&self.db).await?;
+        Ok(())
+    }
+
+    /// `answerBrokerToken`: a token for this approved connection to read one account's allowance, sent to this socket only.
+    async fn answer_broker_token(&self, conn: u64, runtime_id: &str, message: &Value) -> anyhow::Result<()> {
+        let Some(request_id) = message.get("requestId").and_then(Value::as_str).filter(|id| !id.is_empty()) else { return Ok(()) };
+        let approved = self.state().live.get(runtime_id).is_some_and(|live| live.conn == conn && live.approved);
+        let minted = if approved {
+            let profile_id = message.get("profileId").and_then(Value::as_str).unwrap_or_default();
+            Some(credential_broker::mint_usage_token(&self.db, runtime_id, profile_id).await?)
+        } else {
+            None
+        };
+        let answer = match minted {
+            Some(Ok(token)) => json!({
+                "type": "broker.token.result", "requestId": request_id, "ok": true, "accessToken": token.access_token,
+                "accountId": Some(token.account_id).filter(|id| !id.is_empty()), "planType": token.plan_type,
+            }),
+            Some(Err(refusal)) => json!({ "type": "broker.token.result", "requestId": request_id, "ok": false, "error": refusal.error }),
+            None => json!({ "type": "broker.token.result", "requestId": request_id, "ok": false, "error": "This runtime is not approved for subscription accounts." }),
+        };
+        self.send(conn, &answer);
+        Ok(())
+    }
+
+    /// Hand a progress line to this server's request it belongs to; false when it is not one of them.
+    fn progressed(&self, runtime_id: &str, message: &Value) -> bool {
+        let Some(request_id) = message.get("requestId").and_then(Value::as_str) else { return false };
+        let progress = {
+            let state = self.state();
+            match state.runtime_requests.get(request_id) {
+                Some(waiter) if waiter.runtime_id == runtime_id => waiter.progress.clone(),
+                _ => return false,
+            }
+        };
+        if let Some(progress) = progress {
+            progress(js::to_string(message.get("detail").filter(|detail| !detail.is_null())).unwrap_or_default());
         }
         true
     }
@@ -1198,16 +1925,16 @@ impl WorkerHub {
         }
     }
 
-    /// The approved, open connections, as `(conn, runtime id, incarnation)` in the order dispatch visits them.
-    pub(crate) fn leasing_connections(&self) -> Vec<(u64, String, Option<String>)> {
+    /// The open connections that take leases, as `(conn, runtime id, incarnation, over git)` in the order dispatch visits them.
+    pub(crate) fn leasing_connections(&self) -> Vec<(u64, String, Option<String>, bool)> {
         let state = self.state();
         let mut live: Vec<(&String, &Live)> = state
             .live
             .iter()
-            .filter(|(_, live)| live.approved && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+            .filter(|(_, live)| live.takes_leases() && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
             .collect();
         live.sort_by_key(|(_, live)| live.since);
-        live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone())).collect()
+        live.into_iter().map(|(id, live)| (live.conn, id.clone(), live.incarnation.clone(), live.mode == Some("git"))).collect()
     }
 
     /// Send a request over the link and wait for the TypeScript hub's answer.
@@ -1317,10 +2044,7 @@ impl WorkerHub {
             Some("config") => {
                 {
                     let mut state = self.state();
-                    state.config = Some(LinkConfig {
-                        workspace_probe: frame.get("workspaceProbe").and_then(Value::as_str).map(str::to_string),
-                        heartbeat_ms: frame.get("heartbeatMs").cloned().unwrap_or(Value::Null),
-                    });
+                    state.config = Some(LinkConfig { heartbeat_ms: frame.get("heartbeatMs").cloned().unwrap_or(Value::Null) });
                     state.sources = frame.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
                 }
                 self.ready.send_replace(true);
@@ -1333,16 +2057,7 @@ impl WorkerHub {
                     let _ = waiter.send(frame);
                 }
             }
-            Some("plugins") => {
-                let approved: Vec<u64> = {
-                    let mut state = self.state();
-                    state.plugins = frame.get("plugins").cloned().unwrap_or_else(|| json!([]));
-                    state.live.values().filter(|live| live.approved).map(|live| live.conn).collect()
-                };
-                for conn in approved {
-                    self.send_plugins(conn);
-                }
-            }
+            Some("plugins") if !self.state().plugins_here => self.replace_plugins(frame.get("plugins").cloned().unwrap_or_else(|| json!([]))),
             Some("send") => self.send_text(conn, text_or(frame.get("text"), "")),
             Some("close") => {
                 let code = frame.get("code").and_then(Value::as_u64).and_then(|code| u16::try_from(code).ok()).unwrap_or(1000);

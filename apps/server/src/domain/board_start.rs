@@ -183,7 +183,7 @@ pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, acto
             Ok(command) => command,
             Err(err) => return Ok(refused(err.message())),
         };
-        let result = commands::execute(reach.db, &command).await?;
+        let result = commands::execute(reach.db, &command, actor).await?;
         crate::domain::discovery_requests::after_command(reach.hub, kind, &result).await;
         return Ok(result);
     }

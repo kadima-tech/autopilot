@@ -3,7 +3,7 @@ import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { bootDatabase, bootSchema } from "../db";
 import { wrapPglite } from "../db/testing";
-import { MIGRATIONS, SCHEMA, splitSchema } from "../db/schema";
+import { MIGRATIONS, SCHEMA, splitSchema } from "@autopilot/contracts/database";
 
 /**
  * Boot has to work on databases that predate the current schema.

@@ -1,6 +1,6 @@
-//! The Jev routing key, a project's routing settings and choosing a task's
-//! model with Jev. Port of `apps/api/src/domain/jev-routing.ts` but the voice
-//! decisions, which stay with the voice endpoint.
+//! The Jev routing key, a project's routing settings, choosing a task's
+//! model with Jev and choosing a voice command's action. Port of
+//! `apps/api/src/domain/jev-routing.ts`.
 
 use autopilot_contracts::commands::ProjectRoutingSave;
 use autopilot_contracts::harness::HarnessModel;
@@ -181,6 +181,7 @@ const JEV_MAX_CANDIDATES: usize = 60;
 const MAX_PROMPT_CHARS: usize = 6_000;
 const MAX_TEXT_CHARS: usize = 400;
 const HARNESS_DEFAULT: &str = "; using the harness default.";
+const INVALID_DECISION: &str = "Jev returned an invalid decision";
 const TASK_KINDS: [&str; 7] = ["implementation", "debugging", "review", "refactor", "documentation", "investigation", "other"];
 
 /// What a task's model is chosen for.
@@ -206,8 +207,18 @@ fn clip(text: &str, max: usize) -> String {
     js::truncate(js::trim(text), max)
 }
 
-/// `askJev`: one decision request, the answers by question id, or a key-free reason.
-async fn ask_jev(api_key: &str, state: &Value, questions: &Value) -> Result<Map<String, Value>, String> {
+/// A request that produced no usable answers (`JevFailure`): the code, and a sentence that never contains the key.
+pub struct JevFailure {
+    pub code: &'static str,
+    pub reason: String,
+}
+
+fn jev_failed(code: &'static str, reason: impl Into<String>) -> JevFailure {
+    JevFailure { code, reason: reason.into() }
+}
+
+/// `askJev`: one decision request, the answers by question id, or why there are none.
+async fn ask_jev(api_key: &str, state: &Value, questions: &Value) -> Result<Map<String, Value>, JevFailure> {
     static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(reqwest::Client::new);
     let (endpoint, model, timeout_ms) = resolve_jev_config();
     let body = json!({ "model": model, "state": state, "questions": questions });
@@ -225,23 +236,23 @@ async fn ask_jev(api_key: &str, state: &Value, questions: &Value) -> Result<Map<
             let status = response.status().as_u16();
             match response.text().await {
                 Ok(text) => (status, text),
-                Err(err) if err.is_timeout() => return Err(format!("Jev did not answer within {timeout_ms}ms")),
-                Err(_) => return Err("Jev could not be reached".into()),
+                Err(err) if err.is_timeout() => return Err(jev_failed("timeout", format!("Jev did not answer within {timeout_ms}ms"))),
+                Err(_) => return Err(jev_failed("unreachable", "Jev could not be reached")),
             }
         }
-        Err(err) if err.is_timeout() => return Err(format!("Jev did not answer within {timeout_ms}ms")),
-        Err(_) => return Err("Jev could not be reached".into()),
+        Err(err) if err.is_timeout() => return Err(jev_failed("timeout", format!("Jev did not answer within {timeout_ms}ms"))),
+        Err(_) => return Err(jev_failed("unreachable", "Jev could not be reached")),
     };
     if !(200..300).contains(&status) {
         return Err(match status {
-            401 | 403 => "Jev rejected the saved API key".into(),
-            429 | 529 => format!("Jev is rate limiting this install (HTTP {status})"),
-            _ => format!("Jev returned HTTP {status}"),
+            401 | 403 => jev_failed("invalid_key", "Jev rejected the saved API key"),
+            429 | 529 => jev_failed("rate_limited", format!("Jev is rate limiting this install (HTTP {status})")),
+            _ => jev_failed("http_error", format!("Jev returned HTTP {status}")),
         });
     }
     let root = if text.is_empty() { None } else { serde_json::from_str::<Value>(&text).ok() };
-    let Some(root) = root.and_then(|root| root.as_object().cloned()) else { return Err("Jev returned an unreadable decision".into()) };
-    let invalid = || "Jev returned an invalid decision".to_string();
+    let Some(root) = root.and_then(|root| root.as_object().cloned()) else { return Err(jev_failed("invalid_response", "Jev returned an unreadable decision")) };
+    let invalid = || jev_failed("invalid_response", INVALID_DECISION);
     if root.get("code").and_then(Value::as_f64).is_some_and(|code| code != 0.0) {
         return Err(invalid());
     }
@@ -331,10 +342,10 @@ pub async fn choose_model_with_jev(input: &JevChoiceInput<'_>) -> JevChoice {
     });
     let answers = match ask_jev(&credential.api_key, &state, &questions).await {
         Ok(answers) => answers,
-        Err(reason) => return failed(format!("{reason}{HARNESS_DEFAULT}")),
+        Err(failure) => return failed(format!("{}{HARNESS_DEFAULT}", failure.reason)),
     };
     let Some((choice, confidence)) = choice_of(&answers, "model", 240) else {
-        return failed(format!("Jev returned an invalid decision{HARNESS_DEFAULT}"));
+        return failed(format!("{INVALID_DECISION}{HARNESS_DEFAULT}"));
     };
     let lower = choice.to_lowercase();
     let matched = candidates
@@ -354,6 +365,80 @@ pub async fn choose_model_with_jev(input: &JevChoiceInput<'_>) -> JevChoice {
     JevChoice::Chosen { model: id.clone(), confidence, reason: format!("Jev chose {displayed} for a {kind} task{percent}{stale}.") }
 }
 
+/// Below this confidence a voice decision is not acted on; the agent answers instead.
+const DEFAULT_JEV_VOICE_MIN_CONFIDENCE: f64 = 0.6;
+/// The option a voice decision takes when the command needs reasoning or none of the others fits.
+pub const JEV_VOICE_ESCALATE: &str = "escalate";
+const JEV_MAX_REQUEST_BYTES: usize = 32 * 1024;
+const VOICE_INSTRUCTIONS: &str = "The user spoke a command to an app that runs software projects. Choose the one option that does exactly what they asked. Choose \"escalate\" when the command needs reasoning, a longer answer, several steps, or when no option clearly fits. Never guess between similar options.";
+
+/// One action Jev may choose for a voice command (`JevVoiceOption`): its key carries the ids the action needs.
+pub struct JevVoiceOption {
+    pub key: String,
+    pub description: String,
+}
+
+/// `JevVoiceIntent`: the key Jev chose, or why it chose none, with how many options went and whether some were cut.
+pub enum JevVoiceIntent {
+    Chosen { choice: String, confidence: Option<f64>, offered: usize, trimmed: bool },
+    Failed { failure: JevFailure, offered: Option<usize>, trimmed: Option<bool> },
+}
+
+/// `resolveJevVoiceMinConfidence`: `JEV_VOICE_MIN_CONFIDENCE` when it is a number from 0 to 1.
+pub fn resolve_jev_voice_min_confidence() -> f64 {
+    let raw = std::env::var("JEV_VOICE_MIN_CONFIDENCE").unwrap_or_default();
+    let value = js_string_to_number(&raw);
+    if !js::trim(&raw).is_empty() && value.is_finite() && (0.0..=1.0).contains(&value) {
+        value
+    } else {
+        DEFAULT_JEV_VOICE_MIN_CONFIDENCE
+    }
+}
+
+/// `jevVoiceRequest`: the state and question, cut to Jev's limits (60 options, 32 KiB) from the tail.
+fn jev_voice_request(query: &str, state: &Map<String, Value>, options: &[JevVoiceOption]) -> (Value, Value, Vec<String>, bool) {
+    let mut seen = std::collections::HashSet::from([JEV_VOICE_ESCALATE.to_string()]);
+    let unique: Vec<&JevVoiceOption> = options.iter().filter(|option| !option.key.is_empty() && seen.insert(option.key.clone())).collect();
+    let mut kept: Vec<&JevVoiceOption> = unique.iter().copied().take(JEV_MAX_CANDIDATES - 1).collect();
+    let mut state = state.clone();
+    state.insert("query".into(), json!(clip(query, MAX_PROMPT_CHARS)));
+    let state = Value::Object(state);
+    let escalate = JevVoiceOption { key: JEV_VOICE_ESCALATE.into(), description: "Needs reasoning, a longer answer, or none of these fits.".into() };
+    let build = |kept: &[&JevVoiceOption]| {
+        let criteria: Map<String, Value> =
+            kept.iter().copied().chain(std::iter::once(&escalate)).map(|option| (option.key.clone(), json!(clip(&option.description, MAX_TEXT_CHARS)))).collect();
+        json!({ "intent": { "type": "choice", "instructions": VOICE_INSTRUCTIONS, "criteria": criteria } })
+    };
+    let size = |kept: &[&JevVoiceOption]| js::stringify(&json!({ "model": DEFAULT_JEV_MODEL, "state": state, "questions": build(kept) })).len();
+    // The model name in the real request may be longer than the default's; the margin covers it.
+    while !kept.is_empty() && size(&kept) > JEV_MAX_REQUEST_BYTES - 256 {
+        kept.pop();
+    }
+    let offered = kept.iter().map(|option| option.key.clone()).chain(std::iter::once(JEV_VOICE_ESCALATE.to_string())).collect();
+    let trimmed = kept.len() < unique.len();
+    let questions = build(&kept);
+    (state, questions, offered, trimmed)
+}
+
+/// `chooseVoiceIntentWithJev`: which one of the offered actions a spoken
+/// command means. Whether its confidence is enough is the caller's decision.
+pub async fn choose_voice_intent_with_jev(credential: Option<&JevCredential>, query: &str, state: &Map<String, Value>, options: &[JevVoiceOption]) -> JevVoiceIntent {
+    let Some(credential) = credential.filter(|credential| !credential.api_key.is_empty()) else {
+        return JevVoiceIntent::Failed { failure: jev_failed("unconfigured", "Jev is not configured for this install"), offered: None, trimmed: None };
+    };
+    let (state, questions, offered, trimmed) = jev_voice_request(query, state, options);
+    let failed = |failure: JevFailure| JevVoiceIntent::Failed { failure, offered: Some(offered.len()), trimmed: Some(trimmed) };
+    let answers = match ask_jev(&credential.api_key, &state, &questions).await {
+        Ok(answers) => answers,
+        Err(failure) => return failed(failure),
+    };
+    let Some((choice, confidence)) = choice_of(&answers, "intent", 600) else { return failed(jev_failed("invalid_response", INVALID_DECISION)) };
+    if !offered.contains(&choice) {
+        return failed(jev_failed("unsupported", "Jev chose an action that was not offered"));
+    }
+    JevVoiceIntent::Chosen { choice, confidence, offered: offered.len(), trimmed }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,5 +451,19 @@ mod tests {
         assert_eq!(key_from_config(Some(json!({ "apiKey": 5, "api_key": "k3" }))), "", "a present apiKey wins, as `??` does");
         assert_eq!(key_from_config(Some(json!("{\"apiKey\":\"k4\"}"))), "k4");
         assert_eq!(key_from_config(None), "");
+    }
+
+    #[test]
+    fn a_voice_request_offers_escalation_last_and_drops_repeats() {
+        let options = [
+            JevVoiceOption { key: "show:board".into(), description: " Open the board. ".into() },
+            JevVoiceOption { key: "show:board".into(), description: "again".into() },
+            JevVoiceOption { key: JEV_VOICE_ESCALATE.into(), description: "mine".into() },
+        ];
+        let (state, questions, offered, trimmed) = jev_voice_request(" open the board ", &Map::new(), &options);
+        assert_eq!(state["query"], "open the board");
+        assert_eq!(offered, vec!["show:board".to_string(), JEV_VOICE_ESCALATE.to_string()]);
+        assert!(!trimmed);
+        assert_eq!(questions["intent"]["criteria"]["show:board"], "Open the board.");
     }
 }

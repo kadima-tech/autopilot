@@ -113,7 +113,7 @@ function replyText(thread: ThreadRow, exchange: ExchangeRow, ok: boolean, text: 
 
 const OPEN: AgentExchangeStatus[] = ["waiting", "asked"];
 /** Run events that end the run a worker answers in. */
-const RUN_ENDS = new Set(["run.completed", "run.failed", "run.cancelled"]);
+export const RUN_ENDS = new Set(["run.completed", "run.failed", "run.cancelled"]);
 
 export class AgentThreads {
   private answerers = new Map<string, AgentAnswerer>();

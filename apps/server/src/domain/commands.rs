@@ -44,6 +44,10 @@ pub const PORTED: &[&str] = &[
     "projectTask.assign",
     "projectTask.delete",
     "note.capture.ack",
+    "note.capture",
+    "note.capture.resolve",
+    "note.capture.retry",
+    "harness.profile.import",
     "harness.profile.create",
     "harness.profile.update",
     "harness.profile.delete",
@@ -189,8 +193,9 @@ pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) 
 }
 
 /// Run one ported command. A type that is not ported is a programming error:
-/// the route only calls this for [`PORTED`] types.
-pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Value> {
+/// the route only calls this for [`PORTED`] types. `actor_id` is who a
+/// cancellation is recorded as (the voice agent's stop is `voice`).
+pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> anyhow::Result<Value> {
     Ok(match command {
         CommandInput::AppSettingsUpdate(input) => match app_settings::save_app_settings(db, input).await? {
             Ok(settings) => done(json!({ "settings": settings })),
@@ -231,6 +236,13 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             Some(capture) => done(json!({ "capture": capture })),
             None => refused("Unknown note capture"),
         },
+        CommandInput::NoteCapture(input) => answer(note_capture::capture(db, &input.title, &input.body, SETTINGS_ACTOR).await?),
+        CommandInput::NoteCaptureResolve(input) => answer(note_capture::resolve(db, &input.capture_id, &input.project_id, SETTINGS_ACTOR).await?),
+        CommandInput::NoteCaptureRetry(input) => answer(note_capture::retry(db, &input.capture_id).await?),
+        CommandInput::HarnessProfileImport(input) => {
+            crate::plugins::refresh_harness_registry(db).await?;
+            answer(harness_profiles::import_profile(db, &input.harness_id, &input.path, input.name.as_deref(), input.settings.as_ref()).await?)
+        }
         CommandInput::HarnessProfileCreate(input) => {
             crate::plugins::refresh_harness_registry(db).await?;
             answer(harness_profiles::create_profile(db, &input.harness_id, &input.name, input.settings.as_ref()).await?.map(|profile| json!({ "profile": profile })))
@@ -299,7 +311,7 @@ pub async fn execute(db: &PgPool, command: &CommandInput) -> anyhow::Result<Valu
             answer(revoked.map(|request| json!({ "request": request })))
         }
         CommandInput::WorkstreamUnarchive(input) => unarchive_workstream(db, &input.workstream_id, SETTINGS_ACTOR).await?,
-        CommandInput::RunCancel(input) => cancel_run_command(db, &input.run_id, SETTINGS_ACTOR).await?,
+        CommandInput::RunCancel(input) => cancel_run_command(db, &input.run_id, actor_id).await?,
         CommandInput::RunMessage(input) => message_run(db, &input.run_id, &input.text, SETTINGS_ACTOR).await?,
         CommandInput::DesignCountSet(input) => answer(design_review::set_design_count(db, input).await?),
         CommandInput::DesignDirectionDecide(input) => answer(design_review::decide_design_direction(db, input, SETTINGS_ACTOR).await?),

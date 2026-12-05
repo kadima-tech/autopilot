@@ -4,7 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { migrateChatStore } from "./chat-store-migration";
 import { migrateChatTurns } from "./chat-turns-migration";
-import { MIGRATIONS, SCHEMA, splitSchema } from "./schema";
+import { MIGRATIONS, SCHEMA, splitSchema } from "@autopilot/contracts/database";
 import { seedToolCatalog } from "../domain/tools";
 import { MIRROR_LOCK_KEY } from "@autopilot/contracts";
 import type { MirrorLock } from "../domain/repo-manager";

@@ -1086,6 +1086,11 @@ pub fn investigation_reach(value: Option<&str>) -> InvestigationReach {
     }
 }
 
+/// The paths a target covers, which its reads stay inside (`investigationTargetPaths`).
+pub fn investigation_target_paths(logs: &[String], data_dir: Option<&str>) -> Vec<String> {
+    logs.iter().map(String::as_str).chain(data_dir).filter(|path| !path.trim().is_empty()).map(str::to_owned).collect()
+}
+
 /// One investigation target as Settings › Access lists it (`InvestigationTargetView`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

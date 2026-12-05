@@ -1,9 +1,8 @@
 //! A repeat report's investigation: as the ticket views carry it, and what a
 //! run is told about it when its lease is granted. Port of
 //! `investigationFromRow`, `repeatReportEarlier`, `investigationDue`,
-//! `prepareInvestigationRun` and `investigationHandsOff` in
-//! `apps/api/src/domain/repeat-report.ts`; recording the agent's note stays
-//! there with the investigate tool.
+//! `prepareInvestigationRun`, `investigationHandsOff` and the agent's note
+//! (`recordInvestigationNote`) in `apps/api/src/domain/repeat-report.ts`.
 
 use autopilot_contracts::js;
 use autopilot_contracts::repeat_report::{investigation_is_open, investigation_message, investigation_state_label, repeat_report_of};
@@ -205,4 +204,136 @@ pub async fn investigation_hands_off(db: &PgPool, project_task_id: Option<&str>,
     let Some(task) = ticket_row(db, "select kind, investigation from project_tasks where id = $1", project_task_id).await? else { return Ok(false) };
     let investigation = investigation_from_row(&task);
     Ok(investigation["status"] == "recorded" && investigation["workstreamId"].as_str() == Some(workstream_id))
+}
+
+const INVESTIGATION_TEXT_MAX: usize = 8000;
+const INVESTIGATION_ITEM_MAX: usize = 1000;
+const INVESTIGATION_LIST_MAX: usize = 20;
+
+/// What the investigation run records (`InvestigationNoteSchema`).
+struct InvestigationNote {
+    why: String,
+    evidence: Vec<String>,
+    missing_access: Option<String>,
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn received(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// A trimmed string within `max`, as `z.string().trim().max(max)` reads it; the error is zod's first issue.
+fn note_string(value: &Value, path: &str, min: usize, max: usize) -> Result<String, String> {
+    let Some(text) = value.as_str() else { return Err(format!("{path} Invalid input: expected string, received {}", received(value))) };
+    let text = js::trim(text).to_string();
+    if utf16_len(&text) < min {
+        return Err(format!("{path} Too small: expected string to have >={min} characters"));
+    }
+    if utf16_len(&text) > max {
+        return Err(format!("{path} Too big: expected string to have <={max} characters"));
+    }
+    Ok(text)
+}
+
+fn parse_investigation_note(raw: &Map<String, Value>) -> Result<InvestigationNote, String> {
+    let why = match raw.get("why") {
+        None => String::new(),
+        Some(value) => note_string(value, "why", 0, INVESTIGATION_TEXT_MAX)?,
+    };
+    let evidence = match raw.get("evidence") {
+        None => Vec::new(),
+        Some(Value::Array(items)) => {
+            let evidence =
+                items.iter().enumerate().map(|(index, item)| note_string(item, &format!("evidence.{index}"), 1, INVESTIGATION_ITEM_MAX)).collect::<Result<Vec<_>, _>>()?;
+            if evidence.len() > INVESTIGATION_LIST_MAX {
+                return Err(format!("evidence Too big: expected array to have <={INVESTIGATION_LIST_MAX} items"));
+            }
+            evidence
+        }
+        Some(other) => return Err(format!("evidence Invalid input: expected array, received {}", received(other))),
+    };
+    let missing_access = raw.get("missingAccess").map(|value| note_string(value, "missingAccess", 0, INVESTIGATION_ITEM_MAX)).transpose()?;
+    Ok(InvestigationNote { why, evidence, missing_access })
+}
+
+/// Whether this run made an investigate call that looked at the target (a read, a command or a watch).
+async fn investigated_in_run(db: &PgPool, workstream_id: &str, run_id: &str) -> sqlx::Result<bool> {
+    let found: Option<i32> = sqlx::query_scalar(
+        "select 1 from events
+          where workstream_id = $1 and type = 'tool.call'
+            and payload->>'name' = 'investigate' and payload->>'runId' = $2
+          limit 1",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// A recorded note: the ticket's investigation, its account for the conversation, and what the agent does next.
+pub struct RecordedNote {
+    pub status: String,
+    pub message: String,
+    pub next: String,
+}
+
+/// `recordInvestigationNote`: the investigation run's note (`autopilot investigate note`).
+/// Refused on any other run, before the run has looked with `investigate`,
+/// without saying why the earlier fixes didn't hold, and once recorded.
+pub async fn record_investigation_note(db: &PgPool, project_task_id: Option<&str>, workstream_id: &str, run_id: &str, raw: &Map<String, Value>) -> sqlx::Result<Result<RecordedNote, String>> {
+    let task = match project_task_id.filter(|id| !id.is_empty()) {
+        Some(id) => ticket_row(db, "select * from project_tasks where id = $1", id).await?,
+        None => None,
+    };
+    let current = task.as_ref().map(investigation_from_row).unwrap_or(Value::Null);
+    let (Some(task), Some(current)) = (task, current.as_object().cloned()) else {
+        return Ok(Err("This run is not an investigation of a repeat report, so there is no note to write.".into()));
+    };
+    if current.get("status").and_then(Value::as_str) != Some("investigating") || current.get("workstreamId").and_then(Value::as_str) != Some(workstream_id) {
+        let recorded = current.get("status").and_then(Value::as_str) == Some("recorded");
+        return Ok(Err(if recorded { "The investigation note is already on the ticket. Stop now." } else { "This run is not the ticket's investigation run." }.into()));
+    }
+    let input = match parse_investigation_note(raw) {
+        Ok(input) => input,
+        Err(issue) => return Ok(Err(format!("Invalid investigation note: {issue}").trim().to_string())),
+    };
+    let missing = input.missing_access.filter(|access| !access.is_empty());
+    let blocked = missing.is_some();
+    if !blocked {
+        if input.why.is_empty() {
+            return Ok(Err("Say why the earlier fixes didn't hold (--why), or name the missing access (--missing-access).".into()));
+        }
+        if !investigated_in_run(db, workstream_id, run_id).await? {
+            return Ok(Err("Investigate first: this run has not used `autopilot investigate read`, `run` or `watch`. Look where the failure happens, then write the note. If you cannot reach it, record --missing-access.".into()));
+        }
+    }
+    let status = if blocked { "blocked" } else { "recorded" };
+    let stored = json!({
+        "status": status,
+        "earlier": current.get("earlier").cloned().unwrap_or_else(|| json!([])),
+        "whyEarlierFixesDidNotHold": if blocked { String::new() } else { input.why },
+        "evidence": if blocked { Vec::new() } else { input.evidence },
+        "missingAccess": missing,
+        "workstreamId": current.get("workstreamId").cloned().unwrap_or(Value::Null),
+        "updatedAt": js::now_iso(),
+    });
+    let task_id = js_text(task.get("id"));
+    sqlx::query("update project_tasks set investigation = $2::jsonb, updated_at = now() where id = $1").bind(&task_id).bind(&stored).execute(db).await?;
+    let next = if blocked {
+        "Recorded. Stop now: nothing is implemented until the access is supplied and the ticket is started again."
+    } else {
+        "Recorded on the ticket. Stop now: the platform starts the engineering run with this note when this run ends."
+    };
+    Ok(Ok(RecordedNote { status: status.into(), message: investigation_message(&stored), next: next.into() }))
 }

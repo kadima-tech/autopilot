@@ -428,7 +428,6 @@ export class WorkerHub {
       this.link = new HubLink(server, linkToken, {
         opened: () => {
           this.link?.config({
-            workspaceProbe: this.workspaceProbe?.path ?? null,
             heartbeatMs: HEARTBEAT_MS,
             sources: this.sources.map((source) => source.surface),
           });
@@ -445,6 +444,12 @@ export class WorkerHub {
           if (entry?.ws !== socket) return;
           entry.approved = approved;
           this.wake();
+        },
+        mode: (socket, mode) => {
+          void socket.registered.then(() => {
+            const entry = socket.runtimeId ? this.sockets.get(socket.runtimeId) : undefined;
+            if (entry?.ws === socket) entry.mode = mode;
+          });
         },
         closed: (socket) => {
           if (socket.runtimeId) void this.onSocketClosed(socket, socket.runtimeId, false);
@@ -1488,12 +1493,13 @@ export class WorkerHub {
    * only the limit, which this side keeps, is reread.
    */
   async onRuntimeControl(message: RuntimeControlMessage): Promise<void> {
+    // With the run lifecycle there, the Rust hub hears these on the bridge and tells the workers itself.
     if (message.action === "cancel-run") {
-      await this.cancelRun(message.runId);
+      if (!this.serverChatTurns) await this.cancelRun(message.runId);
       return;
     }
     if (message.action === "release-workspaces") {
-      this.releaseWorkspaces(message.workstreamIds);
+      if (!this.serverChatTurns) this.releaseWorkspaces(message.workstreamIds);
       return;
     }
     if (message.action === "push-vault") {

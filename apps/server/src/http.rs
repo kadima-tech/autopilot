@@ -33,6 +33,13 @@ pub fn error(status: StatusCode, message: &str) -> Response {
     json_response(status, &json!({ "ok": false, "error": message }))
 }
 
+/// What Fastify answers for a route it does not have.
+pub fn route_not_found(request: &Request) -> Response {
+    let url = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |url| url.as_str().to_string());
+    let message = format!("Route {}:{url} not found", request.method());
+    json_response(StatusCode::NOT_FOUND, &json!({ "message": message, "error": "Not Found", "statusCode": 404 }))
+}
+
 /// A route's failure: a status and the message the caller sees.
 #[derive(Debug)]
 pub struct ApiError {

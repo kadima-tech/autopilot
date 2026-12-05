@@ -11,7 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
-import { MIGRATIONS, SCHEMA } from "../src/db/schema";
+import { MIGRATIONS, SCHEMA } from "@autopilot/contracts/database";
 import type { Db } from "../src/db";
 import type { AppUpdater } from "../src/domain/app-update";
 import { CommandService } from "../src/domain/commands";

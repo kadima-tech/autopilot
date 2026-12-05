@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { SCHEMA, MIGRATIONS } from "../db/schema";
+import { SCHEMA, MIGRATIONS } from "@autopilot/contracts/database";
 import type { Db } from "../db";
 import { seedAccounts } from "../db/testing";
 import { PlanningService, conversationToolRole } from "./planning";

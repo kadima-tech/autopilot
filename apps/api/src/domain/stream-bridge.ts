@@ -12,6 +12,7 @@ import {
   type RuntimeControlMessage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
+import { RUN_ENDS } from "./agent-threads";
 import { ticketAccessChanged } from "./discovery-requests";
 import type { EventStore, StreamMessage } from "./store";
 
@@ -59,8 +60,7 @@ export async function publishBridged(
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
   if (message.kind === "event-row") return store.publishStoredEvent(message.seq);
   if (message.kind === "workstream-view") return store.publishStoredWorkstream(message.workstreamId);
-  // Only this API captures notes, so no other process announces a capture.
-  if (message.kind === "note-capture-view") return false;
+  if (message.kind === "note-capture-view") return store.publishStoredCapture(message.captureId);
   store.bus.emit("message", (message.kind === "message" ? message.message : message) as StreamMessage);
   return true;
 }
@@ -202,5 +202,17 @@ export function forwardToStream(
     queue = queue
       .then(() => db.one(`select pg_notify($1, $2)`, [channel, payload]))
       .catch((error) => log(`[api] stream: could not announce a ${message.kind} message: ${error instanceof Error ? error.message : String(error)}`));
+  };
+}
+
+/**
+ * With both Rust switches the server answers agent threads
+ * (`apps/server/src/domain/agent_threads.rs`). When this API still serves
+ * the stream, only the ends of runs it records go to the server.
+ */
+export function forwardRunEnds(db: Db): (message: StreamMessage) => void {
+  const forward = forwardToStream(db);
+  return (message) => {
+    if (message.kind === "event" && RUN_ENDS.has(message.event.type)) forward(message);
   };
 }

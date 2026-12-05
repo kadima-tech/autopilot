@@ -37,7 +37,7 @@ use crate::stream::publish_hint;
 pub const COMMANDS: &[&str] =
     &["design.ticket.start", "design.review.start", "design.stage.run", "design.prototype.run", "design.message.send", "design.design.pick", "design.gate.decide"];
 
-/// Where a design command queues its turn: this server's hub, whose link reaches the TypeScript grounding collector.
+/// Where a design command queues its turn: this server's hub, whose computers the grounding collector captures on.
 #[derive(Clone, Copy)]
 pub struct Design<'a> {
     pub db: &'a PgPool,

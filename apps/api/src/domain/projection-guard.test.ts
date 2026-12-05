@@ -31,8 +31,6 @@ const PROJECTED = [
 const EXCEPTIONS: Record<string, string[]> = {
   // Conductor adoption repairs an imported workstream's status and stats; its import event carries the same values.
   "domain/conductor.ts": ["status", "stats"],
-  // The one-off rename of a retired status value.
-  "db/schema.ts": ["status"],
   // A new workstream is not ready until prepared; its workstream.created event says the same, but is appended after the insert commits.
   "domain/commands.ts": ["repo_ready"],
 };

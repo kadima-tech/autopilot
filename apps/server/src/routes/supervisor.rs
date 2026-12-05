@@ -3,8 +3,9 @@
 //! sending to and stopping either chat (`POST /api/supervisor/messages`,
 //! `…/stop`, `POST /api/voice/messages`, `…/stop`), which run here when this
 //! server runs their turns (`AUTOPILOT_WORKER_HUB=rust` with
-//! `AUTOPILOT_PLUGIN_HOST=rust`) and are forwarded otherwise (port of
-//! `supervisor-routes.ts` and `voice-routes.ts`).
+//! `AUTOPILOT_PLUGIN_HOST=rust`) and are forwarded otherwise, as is the
+//! voice tool route (`POST /api/voice/tools/:key`); `GET /api/voice/turns`
+//! always. Port of `supervisor-routes.ts` and `voice-routes.ts`.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::supervisor::{SupervisorMessage, SUPERVISOR_ID};
 use autopilot_contracts::voice::{VoiceMessage, VOICE_CHAT_ID};
 use axum::body::to_bytes;
-use axum::extract::{Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -22,7 +23,7 @@ use serde_json::{json, Value};
 use crate::domain::chat::ChatError;
 use crate::domain::chat_engine::{self, Outgoing};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{supervisor, voice};
+use crate::domain::{supervisor, voice, voice_tools};
 use crate::http::{json_response, ok, ApiError, ApiResult, BODY_LIMIT};
 use crate::proxy;
 use crate::state::AppState;
@@ -132,6 +133,36 @@ async fn stop_voice(State(state): State<AppState>, request: Request) -> Response
     stop(state, request, VOICE_CHAT_ID).await
 }
 
+/// `POST /api/voice/tools/:key`, authorised by a running voice or Head of
+/// Product turn's token alone: a chat refusal keeps its status, a failure
+/// naming a token is a 401, anything else a 400.
+async fn voice_tool(State(state): State<AppState>, Path(key): Path<String>, request: Request) -> Response {
+    let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
+    let auth = request.headers().get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
+    let token = auth.strip_prefix("Bearer ").map(|token| autopilot_contracts::js::trim(token).to_string()).unwrap_or_default();
+    let body = match body_of(request).await {
+        Ok(body) => body,
+        Err(response) => return *response,
+    };
+    match voice_tools::tool(&hub, &token, &key, &body).await {
+        Ok(result) => ok(&result),
+        Err(err) => {
+            let error = err.to_string();
+            let status = match err.downcast_ref::<ChatError>() {
+                Some(refusal) => refusal.status,
+                None if error.to_lowercase().contains("token") => StatusCode::UNAUTHORIZED,
+                None => StatusCode::BAD_REQUEST,
+            };
+            json_response(status, &json!({ "ok": false, "error": error }))
+        }
+    }
+}
+
+/// `GET /api/voice/turns`: how the newest voice messages were routed.
+async fn voice_turns(State(state): State<AppState>, Query(query): Query<std::collections::HashMap<String, String>>) -> ApiResult {
+    Ok(ok(&voice_tools::turns(&state.db, query.get("limit").map(String::as_str)).await?))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/supervisor", get(overview))
@@ -139,4 +170,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/supervisor/stop", post(stop_supervisor))
         .route("/api/voice/messages", post(speak))
         .route("/api/voice/stop", post(stop_voice))
+        .route("/api/voice/tools/{key}", post(voice_tool))
+        .route("/api/voice/turns", get(voice_turns))
 }

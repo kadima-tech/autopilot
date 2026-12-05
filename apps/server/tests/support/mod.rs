@@ -152,10 +152,12 @@ impl Server {
         body: Option<&Value>,
         headers: &[(&str, &str)],
     ) -> (u16, Value) {
-        let mut request = self
-            .http
-            .request(method.parse().unwrap(), format!("{}{path}", self.base))
-            .bearer_auth(TOKEN);
+        let mut request = self.http.request(method.parse().unwrap(), format!("{}{path}", self.base));
+        // A caller's own `authorization` (a run token) replaces the operator's:
+        // a second header would be appended, and Node would read both joined.
+        if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("authorization")) {
+            request = request.bearer_auth(TOKEN);
+        }
         if side == Side::TypeScript {
             request = request.header("x-autopilot-legacy", "1");
         }

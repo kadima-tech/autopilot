@@ -7,8 +7,8 @@
 //! plugin host, and resolving and pinning a workstream lease's tools
 //! (`resolveLeaseToolGrants`, `pinLeaseTools`), for the grant. A plugin
 //! tool's usage, its `available` answer and the agents' instructions are
-//! plugin code, so the caller passes them in. Still in the TypeScript API:
-//! seeding the catalog.
+//! plugin code, so the caller passes them in. Seeding the catalog at boot
+//! (`seed_tool_catalog`) reads the same `builtin-tools.json` as the TypeScript.
 
 use std::collections::{HashMap, HashSet};
 
@@ -802,6 +802,90 @@ pub async fn register_plugin_tools(db: &PgPool, tools: &[PluginToolEntry]) -> Re
         }
         tx.commit().await?;
     }
+    Ok(())
+}
+
+const SEED_KEY: &str = "toolCatalogSeedVersion";
+
+/// `parseSeedVersion`: the stored marker as a number, 0 when it is none.
+fn seed_version(value: Option<&Value>) -> f64 {
+    let number = |value: &Value| match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) if js::trim(text).is_empty() => Some(0.0),
+        Value::String(text) => js::trim(text).parse().ok(),
+        Value::Null => Some(0.0),
+        _ => None,
+    };
+    let read = match value {
+        None => Some(0.0),
+        Some(Value::Object(record)) => record.get("version").and_then(number),
+        Some(other) => number(other),
+    };
+    read.filter(|value| value.is_finite()).unwrap_or(0.0)
+}
+
+/// `seedToolCatalog`: install the built-in catalog once per seed version,
+/// adding a role grant only where that tool and role have no row at all, so
+/// a revoked grant is never resurrected.
+pub async fn seed_tool_catalog(db: &PgPool) -> Result<()> {
+    let seed = autopilot_contracts::database::builtin_tool_seed();
+    let marker: Option<Value> = sqlx::query_scalar("select value from app_settings where key = $1").bind(SEED_KEY).fetch_optional(db).await?;
+    if seed_version(marker.as_ref()) >= seed.version as f64 {
+        return Ok(());
+    }
+    let mut tx = db.begin().await?;
+    for tool in &seed.tools {
+        let existing: Option<String> = sqlx::query_scalar("select id from tool_definitions where key = $1").bind(&tool.key).fetch_optional(&mut *tx).await?;
+        let id = existing.filter(|id| !id.is_empty()).unwrap_or_else(|| definition_id_for_key(&tool.key));
+        sqlx::query(
+            "insert into tool_definitions (id, key, name, description, permission, parameters, handler, current_version, created_by)
+             values ($1,$2,$3,$4,$5,$6::jsonb,$7,1,'system:seed')
+             on conflict (key) do update set handler = excluded.handler",
+        )
+        .bind(&id)
+        .bind(&tool.key)
+        .bind(&tool.name)
+        .bind(&tool.description)
+        .bind(&tool.permission)
+        .bind(&tool.parameters)
+        .bind(&tool.key)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "insert into tool_versions (id, tool_id, version, name, description, permission, parameters, created_by)
+             values ($1,$2,1,$3,$4,$5,$6::jsonb,'system:seed')
+             on conflict (tool_id, version) do nothing",
+        )
+        .bind(new_id("toolv"))
+        .bind(&id)
+        .bind(&tool.name)
+        .bind(&tool.description)
+        .bind(&tool.permission)
+        .bind(&tool.parameters)
+        .execute(&mut *tx)
+        .await?;
+        for role in &tool.roles {
+            sqlx::query(
+                "insert into tool_grants (id, tool_id, version, scope_kind, scope_id, granted_by)
+                 select $1,$2,1,'role',$3,'system:seed'
+                  where not exists (select 1 from tool_grants where tool_id = $2 and scope_kind = 'role' and scope_id = $3)",
+            )
+            .bind(new_id("toolg"))
+            .bind(&id)
+            .bind(role)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    sqlx::query(
+        "insert into app_settings (key, value, updated_at) values ($1,$2::jsonb,now())
+         on conflict (key) do update set value = excluded.value, updated_at = now()",
+    )
+    .bind(SEED_KEY)
+    .bind(json!(seed.version))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

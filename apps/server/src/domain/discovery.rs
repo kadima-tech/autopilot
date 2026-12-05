@@ -460,3 +460,44 @@ pub async fn prove_reproduction(db: &PgPool, project_task_id: Option<&str>, afte
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(discovery.stored()).execute(db).await?;
     Ok(Ok(Some(section)))
 }
+
+/// `accessRequestLine`: one access request as the ticket keeps it, what was asked for and how it ended.
+pub fn access_request_line(body: &Map<String, Value>, result: &ToolAnswer) -> String {
+    let word = |key: &str| body.get(key).and_then(Value::as_str).map(|text| js::trim(text).to_string()).unwrap_or_default();
+    let or = |text: String, fallback: &str| if text.is_empty() { fallback.to_string() } else { text };
+    let kind = word("kind").replace('-', "_");
+    let name = or(word("name"), &word("target"));
+    let on_computer = if word("computer").is_empty() { String::new() } else { format!(" on {}", word("computer")) };
+    let what = match kind.as_str() {
+        "control_plane" => "Autopilot control plane".to_string(),
+        "identity" => format!("agent identity {} for {}", or(word("identity"), "(unnamed)"), or(word("environment"), "an environment")),
+        "login" => format!("{} login{on_computer}", or(or(word("login"), &name), "a")),
+        "system" => format!("{} through {}", or(name, "a live system"), or(word("grant"), "an environment")),
+        _ => format!("{}{on_computer}", or(name, "a target")),
+    };
+    let outcome = match result {
+        Err(refusal) => format!("refused: {}", refusal.error),
+        Ok(fields) => match fields.get("state").and_then(Value::as_str) {
+            Some("approved") => "approved".to_string(),
+            Some("pending") => "asked the user".to_string(),
+            state => or(state.map(|state| js::trim(state).to_string()).unwrap_or_default(), "asked"),
+        },
+    };
+    format!("{what} · {outcome}")
+}
+
+/// `noteAccessRequest`: while discovering, the ticket keeps what the agent asked
+/// for and how it ended, which a block needs. Nothing is noted once discovery is recorded.
+pub async fn note_access_request(db: &PgPool, project_task_id: &str, workstream_id: &str, line: &str) -> sqlx::Result<()> {
+    let Some(task) = sqlx::query("select * from project_tasks where id = $1").bind(project_task_id).fetch_optional(db).await? else { return Ok(()) };
+    let Some(mut current) = discovery_from_row(&node_row(&task)) else { return Ok(()) };
+    if current.status != "discovering" || current.workstream_id.as_deref() != Some(workstream_id) {
+        return Ok(());
+    }
+    current.asked.push(js::truncate(line, 400));
+    let excess = current.asked.len().saturating_sub(20);
+    current.asked.drain(..excess);
+    current.updated_at = js::now_iso();
+    sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(project_task_id).bind(current.stored()).execute(db).await?;
+    Ok(())
+}

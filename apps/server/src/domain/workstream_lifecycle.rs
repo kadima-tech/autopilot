@@ -505,6 +505,16 @@ pub(crate) async fn release_checkouts(reach: &Reach<'_>, ws: &Row) -> anyhow::Re
 
 /// `setArchived(id, true)`: stop its runs, release its checkouts, record it, and close its change request.
 pub async fn archive(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reason: &str, close_comment: Option<&str>) -> anyhow::Result<Result<Value, String>> {
+    archive_closing(reach, workstream_id, actor_id, reason, Some(close_comment)).await
+}
+
+/// [`archive`] that leaves its change request open, for a workstream another one continues.
+pub async fn archive_keeping_change(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reason: &str) -> anyhow::Result<Result<Value, String>> {
+    archive_closing(reach, workstream_id, actor_id, reason, None).await
+}
+
+/// `close`: the change request is closed with this comment (or the default one); `None` keeps it open.
+async fn archive_closing(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, reason: &str, close: Option<Option<&str>>) -> anyhow::Result<Result<Value, String>> {
     let db = reach.db;
     let Some(ws) = row(db, "workstreams", workstream_id).await? else { return Ok(Err("Unknown workstream".into())) };
     let unfinished: Vec<String> = sqlx::query_scalar("select id from runs where workstream_id = $1 and status not in ('completed','failed','cancelled') order by created_at")
@@ -516,14 +526,19 @@ pub async fn archive(reach: &Reach<'_>, workstream_id: &str, actor_id: &str, rea
     }
     release_checkouts(reach, &ws).await?;
     append(db, workstream_id, &[("workstream.archived", json!({ "reason": reason }))], actor_id).await?;
-    let title = present(&ws, "title").unwrap_or(workstream_id).to_string();
-    let comment = close_comment.map_or_else(|| crate::domain::change_request::archived_change_comment(&title), str::to_string);
-    let closed = match close_superseded_change_request(reach, &ws, &comment, actor_id).await {
-        Ok(closed) => closed,
-        Err(error) => {
-            eprintln!("[server] could not close the change request of archived workstream {workstream_id}: {error:#}");
-            None
+    let closed = match close {
+        Some(close_comment) => {
+            let title = present(&ws, "title").unwrap_or(workstream_id).to_string();
+            let comment = close_comment.map_or_else(|| crate::domain::change_request::archived_change_comment(&title), str::to_string);
+            match close_superseded_change_request(reach, &ws, &comment, actor_id).await {
+                Ok(closed) => closed,
+                Err(error) => {
+                    eprintln!("[server] could not close the change request of archived workstream {workstream_id}: {error:#}");
+                    None
+                }
+            }
         }
+        None => None,
     };
     let mut result = json!({ "workstreamId": workstream_id, "archived": true, "branch": ws.get("branch") });
     if let Some(closed) = closed {

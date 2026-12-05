@@ -68,8 +68,8 @@ impl StageRequest {
 
 /// `DesignStageExecution`: how the stage produces its artifact.
 pub enum Execution<'a> {
-    /// Queued as a design turn; the collector (the TypeScript API's, over the
-    /// hub's link) grounds a review whose pack captured nothing.
+    /// Queued as a design turn; the collector (this hub's connected computers)
+    /// grounds a review whose pack captured nothing.
     Enqueue { collector: Option<&'a WorkerHub>, data_dir: &'a std::path::Path },
     /// A design turn's artifact, recorded.
     Artifact { artifact: &'a Value, expected_version: Option<i64> },

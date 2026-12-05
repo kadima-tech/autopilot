@@ -7,11 +7,9 @@
 //! (`enqueue`, `existing`, `delegate`, `stop`) and `SupervisorAgent`
 //! (`apps/api/src/domain/supervisor.ts`, `supervisor-agent.ts`).
 //!
-//! A voice message's fast tiers stay in the TypeScript API (`voice.answer`
-//! over the link, `VoiceService.serverAnswer`), with the services their
-//! actions call; so do the voice tools, which a turn granted here calls with
-//! its token. The TypeScript copy keeps running the surface with either
-//! switch at `typescript`.
+//! A voice message's fast tiers and the tools a turn granted here calls are
+//! `voice_tools.rs`. The TypeScript copy keeps running the surface with
+//! either switch at `typescript`.
 
 use anyhow::{anyhow, Result};
 use autopilot_contracts::agent_threads::AGENT_REPLY_EVENT;
@@ -39,7 +37,7 @@ use crate::domain::lease_fence::Fence;
 use crate::domain::planning_turns::{Handled, Slot};
 use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, voice};
+use crate::domain::{accounts, agent_stream, agent_threads, store, supervisor, voice, voice_tools};
 
 pub const SUPERVISOR: &str = "supervisor";
 pub const BUSY: &str = "The supervisor is routing your message.";
@@ -117,17 +115,10 @@ pub async fn enqueue(hub: &WorkerHub, chat_id: &str, input: &Outgoing) -> Result
     let db = hub.db();
     let mut escalated = Map::new();
     if input.supervisor_target.is_none() && chat_id == VOICE_CHAT_ID {
-        let fast = hub
-            .call_typescript("voice.answer", json!({ "text": input.text, "requestKey": input.request_key, "voice": input.voice.clone().unwrap_or_else(|| json!({ "origin": "user" })) }))
-            .await?;
-        if let Some(refusal) = fast.get("refused") {
-            let status = refusal["status"].as_u64().and_then(|status| StatusCode::from_u16(status as u16).ok()).unwrap_or(StatusCode::BAD_REQUEST);
-            return Err(refused(status, refusal["message"].as_str().unwrap_or_default()));
+        match Box::pin(voice_tools::answer(hub, input)).await? {
+            voice_tools::FastAnswer::Answered(turn) => return Ok(turn),
+            voice_tools::FastAnswer::Escalated(data) => escalated = data,
         }
-        if fast.get("turnId").is_some() {
-            return Ok(fast);
-        }
-        escalated = fast["escalated"].as_object().cloned().unwrap_or_default();
     }
     let overview = supervisor::overview(db).await?;
     if input.supervisor_target.is_none() {
