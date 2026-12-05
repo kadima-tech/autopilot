@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::git::{commit, git, git_command};
-use support::parity::{command, normalize, Check};
+use support::parity::{Check, command, compare_transcripts, normalize, typescript_transcript};
 use support::worker::{admit, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Server, TOKEN};
 
@@ -386,12 +386,15 @@ async fn verify_steps_and_desktops_answer_the_same_whichever_side_holds_the_sock
     if Database::open().await.is_none() {
         return;
     }
-    let (ts_failures, typescript) = transcript("typescript").await;
+    let mut failures = Vec::new();
+    let typescript = typescript_transcript("verify-desktop", || async {
+        let (ts_failures, steps) = transcript("typescript").await;
+        failures.extend(ts_failures.into_iter().map(|f| format!("[hub typescript] {f}")));
+        steps
+    })
+    .await;
     let (rust_failures, rust) = transcript("rust").await;
-    let failures: Vec<String> = ts_failures.into_iter().map(|f| format!("[hub typescript] {f}")).chain(rust_failures.into_iter().map(|f| format!("[hub rust] {f}"))).collect();
+    failures.extend(rust_failures.into_iter().map(|f| format!("[hub rust] {f}")));
     assert!(failures.is_empty(), "{} step(s) differ from the recording:\n{}", failures.len(), failures.join("\n"));
-    for (index, (a, b)) in typescript.iter().zip(&rust).enumerate() {
-        assert_eq!(a, b, "live step {index} differs between the hubs:\n  typescript {a}\n  rust       {b}");
-    }
-    assert_eq!(typescript.len(), rust.len());
+    compare_transcripts("verify-desktop", &typescript, &[("rust", rust)]);
 }

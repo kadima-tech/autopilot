@@ -19,7 +19,7 @@ use autopilot_contracts::runtime_identity::runtime_fingerprint;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, rows_json};
+use support::parity::{command, compare_transcripts, rows_json, typescript_transcript};
 use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Side};
 
@@ -314,23 +314,11 @@ async fn a_design_turn_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "typescript")]).await;
+    let typescript = typescript_transcript("design-turns", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "typescript")])).await;
     let mut sides = vec![("rust hub, TypeScript source", transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "typescript")]).await)];
     for stream in ["typescript", "rust"] {
         let envs = [("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", stream)];
         sides.push((if stream == "rust" { "all rust" } else { "rust source" }, transcript(&envs).await));
     }
-    for (name, steps) in &sides {
-        for (expected, actual) in typescript.iter().zip(steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
-    }
+    compare_transcripts("design-turns", &typescript, &sides);
 }

@@ -102,6 +102,13 @@ pub fn fixture(group: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/parity/{group}.json"))
 }
 
+/// Whether `key` of this object is the platform of the machine the server
+/// runs on (`os` or `arch` of its own runtime, `rt_local`), masked as
+/// `<host>` so a recording made on one machine holds on another.
+pub fn is_host_platform(object: &serde_json::Map<String, Value>, key: &str) -> bool {
+    (key == "os" || key == "arch") && object.get("id").and_then(Value::as_str) == Some("rt_local")
+}
+
 /// A path with its generated ids masked, so it names the same step in every run.
 pub fn masked_path(path: &str) -> String {
     path.split('/').map(|segment| if is_generated(segment) { "<generated>" } else { segment }).collect::<Vec<_>>().join("/")
@@ -191,9 +198,7 @@ impl<'a> Check<'a> {
     pub fn finish(self) -> Vec<String> {
         match self.mode {
             Mode::Record(_) => {
-                let path = fixture(self.group);
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(&path, serde_json::to_string_pretty(&self.steps).unwrap() + "\n").unwrap();
+                write_recording(&fixture(self.group), &self.steps);
                 Vec::new()
             }
             Mode::Verify => {
@@ -221,3 +226,51 @@ pub async fn rows_json(db: &sqlx::PgPool, sql: &str) -> Value {
     sqlx::query_scalar::<_, Value>(&wrapped).fetch_one(db).await.unwrap_or_else(|err| panic!("{err}: {sql}"))
 }
 
+
+/// The TypeScript side of a live comparison: what `run` produced with the
+/// TypeScript side holding the scenario, kept in
+/// `tests/fixtures/parity/live/<name>.json`. `PARITY_RECORD=typescript` runs
+/// it and writes the recording; otherwise the recording is read, so the
+/// comparison holds without a TypeScript API.
+pub async fn typescript_transcript<F: std::future::Future<Output = Vec<Value>>>(name: &str, run: impl FnOnce() -> F) -> Vec<Value> {
+    let group = format!("live/{name}");
+    let path = fixture(&group);
+    if mode(&group) == Mode::Record(Side::TypeScript) {
+        let steps = run().await;
+        write_recording(&path, &steps);
+        return steps;
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}; record it with PARITY_RECORD=typescript", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Each side's transcript, step by step, against the TypeScript one.
+/// `PARITY_RECORD=rust` writes the first side as the new recording instead
+/// (after a deliberate change; review the fixture diff).
+pub fn compare_transcripts(name: &str, typescript: &[Value], sides: &[(&str, Vec<Value>)]) {
+    let group = format!("live/{name}");
+    if mode(&group) == Mode::Record(Side::Rust) {
+        if let Some((_, steps)) = sides.first() {
+            write_recording(&fixture(&group), steps);
+        }
+        return;
+    }
+    for (side, steps) in sides {
+        for (expected, actual) in typescript.iter().zip(steps) {
+            assert_eq!(
+                expected,
+                actual,
+                "{side}: step {} differs\n typescript: {}\n {side}: {}",
+                expected["step"],
+                serde_json::to_string_pretty(expected).unwrap(),
+                serde_json::to_string_pretty(actual).unwrap()
+            );
+        }
+        assert_eq!(typescript.len(), steps.len(), "{side}: the number of steps differs");
+    }
+}
+
+fn write_recording(path: &std::path::Path, steps: &[Value]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, serde_json::to_string_pretty(steps).unwrap() + "\n").unwrap();
+}

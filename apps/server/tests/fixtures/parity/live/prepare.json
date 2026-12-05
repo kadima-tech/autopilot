@@ -1,0 +1,167 @@
+[
+  {
+    "step": "cloned, branched from the latest main, then leased",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "repo.switch",
+              "url": "<server>/api/agent/tools/repo-switch",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_prep",
+        "task": {
+          "attachments": [],
+          "objective": "O\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Repositories\n\nThis project has several repositories. This run's checkout is the one marked below.\n\n- prep (<data>/source) — this checkout\n- gone (<data>/nowhere)\n\nIf the ticket targets another of these repositories, do not work around it and do not record discovery as blocked for it. Move the ticket instead:\n\n    autopilot repo switch <repository name> --reason \"<why this checkout is the wrong one>\"\n\nThen stop without changing anything: this run opens no pull request, its workstream is closed, and the ticket starts again in that repository. If the repository the ticket needs is not listed, record discovery as blocked and name it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "T"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": null,
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "feature/prep",
+          "branch": "feature/prep",
+          "path": "<data>/worktrees/ws_prep/home",
+          "repoPath": "<data>/repos/repo_prep.git"
+        },
+        "workstreamId": "ws_prep"
+      }
+    ],
+    "rows": {
+      "events": [
+        {
+          "payload": {
+            "mode": "mirror"
+          },
+          "type": "workstream.workspace.chosen"
+        },
+        {
+          "payload": {
+            "branchBaseSha": "694d4f16a809911e03e0e1d4b802350e740dba32"
+          },
+          "type": "workstream.workspace.prepared"
+        }
+      ],
+      "mirror branch": "694d4f16a809911e03e0e1d4b802350e740dba32",
+      "runs": [
+        {
+          "error": null,
+          "id": "run_prep",
+          "status": "leased"
+        }
+      ],
+      "workstream": [
+        {
+          "branch_base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "repo_ready": true,
+          "workspace_mode": "mirror"
+        }
+      ]
+    }
+  },
+  {
+    "step": "a remote that cannot be cloned fails the queued run",
+    "received": [],
+    "rows": {
+      "events": [
+        {
+          "payload": {
+            "mode": "mirror"
+          },
+          "type": "workstream.workspace.chosen"
+        },
+        {
+          "payload": {
+            "error": "Could not prepare repository \"gone\": Command failed: git clone --bare <data>/nowhere <data>/repos/repo_gone.git.partial-<id>\nfatal: repository '<data>/nowhere' does not exist\n.",
+            "runId": "run_gone"
+          },
+          "type": "run.failed"
+        },
+        {
+          "payload": {
+            "error": "Could not prepare repository \"gone\": Command failed: git clone --bare <data>/nowhere <data>/repos/repo_gone.git.partial-<id>\nfatal: repository '<data>/nowhere' does not exist\n."
+          },
+          "type": "workstream.workspace.failed"
+        }
+      ],
+      "runs": [
+        {
+          "error": "Could not prepare repository \"gone\": Command failed: git clone --bare <data>/nowhere <data>/repos/repo_gone.git.partial-<id>\nfatal: repository '<data>/nowhere' does not exist\n.",
+          "id": "run_gone",
+          "status": "failed"
+        }
+      ],
+      "workstream": [
+        {
+          "branch_base_sha": null,
+          "repo_ready": true,
+          "workspace_mode": "mirror"
+        }
+      ]
+    }
+  }
+]

@@ -13,6 +13,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
+use support::parity::{compare_transcripts, typescript_transcript};
 use support::git::{commit, git};
 use support::worker::{admit, wait_for, Transcript, Worker, SETTLE};
 use support::{start_with, Database};
@@ -105,26 +106,16 @@ async fn a_mirror_workstream_is_prepared_the_same_whichever_side_prepares_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let typescript = typescript_transcript("prepare", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
     assert_eq!(typescript.len(), 2);
     assert_eq!(typescript[0]["rows"]["workstream"][0]["repo_ready"], json!(true), "{:#}", typescript[0]);
     assert_eq!(typescript[1]["rows"]["runs"][0]["status"], json!("failed"), "{:#}", typescript[1]);
-    let sides = [
+    let mut sides = Vec::new();
+    for (name, envs) in [
         ("rust lifecycle", vec![("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", "rust")]),
         ("no TypeScript API", vec![("AUTOPILOT_LEGACY", "off")]),
-    ];
-    for (name, envs) in sides {
-        let steps = transcript(&envs).await;
-        for (expected, actual) in typescript.iter().zip(&steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
+    ] {
+        sides.push((name, transcript(&envs).await));
     }
+    compare_transcripts("prepare", &typescript, &sides);
 }

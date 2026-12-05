@@ -25,7 +25,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{normalize, rows_json, Check};
+use support::parity::{Check, compare_transcripts, normalize, rows_json, typescript_transcript};
 use support::worker::{admit, wait_for, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Server, TOKEN};
 
@@ -448,11 +448,8 @@ async fn the_investigation_tool_answers_the_same_whichever_side_holds_the_socket
     if Database::open().await.is_none() {
         return;
     }
-    let (_, typescript) = transcript("typescript").await;
+    let typescript = typescript_transcript("investigations", || async { transcript("typescript").await.1 }).await;
     let (failures, rust) = transcript("rust").await;
     assert!(failures.is_empty(), "{} step(s) differ from the recording:\n{}", failures.len(), failures.join("\n"));
-    for (index, (a, b)) in typescript.iter().zip(&rust).enumerate() {
-        assert_eq!(a, b, "live step {index} differs between the hubs:\n  typescript {a}\n  rust       {b}");
-    }
-    assert_eq!(typescript.len(), rust.len());
+    compare_transcripts("investigations", &typescript, &[("rust", rust)]);
 }
