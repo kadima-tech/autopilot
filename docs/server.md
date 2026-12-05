@@ -634,7 +634,10 @@ as before.
   TypeScript hub reads it for the worker's `keepWork` when it relays the
   `cancel-run` the stop sends. With both switches the server hears that
   `cancel-run` on the bridge itself (`WorkerHub::cancel_run`, the same row
-  for `keepWork`) and the TypeScript hub ignores it.
+  for `keepWork`) and the TypeScript hub ignores it. While the row is there
+  the stopped run still holds its chat (`turn_store::active_turn`, the
+  TypeScript `activeTurn`), so the steer waits as a pending message and the
+  run's end delivers it, on top of the work the run kept, once.
 
 #### Messages to a workstream
 

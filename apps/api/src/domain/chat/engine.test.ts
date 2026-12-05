@@ -112,9 +112,14 @@ test("workstream: a follow-up starts a run, a busy turn queues the message, inte
   assert.equal((await storedChat(f.db, f.engine, ref)).pending.map((message) => message.text).join(), "Also docs", "the queued message waits above the composer");
   assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Also docs'`), 0, "and is not in the transcript yet");
   const interrupted = await f.engine.send(ref, { text: "Now", requestKey: "w3", interrupt: true });
-  assert.equal(interrupted.queued, false, "a steer goes out as soon as the run it stopped is gone");
   assert.equal((await f.db.one(`select status from runs where id = $1`, [run!.id]))?.status, "cancelled");
-  assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Now'`), 1);
+  // The stopped run holds the chat until its worker reports the end, so the
+  // steer starts on top of the work it kept, and starts once.
+  assert.equal(interrupted.queued, true, "a steer waits for the run it stopped to end");
+  assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Now'`), 0);
+  await f.db.rows(`delete from run_steering_interrupts where run_id = $1`, [run!.id]);
+  await f.engine.turnEnded(ref, "cancelled");
+  assert.equal(await count(f.db, `select 1 from events where workstream_id = 'ws1' and type = 'user.message' and payload->>'text' = 'Now'`), 1, "the run's end delivers the steer");
   assert.deepEqual((await storedChat(f.db, f.engine, ref)).pending.map((message) => message.text), ["Also docs"], "the queued message still waits");
 
   const view = await storedChat(f.db, f.engine, ref);

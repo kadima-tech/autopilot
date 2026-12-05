@@ -213,7 +213,14 @@ pub async fn latest_turn(db: impl PgExecutor<'_>, surface: &str, chat_id: &str) 
 pub async fn active_turn(db: impl PgExecutor<'_>, surface: &str, chat_id: &str) -> sqlx::Result<Option<TurnRow>> {
     row_of(
         db,
-        &format!("select * from chat_turns_all where surface = $1 and chat_id = $2 and status in {ACTIVE_TURN_STATUSES} order by created_at desc, id desc limit 1"),
+        // A workstream run stopped for a steer holds the chat until its worker
+        // reports the end: the steer is delivered then, on top of the work the
+        // stopped run kept.
+        &format!(
+            "select * from chat_turns_all where surface = $1 and chat_id = $2
+                and (status in {ACTIVE_TURN_STATUSES} or surface = 'workstream' and id in (select run_id from run_steering_interrupts))
+              order by created_at desc, id desc limit 1"
+        ),
         &[Some(surface), Some(chat_id)],
     )
     .await
