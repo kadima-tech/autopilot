@@ -1,14 +1,13 @@
 //! The planning routes: `GET /api/planning/conversations/:id` (one
-//! conversation's read model, `domain/planning.rs`) always, and with
-//! `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` the PM's tools
-//! (`POST /api/planning/tools`), applying and dismissing actions, deciding a
+//! conversation's read model, `domain/planning.rs`), the PM's tools (`POST
+//! /api/planning/tools`), applying and dismissing actions, deciding a
 //! refinement session, opening and returning breakouts and sessions, and the
-//! `messages` and `stop` aliases of `chat.send` and `chat.stop`. Port of
-//! `apps/api/src/planning-routes.ts`; with either switch at `typescript`
-//! those are forwarded.
+//! `messages` and `stop` aliases of `chat.send` and `chat.stop`, and a
+//! project's planning (`domain/planning_projects.rs`: what Planning opens on,
+//! a new PM thread, the canvas agent's conversation, the settings). Port of
+//! `apps/api/src/planning-routes.ts`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::ImageAttachmentInput;
@@ -18,7 +17,7 @@ use axum::body::to_bytes;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use serde_json::{json, Map, Value};
 
@@ -28,10 +27,8 @@ use crate::domain::chat_engine::{self, Outgoing};
 use crate::domain::planning_actions::{self, Planning};
 use crate::domain::planning_turns::{self, MessageInput};
 use crate::domain::tool_input::{self, Fields};
-use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{planning, planning_refinement, planning_tools};
+use crate::domain::{planning, planning_projects, planning_refinement, planning_tools};
 use crate::http::{json_response, ok, ApiError, ApiResult, BODY_LIMIT};
-use crate::proxy;
 use crate::state::AppState;
 
 /// `z.coerce.number().int().positive()` over `?before=`, failing with the
@@ -83,6 +80,9 @@ async fn detail(State(state): State<AppState>, Path(id): Path<String>, Query(que
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/projects/{id}/planning", get(project_planning).post(create_conversation))
+        .route("/api/projects/{id}/planning/canvas", post(open_canvas))
+        .route("/api/projects/{id}/planning/settings", put(save_settings))
         .route("/api/planning/conversations/{id}", get(detail))
         .route("/api/planning/tools", post(tools))
         .route("/api/planning/conversations/{id}/breakouts", post(open_breakout))
@@ -96,7 +96,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 /* The routes that apply actions, open breakouts and sessions, and the PM's
-tools, with both switches at `rust`; forwarded otherwise. */
+tools. */
 
 /// `respond`: a chat refusal keeps its status; any other failure is a 404
 /// when it says something was not found, a 401 when it names a token, else a 400.
@@ -133,17 +133,12 @@ fn with_ok(value: Value) -> Value {
     Value::Object(out)
 }
 
-/// The hub that runs planning here, or the request to forward.
-fn owner(state: &AppState) -> Option<Arc<WorkerHub>> {
-    state.hub.clone().filter(|hub| hub.run_context().is_some())
-}
-
-/// Run `handle` over the request's JSON body when this server runs planning; forward it otherwise.
+/// Run `handle` over the request's JSON body.
 async fn planned<F>(state: AppState, request: Request, handle: F) -> Response
 where
     F: AsyncFnOnce(&Planning<'_>, Value, &axum::http::HeaderMap) -> anyhow::Result<Value>,
 {
-    let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
+    let hub = state.hub.clone();
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, BODY_LIMIT).await {
         Ok(bytes) => bytes,
@@ -162,6 +157,26 @@ async fn tools(State(state): State<AppState>, request: Request) -> Response {
         let auth = headers.get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default();
         let token = auth.strip_prefix("Bearer ").map(js::trim).unwrap_or_default();
         planning_tools::tool(p, token, &body).await
+    })
+    .await
+}
+
+async fn project_planning(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    answer(planning_projects::overview(&state.db, &id).await)
+}
+
+async fn create_conversation(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    planned(state, request, async |p, body, _| Ok(json!({ "ok": true, "conversation": planning_projects::create(p.db(), &id, &body).await? }))).await
+}
+
+async fn open_canvas(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    planned(state, request, async |p, body, _| Ok(json!({ "ok": true, "conversation": planning_projects::open_canvas(p.db(), &id, &body).await? }))).await
+}
+
+async fn save_settings(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
+    planned(state, request, async |p, body, _| {
+        let settings = planning_projects::save_settings(p.db(), &id, (!body.is_null()).then_some(&body)).await?;
+        Ok(json!({ "ok": true, "settings": settings }))
     })
     .await
 }

@@ -1,11 +1,11 @@
-//! Creating projects and repositories and starting work answer the same
-//! whichever side hosts the plugins (`AUTOPILOT_PLUGIN_HOST`, "The plugin
-//! host" in `docs/server.md`): `project.create`, `project.addRepository` and
-//! `forge.repository.create` (which forge owns a remote, its repository
-//! catalog), and `task.create` and `task.retry` (routing over an online
-//! fleet, accounts, a routing policy, Jev, attachments, a GitHub issue's work
-//! link through its tracker), with the rows and events each leaves, held to
-//! the answers the TypeScript commands gave.
+//! Creating projects and repositories and starting work answer as recorded
+//! ("The plugin host" in `docs/server.md`): `project.create`,
+//! `project.addRepository` and `forge.repository.create` (which forge owns a
+//! remote, its repository catalog), and `task.create` and `task.retry`
+//! (routing over an online fleet, accounts, a routing policy, Jev,
+//! attachments, a GitHub issue's work link through its tracker), with the
+//! rows and events each leaves, held to the answers the TypeScript commands
+//! gave.
 //!
 //! The built-in plugins run for real with no forge credential: GitHub has no
 //! token and `gh`/`glab` on the `PATH` fail, so nothing reaches a forge. Jev
@@ -21,8 +21,8 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use support::parity::{command, id_of, mode, rows_json, Check, Mode};
-use support::{start_with, Database, Server, Side};
+use support::parity::{command, id_of, rows_json, Check};
+use support::{start_with, Database, Server};
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -47,29 +47,8 @@ async fn jev_stub() -> u16 {
     port
 }
 
-fn records_here(host: &str) -> bool {
-    let wanted = |group: &str| match mode(group) {
-        Mode::Verify => true,
-        Mode::Record(Side::TypeScript) => host == "typescript",
-        Mode::Record(Side::Rust) => host == "rust",
-    };
-    wanted("start_projects") || wanted("start_tasks")
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn starting_work_answers_as_recorded_with_the_typescript_plugin_runtime() {
-    start_answers_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn starting_work_answers_as_recorded_with_the_rust_plugin_host() {
-    start_answers_as_recorded("rust").await;
-}
-
-async fn start_answers_as_recorded(host: &str) {
-    if !records_here(host) {
-        return;
-    }
+async fn start_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let jev = jev_stub().await;
     let bin = tempfile::tempdir().unwrap();
@@ -79,7 +58,6 @@ async fn start_answers_as_recorded(host: &str) {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_PLUGIN_HOST", host),
             ("PATH", &path),
             ("GITHUB_TOKEN", ""),
             ("GH_TOKEN", ""),
@@ -106,7 +84,7 @@ async fn start_answers_as_recorded(host: &str) {
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({host}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// What names this machine or run but is not under test: the data and source
@@ -189,8 +167,7 @@ async fn seed(db: &PgPool) {
 
 async fn step(check: &mut Check<'_>, masks: &Masks, kind: &str, payload: Value) -> Value {
     let body = command(kind, payload);
-    let side = check.side();
-    let (status, answer) = check.server.call(side, "POST", "/api/commands", Some(&body)).await;
+    let (status, answer) = check.server.call("POST", "/api/commands", Some(&body)).await;
     check.observe(&format!("POST /api/commands {kind}"), Some(masks.apply(&body)), (status, masks.apply(&answer)));
     answer
 }
@@ -395,11 +372,11 @@ async fn tasks(server: &Server, db: &PgPool, masks: &Masks) -> Vec<String> {
 
     // A routing policy selected for the project routes new work.
     let (_, created) = server
-        .call(Side::Rust, "POST", "/api/routing/policies", Some(&json!({ "projectId": "proj_policy", "policy": policy_graph() })))
+        .call("POST", "/api/routing/policies", Some(&json!({ "projectId": "proj_policy", "policy": policy_graph() })))
         .await;
     let policy_id = id_of(&created, "/policy/id");
     let (_, selected) = server
-        .call(Side::Rust, "PUT", "/api/routing/selection", Some(&json!({ "projectId": "proj_policy", "selection": { "mode": "policy", "policyId": policy_id } })))
+        .call("PUT", "/api/routing/selection", Some(&json!({ "projectId": "proj_policy", "selection": { "mode": "policy", "policyId": policy_id } })))
         .await;
     assert_eq!(selected["selection"]["mode"], "policy", "{selected}");
     let policed = step(&mut check, masks, "task.create", json!({ "projectId": "proj_policy", "title": "Policy work", "risk": "medium" })).await;

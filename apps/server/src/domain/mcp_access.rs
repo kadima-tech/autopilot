@@ -2,7 +2,7 @@
 //! settings half of `apps/api/src/domain/mcp-access.ts`.
 //!
 //! Authenticating a token, checking a scope and recording a call serve the
-//! protocol endpoint (`domain/mcp.rs`) with both switches at `rust`.
+//! protocol endpoint (`domain/mcp.rs`).
 
 use std::collections::HashMap;
 

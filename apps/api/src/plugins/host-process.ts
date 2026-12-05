@@ -17,7 +17,7 @@ import {
   type NodeTurnResult,
   type WorkflowDelivery,
 } from "@autopilot/contracts";
-import Fastify from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { connectPg } from "../db";
 import { notifyBranchCiFailed } from "../domain/ci-observation";
 import { setCiResponderCommands } from "../domain/ci-responder";
@@ -169,11 +169,36 @@ interface ServedRoute {
 
 let served: Promise<{ url: string; routes: ServedRoute[] }> | null = null;
 
+/** Hop-by-hop and length headers, which `fetch` sets for the request it makes. */
+const NOT_FORWARDED = new Set(["host", "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade"]);
+
+/**
+ * A request no built-in plugin registered, which a plugin made of its own app
+ * (`app.inject`, as the canvas opens its agent's conversation), answered by
+ * the server (`AUTOPILOT_SERVER_URL`) with the caller's own credentials, so
+ * it is checked as any request is. The server forwards only the plugins'
+ * paths here, so nothing comes back.
+ */
+async function forwardToServer(req: FastifyRequest, reply: FastifyReply) {
+  const server = process.env.AUTOPILOT_SERVER_URL?.trim().replace(/\/+$/, "");
+  if (!server) return reply.code(404).send({ message: `Route ${req.method}:${req.url} not found`, error: "Not Found", statusCode: 404 });
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (value !== undefined && !NOT_FORWARDED.has(name)) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+  }
+  const body = req.body == null ? undefined : typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+  const response = await fetch(`${server}${req.url}`, { method: req.method, headers, body });
+  const type = response.headers.get("content-type");
+  if (type) reply.header("content-type", type);
+  return reply.code(response.status).send(Buffer.from(await response.arrayBuffer()));
+}
+
 /**
  * The built-in plugins' HTTP routes on a loopback port, which the server
  * forwards their paths to after checking the caller as it checks its own
  * routes. Every built-in plugin's routes are registered, answering 404 while
- * the plugin is not in effect, as in the API.
+ * the plugin is not in effect, as in the API. Anything else goes to the
+ * server (`forwardToServer`).
  */
 function serveRoutes(): Promise<{ url: string; routes: ServedRoute[] }> {
   served ??= (async () => {
@@ -187,6 +212,7 @@ function serveRoutes(): Promise<{ url: string; routes: ServedRoute[] }> {
       inEffect: (pluginId) => active.has(pluginId),
       log,
     });
+    app.setNotFoundHandler(forwardToServer);
     await app.listen({ port: 0, host: "127.0.0.1" });
     const address = app.server.address();
     const port = address && typeof address === "object" ? address.port : 0;

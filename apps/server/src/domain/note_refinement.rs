@@ -1,7 +1,5 @@
-//! Refinement sessions: port of `apps/api/src/domain/note-refinement.ts`.
-//! The TypeScript copy stays for the planning service there, which runs
-//! them unless both `AUTOPILOT_WORKER_HUB` and `AUTOPILOT_PLUGIN_HOST` are
-//! `rust` (`domain/planning_refinement.rs`).
+//! Refinement sessions: port of `apps/api/src/domain/note-refinement.ts`. The
+//! sessions' breakouts are `planning_refinement.rs`.
 
 use std::collections::{HashMap, HashSet};
 

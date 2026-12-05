@@ -1,5 +1,5 @@
 //! A scripted worker on `/api/worker`, for the tests that hold the hub to
-//! the same frames whichever side holds its socket.
+//! the frames the TypeScript hub sent.
 
 #![allow(dead_code)]
 
@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::parity::{is_host_platform, normalize};
-use super::{repo_root, Server, Side, TOKEN};
+use super::{repo_root, Server, TOKEN};
 
 pub const RUNTIME: &str = "rt_parity";
 pub const KEY: &str = "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -110,7 +110,7 @@ impl Worker {
 pub async fn admit(server: &Server, worker: &mut Worker) {
     worker.hello("inc_dispatch").await;
     let ok = worker.until(Some("hello.ok")).await;
-    let (status, answer) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
+    let (status, answer) = server.call("POST", &format!("/api/runtimes/{}/approve", worker.runtime), None).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(Some("plugins.update")).await;
     let install_id = std::fs::read_to_string(ok["workspaceProbe"].as_str().expect("a workspace probe path")).unwrap().trim().to_string();

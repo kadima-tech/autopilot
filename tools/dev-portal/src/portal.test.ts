@@ -35,14 +35,14 @@ test("every problem belongs to a check that is tested", () => {
   assert.deepEqual(generation.problems.filter((problem) => !problem.check).map(formatProblem), []);
 });
 
-test("the route reader finds routes from both servers and the worker socket", () => {
+test("the route reader finds the server's routes, the plugins' and the worker socket", () => {
   const { routes } = readRoutes();
   const find = (method: string, path: string) => routes.find((route) => route.method === method && route.path === path);
   assert.ok(find("POST", "/api/commands")?.rust, "POST /api/commands is served by Rust");
-  assert.ok(find("POST", "/api/commands")?.typescript, "and keeps its TypeScript reference");
+  assert.equal(find("POST", "/api/commands")?.typescript, null, "and by nothing in TypeScript");
   assert.equal(find("GET", "/api/worker")?.kind, "websocket");
-  assert.ok(find("POST", "/api/agent/tools/call/:key"), "paths built from constants are resolved");
-  assert.ok(find("GET", "/api/git/:repo/*"), "routes registered on a scoped instance are found");
+  assert.ok(find("POST", "/api/agent/tools/call/:key"), "the plugin tool route is found");
+  assert.ok(find("GET", "/api/canvas/:projectId")?.typescript, "a built-in plugin's Fastify route is found");
   assert.equal(find("GET", "/api/health")?.operator, false);
   assert.equal(find("GET", "/api/projects")?.operator, true);
 });

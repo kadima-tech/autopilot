@@ -265,7 +265,6 @@ pub async fn ensure_design_grounding(db: &PgPool, review_id: &str, collector: Op
     let Some(row) = sqlx::query("select project_id, title, grounding, context from design_reviews where id = $1").bind(review_id).fetch_optional(db).await? else {
         return Ok(None);
     };
-    let collector = collector.filter(|hub| hub.run_context().is_some());
     let stored: Option<Value> = row.try_get("grounding")?;
     let existing = stored.as_ref().and_then(normalize_design_grounding);
     if let Some(existing) = existing.filter(|existing| !(collector.is_some() && existing["status"] == "unavailable")) {
@@ -766,7 +765,7 @@ fn base_capture_workspace_id(repo_id: &str) -> String {
 
 /// `createBaseCheckoutScreenshotCapture`: a checkout of the base branch an online computer prepares at the tip the forge reports now.
 async fn base_checkout_capture(hub: &WorkerHub, repo_id: &str, remote_url: &str, base_branch: &str, command: &str, url: &str) -> Result<Vec<u8>, String> {
-    let Some(context) = hub.run_context() else { return Err("This control plane does not run the plugins.".into()) };
+    let context = hub.run_context();
     if let Some(error) = provisioning::provisioner_refusal() {
         return Err(error);
     }

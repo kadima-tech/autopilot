@@ -10,8 +10,7 @@
 //! is allowed, and one denied is answered again without a new card. An
 //! intercepted GitHub operation is decided first: a platform-tracked one is
 //! refused, and an approval-gated one always asks, whatever auto-approve and
-//! the rules say. Resolving one is `approval_resolution.rs`'s (with both
-//! switches at `rust`) or the TypeScript `approval.resolve`.
+//! the rules say. Resolving one is `approval_resolution.rs`'s.
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;

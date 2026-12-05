@@ -2,8 +2,7 @@
 //! installing OpenShell (`sandbox.install`) or a harness CLI
 //! (`harness.install`), and re-reading the model lists
 //! (`harness.models.refresh`). Port of those cases of
-//! `CommandService.execute`; they run here when this server holds the
-//! workers' sockets (`AUTOPILOT_WORKER_HUB=rust`) and are forwarded otherwise.
+//! `CommandService.execute`, through the worker hub.
 
 use autopilot_contracts::commands::CommandInput;
 use serde_json::{json, Value};

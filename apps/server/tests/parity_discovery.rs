@@ -8,7 +8,7 @@ mod support;
 use serde_json::{json, Value};
 
 use support::parity::{rows_json, Check};
-use support::{start, Database, Side};
+use support::{start, Database};
 
 const LIVE: &str = "tok-disc-live";
 const PATH: &str = "/api/agent/tools/discovery";
@@ -29,9 +29,6 @@ async fn record(check: &mut Check<'_>, db: &sqlx::PgPool, token: Option<&str>, b
     let mut request = check.server.http.post(format!("{}{PATH}", check.server.base)).json(&body);
     if let Some(token) = token {
         request = request.bearer_auth(token);
-    }
-    if check.side() == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
     }
     let response = request.send().await.expect("request");
     let status = response.status().as_u16();

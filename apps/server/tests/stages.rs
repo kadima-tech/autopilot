@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::{json, Value};
-use support::{start, Database, Side};
+use support::{start, Database};
 
 fn kinds(answer: &Value) -> Vec<(String, String)> {
     answer["stages"]
@@ -54,7 +54,7 @@ async fn a_workstream_reads_its_discovery_implementation_and_review() {
     .unwrap();
 
     let path = "/api/workstreams/ws_st/stages";
-    let (status, answer) = server.call(Side::Rust, "GET", path, None).await;
+    let (status, answer) = server.call("GET", path, None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["workstreamId"], "ws_st");
     assert_eq!(kinds(&answer), vec![pair("discovery", "complete"), pair("implementation", "pending")]);
@@ -79,7 +79,7 @@ async fn a_workstream_reads_its_discovery_implementation_and_review() {
     .execute(&db)
     .await
     .unwrap();
-    let (status, answer) = server.call(Side::Rust, "GET", path, None).await;
+    let (status, answer) = server.call("GET", path, None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(kinds(&answer), vec![pair("discovery", "complete"), pair("implementation", "complete"), pair("review", "complete")]);
     assert_eq!(answer["stages"][1]["detail"], "PR #214");
@@ -99,13 +99,13 @@ async fn a_workstream_reads_its_discovery_implementation_and_review() {
         node("engineering", "autopilot.engineering/agent", 2, false),
         node("review", "autopilot.review/agent", 3, false),
     ] } });
-    let (status, answer) = server.call(Side::Rust, "PUT", "/api/projects/proj_st/workflow", Some(&workflow)).await;
+    let (status, answer) = server.call("PUT", "/api/projects/proj_st/workflow", Some(&workflow)).await;
     assert_eq!(status, 200, "{answer}");
-    let (status, answer) = server.call(Side::Rust, "GET", "/api/workstreams/ws_st_new/stages", None).await;
+    let (status, answer) = server.call("GET", "/api/workstreams/ws_st_new/stages", None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(kinds(&answer), vec![pair("discovery", "pending"), pair("implementation", "pending"), pair("review", "pending")]);
 
-    let (status, _) = server.call(Side::Rust, "GET", "/api/workstreams/ws_nope/stages", None).await;
+    let (status, _) = server.call("GET", "/api/workstreams/ws_nope/stages", None).await;
     assert_eq!(status, 404);
 
     drop(server);

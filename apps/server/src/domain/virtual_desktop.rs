@@ -1,13 +1,11 @@
-//! A run's virtual desktop with `AUTOPILOT_WORKER_HUB=rust`: the agent's
-//! `autopilot desktop <op>` and the user's viewer of a workstream's kept
-//! desktop. Port of `desktopTool` and `workstreamDesktop` in
-//! `apps/api/src/domain/virtual-desktop.ts`.
+//! A run's virtual desktop: the agent's `autopilot desktop <op>` and the
+//! user's viewer of a workstream's kept desktop. Port of `desktopTool` and
+//! `workstreamDesktop` in `apps/api/src/domain/virtual-desktop.ts`.
 //!
 //! The control plane only relays: it checks the project's setting, then this
 //! server's hub sends `desktop.exec` to the worker the run is on, which owns
-//! the virtual machine. With `typescript` the TypeScript hub holds that
-//! socket, so the routes are forwarded and the TypeScript module answers;
-//! the run brief (`desktopPrompt`) is `desktop_prompt` here.
+//! the virtual machine. The run brief (`desktopPrompt`) is `desktop_prompt`
+//! here.
 
 use autopilot_contracts::js;
 use autopilot_contracts::virtual_desktop::{is_viewer_op, is_virtual_desktop_op, project_virtual_desktop, DesktopKind, MACOS_GUEST_LIMIT, VIRTUAL_DESKTOP_OPS};

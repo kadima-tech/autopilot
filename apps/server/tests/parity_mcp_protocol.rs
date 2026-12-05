@@ -1,11 +1,8 @@
 //! `POST /api/mcp`, the MCP protocol and its tools, answers as the TypeScript
 //! endpoint did: authentication, the JSON-RPC envelope (a batch, a
 //! notification, an unknown method), every tool with its refusals, and the
-//! audit rows and proposals each call leaves. Recorded from the TypeScript
-//! API with the default switches
-//! (`PARITY_RECORD=typescript PARITY_RECORD_GROUPS=mcp-protocol`), then held
-//! to the recording with the default switches (forwarded) and with
-//! `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust` (answered here).
+//! audit rows and proposals each call leaves. Held to the recording made from
+//! the TypeScript API.
 
 mod support;
 
@@ -15,8 +12,8 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{records_here, rows_json, Check};
-use support::{start_with, Database, Server, Side};
+use support::parity::{rows_json, Check};
+use support::{start_with, Database, Server};
 
 const GROUP: &str = "mcp-protocol";
 
@@ -53,13 +50,10 @@ async fn seed(db: &PgPool) {
     }
 }
 
-async fn rpc(server: &Server, side: Side, body: Option<&Value>, bearer: Option<&str>) -> (u16, Value) {
+async fn rpc(server: &Server, body: Option<&Value>, bearer: Option<&str>) -> (u16, Value) {
     let mut request = server.http.post(format!("{}/api/mcp", server.base)).header("content-type", "application/json");
     if let Some(token) = bearer {
         request = request.bearer_auth(token);
-    }
-    if side == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
     }
     request = match body {
         Some(body) => request.body(body.to_string()),
@@ -82,7 +76,7 @@ struct Steps<'a> {
 impl Steps<'_> {
     async fn send(&mut self, step: &str, body: Value) -> Value {
         let token = self.token.clone();
-        let (status, answer) = rpc(self.check.server, self.check.side(), Some(&body), Some(&token)).await;
+        let (status, answer) = rpc(self.check.server, Some(&body), Some(&token)).await;
         self.check.observe(step, Some(mask(&body)), (status, mask(&answer)));
         answer
     }
@@ -104,25 +98,13 @@ impl Steps<'_> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_mcp_protocol_answers_as_recorded_with_the_typescript_endpoint() {
-    mcp_answers_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_mcp_protocol_answers_as_recorded_with_the_rust_hub_and_plugin_host() {
-    mcp_answers_as_recorded("rust").await;
-}
-
-async fn mcp_answers_as_recorded(side: &str) {
-    if !records_here(GROUP, side) {
-        return;
-    }
+async fn mcp_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let envs = [("AUTOPILOT_PLUGIN_HOST", side), ("AUTOPILOT_WORKER_HUB", side), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
+    let envs = [("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
     let server = start_with(&database.data_dir(), &database.url, &envs).await;
     let db = database.pool().await;
     seed(&db).await;
-    let (_, created) = server.call(Side::Rust, "POST", "/api/mcp/clients", Some(&json!({ "name": "Claude Desktop", "projectId": "proj_mcp" }))).await;
+    let (_, created) = server.call("POST", "/api/mcp/clients", Some(&json!({ "name": "Claude Desktop", "projectId": "proj_mcp" }))).await;
     let token = created["token"].as_str().expect("a client token").to_string();
     let client = created["client"]["id"].as_str().unwrap().to_string();
     let mut steps = Steps { check: Check::new(&server, GROUP), db: &db, token };
@@ -131,14 +113,14 @@ async fn mcp_answers_as_recorded(side: &str) {
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({side}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 async fn script(s: &mut Steps<'_>, server: &Server, client: &str) {
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05" } });
-    let (status, answer) = rpc(s.check.server, s.check.side(), Some(&initialize), None).await;
+    let (status, answer) = rpc(s.check.server, Some(&initialize), None).await;
     s.check.observe("no token", Some(initialize.clone()), (status, mask(&answer)));
-    let (status, answer) = rpc(s.check.server, s.check.side(), Some(&initialize), Some("apmcp_not-a-client")).await;
+    let (status, answer) = rpc(s.check.server, Some(&initialize), Some("apmcp_not-a-client")).await;
     s.check.observe("an unknown token", Some(initialize.clone()), (status, mask(&answer)));
 
     s.send("initialize", initialize).await;
@@ -177,7 +159,7 @@ async fn script(s: &mut Steps<'_>, server: &Server, client: &str) {
     s.rows("rows after the calls").await;
 
     let scopes = json!({ "scopes": ["project:read", "ticket:read", "note:create", "note:read", "work:propose", "project:create"] });
-    server.call(Side::Rust, "PUT", &format!("/api/mcp/clients/{client}/grants/proj_mcp"), Some(&scopes)).await;
+    server.call("PUT", &format!("/api/mcp/clients/{client}/grants/proj_mcp"), Some(&scopes)).await;
     s.tool("create_project from a path", "create_project", json!({ "name": "Local", "repository": { "remoteUrl": "/Users/me/code" } })).await;
     s.tool("create_project", "create_project", json!({ "name": "Billing", "description": "Invoices" })).await;
     s.rows("rows after creating a project").await;

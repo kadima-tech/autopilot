@@ -1,20 +1,19 @@
 //! The voice tools, the voice fast tiers, `GET /api/voice/turns` and a
-//! worker's answer to an agent thread are the same whichever side runs them.
+//! worker's answer to an agent thread are as the TypeScript API ran them.
 //!
 //! `voice-tools` calls the voice agent's and the Head of Product's tools with
 //! running turns' tokens (every refusal, each tool, the confirmation gate),
 //! then speaks to the fast tiers with Jev stubbed: a spoken "yes" carrying
 //! out the confirmed stop, a "no" declining a confirmed decision, Jev's
-//! choice of an offered action (the request Jev received is compared too)
-//! and Jev escalating to the agent. It is recorded from the TypeScript
-//! `VoiceService` (default switches) and held to that recording with
-//! `AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`.
+//! choice of an offered action (the request Jev received is compared too) and
+//! Jev escalating to the agent. It is held to the recording made from the
+//! TypeScript `VoiceService`.
 //!
 //! `agent_threads_hear_a_run_end_the_same_way` stops the run a PM's question
 //! to a worker is waiting on: the question fails with the run's end, the
 //! asking PM is woken (with no PM harness online, its turn is refused alike),
 //! and the worker's next waiting question is handed over as a follow-up run,
-//! with the same rows under each control plane.
+//! with the rows recorded in `tests/fixtures/parity/live/agent-threads.json`.
 
 mod support;
 
@@ -25,12 +24,11 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::http_stub::{self, Stub};
-use support::parity::{Check, compare_transcripts, records_here, rows_json, typescript_transcript};
+use support::parity::{Check, compare_transcript, rows_json};
 use support::worker::{wait_for, SETTLE};
-use support::{start_with, Database, Side};
+use support::{start, start_with, Database};
 
 const GROUP: &str = "voice-tools";
-const ALL_RUST: &[(&str, &str)] = &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")];
 const VOICE_TOKEN: &str = "voice-tool-token-0123456789";
 const HEAD_TOKEN: &str = "head-tool-token-0123456789";
 
@@ -115,28 +113,24 @@ async fn rows(db: &PgPool) -> Value {
 async fn tool(check: &mut Check<'_>, token: &str, key: &str, input: Value) {
     let path = format!("/api/voice/tools/{key}");
     let body = json!({ "input": input });
-    let (status, answer) = check.server.call_with(check.side(), "POST", &path, Some(&body), &[("authorization", &format!("Bearer {token}"))]).await;
+    let (status, answer) = check.server.call_with("POST", &path, Some(&body), &[("authorization", &format!("Bearer {token}"))]).await;
     check.observe(&format!("POST {path}"), Some(mask(&body)), (status, mask(&answer)));
 }
 
 async fn speak(check: &mut Check<'_>, db: &PgPool, text: &str, key: &str) {
     let body = json!({ "text": text, "requestKey": key });
-    let (status, answer) = check.server.call(check.side(), "POST", "/api/voice/messages", Some(&body)).await;
+    let (status, answer) = check.server.call("POST", "/api/voice/messages", Some(&body)).await;
     check.observe("POST /api/voice/messages", Some(body), (status, mask(&answer)));
     check.observe("the rows", None, (200, mask(&rows(db).await)));
 }
 
 /// The group against one control plane; the failures, or none while recording elsewhere.
-async fn voice_tools(envs: &[(&str, &str)], value: &str) -> Vec<String> {
-    if !records_here(GROUP, value) {
-        return Vec::new();
-    }
+async fn voice_tools() -> Vec<String> {
     let stub: Stub = http_stub::serve(jev).await;
     let jev_url = stub.url();
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let mut env: Vec<(&str, &str)> = envs.to_vec();
-    env.extend([("JEV_API_URL", jev_url.as_str()), ("JEV_API_KEY", "jev-test-key"), ("JEV_TIMEOUT_MS", "5000")]);
+    let env = [("JEV_API_URL", jev_url.as_str()), ("JEV_API_KEY", "jev-test-key"), ("JEV_TIMEOUT_MS", "5000")];
     let server = start_with(&data_dir, &database.url, &env).await;
     let db = database.pool().await;
     seed(&db).await;
@@ -187,7 +181,7 @@ async fn voice_tools(envs: &[(&str, &str)], value: &str) -> Vec<String> {
     check.observe("what Jev was asked", None, (200, mask(&json!(asked))));
     for limit in ["", "?limit=2", "?limit=abc", "?limit=-4"] {
         let path = format!("/api/voice/turns{limit}");
-        let answer = check.server.call(check.side(), "GET", &path, None).await;
+        let answer = check.server.call("GET", &path, None).await;
         check.observe(&format!("GET {path}"), None, (answer.0, mask(&answer.1)));
     }
 
@@ -203,16 +197,15 @@ async fn voice_tools_are_the_same_whichever_side_runs_them() {
     if Database::open().await.is_none() {
         return;
     }
-    let mut failures = voice_tools(&[], "typescript").await;
-    failures.extend(voice_tools(ALL_RUST, "rust").await.into_iter().map(|failure| format!("all rust: {failure}")));
+    let failures = voice_tools().await;
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A PM's question waiting on a run that is stopped, and one queued behind it.
-async fn threads(envs: &[(&str, &str)]) -> Value {
+async fn threads() -> Value {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
     for statement in [
@@ -227,7 +220,7 @@ async fn threads(envs: &[(&str, &str)]) -> Value {
     ] {
         sqlx::query(statement).execute(&db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
     }
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&json!({ "type": "run.cancel", "payload": { "runId": "run_login" } }))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&json!({ "type": "run.cancel", "payload": { "runId": "run_login" } }))).await;
     wait_for(&db, "select exists (select 1 from agent_exchanges where id = 'aex_waiting' and status <> 'waiting')").await;
     wait_for(&db, "select exists (select 1 from agent_exchanges where id = 'aex_asked' and status <> 'asked')").await;
     // Waking the asking PM fails on both sides alike: no computer offers a PM harness here.
@@ -250,10 +243,5 @@ async fn agent_threads_hear_a_run_end_the_same_way() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("agent-threads", || async { vec![threads(&[]).await] }).await;
-    let mut sides = Vec::new();
-    for (name, envs) in [("all rust with the Rust stream", &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", "rust")][..]), ("all rust", ALL_RUST)] {
-        sides.push((name, vec![threads(envs).await]));
-    }
-    compare_transcripts("agent-threads", &typescript, &sides);
+    compare_transcript("agent-threads", &[threads().await]);
 }

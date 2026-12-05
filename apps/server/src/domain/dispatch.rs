@@ -1,23 +1,18 @@
-//! Dispatch with `AUTOPILOT_WORKER_HUB=rust`: which connected worker has a
-//! free slot, which source's turn it gets next and, for workstream runs, which
-//! queued run. Port of `WorkerHub.dispatch`, `claimFairly` and the candidate
-//! selection of `WorkstreamTurnSource.claimNext`.
+//! Dispatch: which connected worker has a free slot, which source's turn it
+//! gets next and, for workstream runs, which queued run. Port of
+//! `WorkerHub.dispatch`, `claimFairly` and the candidate selection of
+//! `WorkstreamTurnSource.claimNext`.
 //!
-//! With `AUTOPILOT_PLUGIN_HOST=rust` workstream runs and design turns are
-//! granted here (`workstream_grant.rs`, `design_agent.rs`); the other
-//! sources' grants are built by the TypeScript hub, which this asks over the
-//! link (`grant`). A slot counts the connection's active `leases` rows, its
-//! running design turns when they are granted here, and the turns the
-//! TypeScript sources hold in memory, which the TypeScript hub reports at the
-//! start of every pass (`dispatch-state`). See "Dispatch" in `docs/server.md`.
-//! With the plugin host Rust too every source is granted and counted here
-//! (node turns from `node_turns`, planning and supervisor turns from their
-//! rows), in this module's own order (`SOURCES`), over the workspace mode the
-//! hub keeps per connection, so nothing is asked of the TypeScript hub.
+//! Every source is granted here (`workstream_grant.rs`, `design_agent.rs`,
+//! `node_turns.rs`, `planning_turns.rs`, `supervisor_turns.rs`) in this
+//! module's order (`SOURCES`), over the workspace mode the hub keeps per
+//! connection. A slot counts the connection's active `leases` rows and the
+//! turns of every other source from their rows. See "Dispatch" in
+//! `docs/server.md`.
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use autopilot_contracts::computers::agents_per_computer;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -27,7 +22,7 @@ use crate::domain::project_task_start::{agent_capacity_refusal, Computer};
 use crate::domain::design_agent::{self, DesignLeaseContext, DESIGN};
 use crate::domain::runtime_capabilities::offered_capabilities;
 use crate::domain::turn_store::running_per_runtime;
-use crate::domain::worker_hub::{Answered, WorkerHub};
+use crate::domain::worker_hub::WorkerHub;
 use crate::domain::workstream_grant::{self, ClaimOptions};
 use crate::domain::planning_turns;
 use crate::domain::supervisor_turns::{self, SUPERVISOR};
@@ -37,8 +32,7 @@ pub const PASSES_PER_WAKE: usize = 10;
 const WORKSTREAM: &str = "workstream";
 const NODE: &str = "node";
 const PLANNING: &str = "planning";
-/// The turn sources in the order `claimFairly` takes them, as the TypeScript
-/// hub lists them; with the run lifecycle here every one is granted here.
+/// The turn sources in the order `claimFairly` takes them.
 pub const SOURCES: [&str; 5] = [WORKSTREAM, NODE, PLANNING, DESIGN, SUPERVISOR];
 
 /// The runs `WorkstreamTurnSource.claimNext` considers, oldest first.
@@ -71,26 +65,9 @@ struct Fleet {
 
 /// Every connection that takes leases, with what it holds, and the fleet's workspace modes.
 async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
-    let connections: Vec<(u64, String, Option<String>, bool, i64)> = if hub.run_context().is_some() {
-        // Every turn is counted from its rows here; the hub decided each connection's workspace mode.
-        hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect()
-    } else {
-        let reported = hub.ask(json!({ "type": "dispatch-state" })).await?;
-        let held: HashMap<String, (u64, i64)> = reported["runtimes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|state| Some((state["runtimeId"].as_str()?.to_string(), (state["conn"].as_u64()?, state["turns"].as_i64().unwrap_or(0)))))
-            .collect();
-        hub
-            .leasing_connections()
-            .into_iter()
-            .filter_map(|(conn, runtime_id, incarnation, git)| {
-                let (held_conn, turns) = held.get(&runtime_id)?;
-                (*held_conn == conn).then_some((conn, runtime_id, incarnation, git, *turns))
-            })
-            .collect()
-    };
+    // Every turn is counted from its rows; the hub decided each connection's workspace mode.
+    let connections: Vec<(u64, String, Option<String>, bool, i64)> =
+        hub.leasing_connections().into_iter().map(|(conn, runtime_id, incarnation, git)| (conn, runtime_id, incarnation, git, 0)).collect();
     if connections.is_empty() {
         return Ok((Vec::new(), Fleet { forge: false, mirror: false }));
     }
@@ -111,13 +88,9 @@ async fn leasing_slots(hub: &WorkerHub) -> Result<(Vec<Slot>, Fleet)> {
     .await?
     .into_iter()
     .collect();
-    let nodes: HashMap<String, i64> = if hub.run_context().is_some() { node_turns::running_on(db, &ids).await? } else { HashMap::new() };
-    let turns_here: HashMap<String, i64> = if hub.run_context().is_some() {
-        let surfaces: Vec<&str> = [DESIGN, SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
-        running_per_runtime(db, &surfaces).await?.into_iter().collect()
-    } else {
-        HashMap::new()
-    };
+    let nodes: HashMap<String, i64> = node_turns::running_on(db, &ids).await?;
+    let surfaces: Vec<&str> = [DESIGN, SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
+    let turns_here: HashMap<String, i64> = running_per_runtime(db, &surfaces).await?.into_iter().collect();
     let deployment_default = std::env::var("AUTOPILOT_MAX_CONCURRENT_RUNS").ok().map(Value::String);
 
     let slots: Vec<Slot> = connections
@@ -202,8 +175,7 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
             match claim_fairly(hub, slot, &fleet).await {
                 Some(lease) => {
                     hub.send_text(slot.conn, lease.to_string());
-                    if lease["purpose"] == DESIGN && hub.run_context().is_some() {
-                        hub.leased(&slot.runtime_id, lease["workstreamId"].as_str().unwrap_or_default());
+                    if lease["purpose"] == DESIGN {
                         design_agent::announce_lease(hub.db(), &lease).await?;
                     }
                     slot.active += 1;
@@ -221,26 +193,23 @@ pub async fn pass(hub: &WorkerHub) -> Result<bool> {
 /// that grants wins and the next claim starts after it. A source that fails
 /// is skipped for this claim.
 async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Value> {
-    let sources = if hub.run_context().is_some() { SOURCES.iter().map(|source| source.to_string()).collect() } else { hub.sources() };
     let cursor = hub.cursor();
-    for offset in 0..sources.len() {
-        let index = (cursor + offset) % sources.len();
-        let source = &sources[index];
-        let claimed = match (source.as_str(), hub.run_context()) {
-            (WORKSTREAM, _) => claim_workstream(hub, slot, fleet).await,
-            (DESIGN, Some(context)) => claim_design(hub, slot, context).await,
-            (NODE, Some(_)) => claim_node(hub, slot).await,
-            (PLANNING, Some(_)) => claim_planning(hub, slot).await,
-            (SUPERVISOR, Some(_)) => claim_supervisor(hub, slot).await,
-            _ => grant(hub, slot, fleet, source, None).await,
+    for offset in 0..SOURCES.len() {
+        let index = (cursor + offset) % SOURCES.len();
+        let source = SOURCES[index];
+        let claimed = match source {
+            WORKSTREAM => claim_workstream(hub, slot, fleet).await,
+            DESIGN => claim_design(hub, slot, hub.run_context()).await,
+            NODE => claim_node(hub, slot).await,
+            PLANNING => claim_planning(hub, slot).await,
+            _ => claim_supervisor(hub, slot).await,
         };
         match claimed {
             Ok(Some(lease)) => {
-                hub.set_cursor((index + 1) % sources.len());
+                hub.set_cursor((index + 1) % SOURCES.len());
                 return Some(lease);
             }
             Ok(None) => {}
-            Err(err) if err.is::<Answered>() => {}
             Err(err) => eprintln!("[server] could not lease a {source} turn: {err:#}"),
         }
     }
@@ -248,7 +217,7 @@ async fn claim_fairly(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Option<Val
 }
 
 /// The workstream half of `claimNext`: the oldest queued run this runtime's
-/// adapters run whose workstream has no run in flight, granted by the TypeScript hub.
+/// adapters run whose workstream has no run in flight (`workstream_grant::claim_run`).
 async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result<Option<Value>> {
     let db = hub.db();
     let candidates: Vec<(String, String, Option<String>)> = sqlx::query_as(CANDIDATES).fetch_all(db).await?;
@@ -265,20 +234,15 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
         if !slot.adapters.is_empty() && !adapter.is_some_and(|adapter| slot.adapters.contains(&Value::String(adapter))) {
             continue;
         }
-        let lease = if hub.run_context().is_some() {
-            let options = ClaimOptions {
-                runtime_id: &slot.runtime_id,
-                git: slot.git,
-                forge_workspace: slot.forge_workspace,
-                fleet_forge: fleet.forge,
-                fleet_mirror: fleet.mirror,
-                incarnation: slot.incarnation.as_deref(),
-            };
-            workstream_grant::claim_run(hub, &options, &run_id).await?
-        } else {
-            grant(hub, slot, fleet, WORKSTREAM, Some(&run_id)).await?
+        let options = ClaimOptions {
+            runtime_id: &slot.runtime_id,
+            git: slot.git,
+            forge_workspace: slot.forge_workspace,
+            fleet_forge: fleet.forge,
+            fleet_mirror: fleet.mirror,
+            incarnation: slot.incarnation.as_deref(),
         };
-        if let Some(lease) = lease {
+        if let Some(lease) = workstream_grant::claim_run(hub, &options, &run_id).await? {
             return Ok(Some(lease));
         }
     }
@@ -289,7 +253,7 @@ async fn claim_workstream(hub: &WorkerHub, slot: &Slot, fleet: &Fleet) -> Result
 /// adapters run, whose container a plugin in effect handles and whose
 /// workstream has no turn in flight, granted here (`node_turns::claim_turn`).
 async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
-    let Some(context) = hub.run_context() else { return Ok(None) };
+    let context = hub.run_context();
     let (candidates, mut busy) = node_turns::candidates(hub.db()).await?;
     for turn in candidates {
         if !slot.adapters.contains(&Value::String(turn.adapter.clone())) || !context.plugin_host.handles_turns(&turn.agent) {
@@ -302,7 +266,6 @@ async fn claim_node(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
             if slot.git {
                 lease["workspace"]["transport"] = json!("git");
             }
-            hub.leased(&slot.runtime_id, lease["workstreamId"].as_str().unwrap_or_default());
             return Ok(Some(lease));
         }
         // A turn claimed and then failed still holds its workstream for this pass, as in `claimNext`.
@@ -325,7 +288,7 @@ async fn claim_planning(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>> {
     }
     let surface = lease.pointer("/chat/surface").and_then(Value::as_str).unwrap_or("planning").to_string();
     let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
-    hub.chat_turn_leased(&slot.runtime_id, &surface, &chat).await;
+    hub.chat_turn_leased(&surface, &chat).await;
     Ok(Some(lease))
 }
 
@@ -337,7 +300,7 @@ async fn claim_supervisor(hub: &WorkerHub, slot: &Slot) -> Result<Option<Value>>
         lease["workspace"]["transport"] = json!("git");
     }
     let chat = lease["workstreamId"].as_str().unwrap_or_default().to_string();
-    hub.chat_turn_leased(&slot.runtime_id, SUPERVISOR, &chat).await;
+    hub.chat_turn_leased(SUPERVISOR, &chat).await;
     Ok(Some(lease))
 }
 
@@ -349,31 +312,4 @@ async fn claim_design(hub: &WorkerHub, slot: &Slot, context: &crate::domain::wor
         lease["workspace"]["transport"] = json!("git");
     }
     Ok(lease)
-}
-
-/// Ask the TypeScript hub to lease one turn to this connection (a workstream
-/// run or a node turn by its id): the frame to send, or none.
-async fn grant(hub: &WorkerHub, slot: &Slot, fleet: &Fleet, source: &str, id: Option<&str>) -> Result<Option<Value>> {
-    let mut request = json!({
-        "type": "grant",
-        "conn": slot.conn,
-        "runtimeId": slot.runtime_id,
-        "source": source,
-        "adapters": slot.adapters,
-        "transport": if slot.git { "git" } else { "shared" },
-        "forgeWorkspace": slot.forge_workspace,
-        "fleet": { "forge": fleet.forge, "mirror": fleet.mirror },
-    });
-    if let Some(id) = id {
-        request[if source == NODE { "turnId" } else { "runId" }] = json!(id);
-    }
-    if let Some(incarnation) = &slot.incarnation {
-        request["incarnation"] = json!(incarnation);
-    }
-    let answer = hub.ask(request).await?;
-    match answer.get("lease") {
-        Some(Value::Object(_)) => Ok(answer.get("lease").cloned()),
-        Some(Value::Null) | None => Ok(None),
-        Some(other) => Err(anyhow!("the TypeScript hub answered a grant with {other}")),
-    }
 }

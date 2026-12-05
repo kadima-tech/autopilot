@@ -1,15 +1,14 @@
-//! The supervisor surface's turns with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`: the Head of Product's and the voice agent's.
-//! Sending (the request key is the chat engine's, `chat_engine.rs`), queuing
-//! a turn, answering without an agent, routing an instruction to a PM, the
-//! grant, the lease messages, the completion, a stop, expiry, recovery at
-//! boot and the turn that reads a PM's reply. Port of `SupervisorService`
-//! (`enqueue`, `existing`, `delegate`, `stop`) and `SupervisorAgent`
-//! (`apps/api/src/domain/supervisor.ts`, `supervisor-agent.ts`).
+//! The supervisor surface's turns: the Head of Product's and the voice
+//! agent's. Sending (the request key is the chat engine's, `chat_engine.rs`),
+//! queuing a turn, answering without an agent, routing an instruction to a
+//! PM, the grant, the lease messages, the completion, a stop, expiry,
+//! recovery at boot and the turn that reads a PM's reply. Port of
+//! `SupervisorService` (`enqueue`, `existing`, `delegate`, `stop`) and
+//! `SupervisorAgent` (`apps/api/src/domain/supervisor.ts`,
+//! `supervisor-agent.ts`).
 //!
 //! A voice message's fast tiers and the tools a turn granted here calls are
-//! `voice_tools.rs`. The TypeScript copy keeps running the surface with
-//! either switch at `typescript`.
+//! `voice_tools.rs`.
 
 use anyhow::{anyhow, Result};
 use autopilot_contracts::agent_threads::AGENT_REPLY_EVENT;
@@ -413,7 +412,7 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
             continue;
         }
         let lease_id = new_id("slease");
-        let context = hub.run_context().ok_or_else(|| anyhow!("supervisor turns run here only with the plugin host"))?;
+        let context = hub.run_context();
         let grants = voice::grants(&context.public_url, &chat_id);
         let token = (!grants.is_empty()).then(|| {
             let mut secret = [0u8; 32];
@@ -454,7 +453,7 @@ struct Granted<'a> {
 /// conversation as they are now, and the lease frame.
 async fn lease(hub: &WorkerHub, granted: &Granted<'_>, profile: Option<Value>, credential: Value, billing: Value, broker: Option<Value>) -> Result<Value> {
     let db = hub.db();
-    let context = hub.run_context().ok_or_else(|| anyhow!("supervisor turns run here only with the plugin host"))?;
+    let context = hub.run_context();
     let turn_id = text(granted.turn, "id").unwrap_or_default();
     let overview = supervisor::overview(db).await?;
     let ids = project_ids(&overview);

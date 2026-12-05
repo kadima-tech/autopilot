@@ -52,7 +52,7 @@ pub async fn prepare_pending(hub: &Arc<WorkerHub>, db: &PgPool) -> sqlx::Result<
 }
 
 async fn prepared(hub: &WorkerHub, workstream_id: &str) -> anyhow::Result<()> {
-    let Some(context) = hub.run_context() else { anyhow::bail!("this server does not run the workstream lifecycle") };
+    let context = hub.run_context();
     let db = hub.pool();
     match prepare_repository(hub, context, workstream_id).await {
         Ok(branch_base_sha) => {

@@ -1,0 +1,44 @@
+[
+  {
+    "projects": [
+      {
+        "id": "proj_notes",
+        "name": "Notes API",
+        "slug": "notes-api"
+      }
+    ],
+    "repos": [
+      {
+        "id": "repo_notes",
+        "name": "notes-api",
+        "project_id": "proj_notes",
+        "remote_url": "<data>/seed/notes-api",
+        "mirror_path": "<data>/repos/repo_notes.git",
+        "default_branch": "main"
+      }
+    ],
+    "runtimes": [
+      {
+        "id": "rt_local",
+        "os": "<this machine>",
+        "arch": "<this machine>",
+        "host": "localhost",
+        "name": "local-runtime",
+        "token": "<generated>",
+        "status": "offline",
+        "capabilities": {
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ],
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true
+        }
+      }
+    ],
+    "mirror": "Initial notes API bf3ea574867517ce70f80fab2d194abb74065bda"
+  }
+]

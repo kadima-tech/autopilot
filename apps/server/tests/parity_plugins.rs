@@ -1,14 +1,13 @@
-//! The plugin host answers the same under both values of
-//! `AUTOPILOT_PLUGIN_HOST`: what a reload publishes (`plugin_runtime`, the
-//! tool library), the `plugin.*` commands with their refusals, and the
-//! forge reads moved through it (`GET /api/providers`,
-//! `GET /api/forges/repository-owners`), held to the answers the TypeScript
+//! The plugin host answers as recorded: what a reload publishes
+//! (`plugin_runtime`, the tool library), the `plugin.*` commands with their
+//! refusals, and the forge reads moved through it (`GET /api/providers`, `GET
+//! /api/forges/repository-owners`), held to the answers the TypeScript
 //! runtime gave (see `docs/server.md`, "The plugin host").
 //!
 //! The built-in plugins run for real. Their network is stubbed the way the
-//! plugin tests stub it: GitLab is pointed at a local server
-//! (`GITLAB_HOST`), GitHub has no credential, and `gh` and `glab` on the
-//! `PATH` are scripts that fail, so nothing reaches a real forge.
+//! plugin tests stub it: GitLab is pointed at a local server (`GITLAB_HOST`),
+//! GitHub has no credential, and `gh` and `glab` on the `PATH` are scripts
+//! that fail, so nothing reaches a real forge.
 
 mod support;
 
@@ -17,8 +16,8 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use support::parity::{command, records_here, rows_json, Check};
-use support::{failing_clis, repo_root, start_with, Database, Server, Side};
+use support::parity::{command, rows_json, Check};
+use support::{failing_clis, repo_root, start_with, Database, Server};
 
 const GROUP: &str = "plugins";
 
@@ -44,19 +43,7 @@ async fn gitlab_stub() -> u16 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_typescript_plugin_runtime_answers_as_recorded() {
-    plugins_answer_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_rust_plugin_host_answers_as_recorded() {
-    plugins_answer_as_recorded("rust").await;
-}
-
-async fn plugins_answer_as_recorded(host: &str) {
-    if !records_here(GROUP, host) {
-        return;
-    }
+async fn plugins_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let port = gitlab_stub().await;
     let bin = tempfile::tempdir().unwrap();
@@ -66,7 +53,6 @@ async fn plugins_answer_as_recorded(host: &str) {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_PLUGIN_HOST", host),
             ("PATH", &path),
             ("GITLAB_HOST", &gitlab),
             ("GITLAB_TOKEN", "stub-token"),
@@ -86,7 +72,7 @@ async fn plugins_answer_as_recorded(host: &str) {
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({host}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// What differs between machines and runs but is not under test: the stub's
@@ -107,19 +93,14 @@ impl Masks {
 }
 
 async fn step(check: &mut Check<'_>, masks: &Masks, method: &str, path: &str, body: Option<Value>) -> Value {
-    let side = check.side();
-    step_on(check, side, masks, method, path, body).await
-}
-
-async fn step_on(check: &mut Check<'_>, side: Side, masks: &Masks, method: &str, path: &str, body: Option<Value>) -> Value {
-    let (status, answer) = check.server.call(side, method, path, body.as_ref()).await;
+    let (status, answer) = check.server.call(method, path, body.as_ref()).await;
     check.observe(&format!("{method} {path}"), body.map(|body| masks.apply(&body)), (status, masks.apply(&answer)));
     answer
 }
 
-/// `GET /api/workspace` is this server's under both values; it serves what the last reload published.
+/// `GET /api/workspace`: what the last reload published.
 async fn workspace(check: &mut Check<'_>, masks: &Masks) {
-    step_on(check, Side::Rust, masks, "GET", "/api/workspace", None).await;
+    step(check, masks, "GET", "/api/workspace", None).await;
 }
 
 async fn published(check: &mut Check<'_>, db: &sqlx::PgPool, masks: &Masks, after: &str) {

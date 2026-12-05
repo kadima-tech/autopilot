@@ -117,9 +117,9 @@ jobs:
           retention-days: 30
       - run: cargo xwin clippy --locked -p 'autopilot-worker*' -p autopilot-platform --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
-  # The Rust control plane (apps/server). Its parity test starts the server,
-  # which starts the TypeScript API behind it, and holds every route the
-  # server owns to the TypeScript answer, so it needs Node and the install.
+  # The Rust control plane (apps/server). Its parity tests start the server,
+  # whose plugin host runs the built-in plugins on Node, and hold every route
+  # to the answers recorded from the TypeScript API, so it needs the install.
   server-rust:
     runs-on: ubuntu-latest
     steps:

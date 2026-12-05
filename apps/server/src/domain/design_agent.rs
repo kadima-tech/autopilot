@@ -1,6 +1,5 @@
-//! Design stage turns with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`: the grant, the fence of every lease message,
-//! the events, the completion, expiry and the recovery at boot. Port of
+//! Design stage turns: the grant, the fence of every lease message, the
+//! events, the completion, expiry and the recovery at boot. Port of
 //! `DesignAgentService` (`lease`, `handle`, `fail`, `expireTurns`, `recover`)
 //! in `apps/api/src/domain/design-agent.ts`, over the `chat_turns` rows
 //! (`turn_store.rs`). Dispatch counts these turns' slots from the rows; a

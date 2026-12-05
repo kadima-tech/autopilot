@@ -1,14 +1,10 @@
-//! Integrating a workstream when this server owns the run lifecycle
-//! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`): the rule
-//! (`decideIntegration`, `apps/api/src/domain/integration.ts`) and
-//! `workstream.integrate` with what it shares with the change-request poller
-//! (`integrate`, `readSettledChange`, `reconcileMergedChange`,
-//! `recordMergedChange`, `recordIntegrated` and `publishMergedEvent` in
-//! `apps/api/src/domain/commands.ts`; `ChangeRequestSync.start` and
-//! `syncAll` in `change-sync.ts`). Forge code runs on the plugin host.
-//!
-//! The TypeScript copies stay for the TypeScript hub, which still polls when
-//! either switch is `typescript`.
+//! Integrating a workstream: the rule (`decideIntegration`,
+//! `apps/api/src/domain/integration.ts`) and `workstream.integrate` with what
+//! it shares with the change-request poller (`integrate`,
+//! `readSettledChange`, `reconcileMergedChange`, `recordMergedChange`,
+//! `recordIntegrated` and `publishMergedEvent` in
+//! `apps/api/src/domain/commands.ts`; `ChangeRequestSync.start` and `syncAll`
+//! in `change-sync.ts`). Forge code runs on the plugin host.
 
 use std::collections::HashMap;
 use std::time::Duration;

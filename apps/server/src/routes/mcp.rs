@@ -1,6 +1,5 @@
-//! MCP client and grant settings, and the endpoint's self-description.
-//! `POST /api/mcp`, the protocol itself, is answered here with both switches
-//! at `rust` (`domain/mcp.rs`) and forwarded to the TypeScript API otherwise.
+//! MCP client and grant settings, and the endpoint's self-description. `POST
+//! /api/mcp`, the protocol itself, is `domain/mcp.rs`.
 
 use std::collections::HashMap;
 
@@ -19,7 +18,6 @@ use autopilot_contracts::mcp::{McpClientCreateInput, McpGrantInput, MCP_SCOPES};
 use crate::domain::mcp_access::{self, McpRefusal};
 use crate::domain::mcp;
 use crate::domain::planning_actions::Planning;
-use crate::proxy;
 use crate::http::{json_response, ok, ApiError, ApiResult, JsonBody, BODY_LIMIT};
 use crate::state::AppState;
 
@@ -110,9 +108,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/mcp/calls", get(list_calls))
 }
 
-/// `POST /api/mcp`, the protocol (`domain/mcp.rs`), with both switches at `rust`; forwarded otherwise.
+/// `POST /api/mcp`, the protocol (`domain/mcp.rs`).
 async fn protocol(State(state): State<AppState>, request: Request) -> Response {
-    let Some(hub) = state.hub.clone().filter(|hub| hub.run_context().is_some()) else { return proxy::forward(State(state), request).await };
+    let hub = state.hub.clone();
     let (parts, body) = request.into_parts();
     let bytes = match to_bytes(body, BODY_LIMIT).await {
         Ok(bytes) => bytes,

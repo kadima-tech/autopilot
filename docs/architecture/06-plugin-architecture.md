@@ -157,17 +157,19 @@ A plugin's `server.entry` module default-exports an object with
 `setup(host)`. `setup` registers what the plugin provides, one method per
 extension point, and is run again whenever the plugins in effect change, so
 everything a disabled plugin provided is gone. The interface is
-`packages/plugin-api`; the runtime is `apps/api/src/plugins/`, and with
-`AUTOPILOT_PLUGIN_HOST=rust` the Rust server hosts the same plugin processes
-(`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`).
+`packages/plugin-api`; the host is the Rust server
+(`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`), which
+runs the built-in plugins in one Node process
+(`apps/api/src/plugins/host-process.ts`) and each installed plugin in one of
+its own.
 
 **Two trust levels, one interface.**
 
 | | Built-in plugin | Installed plugin |
 |---|---|---|
 | Where its code is | This repository, `plugins/<name>/` | Fetched by the control plane from its source |
-| Where `setup` and its handlers run | In the API process | In a process of its own |
-| What it can reach | The same things the API can | Its own folder (read only), its own stored data, and the host calls below |
+| Where `setup` and its handlers run | In the built-in host, one Node process for all of them | In a process of its own |
+| What it can reach | The database, the environment and the network, as the built-in host can | Its own folder (read only), its own stored data, and the host calls below |
 
 **What an installed plugin's process cannot do** (enforced by Node's
 permission model and how it is started, and tested in

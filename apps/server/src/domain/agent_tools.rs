@@ -1,12 +1,10 @@
 //! The run-scoped agent tools: what a harness calls with the bearer token
 //! minted for its lease. Port of `activeRunForToken`, `verifyRunToolAccess`
-//! and the tool bodies of `CommandService` in `apps/api/src/domain/commands.ts`
-//! (`workstreamStatusTool`, `switchRepoTool`, `recordPlaybookTool`,
-//! `attachImage`, `reportImageUnavailable`, `accessTool`, `recordDiscoveryTool`,
+//! and the tool bodies of `CommandService` in
+//! `apps/api/src/domain/commands.ts` (`workstreamStatusTool`,
+//! `switchRepoTool`, `recordPlaybookTool`, `attachImage`,
+//! `reportImageUnavailable`, `accessTool`, `recordDiscoveryTool`,
 //! `discoveryAccessStatus` and the `status` operation of `investigateTool`).
-//! The TypeScript API keeps `activeRunForToken` for the tools still there
-//! (the pull-request tools, the desktop and investigation tools with the
-//! TypeScript hub) and `publishRunImage` for a reviewer's capture.
 
 use std::path::Path;
 

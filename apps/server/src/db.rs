@@ -8,9 +8,10 @@
 //!
 //! The embedded engine is PostgreSQL 17 compiled natively. The WebAssembly
 //! PGlite the TypeScript API used writes PostgreSQL 18 files, which 17 cannot
-//! open, so the native files live beside them in `pgdata-native`. The first
-//! start over a WASM install copies it in (see `import_wasm_data`); the old
-//! `pgdata` is never written.
+//! open, so the native files live beside them in `pgdata-native`. Builds that
+//! still had the TypeScript API copied a WASM install in at its first start;
+//! this one refuses an install that was never copied. The old `pgdata` is
+//! never written.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -80,22 +81,6 @@ async fn stop_orphan_postmaster(dir: &Path) {
     eprintln!("[server] the old database process (pid {pid}) did not stop; starting may fail");
 }
 
-/// Run one of the TypeScript API's offline tools against the WASM install.
-async fn run_tool(config: &Config, file: &str, args: &[&str]) -> Result<()> {
-    let mut command = crate::legacy::typescript_command(config, file).context("the import needs the checkout")?;
-    let status = command
-        .args(args)
-        .env("DATA_DIR", &config.data_dir)
-        // These tools open the WASM database only when no URL is set.
-        .env_remove("DATABASE_URL")
-        .stdin(std::process::Stdio::null())
-        .status()
-        .await
-        .with_context(|| format!("running {file}"))?;
-    anyhow::ensure!(status.success(), "{file} failed ({status}); see its output above");
-    Ok(())
-}
-
 /// Start the engine on the native files; the caller holds the lock.
 async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     stop_orphan_postmaster(dir).await;
@@ -103,8 +88,7 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     let mut options = MultiProcessOptions {
         // Its own pool serves only the crate's direct API, which nothing here uses.
         max_connections: 1,
-        // Room for this server's pool, the TypeScript API's pool of 10 and its
-        // 3 mirror locks (`MIRROR_LOCK_CONNECTIONS`), and a few tools at once.
+        // Room for this server's pool, the plugin host's connections and a few tools at once.
         extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
         ..MultiProcessOptions::default()
     };
@@ -124,54 +108,16 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     Ok((engine, url))
 }
 
-/// Copy a WASM install into the fresh native database, once: bring its
-/// schema up to this build (`maintenance.ts`), then copy every row
-/// (`export-to-postgres.ts`, the tool that moves an install to a cluster).
-/// The files beside the database stay where they are, so paths are unchanged.
-async fn import_wasm_data(config: &Config, lock: DataDirLock, url: &str) -> Result<DataDirLock> {
-    let data_dir = config.data_dir.display().to_string();
-    // Both tools take the data-directory lock themselves.
-    drop(lock);
-    run_tool(
-        config,
-        "export-to-postgres.ts",
-        &["--from", &data_dir, "--to", url, "--target-data-dir", &data_dir, "--skip-files", "--skip-worktree-check"],
-    )
-    .await?;
-    DataDirLock::acquire(&config.data_dir)
-}
-
 async fn open_embedded(config: &Config) -> Result<Database> {
     let data_dir = config.data_dir.as_path();
     let dir = native_dir(data_dir);
-    let importing = has_unmoved_wasm_data(data_dir);
     anyhow::ensure!(
-        !(importing && config.legacy_off),
-        "{} holds a database the WebAssembly PGlite wrote, which only the TypeScript tools copy; start once without AUTOPILOT_LEGACY=off",
+        !has_unmoved_wasm_data(data_dir),
+        "{} holds a database the WebAssembly PGlite wrote, which only the TypeScript tools copied; start it once with a build from before the TypeScript API was removed",
         data_dir.join(WASM_DIR).display()
     );
-    if importing {
-        println!(
-            "[server] moving the database in {} to the native engine (once); the original is kept",
-            data_dir.join(WASM_DIR).display()
-        );
-        run_tool(config, "maintenance.ts", &[]).await?;
-    }
-    let mut lock = DataDirLock::acquire(data_dir)?;
+    let lock = DataDirLock::acquire(data_dir)?;
     let (engine, url) = start_engine(&dir).await?;
-    if importing {
-        match import_wasm_data(config, lock, &url).await {
-            Ok(held) => lock = held,
-            Err(err) => {
-                // Without its files the next start sees the WASM data as not
-                // moved yet and tries again, instead of opening an empty database.
-                let _ = engine.close().await;
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err(err.context("moving the WASM database failed; nothing was changed, and the next start retries"));
-            }
-        }
-        println!("[server] database moved to {}", dir.display());
-    }
     let pool = PgPoolOptions::new()
         .max_connections(POOL_SIZE)
         .connect(&url)

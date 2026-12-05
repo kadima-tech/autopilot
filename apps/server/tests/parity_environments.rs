@@ -1,17 +1,17 @@
-//! A project's environments answer the same under both values of
-//! `AUTOPILOT_PLUGIN_HOST`, held to the answers the TypeScript service gave
-//! (`environments`, see `docs/server.md`, "The plugin host"): the ledger read
-//! with the inventory it seeds, detection from each repository's forge, the
-//! state read through each release flow (deployment records, a workflow's
-//! runs, the newest tag, a branch head), the production candidate and its
-//! blockers, `environment.declare`, `detect` and `release` with every refusal,
-//! and the rows each leaves. The forge reads each step made are part of the
-//! recording, so the per-repository read throttling is held too.
+//! A project's environments answer as recorded, held to the answers the
+//! TypeScript service gave (`environments`, see `docs/server.md`, "The plugin
+//! host"): the ledger read with the inventory it seeds, detection from each
+//! repository's forge, the state read through each release flow (deployment
+//! records, a workflow's runs, the newest tag, a branch head), the production
+//! candidate and its blockers, `environment.declare`, `detect` and `release`
+//! with every refusal, and the rows each leaves. The forge reads each step
+//! made are part of the recording, so the per-repository read throttling is
+//! held too.
 //!
 //! The real GitHub plugin runs with its API pointed at a local stub
 //! (`AUTOPILOT_GITHUB_API_URL`) that serves the workflow files of a temporary
-//! repository; GitLab and the CLIs know no account, so nothing reaches a
-//! real forge.
+//! repository; GitLab and the CLIs know no account, so nothing reaches a real
+//! forge.
 
 mod support;
 
@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use support::parity::{command, records_here, rows_json, Check};
+use support::parity::{command, rows_json, Check};
 use support::{failing_clis, start_with, Database, Server};
 
 const GROUP: &str = "environments";
@@ -194,19 +194,7 @@ async fn github_stub(repo: std::path::PathBuf) -> (u16, Arc<Mutex<Vec<String>>>)
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_typescript_environments_answer_as_recorded() {
-    environments_answer_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_rust_environments_answer_as_recorded() {
-    environments_answer_as_recorded("rust").await;
-}
-
-async fn environments_answer_as_recorded(host: &str) {
-    if !records_here(GROUP, host) {
-        return;
-    }
+async fn environments_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let scratch = tempfile::tempdir().unwrap();
     let repo = workflow_repo(scratch.path());
@@ -217,7 +205,6 @@ async fn environments_answer_as_recorded(host: &str) {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_PLUGIN_HOST", host),
             ("PATH", &path),
             ("AUTOPILOT_GITHUB_API_URL", &github),
             ("GITHUB_TOKEN", "stub-token"),
@@ -237,7 +224,7 @@ async fn environments_answer_as_recorded(host: &str) {
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({host}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 async fn seed(db: &sqlx::PgPool) {
@@ -283,8 +270,7 @@ fn masked(value: &Value) -> Value {
 }
 
 async fn step(check: &mut Check<'_>, method: &str, path: &str, body: Option<Value>) -> Value {
-    let side = check.side();
-    let (status, answer) = check.server.call(side, method, path, body.as_ref()).await;
+    let (status, answer) = check.server.call(method, path, body.as_ref()).await;
     check.observe(&format!("{method} {path}"), body.map(|body| masked(&body)), (status, masked(&answer)));
     answer
 }
@@ -406,7 +392,7 @@ async fn environments(server: &Server, db: &sqlx::PgPool, seen: &Arc<Mutex<Vec<S
     reads(&mut check, seen, "forge reads of the declared flows");
 
     // Production with required checks and flags its provider does not report.
-    let answer = server.call(check.side(), "GET", ledger, None).await.1;
+    let answer = server.call("GET", ledger, None).await.1;
     let production = answer["ledger"]["production"]["id"].as_str().expect("a production environment").to_string();
     let preview = answer["ledger"]["environments"]
         .as_array()

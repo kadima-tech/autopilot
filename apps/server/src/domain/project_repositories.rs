@@ -2,10 +2,8 @@
 //! `project.addRepository`), and creating an empty repository on a forge
 //! (`forge.repository.create`). Port of `createProject`, `addRepository`,
 //! `prepareRepository` and `createForgeRepository` in
-//! `apps/api/src/domain/commands.ts`, run with `AUTOPILOT_PLUGIN_HOST=rust`:
-//! which forge owns a remote, the forge's repository catalog and its git
-//! credential are the plugin host's. The TypeScript cases stay for the
-//! in-process callers (the MCP endpoint's `create_project`).
+//! `apps/api/src/domain/commands.ts`: which forge owns a remote, the forge's
+//! repository catalog and its git credential are the plugin host's.
 
 use autopilot_contracts::commands::{ForgeRepositoryCreate, ProjectAddRepository, ProjectCreate, ProjectUpdate, RepositoryInput};
 use autopilot_contracts::domain::ProjectStage;

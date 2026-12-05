@@ -1,24 +1,20 @@
-//! Delivering one workflow event along a project's links, with
-//! `AUTOPILOT_PLUGIN_HOST=rust`. Port of `deliverWorkflowEvent` and
-//! `discoveryGate` in `apps/api/src/domain/workflow-dispatch.ts`.
+//! Delivering one workflow event along a project's links. Port of
+//! `deliverWorkflowEvent` and `discoveryGate` in
+//! `apps/api/src/domain/workflow-dispatch.ts`.
 //!
 //! The routing is the contracts' (`route_workflow_event`). Each delivery runs
-//! the built-in Design and Canvas containers' `design.requested` handler
-//! here (`design_tickets::ensure_design_ticket`, on the caller's transaction
-//! when it has one), then every plugin handler subscribed to that container
-//! and event, through the plugin host (`PluginHost::workflow_event`). A
-//! plugin handler that emits an event asks this server to deliver it
+//! the built-in Design and Canvas containers' `design.requested` handler here
+//! (`design_tickets::ensure_design_ticket`, on the caller's transaction when
+//! it has one), then every plugin handler subscribed to that container and
+//! event, through the plugin host (`PluginHost::workflow_event`). A plugin
+//! handler that emits an event asks this server to deliver it
 //! (`workflow.deliver`), so nested events take the same path.
 //!
-//! With the worker hub Rust too, the built-in Engineering container's
-//! `ticket.ready` (a package discovery judged ready, or a red default branch)
-//! the Planning container's `work.state_changed` (a split or a block) and
-//! Engineering's `ci.failed` (`ci_responder.rs`) run
-//! here as well, through the board's start (`board_start`).
-//!
-//! The TypeScript dispatcher stays for the TypeScript callers that still run
-//! in process (planning, the MCP endpoint, the design flows, the chat engine)
-//! and for `typescript`.
+//! The built-in Engineering container's `ticket.ready` (a package discovery
+//! judged ready, or a red default branch), the Planning container's
+//! `work.state_changed` (a split or a block) and Engineering's `ci.failed`
+//! (`ci_responder.rs`) run here as well, through the board's start
+//! (`board_start`).
 
 use anyhow::Result;
 use autopilot_contracts::project_workflow::project_workflow;
@@ -137,7 +133,7 @@ const CI_RESPONDER_ACTOR: &str = "ci-responder";
 /// through the board's start, which needs this server to hold the workers'
 /// sockets; otherwise their handlers are the TypeScript API's.
 fn board_starts_here(reach: &Reach<'_>) -> bool {
-    reach.hub.is_some_and(|hub| hub.run_context().is_some())
+    reach.hub.is_some()
 }
 
 /// The built-in container with this capability (`ENGINEERING_AGENT`, the planning container).

@@ -1,9 +1,9 @@
 /**
  * The HTTP surface, read from the code that registers it.
  *
- * TypeScript routes are the Fastify registrations in `apps/api/src` and the
- * built-in plugins (`plugins/*`); Rust routes are the axum `.route(...)` calls
- * in `apps/server/src`. A registration this reader cannot understand is an
+ * TypeScript routes are the built-in plugins' Fastify registrations
+ * (`plugins/*`), which the server's plugin host serves; Rust routes are the
+ * axum `.route(...)` calls in `apps/server/src`. A registration this reader cannot understand is an
  * error, never a silent omission, so the reference can not miss a route.
  */
 import ts from "typescript";
@@ -21,7 +21,7 @@ export interface RouteFact {
   path: string;
   /** The transport: a plain request, or the worker's WebSocket. */
   kind: "http" | "websocket";
-  /** Where the TypeScript handler is registered, if there is one. */
+  /** Where a built-in plugin's TypeScript handler is registered, if there is one. */
   typescript: string | null;
   /** Where the Rust handler is registered, if there is one. */
   rust: string | null;
@@ -49,7 +49,7 @@ export function routeKey(method: string, path: string): string {
 
 function typescriptSources(): string[] {
   const isSource = (file: string) => /\.(ts|mts)$/.test(file) && !file.endsWith(".d.ts") && !isTestFile(file);
-  return [...walk("apps/api/src", isSource), ...walk("plugins", isSource)];
+  return walk("plugins", isSource);
 }
 
 /** `const NAME = "literal"` across the sources, for paths built from constants. */
@@ -166,7 +166,10 @@ function rustRegistrations(): Registration[] {
       const router = text.slice(match.index! + match[0].length, end - 1);
       const methods = [...router.matchAll(/\b(get|post|put|patch|delete)\s*\(/g)].map((m) => m[1]!.toUpperCase());
       const path = match[1]!.replace(/\{([^}]+)\}/g, ":$1");
-      for (const method of new Set(methods)) found.push({ method, path, kind: "http", file });
+      // A GET whose handler takes the socket (`ws::accept`) is a WebSocket, as the worker's is.
+      const handler = /\bget\(\s*(\w+)\s*\)/.exec(router)?.[1];
+      const websocket = handler !== undefined && new RegExp(`fn ${handler}\\b[^]*?\\n}`).exec(text)?.[0].includes("ws::accept(") === true;
+      for (const method of new Set(methods)) found.push({ method, path, kind: websocket && method === "GET" ? "websocket" : "http", file });
     }
   }
   return found;

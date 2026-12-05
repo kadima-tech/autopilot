@@ -1,11 +1,9 @@
 //! The board commands that ask the project's workflow for a design ticket
-//! (`design.requested`), with `AUTOPILOT_PLUGIN_HOST=rust`: `projectTask.create`,
-//! `projectTask.reenableDesign`, `projectNote.refineCreate` and
-//! `refineUpdate`; and, with the worker hub Rust too, the two that may start
+//! (`design.requested`): `projectTask.create`, `projectTask.reenableDesign`,
+//! `projectNote.refineCreate` and `refineUpdate`; and the two that may start
 //! a ticket through the board's start (`board_start`): `projectTask.update`
 //! and `projectTask.reorder`. Port of those cases of `CommandService` in
-//! `apps/api/src/domain/commands.ts`, which keeps them for its in-process
-//! callers and for `typescript`.
+//! `apps/api/src/domain/commands.ts`.
 
 use anyhow::Result;
 use autopilot_contracts::applications::project_application;

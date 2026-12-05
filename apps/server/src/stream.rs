@@ -1,15 +1,15 @@
-//! Announcing a write to open clients, and with `AUTOPILOT_STREAM=rust`
-//! hearing every announcement for `/api/stream`.
+//! Announcing a write to open clients, and hearing every announcement for
+//! `/api/stream`.
 //!
 //! This server announces its writes through Postgres: `NOTIFY` on the stream
-//! channel, in the transaction that made the change. Postgres delivers it only
-//! when the transaction commits, so a rolled-back write is never announced.
-//! The message shapes are `autopilot_contracts::stream`.
+//! channel, in the transaction that made the change. Postgres delivers it
+//! only when the transaction commits, so a rolled-back write is never
+//! announced. The message shapes are `autopilot_contracts::stream`.
 //!
-//! [`StreamHub`] listens on that channel and on the one the TypeScript API
-//! then announces its own writes on, reads each pointer back, and hands the
-//! message to every open stream, one at a time in delivery order, so a hint
-//! never overtakes the row it follows.
+//! [`StreamHub`] listens on that channel and on the one the built-in plugin
+//! host's TypeScript announces its writes on, reads each pointer back, and
+//! hands the message to every open stream, one at a time in delivery order,
+//! so a hint never overtakes the row it follows.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,10 +1,9 @@
-//! The worker hub answers a worker the same whichever side holds its socket
-//! (`AUTOPILOT_WORKER_HUB`, "The worker hub" in `docs/server.md`): one
-//! scripted worker goes through enrolment, approval, a leased run, renewal, a
-//! stale and a forged fence, an expired lease and its re-grant, a cancelled
-//! run, a vault push, a restart that rebuilds its lease and removal against
-//! each hub on a fresh database, and the frames it receives and the rows left
-//! behind must match.
+//! The worker hub answers a worker as the TypeScript hub did ("The worker
+//! hub" in `docs/server.md`): one scripted worker goes through enrolment,
+//! approval, a leased run, renewal, a stale and a forged fence, an expired
+//! lease and its re-grant, a cancelled run, a vault push, a restart that
+//! rebuilds its lease and removal on a fresh database, and the frames it
+//! receives and the rows left behind must match the recording.
 
 mod support;
 
@@ -13,9 +12,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, compare_transcripts, rows_json, typescript_transcript};
+use support::parity::{command, compare_transcript, rows_json};
 use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
-use support::{start_with, Database, Side};
+use support::{start, start_with, Database};
 
 async fn runtime_row(db: &PgPool) -> Value {
     rows_json(
@@ -54,10 +53,10 @@ async fn queue_run(db: &PgPool, id: &str) {
 }
 
 /// One worker's whole life against one hub.
-async fn transcript(hub: &str) -> Vec<Value> {
+async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let mut server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+    let mut server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     sqlx::query("insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')").execute(&db).await.unwrap();
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
@@ -67,7 +66,7 @@ async fn transcript(hub: &str) -> Vec<Value> {
     worker.until(Some("hello.ok")).await;
     t.step("enrolled pending", &mut worker, runtime_row(&db).await);
 
-    let (status, answer) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{RUNTIME}/approve"), None).await;
+    let (status, answer) = server.call("POST", &format!("/api/runtimes/{RUNTIME}/approve"), None).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(Some("plugins.update")).await;
     t.step("approved", &mut worker, runtime_row(&db).await);
@@ -101,7 +100,7 @@ async fn transcript(hub: &str) -> Vec<Value> {
 
     queue_run(&db, "run_stop").await;
     let lease = worker.until(Some("lease")).await;
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&command("run.cancel", json!({ "runId": "run_stop" })))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&command("run.cancel", json!({ "runId": "run_stop" })))).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(Some("cancel")).await;
     worker.send(with(&fence(&lease), json!({ "type": "complete", "status": "cancelled" }))).await;
@@ -139,7 +138,7 @@ async fn transcript(hub: &str) -> Vec<Value> {
     drop(server);
     worker.until(None).await;
     worker.received.clear();
-    server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+    server = start(&data_dir, &database.url).await;
     t.base = server.base.clone();
     t.step("the restart is recorded and the lease kept", &mut worker, run_rows(&db, "run_restart").await);
     let mut worker = Worker::connect(&server).await;
@@ -158,12 +157,12 @@ async fn transcript(hub: &str) -> Vec<Value> {
     sqlx::query("insert into credential_vaults (id, recovery_wrap) values ('vault_install', $1)").bind(&wrap).execute(&db).await.unwrap();
     let ciphertext = json!({ "v": 1, "alg": "xchacha20poly1305-ietf", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "ciphertext": "Y2lwaGVy" });
     let body = json!({ "harnessId": "codex", "accountId": "acct_parity", "ciphertext": ciphertext });
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/broker/accounts", Some(&body)).await;
+    let (status, answer) = server.call("POST", "/api/broker/accounts", Some(&body)).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(Some("vault.update")).await;
     t.step("vault pushed", &mut worker, Value::Null);
 
-    let (status, answer) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{RUNTIME}/remove"), None).await;
+    let (status, answer) = server.call("POST", &format!("/api/runtimes/{RUNTIME}/remove"), None).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(None).await;
     wait_for(&db, "select status = 'offline' from runtimes where id = 'rt_parity'").await;
@@ -182,9 +181,7 @@ async fn a_worker_sees_the_same_hub_whichever_side_holds_its_socket() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("runs-worker-hub", || transcript("typescript")).await;
-    let rust = transcript("rust").await;
-    compare_transcripts("runs-worker-hub", &typescript, &[("rust", rust)]);
+    compare_transcript("runs-worker-hub", &transcript().await);
 }
 
 /// Where the full run's repository lives as far as the control plane knows: a
@@ -229,7 +226,7 @@ async fn full_run_rows(db: &PgPool) -> Value {
 /// request opened on a stubbed GitLab, a message queued while it worked
 /// becoming the next run, and that run pausing on a usage limit, against one
 /// control plane.
-async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn full_run_transcript() -> Vec<Value> {
     use support::git::{commit, git};
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
@@ -246,8 +243,7 @@ async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
     let path = support::failing_clis(scratch.path());
     let gitlab = stub.url();
     let instead_of = format!("url.{}.insteadOf", source.display());
-    let mut envs = envs.to_vec();
-    envs.extend([
+    let envs = [
         ("PATH", path.as_str()),
         ("GITLAB_HOST", gitlab.as_str()),
         ("GITLAB_TOKEN", "stub-token"),
@@ -260,7 +256,7 @@ async fn full_run_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
         // No poller may read the forge between the steps.
         ("AUTOPILOT_CHANGE_SYNC_MS", "0"),
         ("CI_RESPONDER_POLL_MS", "0"),
-    ]);
+    ];
     let server = start_with(&data_dir, &database.url, &envs).await;
     let db = database.pool().await;
     for statement in [
@@ -331,57 +327,22 @@ async fn a_full_run_is_the_same_whichever_side_runs_its_lifecycle() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("runs-full-run", || full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    let mut sides = vec![("rust hub, TypeScript grant", full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "rust")]).await)];
-    for stream in ["typescript", "rust"] {
-        let envs = [("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", stream)];
-        sides.push((if stream == "rust" { "all rust" } else { "rust lifecycle" }, full_run_transcript(&envs).await));
-    }
-    compare_transcripts("runs-full-run", &typescript, &sides);
+    compare_transcript("runs-full-run", &full_run_transcript().await);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_restarted_typescript_api_closes_the_workers_and_admits_them_again() {
-    if !support::typescript_runs() {
-        return;
-    }
-    let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", "rust")]).await;
-    let mut worker = Worker::connect(&server).await;
-    worker.hello("inc_parity").await;
-    worker.until(Some("hello.ok")).await;
-
-    let children = std::process::Command::new("pgrep").args(["-P", &server.pid().to_string()]).output().unwrap();
-    for pid in String::from_utf8_lossy(&children.stdout).split_whitespace() {
-        // SAFETY: plain signal delivery to the server's TypeScript child.
-        unsafe { libc::kill(pid.parse().unwrap(), libc::SIGTERM) };
-    }
-    worker.until(None).await;
-    assert_eq!(worker.closed, Some((1012, "control plane restarting".to_string())));
-
-    // The server restarts the API; a hello sent meanwhile waits for the link.
-    let mut worker = Worker::connect(&server).await;
-    worker.hello("inc_parity").await;
-    let ok = worker.until(Some("hello.ok")).await;
-    assert_eq!(ok["approval"]["state"], "pending");
-
-    drop(server);
-    database.close().await;
-}
-
-/// A completion (fenced here, ended by the TypeScript hub) races this
+/// A completion races this
 /// server's expiry for leases about to run out: whichever statement takes the
 /// row first wins, and the run is either completed or interrupted, never both.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_completion_racing_an_expiry_ends_the_lease_once() {
     let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", "rust")]).await;
+    let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;
     sqlx::query("insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')").execute(&db).await.unwrap();
     let mut worker = Worker::connect(&server).await;
     worker.hello("inc_parity").await;
     worker.until(Some("hello.ok")).await;
-    let (status, answer) = server.call(Side::Rust, "POST", &format!("/api/runtimes/{RUNTIME}/approve"), None).await;
+    let (status, answer) = server.call("POST", &format!("/api/runtimes/{RUNTIME}/approve"), None).await;
     assert_eq!(status, 200, "{answer}");
     worker.hello("inc_parity").await;
     let ok = worker.until(Some("hello.ok")).await;
@@ -488,10 +449,10 @@ async fn dispatch_rows(db: &PgPool) -> Value {
 /// Two workers with different capacities against one hub: who gets which
 /// turn, in what order, what a full computer and a refused grant leave
 /// queued, and what a completion frees.
-async fn dispatch_transcript(hub: &str) -> Vec<Value> {
+async fn dispatch_transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     sqlx::query("insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')").execute(&db).await.unwrap();
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
@@ -569,9 +530,7 @@ async fn dispatch_is_the_same_whichever_side_decides_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("runs-dispatch", || dispatch_transcript("typescript")).await;
-    let rust = dispatch_transcript("rust").await;
-    compare_transcripts("runs-dispatch", &typescript, &[("rust", rust)]);
+    compare_transcript("runs-dispatch", &dispatch_transcript().await);
 }
 
 const NODE_AGENT: &str = "autopilot.discovery/agent";
@@ -603,10 +562,10 @@ async fn queue_node_turn(db: &PgPool, id: &str, workstream: Option<&str>) {
 /// A plugin node's turn on one control plane: leased, renewed, its session
 /// kept, a stale fence refused, completed with a failure its plugin records on
 /// the ticket, and a second turn whose lease runs out.
-async fn node_turn_transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn node_turn_transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     for statement in [
         "insert into projects (id, name, slug) values ('proj_parity', 'Parity', 'parity')",
@@ -656,10 +615,5 @@ async fn a_node_turn_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("runs-node-turn", || node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "rust")])).await;
-    let sides = [
-        ("all typescript", node_turn_transcript(&[]).await),
-        ("all rust", node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await),
-    ];
-    compare_transcripts("runs-node-turn", &typescript, &sides);
+    compare_transcript("runs-node-turn", &node_turn_transcript().await);
 }

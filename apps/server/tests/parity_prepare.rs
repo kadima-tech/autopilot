@@ -13,10 +13,10 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{compare_transcripts, typescript_transcript};
+use support::parity::compare_transcript;
 use support::git::{commit, git};
 use support::worker::{admit, wait_for, Transcript, Worker, SETTLE};
-use support::{start_with, Database};
+use support::{start, Database};
 
 /// A failed clone's partial directory is named for a random id.
 static PARTIAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.partial-[0-9a-f-]{36}").unwrap());
@@ -46,14 +46,14 @@ async fn rows(db: &PgPool, workstream: &str) -> Value {
     }))
 }
 
-async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
     let source = data_dir.join("source");
     std::fs::create_dir_all(&source).unwrap();
     git(&source, &["init", "-q", "-b", "main"]);
     commit(&source, "README.md", "hello\n", "Initial commit");
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     let mirror = |id: &str| data_dir.join(format!("repos/{id}.git")).display().to_string();
     let missing = data_dir.join("nowhere").display().to_string();
@@ -102,20 +102,13 @@ async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_mirror_workstream_is_prepared_the_same_whichever_side_prepares_it() {
+async fn a_mirror_workstream_is_prepared_as_the_typescript_hub_prepared_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("prepare", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    assert_eq!(typescript.len(), 2);
-    assert_eq!(typescript[0]["rows"]["workstream"][0]["repo_ready"], json!(true), "{:#}", typescript[0]);
-    assert_eq!(typescript[1]["rows"]["runs"][0]["status"], json!("failed"), "{:#}", typescript[1]);
-    let mut sides = Vec::new();
-    for (name, envs) in [
-        ("rust lifecycle", vec![("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", "rust")]),
-        ("no TypeScript API", vec![("AUTOPILOT_LEGACY", "off")]),
-    ] {
-        sides.push((name, transcript(&envs).await));
-    }
-    compare_transcripts("prepare", &typescript, &sides);
+    let steps = transcript().await;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["rows"]["workstream"][0]["repo_ready"], json!(true), "{:#}", steps[0]);
+    assert_eq!(steps[1]["rows"]["runs"][0]["status"], json!("failed"), "{:#}", steps[1]);
+    compare_transcript("prepare", &steps);
 }

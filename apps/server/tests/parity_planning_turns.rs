@@ -1,12 +1,10 @@
-//! A PM turn's life is the same whichever side runs it ("The chat engine" in
+//! A PM turn's life is as the TypeScript hub ran it ("The chat engine" in
 //! `docs/server.md`): one scripted worker on Claude Code takes a PM turn a
 //! `chat.send` started, streams its session, progress and answer, and
 //! completes it; a message sent meanwhile waits as pending and is delivered
 //! as the next turn when the first completes, which the worker then fails.
-//! The worker's frames and the rows left behind must match between the
-//! TypeScript hub, the Rust hub with the TypeScript turn source, and the
-//! Rust turn source and engine (`AUTOPILOT_WORKER_HUB=rust` with
-//! `AUTOPILOT_PLUGIN_HOST=rust`).
+//! The worker's frames and the rows left behind must match
+//! `tests/fixtures/parity/live/planning-turns.json`.
 
 mod support;
 
@@ -17,9 +15,9 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, compare_transcripts, normalize, rows_json, typescript_transcript};
+use support::parity::{command, compare_transcript, normalize, rows_json};
 use support::worker::{admit, wait_for, Worker, KEY, RUNTIME};
-use support::{start_with, Database, Side};
+use support::{start, Database};
 
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(pturn|please|pmsg|att|memsel|minj)_[0-9a-f]{10}\b").unwrap());
 static TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})").unwrap());
@@ -101,15 +99,15 @@ async fn seed(db: &PgPool) {
 
 async fn send(server: &support::Server, key: &str, text: &str) -> Value {
     let payload = json!({ "ref": { "surface": "planning", "id": "pconv_pm" }, "text": text, "requestKey": key });
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&command("chat.send", payload))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&command("chat.send", payload))).await;
     json!({ "status": status, "answer": answer })
 }
 
 /// One PM turn and the message queued behind it, against one control plane.
-async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
@@ -158,7 +156,7 @@ async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
     worker.until(Some("error")).await;
     t.step("a stale lease is refused", &mut worker, json!(null), rows(&db).await);
 
-    let (status, stopped) = server.call(Side::Rust, "POST", "/api/commands", Some(&command("chat.stop", json!({ "ref": { "surface": "planning", "id": "pconv_pm" } })))).await;
+    let (status, stopped) = server.call("POST", "/api/commands", Some(&command("chat.stop", json!({ "ref": { "surface": "planning", "id": "pconv_pm" } })))).await;
     worker.until(Some("cancel")).await;
     t.step("stopped", &mut worker, json!({ "status": status, "answer": stopped }), rows(&db).await);
 
@@ -178,10 +176,5 @@ async fn a_pm_turn_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("planning-turns", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    let sides = [
-        ("rust hub, TypeScript turns", transcript(&[("AUTOPILOT_WORKER_HUB", "rust")]).await),
-        ("rust turns", transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await),
-    ];
-    compare_transcripts("planning-turns", &typescript, &sides);
+    compare_transcript("planning-turns", &transcript().await);
 }

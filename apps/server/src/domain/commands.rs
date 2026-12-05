@@ -1,11 +1,10 @@
 //! Commands: the writes clients send to `POST /api/commands`. Port of the
 //! matching cases of `CommandService.execute` in
-//! `apps/api/src/domain/commands.ts`, one command type at a time.
+//! `apps/api/src/domain/commands.ts`; `board_start::run_command` decides
+//! which module runs each type.
 //!
-//! A type listed in [`PORTED`] runs here; every other type is forwarded to
-//! the TypeScript API unchanged (see `routes::commands`). Payloads are parsed
-//! by `autopilot_contracts::commands::parse_command`, which validates every
-//! type exactly as the TypeScript schemas do.
+//! Payloads are parsed by `autopilot_contracts::commands::parse_command`,
+//! which validates every type exactly as the TypeScript schemas do.
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::CommandInput;
@@ -25,75 +24,9 @@ use crate::domain::{
 };
 use crate::stream;
 
-/// The command types this server runs.
-pub const PORTED: &[&str] = &[
-    "app.settings.update",
-    "app.update",
-    "device.register",
-    "layout.save",
-    "layout.reset",
-    "projectNote.create",
-    "projectNote.update",
-    "projectNote.shape",
-    "projectNote.archive",
-    "projectNote.restore",
-    "projectNote.transfer",
-    "projectTask.skipDesign",
-    "projectTask.ignore",
-    "projectTask.worker",
-    "projectTask.assign",
-    "projectTask.delete",
-    "note.capture.ack",
-    "note.capture",
-    "note.capture.resolve",
-    "note.capture.retry",
-    "harness.profile.import",
-    "harness.profile.create",
-    "harness.profile.update",
-    "harness.profile.delete",
-    "project.application.save",
-    "project.routing.save",
-    "project.reorder",
-    "project.mcp.save",
-    "project.mcp.remove",
-    "project.mcp.credential",
-    "project.mcp.oauth.start",
-    "project.mcp.oauth.disconnect",
-    "config.value.save",
-    "config.value.revoke",
-    "workstream.unarchive",
-    "run.cancel",
-    "run.message",
-    "design.count.set",
-    "design.direction.decide",
-    "harness.vault.save",
-    "harness.vault.rewrap",
-    "harness.credential.save",
-    "harness.vault.rotate",
-    "project.vault.file.save",
-    "project.vault.file.remove",
-    "initiative.edit",
-    "projectNote.promote",
-    "project.assignRepository",
-    "project.removeRepository",
-    "project.repository.linkCheckout",
-    "chat.harness.select",
-    "chat.pending.update",
-    "chat.pending.remove",
-];
-
 /// The writes after which connected workers need a fresh vault copy.
 const PUSHES_VAULT: &[&str] = &["harness.vault.save", "harness.vault.rewrap", "harness.credential.save", "harness.vault.rotate"];
 
-pub fn is_ported(kind: &str) -> bool {
-    PORTED.contains(&kind)
-}
-
-/// Whether this server runs one request: a ported type, except a pending
-/// message switched to steer, which stops the running turn and delivers it.
-pub fn runs_here(kind: &str, payload: Option<&Value>) -> bool {
-    is_ported(kind) && !(kind == "chat.pending.update" && chat::update_steers(payload))
-}
 
 pub fn pushes_vault(kind: &str) -> bool {
     PUSHES_VAULT.contains(&kind)
@@ -158,9 +91,9 @@ async fn run_workstream(tx: &mut PgConnection, run_id: &str) -> sqlx::Result<Opt
 }
 
 /// `cancelRun`: record the cancellation and have the worker holding the
-/// run's lease told to stop. The TypeScript hub sends that, on the stream
-/// bridge's `cancel-run`, whichever side holds the socket: it alone knows
-/// whether a steering stop asked the worker to keep its work.
+/// run's lease told to stop: the worker hub hears the stream's `cancel-run`
+/// and tells the worker, with whether a steering stop asked it to keep its
+/// work.
 pub async fn cancel_run_command(db: &PgPool, run_id: &str, actor_id: &str) -> anyhow::Result<Value> {
     Ok(if cancel_run(db, run_id, actor_id, "cancelled by user").await? { json!({ "ok": true }) } else { refused("Unknown run") })
 }
@@ -192,8 +125,8 @@ pub async fn message_run(db: &PgPool, run_id: &str, text: &str, actor_id: &str) 
     Ok(json!({ "ok": true }))
 }
 
-/// Run one ported command. A type that is not ported is a programming error:
-/// the route only calls this for [`PORTED`] types. `actor_id` is who a
+/// Run one of the commands no other module owns (`board_start::run_command`
+/// dispatches the rest first). `actor_id` is who a
 /// cancellation is recorded as (the voice agent's stop is `voice`).
 pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> anyhow::Result<Value> {
     Ok(match command {
@@ -341,25 +274,4 @@ pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> any
         CommandInput::ChatPendingRemove(input) => chat_answer(chat::remove_pending(db, input).await?),
         other => anyhow::bail!("{} is not run by this server", other.kind()),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_ported_type_is_a_command_the_contracts_know() {
-        for kind in PORTED {
-            assert!(CommandInput::TYPES.contains(kind), "{kind}");
-        }
-        assert!(!is_ported("task.create"));
-    }
-
-    #[test]
-    fn a_steering_pending_update_is_left_to_the_typescript_engine() {
-        assert!(runs_here("chat.pending.update", Some(&json!({ "mode": "queue" }))));
-        assert!(runs_here("chat.pending.update", None));
-        assert!(!runs_here("chat.pending.update", Some(&json!({ "mode": "steer" }))));
-        assert!(!runs_here("chat.send", None));
-    }
 }

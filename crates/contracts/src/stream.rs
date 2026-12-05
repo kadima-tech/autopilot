@@ -1,19 +1,18 @@
-//! Messages published through Postgres for whichever process serves
-//! `/api/stream` (`stream.ts`).
+//! Messages published through Postgres for the server's `/api/stream`
+//! (`stream.ts`).
 //!
 //! A writer sends `NOTIFY` on [`STREAM_NOTIFY_CHANNEL`] inside the transaction
 //! that made the change, so a rolled-back write is never announced. Payloads
 //! stay small (Postgres caps them at 8000 bytes): a stored chat or workstream
 //! row travels as a pointer to its `seq`, a refreshed workstream projection as
-//! its id, and a refresh hint as it is. Whichever process serves the stream
-//! (`AUTOPILOT_STREAM`) reads them: the TypeScript API on this channel, or the
-//! Rust server on both, since the TypeScript API then publishes its own
-//! messages on [`STREAM_API_NOTIFY_CHANNEL`].
+//! its id, and a refresh hint as it is. The server listens on this channel
+//! and on [`STREAM_API_NOTIFY_CHANNEL`], where the built-in plugin host
+//! publishes.
 //!
-//! A `runtime-control` message is not for clients: it tells the worker hub,
-//! which holds the runtimes' live connections in the TypeScript API, about a
-//! decision this server made about one of them. A `ticket-access` message
-//! tells its planning service that a project was granted a value.
+//! A `runtime-control` message is not for clients: `cancel-run` and
+//! `release-workspaces` tell the worker hub to reach the workers. The other
+//! actions, `ticket-access` and `plugins-changed` were for the TypeScript
+//! API, which listened on its own; they go with `apps/api`.
 
 use serde_json::{json, Map, Value};
 
@@ -21,8 +20,8 @@ use crate::contract;
 
 pub const STREAM_NOTIFY_CHANNEL: &str = "autopilot_stream";
 
-/// Where the TypeScript API publishes its own messages when the Rust server
-/// serves the stream; its bridge does not listen here, so it never republishes them.
+/// Where the built-in plugin host publishes what its plugins announce
+/// (`forwardToStream`), whole or as a pointer.
 pub const STREAM_API_NOTIFY_CHANNEL: &str = "autopilot_stream_api";
 
 /// Postgres refuses a payload of 8000 bytes or more.

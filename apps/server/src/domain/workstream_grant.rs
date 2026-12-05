@@ -1,10 +1,10 @@
-//! Building a workstream run's lease with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`. Port of `WorkstreamTurnSource.claimRun`,
-//! `claimCandidate` and `grant` (`apps/api/src/domain/chat/sources/workstream.ts`):
-//! the waits a candidate can be refused for, the workspace mode, the checkout,
-//! the briefs and snapshots, the tool grants, the project's MCPs and vault
-//! files, the account's credential and broker capability, the harness session
-//! to resume and the forge credential (through the plugin host).
+//! Building a workstream run's lease. Port of
+//! `WorkstreamTurnSource.claimRun`, `claimCandidate` and `grant`
+//! (`apps/api/src/domain/chat/sources/workstream.ts`): the waits a candidate
+//! can be refused for, the workspace mode, the checkout, the briefs and
+//! snapshots, the tool grants, the project's MCPs and vault files, the
+//! account's credential and broker capability, the harness session to resume
+//! and the forge credential (through the plugin host).
 //!
 //! Preparing a `mirror` workstream's repository (`prepareWorkstream`, a clone
 //! that can take minutes) runs in the background (`workstream_prepare`); it
@@ -138,10 +138,10 @@ fn fail(message: impl Into<String>) -> GrantError {
 }
 
 /// `claimRun`: lease the queued run dispatch chose for this runtime, or `None`.
-/// A granted lease's frame is returned to send; the TypeScript hub is told
-/// about the slot and the workstream's chat hears about it.
+/// A granted lease's frame is returned to send; the workstream's chat hears
+/// about it.
 pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str) -> Result<Option<Value>> {
-    let Some(context) = hub.run_context() else { return Ok(None) };
+    let context = hub.run_context();
     let db = hub.db();
     let Some(run) = row_of(db, &format!("{CLAIM_CANDIDATES} and r.id = $1"), run_id).await? else { return Ok(None) };
     if !IN_FLIGHT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(run_id.to_string()) {
@@ -152,7 +152,6 @@ pub async fn claim_run(hub: &WorkerHub, options: &ClaimOptions<'_>, run_id: &str
     let lease = claimed?;
     if let Some(lease) = &lease {
         let workstream_id = lease["workstreamId"].as_str().unwrap_or_default();
-        hub.leased(options.runtime_id, workstream_id);
         publish(&mut *db.acquire().await?, &chat_hint("workstream", workstream_id)).await?;
     }
     Ok(lease)

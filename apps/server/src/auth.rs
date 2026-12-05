@@ -2,8 +2,7 @@
 //!
 //! With no `AUTOPILOT_API_TOKEN` the control plane is open and must bind to
 //! loopback. With one, every `/api` route outside the public list needs the
-//! token as a bearer or the session cookie derived from it. Routes forwarded
-//! to the TypeScript API are checked there, with the same configuration.
+//! token as a bearer or the session cookie derived from it.
 
 use std::time::Duration;
 
@@ -170,8 +169,6 @@ pub fn is_public_route(method: &Method, uri: &str) -> bool {
         || pathname.starts_with("/api/git/")
         // Forge CI hooks sign the body. They do not carry the operator token.
         || (pathname == "/api/hooks/ci" && method == Method::POST)
-        // The plugin host's link checks a secret of its own (`routes/plugin_tools.rs`).
-        || (pathname == "/api/internal/plugin-host" && method == Method::POST)
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {

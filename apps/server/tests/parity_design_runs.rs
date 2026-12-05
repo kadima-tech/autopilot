@@ -1,18 +1,13 @@
-//! The design commands this server runs when the design turns are its own
-//! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`, "A design
-//! turn's lifecycle" in `docs/server.md`) answer as the TypeScript commands
-//! did, with the versions, gates, turns, tickets and transcript rows each
-//! leaves: starting a design ticket (its review created and grounded by the
-//! TypeScript collector over the hub's link), a reply with an image, starting
-//! a review, the gates with the stage each opens, a prototype, picking a
-//! design (its spec compiled here and handed off), the design chat's send,
-//! and every refusal on the way.
+//! The design commands ("A design turn's lifecycle" in `docs/server.md`)
+//! answer as the TypeScript commands did, with the versions, gates, turns,
+//! tickets and transcript rows each leaves: starting a design ticket (its
+//! review created and grounded), a reply with an image, starting a review,
+//! the gates with the stage each opens, a prototype, picking a design (its
+//! spec compiled here and handed off), the design chat's send, and every
+//! refusal on the way.
 //!
 //! No worker is connected, so a queued turn stays queued; each is cancelled
-//! in SQL before the next command, as both sides would find it. The control
-//! plane runs with both switches at `rust` for recording and verifying
-//! alike, since the TypeScript side answers `x-autopilot-legacy` requests
-//! whatever they are.
+//! in SQL before the next command.
 
 mod support;
 
@@ -151,7 +146,7 @@ async fn design_commands_answer_as_recorded() {
     let server = start_with(
         &database.data_dir(),
         &database.url,
-        &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("AUTOPILOT_WORKBENCH_URL", "")],
+        &[("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("AUTOPILOT_WORKBENCH_URL", "")],
     )
     .await;
     let db = database.pool().await;
@@ -191,7 +186,7 @@ async fn design_commands_answer_as_recorded() {
     let mut check = Check::new(&server, GROUP);
     for (body, queues) in steps {
         let label = format!("{} {}", body["type"].as_str().unwrap_or_default(), body["payload"]);
-        let (status, answer) = server.call(check.side(), "POST", "/api/commands", Some(&body)).await;
+        let (status, answer) = server.call("POST", "/api/commands", Some(&body)).await;
         check.observe(&label, Some(body.clone()), (status, scrub(&answer)));
         check.observe(&format!("{label} leaves"), None, (200, left(&db).await));
         if queues {
