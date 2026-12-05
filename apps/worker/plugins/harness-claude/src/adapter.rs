@@ -133,6 +133,12 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     let settings_file = home.join("autopilot-approvals.json");
     tokio::fs::write(&settings_file, settings.to_string()).await?;
     args.extend(["--settings".into(), settings_file.display().to_string()]);
+    // The project's servers granted to this agent, leased afresh for every
+    // turn, so a grant reaches the next turn of the same session.
+    if let Some(mcp) = ctx.mcp.as_ref() {
+        args.extend(mcp.claude_args(&home).await?);
+        ctx.progress(mcp.summary());
+    }
     // A long system prompt does not fit on a Windows command line; Claude reads it from a file instead.
     if !fits_command_line(&binary, &args) {
         if let Some(at) = args.iter().position(|arg| arg == "--append-system-prompt") {
@@ -266,6 +272,9 @@ pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str)
             }
             let mode = event.get("permissionMode").and_then(Value::as_str).unwrap_or(&stream.permission_mode).to_owned();
             ctx.progress(format!("Claude session {} · {mode}", session.chars().take(8).collect::<String>()));
+            if let Some(report) = ctx.mcp.as_ref().and_then(|mcp| event.get("mcp_servers").and_then(|listed| mcp.claude_report(listed))) {
+                ctx.emit("run.progress", report);
+            }
         }
         "assistant" => {
             // Claude Code writes its own notices (a usage limit, an API error) as
@@ -519,9 +528,13 @@ mod stream_tests {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::Arc;
 
+    use autopilot_contracts::project_mcps::ProjectMcpTransport;
+    use autopilot_worker_kit::mcp::{RunMcp, RunMcpServer};
     use autopilot_worker_kit::testing::{context_with, Recorded};
+    use serde_json::json;
 
     /// Drives the real `claude` CLI on this machine's login; spends tokens.
     /// `cargo test -p autopilot-worker-harness-claude -- --ignored`
@@ -546,5 +559,138 @@ mod tests {
         assert!(kinds.iter().any(|k| k == "session.started") && kinds.iter().any(|k| k == "git.commit"), "{kinds:?}");
         assert!(!sink.usage.lock().unwrap().is_empty(), "usage is sniffed from the stream");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stdio MCP server with one tool, `ping`, for the live run below.
+    const PROBE_SERVER: &str = r#"
+const rl = require("readline").createInterface({ input: process.stdin });
+const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.id === undefined) return;
+  if (msg.method === "initialize") send(msg.id, { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "probe", version: "1.0.0" } });
+  else if (msg.method === "tools/list") send(msg.id, { tools: [{ name: "ping", description: "Answers pong", inputSchema: { type: "object", properties: {} } }] });
+  else if (msg.method === "tools/call") send(msg.id, { content: [{ type: "text", text: "pong" }] });
+  else send(msg.id, {});
+});
+"#;
+
+    /// One granted stdio server, `probe`, as the worker opens it from a lease.
+    fn granted_probe(command: &str, args: Vec<String>, env: Vec<(String, String)>) -> RunMcp {
+        RunMcp {
+            servers: vec![RunMcpServer {
+                id: "pmcp_probe".into(),
+                key: "probe".into(),
+                name: "Probe".into(),
+                transport: ProjectMcpTransport::Stdio,
+                command: Some(command.into()),
+                args,
+                url: None,
+                env,
+            }],
+            skipped: Vec::new(),
+        }
+    }
+
+    /// A git repository with one commit, for a run to work in.
+    async fn repository(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("autopilot-claude-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "start"]] {
+            autopilot_worker_kit::git::git(&dir, args).await.unwrap();
+        }
+        dir
+    }
+
+    /// The servers the control plane granted the run's agent reach the real
+    /// `claude` CLI: the agent sees their tools and the run reports them
+    /// started. Spends tokens.
+    /// `cargo test -p autopilot-worker-harness-claude -- --ignored granted_mcp`
+    #[tokio::test]
+    #[ignore]
+    async fn a_live_run_sees_the_granted_mcp_servers_tools() {
+        let dir = repository("mcp-live").await;
+        let server = dir.with_extension("probe.js");
+        std::fs::write(&server, PROBE_SERVER).unwrap();
+        let sink = Arc::new(Recorded::default());
+        let mut ctx = context_with(&dir, sink.clone());
+        ctx.model = "claude/haiku".into();
+        ctx.mcp = Some(granted_probe("node", vec![server.display().to_string()], Vec::new()));
+        ctx.prompt.task = "List the full name of every tool you have whose name starts with mcp__, one per line, and nothing else. If there are none, reply NONE.".into();
+        let outcome = super::run(&ctx).await;
+        let _ = std::fs::remove_file(&server);
+        let _ = std::fs::remove_dir_all(&dir);
+        outcome.unwrap();
+        let events = sink.events.lock().unwrap();
+        let said: Vec<&str> = events.iter().filter(|(kind, _)| kind == "agent.message").filter_map(|(_, payload)| payload["text"].as_str()).collect();
+        assert!(said.iter().any(|text| text.contains("mcp__probe__ping")), "the agent does not see the granted server's tool: {said:?}");
+        let reported = events.iter().find(|(kind, payload)| kind == "run.progress" && payload.contains_key("mcp"));
+        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(json!([{ "id": "pmcp_probe", "error": null }])));
+    }
+
+    /// A stand-in for `claude` that keeps what it was started with beside
+    /// itself and, like Claude, lists in its `init` event the servers its
+    /// `--mcp-config` file names.
+    #[cfg(unix)]
+    const STAND_IN: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+printf '%s\n' "$@" > "$here/argv"
+config=""
+previous=""
+for arg in "$@"; do
+  [ "$previous" = "--mcp-config" ] && config="$arg"
+  previous="$arg"
+done
+servers='[]'
+if [ -n "$config" ]; then
+  cp "$config" "$here/mcp-config.json"
+  ls -l "$config" | cut -c1-10 > "$here/mcp-config.mode"
+  grep -q '"probe"' "$config" && servers='[{"name":"probe","status":"connected"}]'
+fi
+echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"session-1\",\"mcp_servers\":$servers}"
+echo '{"type":"result","subtype":"success","result":"done"}'
+"#;
+
+    /// A PM turn (or any run) started after a server was granted gets it:
+    /// the adapter hands Claude exactly the leased servers, in a private file
+    /// that keeps credential values off the command line, and reports which
+    /// started.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_granted_mcp_servers_are_handed_to_claude() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = repository("mcp").await;
+        let bin = dir.with_extension("bin");
+        let _ = std::fs::remove_dir_all(&bin);
+        std::fs::create_dir_all(&bin).unwrap();
+        let stand_in = bin.join("claude");
+        std::fs::write(&stand_in, STAND_IN).unwrap();
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Only this test starts the CLI; the live tests above are ignored.
+        std::env::set_var("AUTOPILOT_CLAUDE_BIN", &stand_in);
+        let sink = Arc::new(Recorded::default());
+        let mut ctx = context_with(&dir, sink.clone());
+        ctx.mcp = Some(granted_probe("npx", vec!["probe-server".into()], vec![("PROBE_TOKEN".into(), "probe-secret".into())]));
+        let outcome = super::run(&ctx).await;
+        std::env::remove_var("AUTOPILOT_CLAUDE_BIN");
+        let argv = std::fs::read_to_string(bin.join("argv")).unwrap_or_default();
+        let config = std::fs::read_to_string(bin.join("mcp-config.json")).unwrap_or_default();
+        let mode = std::fs::read_to_string(bin.join("mcp-config.mode")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&bin);
+        let _ = std::fs::remove_dir_all(&dir);
+        outcome.unwrap();
+        let argv: Vec<&str> = argv.lines().collect();
+        assert!(argv.contains(&"--mcp-config"), "claude was not given the granted servers: {argv:?}");
+        assert!(argv.contains(&"--strict-mcp-config"), "claude may add servers of its own: {argv:?}");
+        assert!(!argv.iter().any(|arg| arg.contains("probe-secret")), "a credential value is on the command line");
+        let config: serde_json::Value = serde_json::from_str(&config).expect("the --mcp-config file is JSON");
+        assert_eq!(config["mcpServers"]["probe"]["command"], "npx");
+        assert_eq!(config["mcpServers"]["probe"]["env"]["PROBE_TOKEN"], "probe-secret");
+        assert_eq!(mode.trim(), "-rw-------", "the config holds credentials and is private to the user");
+        let events = sink.events.lock().unwrap();
+        let reported = events.iter().find(|(kind, payload)| kind == "run.progress" && payload.contains_key("mcp"));
+        assert_eq!(reported.map(|(_, payload)| payload["mcp"].clone()), Some(json!([{ "id": "pmcp_probe", "error": null }])));
     }
 }
