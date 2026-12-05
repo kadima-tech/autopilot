@@ -149,7 +149,7 @@ impl Transcript {
     }
 
     fn step(&mut self, name: &str, worker: &mut Worker, answer: Value) {
-        let received: Vec<Value> = worker.received.drain(..).collect();
+        let received: Vec<Value> = std::mem::take(&mut worker.received);
         let step = self.scrub(&json!({ "step": name, "answer": answer, "worker": received }));
         self.steps.push(step);
     }
