@@ -98,6 +98,11 @@ impl LeaseCredential {
     }
 }
 
+/// `credentialUnavailableReason`: why a turn waits for another computer.
+pub fn credential_unavailable_reason(detail: &str) -> String {
+    format!("Waiting for a computer that can open this account's credential ({detail}).")
+}
+
 /// `leaseCredentialFor`: one profile's credential for a lease, ciphertext
 /// only, or why it cannot be delivered. Records that it was used.
 pub async fn lease_credential_for(db: &PgPool, runtime_id: &str, profile_id: Option<&str>) -> anyhow::Result<LeaseCredential> {

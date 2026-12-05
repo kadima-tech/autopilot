@@ -98,6 +98,8 @@ async fn run() -> Result<()> {
         if let Some(host) = &plugin_host {
             hub.own_runs(RunContext { data_dir: config.data_dir.clone(), public_url: config.public_url.clone(), plugin_host: host.clone() });
             hub.recover_turns().await;
+            let core = autopilot_server::domain::hosted_commands::Core { db: database.pool.clone(), data_dir: config.data_dir.clone(), host: host.clone(), hub: Some(hub.clone()) };
+            autopilot_server::domain::integration::start_change_sync(core);
         }
         tokio::spawn(hub.clone().run_dispatch());
     }

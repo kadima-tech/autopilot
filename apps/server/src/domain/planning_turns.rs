@@ -6,10 +6,9 @@
 //! `continueAfterApproval` and `continueWithReplies`, and of
 //! `planning-session.ts` (`apps/api/src/domain`).
 //!
-//! The rest of the planning service (its tools, applying actions, breakouts
-//! and refinement sessions, an agent asking the PM) still runs in the
-//! TypeScript API; what it does to a turn is a row here, so dispatch picks
-//! up a turn it queued. See "The chat engine" in `docs/server.md`.
+//! The PM's tools, applying actions, breakouts and refinement sessions are
+//! `planning_tools`, `planning_actions` and `planning_refinement`. See "The
+//! chat engine" in `docs/server.md`.
 
 
 
@@ -22,7 +21,7 @@ use autopilot_contracts::memory::MemoryAudience;
 use autopilot_contracts::planning::{wrap_planning_context, PLANNING_CONTEXT_MAX_LINE_LENGTH};
 use autopilot_contracts::pm_reports::PM_REPORT_EVENT;
 use autopilot_contracts::project_mcps::project_mcp_agent;
-use autopilot_contracts::stream::{agent_wake, chat_hint, StreamHintKind};
+use autopilot_contracts::stream::{chat_hint, StreamHintKind};
 use autopilot_contracts::views::{project_harness_account, project_harness_policy};
 use autopilot_contracts::workflow_events::chat_spec;
 use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions, LeaseToolUrls};
@@ -34,7 +33,7 @@ use crate::db::stored_json;
 use crate::domain::app_settings::{effective_configuration, load_app_settings};
 use crate::domain::attachments::{attachment_payloads_for_turn, insert_chat_attachment, prepare_attachments, ImageInput, PreparedAttachment};
 use crate::domain::chat::{planning_surface, ChatError};
-use crate::domain::credential_broker::{issue_turn_broker_capability, resolve_billing, ResolveBillingInput};
+use crate::domain::credential_broker::ResolveBillingInput;
 use crate::domain::forge_workspace::FORGE_ACCESS_PATH;
 use crate::domain::harness_credentials::lease_credential_for;
 use crate::domain::harness_resolver::{check_planning_access, harness_availability, resolve_planning_harness, PlanningHarnessRequest};
@@ -46,6 +45,7 @@ use crate::domain::project_playbook::project_playbook;
 use crate::domain::providers::remote_host;
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, TOOL_APPROVAL_PATH};
+use crate::domain::tool_input::string_bound;
 use crate::domain::turn_store::{self, id, text, Finish, TurnRow as Row};
 use crate::domain::lease_fence::Fence;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
@@ -73,7 +73,7 @@ fn agent_thread_note(asker: &str) -> String {
 }
 
 /// A refusal shown as it is, as the TypeScript service's thrown `Error`.
-fn refused(message: impl Into<String>) -> anyhow::Error {
+pub(crate) fn refused(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ChatError::new(StatusCode::BAD_REQUEST, message))
 }
 
@@ -82,7 +82,7 @@ fn thrown(err: &anyhow::Error) -> String {
     format!("Error: {err}")
 }
 
-fn context_of(hub: &WorkerHub) -> Result<&RunContext> {
+pub(crate) fn context_of(hub: &WorkerHub) -> Result<&RunContext> {
     hub.run_context().ok_or_else(|| anyhow!("planning turns run here only with the plugin host"))
 }
 
@@ -97,11 +97,11 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    fn surface(&self) -> ChatSurface {
+    pub(crate) fn surface(&self) -> ChatSurface {
         planning_surface(self.kind.as_deref())
     }
 
-    fn kind(&self) -> &str {
+    pub(crate) fn kind(&self) -> &str {
         match self.kind.as_deref() {
             Some(kind @ ("mcp" | "breakout" | "canvas" | "agent")) => kind,
             _ => "pm",
@@ -129,13 +129,13 @@ pub async fn conversation(db: &PgPool, id: &str) -> Result<Conversation> {
 }
 
 /// `event`: a row in the conversation's chat, announced, and the conversation touched.
-async fn event_in(tx: &mut PgConnection, surface: ChatSurface, conversation_id: &str, turn_id: Option<&str>, kind: &str, payload: &Map<String, Value>) -> Result<()> {
+pub(crate) async fn event_in(tx: &mut PgConnection, surface: ChatSurface, conversation_id: &str, turn_id: Option<&str>, kind: &str, payload: &Map<String, Value>) -> Result<()> {
     store::append_chat(tx, surface, conversation_id, turn_id, kind, payload, "local-user").await?;
     sqlx::query("update planning_conversations set updated_at=now() where id=$1").bind(conversation_id).execute(&mut *tx).await?;
     Ok(())
 }
 
-async fn event(db: &PgPool, surface: ChatSurface, conversation_id: &str, turn_id: Option<&str>, kind: &str, payload: Value) -> Result<()> {
+pub(crate) async fn event(db: &PgPool, surface: ChatSurface, conversation_id: &str, turn_id: Option<&str>, kind: &str, payload: Value) -> Result<()> {
     let payload = payload.as_object().cloned().unwrap_or_default();
     let mut tx = db.begin().await?;
     event_in(&mut tx, surface, conversation_id, turn_id, kind, &payload).await?;
@@ -144,7 +144,7 @@ async fn event(db: &PgPool, surface: ChatSurface, conversation_id: &str, turn_id
 }
 
 /// `changed`: the project's planning view changed.
-async fn changed(db: &PgPool, project_id: &str, conversation_id: &str) -> Result<()> {
+pub(crate) async fn changed(db: &PgPool, project_id: &str, conversation_id: &str) -> Result<()> {
     publish_planning(&mut *db.acquire().await?, project_id, conversation_id).await?;
     Ok(())
 }
@@ -187,6 +187,15 @@ async fn transcript(db: &PgPool, surface: ChatSurface, id: &str, limit: i64, typ
             })
         })
         .collect()
+}
+
+const TURN_EVENT_TYPES: [&str; 6] = ["user.message", "agent.message", "action.proposed", "action.result", PM_REPORT_EVENT, AGENT_REPLY_EVENT];
+
+/// The recent conversation a fresh turn starts from (`turnEvents` without PM reports, as `objectiveMessages`).
+pub(crate) async fn fresh_conversation(db: &PgPool, c: &Conversation) -> Result<Value> {
+    let events: Vec<Event> = transcript(db, c.surface(), &c.id, 80, &TURN_EVENT_TYPES).await?.into_iter().rev().collect();
+    let conversation: Vec<&Event> = events.iter().filter(|event| event.kind != PM_REPORT_EVENT).collect();
+    Ok(objective_messages(&conversation))
 }
 
 /// `objectiveMessages`: the conversation as a planning agent reads it.
@@ -429,13 +438,13 @@ pub async fn turn_harness(db: &PgPool, project_id: &str, adapter: Option<&str>, 
 }
 
 /// What starts a queued turn, written in its transaction.
-enum Record<'a> {
+pub(crate) enum Record<'a> {
     Nothing,
-    Message { text: &'a str, prepared: &'a [PreparedAttachment], delivery: Option<&'a Value>, from: Option<&'a Value> },
+    Message { text: &'a str, prepared: &'a [PreparedAttachment], delivery: Option<&'a Value>, from: Option<&'a Value>, thread: Option<&'a Value> },
 }
 
 /// `queueTurn`: one PM or breakout turn; the existing one for a repeated request key.
-async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conversation, request_key: &str, harness: &Harness, data: Value, record: Record<'_>) -> Result<String> {
+pub(crate) async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conversation, request_key: &str, harness: &Harness, data: Value, record: Record<'_>) -> Result<String> {
     let existing: Option<String> =
         sqlx::query_scalar("select id from chat_turns where conversation_id=$1 and request_key=$2").bind(&c.id).bind(request_key).fetch_optional(db).await?;
     if let Some(existing) = existing {
@@ -471,7 +480,7 @@ async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conversation, r
                 None => Err(refused(STILL_RESPONDING)),
             };
         }
-        if let Record::Message { text, prepared, delivery, from } = &record {
+        if let Record::Message { text, prepared, delivery, from, thread } = &record {
             for attachment in prepared.iter() {
                 insert_chat_attachment(&mut tx, data_dir, attachment).await?;
             }
@@ -483,6 +492,9 @@ async fn queue_turn(db: &PgPool, data_dir: &std::path::Path, c: &Conversation, r
             }
             if let Some(from) = from {
                 payload.insert("from".into(), (*from).clone());
+            }
+            if let Some(thread) = thread {
+                payload.insert("agentThread".into(), (*thread).clone());
             }
             event_in(&mut tx, surface, &c.id, Some(&turn_id), "user.message", &payload).await?;
         }
@@ -519,38 +531,25 @@ pub struct MessageInput {
     pub profile_id: Option<String>,
 }
 
-/// zod's report of one failed field, as its `ZodError.message`.
-fn zod_issue(field: &str, bound: &str, limit: usize) -> Value {
-    let (code, word, sign) = if bound == "maximum" { ("too_big", "Too big", "<=") } else { ("too_small", "Too small", ">=") };
-    let mut issue = Map::new();
-    issue.insert("origin".into(), json!("string"));
-    issue.insert("code".into(), json!(code));
-    issue.insert(bound.into(), json!(limit));
-    issue.insert("inclusive".into(), json!(true));
-    issue.insert("path".into(), json!([field]));
-    issue.insert("message".into(), json!(format!("{word}: expected string to have {sign}{limit} characters")));
-    Value::Object(issue)
-}
-
 /// `messageSchema.parse`: the issues zod reports, in its order.
-fn validate_message(input: &mut MessageInput) -> Result<()> {
+pub(crate) fn validate_message(input: &mut MessageInput) -> Result<()> {
     input.text = js::trim(&input.text).to_string();
     let mut issues = Vec::new();
     if js::length(&input.text) > 30000 {
-        issues.push(zod_issue("text", "maximum", 30000));
+        issues.push(string_bound(&["text"], "maximum", 30000));
     }
     input.request_id = js::trim(&input.request_id).to_string();
     match js::length(&input.request_id) {
-        0 => issues.push(zod_issue("requestId", "minimum", 1)),
-        length if length > 120 => issues.push(zod_issue("requestId", "maximum", 120)),
+        0 => issues.push(string_bound(&["requestId"], "minimum", 1)),
+        length if length > 120 => issues.push(string_bound(&["requestId"], "maximum", 120)),
         _ => {}
     }
     for (field, value, max) in [("adapter", &mut input.adapter, 80), ("model", &mut input.model, 160), ("profileId", &mut input.profile_id, 200)] {
         if let Some(text) = value {
             *text = js::trim(text).to_string();
             match js::length(text) {
-                0 => issues.push(zod_issue(field, "minimum", 1)),
-                length if length > max => issues.push(zod_issue(field, "maximum", max)),
+                0 => issues.push(string_bound(&[field], "minimum", 1)),
+                length if length > max => issues.push(string_bound(&[field], "maximum", max)),
                 _ => {}
             }
         }
@@ -585,7 +584,7 @@ pub async fn message(hub: &WorkerHub, id: &str, mut input: MessageInput, deliver
         return Err(refused("Write a message first"));
     }
     let harness = turn_harness(db, &c.project_id, input.adapter.as_deref(), input.model.as_deref(), input.profile_id.as_deref()).await?;
-    let record = Record::Message { text: &input.text, prepared: &prepared, delivery, from };
+    let record = Record::Message { text: &input.text, prepared: &prepared, delivery, from, thread: None };
     queue_turn(db, data_dir, &c, &input.request_id, &harness, json!({}), record).await
 }
 
@@ -608,7 +607,7 @@ async fn continuation_harness(db: &PgPool, c: &Conversation, latest: Option<&Row
 
 /// `continueAfterApproval`: an open breakout's agent carries on after the
 /// user approved a proposal the latest completed turn has not seen.
-async fn continue_after_approval(hub: &WorkerHub, conversation_id: &str) -> Result<()> {
+pub(crate) async fn continue_after_approval(hub: &WorkerHub, conversation_id: &str) -> Result<()> {
     let db = hub.db();
     let c = conversation(db, conversation_id).await?;
     if c.kind() != "breakout" {
@@ -659,19 +658,15 @@ async fn continue_with_replies(hub: &WorkerHub, conversation_id: &str) -> Result
 }
 
 /// `AgentThreads.wake`: start the asking agent's turn for replies it has not
-/// read. A PM conversation's turn starts here; the Head of Product's runs in
-/// the TypeScript API, which the bridge tells.
-async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
+/// read: a PM conversation's or the Head of Product's (`supervisor_turns.rs`).
+pub(crate) async fn wake_asker(hub: &WorkerHub, surface: &str, chat_id: &str) {
     let woken = async {
         if agent_threads::unread(hub.db(), surface, chat_id).await?.is_none() {
             return Ok(());
         }
         match surface {
             "planning" => continue_with_replies(hub, chat_id).await,
-            "supervisor" => {
-                publish(&mut *hub.db().acquire().await?, &agent_wake(surface, chat_id)).await?;
-                Ok(())
-            }
+            "supervisor" => crate::domain::supervisor_turns::continue_with_replies(hub, chat_id).await,
             _ => Ok(()),
         }
     };
@@ -893,7 +888,7 @@ pub async fn claim(hub: &WorkerHub, slot: &Slot<'_>) -> Result<Option<Value>> {
         };
         let delivered = lease_credential_for(db, slot.runtime_id, profile_id.as_deref()).await?;
         if !delivered.ok {
-            let reason = format!("Waiting for a computer that can open this account's credential ({}).", delivered.error.unwrap_or_default());
+            let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
             if turn_store::note_waiting(db, &turn_id, &reason).await? {
                 event(db, c.surface(), &c.id, Some(&turn_id), "turn.status", json!({ "status": "queued", "waiting": reason })).await?;
             }
@@ -945,14 +940,7 @@ async fn tools_for(hub: &WorkerHub, project_id: &str, role: &str, surface: ChatS
 async fn bill(db: &PgPool, claimed: &Claimed, adapter: &str) -> Result<std::result::Result<(Value, Option<Value>), String>> {
     let settings = claimed.profile.as_ref().and_then(|profile| profile.get("settings")).cloned().unwrap_or(Value::Null);
     let input = ResolveBillingInput { adapter, profile_id: claimed.profile_id.as_deref(), profile_settings: &settings, project_configuration: &claimed.configuration };
-    match resolve_billing(db, &input).await? {
-        Ok(resolved) => {
-            let turn_id = text(&claimed.turn, "id").unwrap_or_default();
-            let broker = issue_turn_broker_capability(db, &turn_id, &resolved.billing, &resolved.account).await?;
-            Ok(Ok((resolved.billing, broker)))
-        }
-        Err(error) => Ok(Err(error)),
-    }
+    crate::domain::credential_broker::bill_turn(db, "chat_turns", &text(&claimed.turn, "id").unwrap_or_default(), &input).await
 }
 
 struct LeaseParts<'a> {
@@ -1025,7 +1013,7 @@ async fn planning_lease(hub: &WorkerHub, claimed: &Claimed, slot: &Slot<'_>) -> 
     let surface = c.surface();
     agent_threads::mark_read(db, surface, &c.id).await?;
     let events: Vec<Event> =
-        transcript(db, surface, &c.id, 80, &["user.message", "agent.message", "action.proposed", "action.result", PM_REPORT_EVENT, AGENT_REPLY_EVENT]).await?.into_iter().rev().collect();
+        transcript(db, surface, &c.id, 80, &TURN_EVENT_TYPES).await?.into_iter().rev().collect();
     let all: Vec<&Event> = events.iter().collect();
     let conversation: Vec<&Event> = events.iter().filter(|event| event.kind != PM_REPORT_EVENT).collect();
     let previous = turn_store::row(

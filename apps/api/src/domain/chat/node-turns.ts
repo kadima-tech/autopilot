@@ -124,9 +124,8 @@ export class NodeTurnSource implements TurnSource {
   }
 
   /**
-   * The Rust server selects, counts, fences and finishes node turns (the
-   * plugin host and the worker hub both Rust); this source only builds the
-   * grant for the turn it chose (`claimTurn`).
+   * The Rust server selects, leases, counts, fences and finishes node turns
+   * (the plugin host and the worker hub both Rust); this source does nothing.
    */
   serverOwnsTurns = false;
 
@@ -154,12 +153,6 @@ export class NodeTurnSource implements TurnSource {
       if (lease) return lease;
     }
     return null;
-  }
-
-  /** Lease the queued turn the Rust dispatcher chose for this runtime, or null. */
-  async claimTurn(runtimeId: string, turnId: string): Promise<LeaseGrant | null> {
-    const turn = await this.db.one<Row>(`select * from node_turns where id = $1 and status = 'queued'`, [turnId]);
-    return turn ? this.claim(turn, runtimeId) : null;
   }
 
   private async claim(turn: Row, runtimeId: string, onClaimed?: () => void): Promise<LeaseGrant | null> {

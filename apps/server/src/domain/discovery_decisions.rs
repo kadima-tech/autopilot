@@ -23,7 +23,7 @@ use autopilot_contracts::stream::StreamHintKind;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
 
-use crate::domain::board_start::{start_project_task, typescript_command, Overrides};
+use crate::domain::board_start::{start_project_task, Overrides};
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::Reach;
 use crate::domain::ids::new_id;
@@ -47,7 +47,7 @@ pub struct Decided {
 }
 
 /// `discoveryDecisionBlock`.
-fn decision_block(discovery: Option<&ProjectTaskDiscovery>, split: bool) -> Option<String> {
+pub(crate) fn decision_block(discovery: Option<&ProjectTaskDiscovery>, split: bool) -> Option<String> {
     let Some(discovery) = discovery else { return Some("This ticket has no discovery to decide.".into()) };
     match discovery.status.as_str() {
         "blocked" => Some("Discovery is blocked on missing access, so there is nothing to decide yet. Supply the access and start the ticket again.".into()),
@@ -67,7 +67,7 @@ fn settled(mut discovery: ProjectTaskDiscovery, status: &str, at: &str) -> Proje
     discovery
 }
 
-async fn save(reach: &Reach<'_>, task_id: &str, discovery: &ProjectTaskDiscovery) -> Result<()> {
+pub(crate) async fn save(reach: &Reach<'_>, task_id: &str, discovery: &ProjectTaskDiscovery) -> Result<()> {
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(discovery.stored()).execute(reach.db).await?;
     Ok(())
 }
@@ -205,7 +205,7 @@ impl Decided {
     }
 }
 
-async fn hints(reach: &Reach<'_>, kinds: &[StreamHintKind]) -> Result<()> {
+pub(crate) async fn hints(reach: &Reach<'_>, kinds: &[StreamHintKind]) -> Result<()> {
     let mut conn = reach.db.acquire().await?;
     for kind in kinds {
         stream::publish_hint(&mut conn, *kind).await?;
@@ -213,7 +213,7 @@ async fn hints(reach: &Reach<'_>, kinds: &[StreamHintKind]) -> Result<()> {
     Ok(())
 }
 
-async fn append(reach: &Reach<'_>, workstream_id: &str, events: &[(&str, Value)], actor: &str) -> Result<()> {
+pub(crate) async fn append(reach: &Reach<'_>, workstream_id: &str, events: &[(&str, Value)], actor: &str) -> Result<()> {
     let mut tx = reach.db.begin().await?;
     store::append_workstream(&mut tx, workstream_id, events, actor).await?;
     tx.commit().await?;
@@ -316,49 +316,66 @@ fn choice_answer(discovery: &ProjectTaskDiscovery, note: Option<&str>) -> String
 }
 
 /// Continue the work in a workstream with the user's message (`messageToWorkstream`, the chat engine's).
-async fn message_workstream(reach: &Reach<'_>, workstream_id: &str, text: &str, actor: &str) -> Result<Result<(), String>> {
-    let sent = typescript_command(reach, "workstream.message", json!({ "workstreamId": workstream_id, "text": text }), actor).await?;
+pub(crate) async fn message_workstream(reach: &Reach<'_>, workstream_id: &str, text: &str, actor: &str) -> Result<Result<(), String>> {
+    let sent = Box::pin(crate::domain::board_start::execute_command(reach, "workstream.message", json!({ "workstreamId": workstream_id, "text": text }), actor)).await?;
     Ok(if sent["ok"] == Value::Bool(true) { Ok(()) } else { Err(js::to_string(sent.get("error")).unwrap_or_default()) })
 }
 
-/// `answerDiscoveryChoice` for an approved choice on the approval its run waits on.
-async fn answer_choice(reach: &Reach<'_>, approval: &sqlx::postgres::PgRow, note: Option<&str>, option: Option<i64>, actor: &str) -> Result<Result<(), String>> {
+/// `answerDiscoveryChoice`: the user answered the choice its run waits on.
+/// An approved choice settles discovery on the ticket; when the run ended
+/// without it, the choice continues the work as the user's message.
+pub(crate) async fn answer_choice(
+    reach: &Reach<'_>,
+    approval: &sqlx::postgres::PgRow,
+    approved: bool,
+    note: Option<&str>,
+    option: Option<i64>,
+    actor: &str,
+) -> Result<Result<(), String>> {
     let approval_id: String = approval.try_get("id")?;
     let workstream_id: String = approval.try_get("workstream_id")?;
     let scope = crate::db::stored_json(&approval.try_get::<Option<Value>, _>("scope")?.unwrap_or(Value::Null));
     let Some(task_id) = scope.get("projectTaskId").and_then(Value::as_str).map(str::to_string) else {
         return Ok(Err("This choice names no ticket".into()));
     };
-    let (discovery, message) = match choose_option(reach, &task_id, option, note, actor).await? {
-        Ok(chosen) => chosen,
-        Err(error) => return Ok(Err(error)),
-    };
-    let chosen = choice_answer(&discovery, note);
-    sqlx::query("update approvals set status = 'approved', note = $2, resolved_at = now(), resolved_by = $3 where id = $1")
+    let mut recorded = None;
+    let mut chosen = None;
+    if approved {
+        let (discovery, message) = match choose_option(reach, &task_id, option, note, actor).await? {
+            Ok(chosen) => chosen,
+            Err(error) => return Ok(Err(error)),
+        };
+        chosen = Some(choice_answer(&discovery, note));
+        recorded = Some(json!({ "projectTaskId": task_id, "status": discovery.status, "message": message }));
+    }
+    let decision = if approved { "approved" } else { "denied" };
+    sqlx::query("update approvals set status = $2, note = $3, resolved_at = now(), resolved_by = $4 where id = $1")
         .bind(&approval_id)
+        .bind(decision)
         .bind(note)
         .bind(actor)
         .execute(reach.db)
         .await?;
-    let mut resolved = json!({ "approvalId": approval_id, "decision": "approved" });
+    let mut resolved = json!({ "approvalId": approval_id, "decision": decision });
     if let Some(note) = note {
         resolved["note"] = json!(note);
     }
     if let Some(option) = option.filter(|option| *option != 0) {
         resolved["option"] = json!(option);
     }
-    let recorded = json!({ "projectTaskId": task_id, "status": discovery.status, "message": message });
-    append(reach, &workstream_id, &[("approval.resolved", resolved), ("discovery.recorded", recorded)], actor).await?;
+    let mut events = vec![("approval.resolved", resolved)];
+    events.extend(recorded.map(|recorded| ("discovery.recorded", recorded)));
+    append(reach, &workstream_id, &events, actor).await?;
     hints(reach, &[StreamHintKind::Board]).await?;
     let run_id: Option<String> = approval.try_get("run_id")?;
     let status: Option<String> = match run_id {
         Some(run_id) => sqlx::query_scalar("select status from runs where id = $1").bind(run_id).fetch_optional(reach.db).await?,
         None => None,
     };
-    if !crate::domain::agent_tools::run_is_live(status.as_deref()) {
-        return message_workstream(reach, &workstream_id, &chosen, actor).await;
+    match chosen {
+        Some(chosen) if !crate::domain::agent_tools::run_is_live(status.as_deref()) => message_workstream(reach, &workstream_id, &chosen, actor).await,
+        _ => Ok(Ok(())),
     }
-    Ok(Ok(()))
 }
 
 /// `projectTask.chooseDiscoveryOption`.
@@ -372,7 +389,7 @@ pub async fn choose(reach: &Reach<'_>, payload: &ProjectTaskChooseDiscoveryOptio
     .fetch_optional(reach.db)
     .await?;
     if let Some(waiting) = waiting {
-        if let Err(error) = answer_choice(reach, &waiting, note, payload.option, actor).await? {
+        if let Err(error) = answer_choice(reach, &waiting, true, note, payload.option, actor).await? {
             return Ok(Err(error));
         }
         let workstream_id: String = waiting.try_get("workstream_id")?;

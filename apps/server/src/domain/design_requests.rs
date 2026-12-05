@@ -16,7 +16,7 @@ use crate::domain::workflow_dispatch::{deliver_workflow_event, WorkflowEvent};
 use crate::stream;
 
 /// `normalizeDesignContext`: the five fields, lists without empty entries.
-fn normalize_design_context(value: Option<&Value>) -> Value {
+pub fn normalize_design_context(value: Option<&Value>) -> Value {
     let raw = value.map(crate::db::stored_json).unwrap_or(Value::Null);
     let text = |key: &str| raw.get(key).and_then(Value::as_str).map(|text| js::trim(text).to_string()).unwrap_or_default();
     let list = |key: &str| -> Vec<String> {

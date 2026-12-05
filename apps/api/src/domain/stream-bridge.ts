@@ -9,7 +9,6 @@ import {
   readBridgedMessage,
   wholeMessage,
   workstreamPointer,
-  type ChatRef,
   type RuntimeControlMessage,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
@@ -28,29 +27,21 @@ import type { EventStore, StreamMessage } from "./store";
  */
 export type RuntimeControlHandler = (message: RuntimeControlMessage) => void | Promise<void>;
 
-/** Starts an asking agent's turn for its unread replies (`AgentThreads.wake`); set once the planning service exists. */
-let agentWaker: ((ref: ChatRef) => Promise<void>) | null = null;
+/** The Rust server starts the tickets a saved value unblocked (both switches at `rust`). */
+let serverTicketAccess = false;
 
-export function setAgentWaker(waker: (ref: ChatRef) => Promise<void>) {
-  agentWaker = waker;
+export function useServerTicketAccess() {
+  serverTicketAccess = true;
 }
-/** A workstream run the Rust server finished: the chat engine delivers the chat's next pending message. */
-export type TurnEndedHandler = (ref: { surface: string; id: string }, status: string) => Promise<void>;
 
 export async function publishBridged(
   store: EventStore,
   payload: string,
   runtimeControl?: RuntimeControlHandler,
   pluginsChanged?: () => Promise<void>,
-  turnEnded?: TurnEndedHandler,
 ): Promise<boolean> {
   const message = readBridgedMessage(payload);
   if (!message) return false;
-  if (message.kind === "turn-ended") {
-    if (!turnEnded) return false;
-    await turnEnded({ surface: message.surface, id: message.id }, message.status).catch(() => undefined);
-    return true;
-  }
   if (message.kind === "plugins-changed") {
     if (!pluginsChanged) return false;
     await pluginsChanged();
@@ -61,12 +52,8 @@ export async function publishBridged(
     await runtimeControl(message);
     return true;
   }
-  if (message.kind === "agent-wake") {
-    await agentWaker?.({ surface: message.surface, id: message.id } as ChatRef).catch(() => {});
-    return true;
-  }
   if (message.kind === "ticket-access") {
-    await ticketAccessChanged(message.projectId).catch(() => {});
+    if (!serverTicketAccess) await ticketAccessChanged(message.projectId).catch(() => {});
     return true;
   }
   if (message.kind === "chat-row") return store.publishStoredChat(message.seq);
@@ -91,14 +78,12 @@ export function listenForBridgedMessages(
   stop(): void;
   onRuntimeControl(handler: RuntimeControlHandler, reconcile: () => Promise<void>): void;
   onPluginsChanged(handler: () => Promise<void>): void;
-  onTurnEnded(handler: TurnEndedHandler): void;
 } {
   let stopped = false;
   // Set once the worker hub exists; a runtime decision before then has no live connection to act on.
   let runtimeControl: RuntimeControlHandler | undefined;
   let reconcileRuntimes: (() => Promise<void>) | undefined;
   let pluginsChanged: (() => Promise<void>) | undefined;
-  let turnEnded: TurnEndedHandler | undefined;
   let client: pg.Client | null = null;
   let retry: NodeJS.Timeout | null = null;
   let delay = 500;
@@ -134,7 +119,7 @@ export function listenForBridgedMessages(
     next.on("notification", (notification) => {
       const payload = notification.payload;
       if (notification.channel !== STREAM_NOTIFY_CHANNEL || !payload) return;
-      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged, turnEnded));
+      enqueue(() => publishBridged(store, payload, runtimeControl, pluginsChanged));
     });
     next.on("error", (error) => reconnect(error.message));
     next.on("end", () => reconnect("the connection closed"));
@@ -165,9 +150,6 @@ export function listenForBridgedMessages(
     },
     onPluginsChanged(handler) {
       pluginsChanged = handler;
-    },
-    onTurnEnded(handler) {
-      turnEnded = handler;
     },
     stop() {
       stopped = true;

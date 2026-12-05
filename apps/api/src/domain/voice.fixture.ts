@@ -9,7 +9,8 @@ import { EventStore } from "./store";
 import { SupervisorService } from "./supervisor";
 import { createChatEngine } from "./chat/create-engine";
 import { fakeRepos, storePendingToolApproval } from "./testing";
-import { VOICE_OBJECTIVE, VoiceService } from "./voice";
+import { VOICE_OBJECTIVE } from "@autopilot/contracts";
+import { VoiceService } from "./voice";
 
 /** The JSON context a voice lease's objective carries after its instruction. */
 export function voiceContext(objective: string): any {

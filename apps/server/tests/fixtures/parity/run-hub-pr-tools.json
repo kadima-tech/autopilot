@@ -1,0 +1,921 @@
+[
+  {
+    "step": "POST /api/agent/tools/open-change as nobody",
+    "request": {
+      "title": "No token"
+    },
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"No token\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-unknown",
+    "request": {
+      "title": "Unknown"
+    },
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Unknown\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-pr as tok-pr-over",
+    "request": {
+      "title": "Finished"
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot accept a pull request request",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-pr {\"title\":\"Finished\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/pr as tok-pr-open",
+    "request": {
+      "title": "Again"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "A change request is already open: https://gitlab.example.test/acme/app/-/merge_requests/3",
+        "status": "already_open",
+        "url": "https://gitlab.example.test/acme/app/-/merge_requests/3"
+      }
+    }
+  },
+  {
+    "step": "/api/agent/tools/pr {\"title\":\"Again\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-pull-request as tok-pr-norepo",
+    "request": {
+      "title": "No repo"
+    },
+    "status": 400,
+    "response": {
+      "error": "No repository is linked to this workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-pull-request {\"title\":\"No repo\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr-bare",
+    "request": {
+      "title": "Bare"
+    },
+    "status": 400,
+    "response": {
+      "error": "This repository has no remote — there is nowhere to open a change request",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Bare\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr-disc",
+    "request": {
+      "title": "Discovery"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery is open on this ticket (Needs you · Choose an approach). Nothing is implemented or delivered until the user decides.",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Discovery\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr-inv",
+    "request": {
+      "title": "Investigation"
+    },
+    "status": 400,
+    "response": {
+      "error": "This is the ticket's investigation run: it writes why the earlier fixes didn't hold and changes no code. The engineering run opens the pull request.",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Investigation\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr",
+    "request": {
+      "title": "   "
+    },
+    "status": 400,
+    "response": {
+      "error": "A pull request title is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"   \"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as nobody",
+    "request": {
+      "description": "  Why.  ",
+      "draft": true,
+      "followUps": [
+        "  Tidy   up ",
+        "Tidy up",
+        5.0,
+        ""
+      ],
+      "title": "  Make it  ",
+      "token": " tok-pr "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "draft": true,
+        "followUps": [
+          "Tidy up"
+        ],
+        "message": "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
+        "provider": "gitlab",
+        "status": "deferred",
+        "title": "Make it"
+      }
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"token\":\" tok-pr \",\"title\":\"  Make it  \",\"description\":\"  Why.  \",\"draft\":true,\"followUps\":[\"  Tidy   up \",\"Tidy up\",5,\"\"]} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Why.",
+              "draft": true,
+              "followUps": [
+                "Tidy up"
+              ],
+              "title": "Make it"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Why.",
+            "draft": true,
+            "followUps": [
+              "Tidy up"
+            ],
+            "runId": "run_pr",
+            "title": "Make it"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        }
+      ],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools as tok-pr",
+    "request": {
+      "body": "Body",
+      "draft": "yes",
+      "title": "Through the dispatcher",
+      "tool": "open_pr"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "draft": false,
+        "followUps": [],
+        "message": "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
+        "provider": "gitlab",
+        "status": "deferred",
+        "title": "Through the dispatcher"
+      }
+    }
+  },
+  {
+    "step": "/api/agent/tools {\"tool\":\"open_pr\",\"title\":\"Through the dispatcher\",\"body\":\"Body\",\"draft\":\"yes\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Why.",
+              "draft": true,
+              "followUps": [
+                "Tidy up"
+              ],
+              "title": "Make it"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Why.",
+            "draft": true,
+            "followUps": [
+              "Tidy up"
+            ],
+            "runId": "run_pr",
+            "title": "Make it"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Body",
+              "draft": false,
+              "title": "Through the dispatcher"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Body",
+            "draft": false,
+            "followUps": [],
+            "runId": "run_pr",
+            "title": "Through the dispatcher"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        }
+      ],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools as tok-pr",
+    "request": {
+      "name": "unknown_tool",
+      "title": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown tool: unknown_tool",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools {\"name\":\"unknown_tool\",\"title\":\"x\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Why.",
+              "draft": true,
+              "followUps": [
+                "Tidy up"
+              ],
+              "title": "Make it"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Why.",
+            "draft": true,
+            "followUps": [
+              "Tidy up"
+            ],
+            "runId": "run_pr",
+            "title": "Make it"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Body",
+              "draft": false,
+              "title": "Through the dispatcher"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Body",
+            "draft": false,
+            "followUps": [],
+            "runId": "run_pr",
+            "title": "Through the dispatcher"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        }
+      ],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr-proved",
+    "request": {
+      "title": "Fix capture"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery reproduced the failure with `pnpm test capture`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Fix capture\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Why.",
+              "draft": true,
+              "followUps": [
+                "Tidy up"
+              ],
+              "title": "Make it"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Why.",
+            "draft": true,
+            "followUps": [
+              "Tidy up"
+            ],
+            "runId": "run_pr",
+            "title": "Make it"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Body",
+              "draft": false,
+              "title": "Through the dispatcher"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Body",
+            "draft": false,
+            "followUps": [],
+            "runId": "run_pr",
+            "title": "Through the dispatcher"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        }
+      ],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr-proved",
+    "request": {
+      "reproduced": " 1 failing: no checkout ",
+      "title": "Fix capture"
+    },
+    "status": 400,
+    "response": {
+      "error": "The reproduction's output is the same as when it failed, so it does not show the failure gone. Fix it, run the reproduction again and pass the new output.",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Fix capture\",\"reproduced\":\" 1 failing: no checkout \"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Why.",
+              "draft": true,
+              "followUps": [
+                "Tidy up"
+              ],
+              "title": "Make it"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Why.",
+            "draft": true,
+            "followUps": [
+              "Tidy up"
+            ],
+            "runId": "run_pr",
+            "title": "Make it"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Body",
+              "draft": false,
+              "title": "Through the dispatcher"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Body",
+            "draft": false,
+            "followUps": [],
+            "runId": "run_pr",
+            "title": "Through the dispatcher"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        }
+      ],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": null,
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/open-change as tok-pr-proved",
+    "request": {
+      "body": "Fixed.",
+      "reproduced": "all passing",
+      "title": "Fix capture"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "draft": false,
+        "followUps": [],
+        "message": "Pull request details recorded. The platform pushes the branch and opens it when the run finishes; if either fails, the next run is told why.",
+        "provider": "gitlab",
+        "status": "deferred",
+        "title": "Fix capture"
+      }
+    }
+  },
+  {
+    "step": "/api/agent/tools/open-change {\"title\":\"Fix capture\",\"body\":\"Fixed.\",\"reproduced\":\"all passing\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Why.",
+              "draft": true,
+              "followUps": [
+                "Tidy up"
+              ],
+              "title": "Make it"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Why.",
+            "draft": true,
+            "followUps": [
+              "Tidy up"
+            ],
+            "runId": "run_pr",
+            "title": "Make it"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Body",
+              "draft": false,
+              "title": "Through the dispatcher"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr"
+          },
+          "run_id": "run_pr",
+          "type": "tool.call",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Body",
+            "draft": false,
+            "followUps": [],
+            "runId": "run_pr",
+            "title": "Through the dispatcher"
+          },
+          "run_id": "run_pr",
+          "type": "change.requested",
+          "workstream_id": "ws_pr"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "args": {
+              "body": "Fixed.\n\n## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test capture\n```\n\n**Before the change**\n\n```\n1 failing: no checkout\n```\n\n**After the change**\n\n```\nall passing\n```",
+              "draft": false,
+              "title": "Fix capture"
+            },
+            "name": "open_pull_request",
+            "ok": true,
+            "output": "queued — the platform pushes the branch and opens it when the run finishes",
+            "runId": "run_pr_proved"
+          },
+          "run_id": "run_pr_proved",
+          "type": "tool.call",
+          "workstream_id": "ws_pr_proved"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "body": "Fixed.\n\n## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test capture\n```\n\n**Before the change**\n\n```\n1 failing: no checkout\n```\n\n**After the change**\n\n```\nall passing\n```",
+            "draft": false,
+            "followUps": [],
+            "runId": "run_pr_proved",
+            "title": "Fix capture"
+          },
+          "run_id": "run_pr_proved",
+          "type": "change.requested",
+          "workstream_id": "ws_pr_proved"
+        }
+      ],
+      "reproduction": [
+        {
+          "id": "pt_proved",
+          "proved": true,
+          "reproduction": {
+            "after": "all passing",
+            "before": "1 failing: no checkout",
+            "command": "pnpm test capture",
+            "how": "test",
+            "target": null
+          }
+        }
+      ]
+    }
+  }
+]

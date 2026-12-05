@@ -1,14 +1,11 @@
 //! Design stage turns with `AUTOPILOT_WORKER_HUB=rust` and
 //! `AUTOPILOT_PLUGIN_HOST=rust`: the grant, the fence of every lease message,
-//! the events, expiry and the recovery at boot. Port of `DesignAgentService`
-//! (`lease`, `handle` for heartbeats and events, `fail`, `expireTurns`,
-//! `recover`) in `apps/api/src/domain/design-agent.ts`, over the `chat_turns`
-//! rows (`turn_store.rs`). Dispatch counts these turns' slots from the rows.
-//!
-//! What a completion means for the review (the artifact or questions it
-//! records and the stage it continues with, `runDesignStage`) is still the
-//! TypeScript service's: the completion is fenced here and handed to the
-//! TypeScript hub over the link. See "The chat engine" in `docs/server.md`.
+//! the events, the completion, expiry and the recovery at boot. Port of
+//! `DesignAgentService` (`lease`, `handle`, `fail`, `expireTurns`, `recover`)
+//! in `apps/api/src/domain/design-agent.ts`, over the `chat_turns` rows
+//! (`turn_store.rs`). Dispatch counts these turns' slots from the rows; a
+//! completion records what it means for the review through the stage engine
+//! (`design_stage.rs`). See "A design turn's lifecycle" in `docs/server.md`.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -23,8 +20,11 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::domain::app_settings::effective_configuration;
 use crate::domain::attachments::{attachment_payloads, attachment_refs_before_turn, attachment_refs_for_turn};
-use crate::domain::credential_broker::{issue_turn_broker_capability, resolve_billing, ResolveBillingInput};
+use crate::domain::credential_broker::{bill_turn, ResolveBillingInput};
+use crate::domain::design_artifact_errors::parse_harness_questions;
 use crate::domain::design_grounding::{deliver_design_grounding, normalize_design_grounding};
+use crate::domain::design_stage::{design_changed, record_design_questions, run_design_stage, Execution, StageRequest};
+use autopilot_contracts::design_review::DesignStage;
 use crate::domain::harness_credentials::lease_credential_for;
 use crate::domain::harness_profiles::profile_payload;
 use crate::domain::harness_resolver::{check_harness_access_for, DESIGN_ACCESS};
@@ -152,7 +152,7 @@ async fn claim(db: &PgPool, context: &DesignLeaseContext<'_>, runtime_id: &str, 
     };
     let delivered = lease_credential_for(db, runtime_id, profile_id.as_deref()).await?;
     if !delivered.ok {
-        let reason = format!("Waiting for a computer that can open this account's credential ({}).", delivered.error.unwrap_or_default());
+        let reason = crate::domain::harness_credentials::credential_unavailable_reason(&delivered.error.unwrap_or_default());
         let mut tx = db.begin().await?;
         if note_waiting(&mut *tx, turn_id, &reason).await? {
             let mut status = Map::new();
@@ -198,11 +198,10 @@ async fn grant(
     let harness = text(job, "harness");
     let settings = profile.as_ref().map_or(Value::Null, |profile| profile["settings"].clone());
     let billing_input = ResolveBillingInput { adapter: &harness, profile_id, profile_settings: &settings, project_configuration: configuration };
-    let resolved = match resolve_billing(db, &billing_input).await? {
-        Ok(resolved) => resolved,
+    let (billing, broker) = match bill_turn(db, "chat_turns", &turn_id, &billing_input).await? {
+        Ok(billed) => billed,
         Err(error) => return Ok(Err(error)),
     };
-    let broker = issue_turn_broker_capability(db, &turn_id, &resolved.billing, &resolved.account).await?;
     let mut tx = db.begin().await?;
     changed(&mut tx).await?;
     tx.commit().await?;
@@ -232,7 +231,6 @@ async fn grant(
     };
     let playbook = playbook_prompt(&project_playbook(configuration), &Map::new());
     let stage = job.get("stage").and_then(Value::as_str).unwrap_or("null");
-    let billing = resolved.billing;
     let mut lease = json!({
         "type": "lease",
         "purpose": "design",
@@ -312,13 +310,62 @@ pub async fn on_message(db: &PgPool, runtime_id: &str, message: &Value) -> Resul
     Ok(true)
 }
 
-/// The fence of a completion, before the TypeScript service records what it
-/// means for the review; `false` when it was stale.
-pub async fn fence_completion(db: &PgPool, runtime_id: &str, message: &Value) -> Result<bool> {
+/// `handle` for a completion: `None` when its fence was stale, else the
+/// review whose turn ended. The questions it asks or the artifact it wrote
+/// are recorded (`run_design_stage`), and a Critique that needs no gate
+/// continues with Directions. The turn's row stays locked by the fence until
+/// the turn is finished, so a stop or an expiry meanwhile waits for it.
+pub async fn complete(db: &PgPool, data_dir: &Path, runtime_id: &str, message: &Value) -> Result<Option<String>> {
     let mut tx = db.begin().await?;
-    let fenced = fence_turn(&mut tx, DESIGN, runtime_id, &Fence::of(message)).await?.is_some();
+    let Some(turn) = fence_turn(&mut tx, DESIGN, runtime_id, &Fence::of(message)).await? else { return Ok(None) };
+    let turn_id = text(&turn, "id");
+    let review_id = text(&turn, "chat_id");
+    let data = object(turn.get("data"));
+    let stage = data["stage"].as_str().and_then(|stage| DesignStage::ALL.iter().copied().find(|own| own.as_str() == stage));
+    let request = object(data.get("request"));
+    let mut continuation = false;
+    if message.get("status").and_then(Value::as_str) != Some("completed") {
+        let reason = message.get("error").and_then(Value::as_str).unwrap_or("The design agent stopped before producing an artifact.");
+        fail(&mut tx, &turn_id, reason).await?;
+    } else {
+        let output = message.get("output").filter(|output| !output.is_null()).or_else(|| message.get("artifact"));
+        match parse_harness_questions(output, message.get("summary").and_then(Value::as_str)) {
+            Err(reason) => fail(&mut tx, &turn_id, &reason).await?,
+            Ok(Some(questions)) => record_design_questions(&mut tx, &turn_id, &review_id, &questions).await?,
+            Ok(None) => match output.filter(|output| !output.is_null()) {
+                None => {
+                    fail(&mut tx, &turn_id, "The design agent stopped without writing design-artifact.json or asking a question. Reply to run the stage again.").await?;
+                }
+                Some(artifact) => {
+                    let mut payload = StageRequest {
+                        review_id: review_id.clone(),
+                        stage,
+                        harness: Some(text(&turn, "adapter")),
+                        notes: autopilot_contracts::js::to_string(data.get("notes")).unwrap_or_default(),
+                        ..StageRequest::default()
+                    };
+                    payload.profile_id = request["profileId"].as_str().filter(|id| !id.is_empty()).map(str::to_string);
+                    payload.model = request["model"].as_str().filter(|model| !model.is_empty()).map(str::to_string);
+                    let execution = Execution::Artifact { artifact, expected_version: request["expectedVersion"].as_i64() };
+                    match run_design_stage(db, payload, execution).await? {
+                        Err(reason) => fail(&mut tx, &turn_id, &reason).await?,
+                        Ok(outcome) => {
+                            finish_turn(&mut tx, &turn_id, &Finish { status: "completed", error: None, summary: None, progress: Some("Output ready") }).await?;
+                            let awaiting = outcome.review.as_ref().is_some_and(|review| !review["awaitingGate"].is_null());
+                            continuation = stage == Some(DesignStage::Critique) && !awaiting;
+                        }
+                    }
+                }
+            },
+        }
+    }
     tx.commit().await?;
-    Ok(fenced)
+    if continuation {
+        let execution = Execution::Enqueue { collector: None, data_dir };
+        run_design_stage(db, StageRequest::new(&review_id, DesignStage::Directions), execution).await?.ok();
+    }
+    design_changed(db).await?;
+    Ok(Some(review_id))
 }
 
 /// A design turn whose lease ran out: the runtime whose slot it freed and its review.

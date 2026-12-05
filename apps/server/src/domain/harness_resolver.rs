@@ -1,10 +1,10 @@
-//! Which harnesses the online fleet can run, and which one a workstream run
-//! gets. Port of `harnessAvailability`, `resolveHarness` for a fresh
-//! workstream turn, `resolveHarnessAccount`, `checkHarnessAccess` and
-//! `openShellAvailable`, with the workstream surface's messages, from
-//! `apps/api/src/domain/chat/harness-resolver.ts` and `chat/specs.ts`.
-//! Inherited follow-ups and the planning and design surfaces stay there with
-//! the chat turns that use them.
+//! Which harnesses the online fleet can run, and which one a turn gets. Port
+//! of `harnessAvailability`, `resolveHarness` for a fresh workstream turn and
+//! for the planning and design surfaces, `resolveHarnessAccount`,
+//! `checkHarnessAccess` and `openShellAvailable`, with each surface's
+//! messages, from `apps/api/src/domain/chat/harness-resolver.ts` and
+//! `chat/specs.ts`. Inherited follow-ups stay there with the workstream
+//! turns that use them.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -480,6 +480,77 @@ pub async fn check_planning_access(
         None => None,
     };
     Ok(Ok((account.profile_id, profile)))
+}
+
+/* The design surface (`HARNESS_SPECS.design`): its candidates are the harnesses qualified for the review's mode and pack. */
+
+/// A harness qualified for a design stage, with an account configured.
+pub struct DesignCandidate {
+    pub adapter: String,
+    pub name: String,
+    pub catalog: HarnessModelCatalog,
+}
+
+pub struct DesignResolution {
+    pub adapter: String,
+    /// `None` leaves the model to the harness.
+    pub model: Option<String>,
+    pub reason: String,
+}
+
+/// What a design stage asks for and the labels its reasons use.
+pub struct DesignHarnessRequest<'a> {
+    pub adapter: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub stage_label: &'a str,
+    pub mode_label: &'a str,
+}
+
+/// `resolveHarness` with the design spec: the per-turn harness, else the
+/// project default, else the fallback order over the qualified candidates.
+pub fn resolve_design_harness(
+    policy: &ProjectHarnessPolicy,
+    request: &DesignHarnessRequest<'_>,
+    candidates: &[DesignCandidate],
+    fallback_order: &[String],
+) -> Result<DesignResolution, String> {
+    let find = |adapter: &str| candidates.iter().find(|candidate| candidate.adapter == adapter);
+    let requested = request.model.filter(|model| !js::trim(model).is_empty());
+    let pick = |candidate: &DesignCandidate, source: &str| -> Result<DesignResolution, String> {
+        let saved = match requested {
+            Some(_) => None,
+            None => project_harness_model(policy, &candidate.adapter),
+        };
+        let model = validate_model_choice(&candidate.adapter, Some(requested.or(saved.as_deref()).unwrap_or_default()), &candidate.catalog).map_err(|error| match requested {
+            Some(_) => error,
+            None => format!("The model saved for this project cannot be used for design: {error}"),
+        })?;
+        let (name, mode) = (&candidate.name, request.mode_label);
+        let reason = match source {
+            "override" => format!("User override: {name} chosen for {} ({mode}).", request.stage_label),
+            "project-default" => format!("Project default harness {name} is qualified for {mode}."),
+            _ => format!("Auto-selected {name}: first qualified harness for {mode}."),
+        };
+        Ok(DesignResolution { adapter: candidate.adapter.clone(), model, reason })
+    };
+    if let Some(adapter) = request.adapter.filter(|adapter| !adapter.is_empty()) {
+        return match find(adapter) {
+            Some(candidate) => pick(candidate, "override"),
+            None if candidates.is_empty() => Err(format!("\"{adapter}\" cannot be used: no harness is qualified for this review.")),
+            None => Err(format!(
+                "\"{adapter}\" is not a qualified design harness; choose one of: {}. A harness qualifies when an online, approved computer has it installed (Settings → Computers) and the project allows it.",
+                candidates.iter().map(|candidate| candidate.adapter.as_str()).collect::<Vec<_>>().join(", ")
+            )),
+        };
+    }
+    let preferred = policy.default_harness.as_deref().filter(|preferred| *preferred != "scripted" && project_allows_harness(policy, preferred));
+    if let Some(candidate) = preferred.and_then(find) {
+        return pick(candidate, "project-default");
+    }
+    match fallback_order.iter().find_map(|adapter| find(adapter)).or_else(|| candidates.first()) {
+        Some(candidate) => pick(candidate, "fallback"),
+        None => Err("No harness is qualified for this design review.".into()),
+    }
 }
 
 /// `queuedWithoutAccount`: a run queued without an account cannot take another's at lease time.

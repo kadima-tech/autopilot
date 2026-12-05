@@ -6,17 +6,16 @@
 //! (`apps/api/src/domain/commands.ts`).
 //!
 //! Starting a ticket again (a repository switch or an investigation's
-//! hand-off) goes through the board's start (`board_start`). One step still
-//! needs the TypeScript API: the chat engine delivers the chat's next pending
-//! message on `turn-ended` (the stream bridge, after every event of the run). See "A workstream run's lifecycle
-//! with the plugin host" in `docs/server.md`.
+//! hand-off) goes through the board's start (`board_start`), and the chat's
+//! next pending message through the chat engine (`chat_engine::turn_ended`).
+//! See "A workstream run's lifecycle with the plugin host" in `docs/server.md`.
 
 use std::path::Path;
 use std::sync::LazyLock;
 
 use autopilot_contracts::attachments::parse_image_output;
 use autopilot_contracts::js;
-use autopilot_contracts::stream::{turn_ended, StreamHintKind};
+use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::visual_evidence::{is_visual_path, screenshot_caption, visual_evidence_for, MAX_CAPTURE_NOTE};
 use autopilot_contracts::worker_protocol::MAX_REPORTED_CHANGED_PATHS;
 use base64::Engine;
@@ -421,8 +420,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
     }
 
     apply_queued_messages(db, &run).await?;
-    let mut conn = db.acquire().await?;
-    stream::publish(&mut conn, &turn_ended("workstream", &workstream_id, &final_status)).await?;
+    let _ = crate::domain::chat_engine::turn_ended(hub, autopilot_contracts::chat::ChatSurface::Workstream, &workstream_id, &final_status).await;
     Ok(())
 }
 

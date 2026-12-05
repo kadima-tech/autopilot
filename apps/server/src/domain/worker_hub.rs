@@ -37,7 +37,7 @@ use crate::domain::lease_fence::{self, Fence};
 use crate::domain::model_selection::merge_model_catalog_with_last_known;
 use crate::domain::runtime_identity::{claim_runtime_identity, HelloDetails};
 use crate::domain::hosted_commands::Reach;
-use crate::domain::{planning_turns, run_completion, turn_store, workstream_turns};
+use crate::domain::{planning_turns, run_completion, supervisor_turns, turn_store, workstream_turns};
 use crate::plugin_host::PluginHost;
 use crate::ws::{self, Message, Socket};
 
@@ -308,6 +308,26 @@ impl WorkerHub {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A merged, archived or discarded workstream's kept virtual desktop goes
+    /// with it, on whichever approved computer runs desktops (`releaseWorkspaces`).
+    pub fn release_desktops(&self, workstream_ids: &[String]) {
+        if workstream_ids.is_empty() {
+            return;
+        }
+        let conns: Vec<u64> = {
+            let state = self.state();
+            state
+                .live
+                .values()
+                .filter(|live| live.approved && !live.desktop_kinds.is_empty() && state.conns.get(&live.conn).is_some_and(|conn| !conn.closing))
+                .map(|live| live.conn)
+                .collect()
+        };
+        for conn in conns {
+            self.send(conn, &json!({ "type": "desktops.release", "workstreamIds": workstream_ids }));
+        }
+    }
+
     fn send(&self, conn: u64, message: &Value) {
         self.send_text(conn, message.to_string());
     }
@@ -412,10 +432,12 @@ impl WorkerHub {
             self.planning_message(conn, &runtime_id, lease.kind, message).await;
             return;
         }
+        if let Some(lease) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(supervisor_turns::SUPERVISOR)) {
+            self.supervisor_message(conn, &runtime_id, lease.kind, message).await;
+            return;
+        }
         if let Some(design) = lease.as_ref().filter(|lease| self.runs.get().is_some() && lease.agent.as_deref() == Some(design_agent::DESIGN)) {
-            if self.design_message(conn, &runtime_id, design.kind, &message).await {
-                self.to_link(json!({ "type": "message", "conn": conn, "text": text }));
-            }
+            self.design_message(conn, &runtime_id, design.kind, message).await;
             return;
         }
         if let (Some(lease), Some(context)) = (&lease, self.runs.get()) {
@@ -464,25 +486,38 @@ impl WorkerHub {
     }
 
     /// A design turn's lease message (`design_agent`): heartbeats and events
-    /// are fenced and stored here; a completion is fenced here and true when
-    /// the TypeScript hub should record what it means for the review.
-    async fn design_message(&self, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: &Value) -> bool {
-        let fenced = match kind {
-            LeaseMessageKind::Complete => design_agent::fence_completion(&self.db, runtime_id, message).await,
-            _ => design_agent::on_message(&self.db, runtime_id, message).await,
+    /// are fenced and stored before the worker's next frame is read; a
+    /// completion is recorded in a task of its own, then the TypeScript hub
+    /// frees the agent slot it counted (`released`) and dispatch runs.
+    async fn design_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let stale = |hub: &WorkerHub| {
+            let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+            hub.error(conn, &format!("stale lease epoch for run {run}"));
         };
-        match fenced {
-            Ok(true) => kind == LeaseMessageKind::Complete,
-            Ok(false) => {
-                let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
-                self.error(conn, &format!("stale lease epoch for run {run}"));
-                false
+        if kind != LeaseMessageKind::Complete {
+            match design_agent::on_message(&self.db, runtime_id, &message).await {
+                Ok(true) => {}
+                Ok(false) => stale(self),
+                Err(err) => self.error(conn, &format!("{err:#}")),
             }
-            Err(err) => {
-                self.error(conn, &format!("{err:#}"));
-                false
-            }
+            return;
         }
+        let Some(data_dir) = self.runs.get().map(|context| context.data_dir.clone()) else { return };
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        tokio::spawn(async move {
+            match design_agent::complete(&hub.db, &data_dir, &runtime_id, &message).await {
+                Ok(Some(review_id)) => {
+                    hub.chat_turn_released(&runtime_id, design_agent::DESIGN, &review_id);
+                    hub.wake();
+                }
+                Ok(None) => {
+                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                    hub.error(conn, &format!("stale lease epoch for run {run}"));
+                }
+                Err(err) => hub.error(conn, &format!("{err:#}")),
+            }
+        });
     }
 
     /// End the design turns no worker can still be running after a restart; once this server grants them.
@@ -609,6 +644,32 @@ impl WorkerHub {
         }
     }
 
+    /// A Head of Product or voice turn's heartbeat, event or completion
+    /// (`supervisor_turns::handle`), as `planning_message` takes a planning one.
+    async fn supervisor_message(self: &Arc<Self>, conn: u64, runtime_id: &str, kind: LeaseMessageKind, message: Value) {
+        let hub = self.clone();
+        let runtime_id = runtime_id.to_string();
+        let handled = async move {
+            match supervisor_turns::handle(&hub, &runtime_id, kind.as_str(), &message).await {
+                Ok(planning_turns::Handled::Stale) => {
+                    let run = js::to_string(message.get("runId")).unwrap_or_else(|| "undefined".into());
+                    hub.error(conn, &format!("stale lease epoch for run {run}"));
+                }
+                Ok(planning_turns::Handled::Completed(surface, chat)) => {
+                    hub.chat_turn_released(&runtime_id, surface.as_str(), &chat);
+                    hub.wake();
+                }
+                Ok(planning_turns::Handled::Continued) => {}
+                Err(err) => hub.error(conn, &format!("{err:#}")),
+            }
+        };
+        if kind == LeaseMessageKind::Complete {
+            tokio::spawn(handled);
+        } else {
+            handled.await;
+        }
+    }
+
     /// A chat turn left its runtime: the TypeScript hub frees the agent slot it counted and tells the chat it changed.
     fn chat_turn_released(&self, runtime_id: &str, surface: &str, chat_id: &str) {
         self.to_link(json!({ "type": "released", "runtimeId": runtime_id, "workstreamId": chat_id, "surface": surface }));
@@ -631,6 +692,11 @@ impl WorkerHub {
             Ok(0) => {}
             Ok(ended) => println!("[server] ended {ended} planning turn(s) a restart interrupted"),
             Err(err) => eprintln!("[server] could not end the interrupted planning turns: {err:#}"),
+        }
+        match supervisor_turns::recover(self).await {
+            Ok(0) => {}
+            Ok(ended) => println!("[server] ended {ended} supervisor turn(s) a restart interrupted"),
+            Err(err) => eprintln!("[server] could not end the interrupted supervisor turns: {err:#}"),
         }
         match crate::domain::chat_engine::resume_pending(self).await {
             Ok(0) => {}
@@ -691,6 +757,17 @@ impl WorkerHub {
                     }
                     Err(err) => eprintln!("[server] expiring planning turns failed: {err:#}"),
                 }
+                match supervisor_turns::expire(&self).await {
+                    Ok(ended) => {
+                        for (runtime_id, chat) in &ended {
+                            self.chat_turn_released(runtime_id, supervisor_turns::SUPERVISOR, chat);
+                        }
+                        if !ended.is_empty() {
+                            self.wake();
+                        }
+                    }
+                    Err(err) => eprintln!("[server] expiring supervisor turns failed: {err:#}"),
+                }
                 match design_agent::expire(&self.db).await {
                     Ok(ended) => {
                         for turn in &ended {
@@ -703,7 +780,7 @@ impl WorkerHub {
                     }
                     Err(err) => eprintln!("[server] expiring design turns failed: {err:#}"),
                 }
-                let surfaces: Vec<&str> = std::iter::once(design_agent::DESIGN).chain(planning_turns::SURFACES.iter().copied()).collect();
+                let surfaces: Vec<&str> = [design_agent::DESIGN, supervisor_turns::SUPERVISOR].into_iter().chain(planning_turns::SURFACES.iter().copied()).collect();
                 if let Ok(Some(turns)) = turn_store::next_expiry(&self.db, &surfaces).await {
                     next = Some(next.map_or(turns, |leases| leases.min(turns)));
                 }

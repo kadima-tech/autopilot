@@ -269,7 +269,7 @@ export class WorkerHub {
     planning?: PlanningService,
     design?: DesignAgentService,
     memory?: MemoryService,
-    supervisor?: SupervisorAgent,
+    private supervisor?: SupervisorAgent,
   ) {
     this.checkoutLeases = new CheckoutLeases(db);
     this.workstream = new WorkstreamTurnSource(db, store, commands, repos, apiBaseUrl, memory);
@@ -323,12 +323,16 @@ export class WorkerHub {
    */
   useServerChatTurns() {
     for (const source of this.sources) if (source instanceof PlanningTurnSource) source.serverOwned = true;
+    this.serverChatTurns = true;
   }
 
+  /** The Rust server runs the workstream lifecycle and releases a finished workstream's desktops itself. */
+  private serverChatTurns = false;
+
   /**
-   * The Rust server also grants design turns, takes their events, counts
-   * their slots and expires them (`AUTOPILOT_PLUGIN_HOST=rust`); a fenced
-   * completion still reaches this hub. Set before `recover`.
+   * The Rust server also grants design turns, takes their events and
+   * completions, counts their slots and expires them
+   * (`AUTOPILOT_PLUGIN_HOST=rust`). Set before `recover`.
    */
   useServerDesignTurns() {
     if (this.design) this.design.serverOwnsTurns = true;
@@ -341,6 +345,15 @@ export class WorkerHub {
    */
   useServerNodeTurns() {
     this.nodes.serverOwnsTurns = true;
+  }
+
+  /**
+   * The Rust server also queues, grants, fences, counts, expires and recovers
+   * the Head of Product's and the voice agent's turns (`supervisor_turns.rs`),
+   * so `dispatch-state` leaves them out. Set before `recover`.
+   */
+  useServerSupervisorTurns() {
+    if (this.supervisor) this.supervisor.serverOwned = true;
   }
 
   /** Every turn one runtime holds, on every source. */
@@ -1360,8 +1373,9 @@ export class WorkerHub {
   releaseWorkspaces(workstreamIds: string[]): void {
     if (workstreamIds.length === 0) return;
     // A merged, archived or discarded workstream's kept virtual desktop goes with it, on whichever computer kept it.
+    // With the Rust run lifecycle the Rust hub sends that itself (`WorkerHub::release_desktops`).
     for (const entry of this.sockets.values()) {
-      if (entry.approved && entry.desktopKinds.length > 0) this.send(entry.ws, { type: "desktops.release", workstreamIds });
+      if (!this.serverChatTurns && entry.approved && entry.desktopKinds.length > 0) this.send(entry.ws, { type: "desktops.release", workstreamIds });
     }
     for (const entry of this.sockets.values()) {
       if (entry.approved && entry.mode === "git") this.send(entry.ws, { type: "workspaces.release", workstreamIds });
@@ -1660,7 +1674,10 @@ export class WorkerHub {
     for (const entry of this.sockets.values()) {
       if (!(entry.ws instanceof LinkSocket)) continue;
       let turns = 0;
-      for (const source of this.sources) if (source !== this.workstream) turns += await source.activeForRuntime(entry.runtimeId);
+      for (const source of this.sources) {
+        if (source === this.workstream || (source === this.supervisor && this.supervisor.serverOwned)) continue;
+        turns += await source.activeForRuntime(entry.runtimeId);
+      }
       states.push({ runtimeId: entry.runtimeId, conn: entry.ws.conn, mode: entry.mode, turns });
     }
     return states;
@@ -1685,9 +1702,7 @@ export class WorkerHub {
       lease =
         source === this.workstream && request.runId
           ? await this.workstream.claimRun(request.runtimeId, request.runId, options)
-          : source === this.nodes && request.turnId
-            ? await this.nodes.claimTurn(request.runtimeId, request.turnId)
-            : await source.claimNext(request.runtimeId, request.adapters, options);
+          : await source.claimNext(request.runtimeId, request.adapters, options);
     } catch (err) {
       this.leaseFailed(source.surface, err);
       throw err;

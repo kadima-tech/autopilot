@@ -115,6 +115,34 @@ pub const LABELS: &[(&str, &str)] = &[
     ("rules", "Rules for agents"),
 ];
 
+/// `keepPlaybookRecords`: an operator's save keeps an agent's mark on each
+/// entry whose text it did not change.
+pub fn keep_playbook_records(previous: &Value, next: Map<String, Value>) -> Map<String, Value> {
+    let mut out = next;
+    let before_root = as_object(Some(previous));
+    if !out.contains_key(PLAYBOOK_KEY) && !before_root.contains_key(PLAYBOOK_KEY) {
+        return out;
+    }
+    let before = as_object(before_root.get(PLAYBOOK_KEY));
+    let mut playbook = as_object(out.get(PLAYBOOK_KEY));
+    let records = playbook_records(previous);
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(|text| js::trim(text).to_string()).unwrap_or_default();
+    let mut kept = Map::new();
+    for field in PLAYBOOK_COMMAND_FIELDS {
+        let Some(record) = records.get(*field) else { continue };
+        let now = text(playbook.get(*field));
+        if !now.is_empty() && now == text(before.get(*field)) {
+            kept.insert((*field).to_string(), record.clone());
+        }
+    }
+    playbook.shift_remove(RECORDED_KEY);
+    if !kept.is_empty() {
+        playbook.insert(RECORDED_KEY.into(), Value::Object(kept));
+    }
+    out.insert(PLAYBOOK_KEY.into(), Value::Object(playbook));
+    out
+}
+
 /// `playbookRecords`: the agent-recorded entries of a playbook, by field, each
 /// `{ by: "agent", runId, workstreamId, at, note? }`.
 pub fn playbook_records(configuration: &Value) -> Map<String, Value> {

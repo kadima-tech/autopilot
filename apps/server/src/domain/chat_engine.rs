@@ -1,52 +1,74 @@
 //! The chat engine's writes for the surfaces whose turns this server runs
 //! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`): planning,
-//! breakout and canvas. Port of `ChatEngine.send`, `stop`, `deliverNext`,
-//! `turnEnded`, `updatePending` (a steer), `deliverPending` and
-//! `resumePending` (`apps/api/src/domain/chat/engine.ts`) with the planning
-//! handler (`handlers/planning.ts`).
+//! breakout, canvas and workstream, and the supervisor chats' sends and
+//! stops. Port of `ChatEngine.send`, `stop`, `deliverNext`, `turnEnded`,
+//! `updatePending` (a steer), `deliverPending` and `resumePending`
+//! (`apps/api/src/domain/chat/engine.ts`) with the planning, workstream and
+//! supervisor handlers (`handlers/planning.ts`, `handlers/workstream.ts`,
+//! `supervisor_turns.rs`). A design review's `send` runs here too,
+//! with the design handler's reply (`design_commands::send_from_chat`).
 //!
 //! One delivery at a time per chat: the TypeScript engine chained promises
 //! by chat in its memory; here a delivery holds a Postgres advisory lock on
 //! the chat for its whole length, so the TypeScript engine's own sends to the
 //! same chat (the Head of Product's) cannot interleave with it either.
-//! `chat.decide` stays TypeScript: its widgets apply planning actions.
+//!
+//! `chat.decide` runs here for every surface with both switches: a planning
+//! widget applies or dismisses through `planning_actions`, and an approval,
+//! a design gate or a design pick runs its command wherever that command
+//! runs (`board_start::execute_command`).
 
 
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use autopilot_contracts::chat::ChatSurface;
-use autopilot_contracts::commands::{ChatPendingDeliver, ChatPendingUpdate, ChatSend, ChatStop, CommandInput};
+use autopilot_contracts::commands::{ChatDecide, ChatPendingDeliver, ChatPendingUpdate, ChatSend, ChatStop, CommandInput};
+use autopilot_contracts::js;
 use autopilot_contracts::domain::ChatDeliveryMode;
 use autopilot_contracts::workflow_events::chat_spec;
 use axum::http::StatusCode;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::iso;
 use crate::domain::attachments::ImageInput;
 use crate::domain::chat::{assert_exists, ChatError};
 use crate::domain::ids::{new_id, random_uuid};
-use crate::domain::planning_turns::{self, MessageInput, SURFACES};
+use crate::domain::planning_turns::{self, MessageInput};
+use crate::domain::supervisor_turns;
 use crate::domain::turn_store;
 use crate::domain::worker_hub::WorkerHub;
+use crate::domain::hosted_commands::Reach;
+use crate::domain::planning_actions::{self, Planning};
+use crate::domain::{board_start, planning_refinement};
 
 /// Recorded on a turn a steering message stopped.
 pub const STEER_REASON: &str = "Interrupted: the user sent a message to change course.";
 const STOPPED: &str = "Stopped by user";
 const BUSY: &str = "The PM is still responding. Wait or stop this turn before sending another message.";
+const DESIGN_BUSY: &str = "Wait for the design agent to finish before sending another message.";
 const PENDING_WAIT: Duration = Duration::from_secs(10);
 /// A pending request older than this was abandoned by a crashed process.
 const PENDING_STALE_MS: f64 = 120_000.0;
 const WAITING: &str = "('pending','delivering','failed')";
 const ORDER: &str = "(mode = 'steer') desc, position asc, created_at asc, id asc";
 
+/// The surfaces whose pending messages this engine delivers.
+pub const ENGINE_SURFACES: &[&str] = &["planning", "breakout", "canvas", "workstream"];
+
 /// Whether this server runs the engine's writes for one chat surface.
 pub fn owns(hub: Option<&WorkerHub>, surface: &str) -> bool {
-    hub.is_some_and(|hub| hub.run_context().is_some()) && SURFACES.contains(&surface)
+    hub.is_some_and(|hub| hub.run_context().is_some()) && ENGINE_SURFACES.contains(&surface)
 }
 
-/// The command types the engine runs here for the surfaces it owns.
+/// Whether this server runs the supervisor chats' sends and stops: it runs their turns.
+pub fn owns_supervisor(hub: Option<&WorkerHub>) -> bool {
+    hub.is_some_and(|hub| hub.run_context().is_some())
+}
+
+/// The command types the engine runs here for the surfaces it owns. The
+/// supervisor chats keep no pending messages, so only a send and a stop.
 pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bool {
     let surface = payload.and_then(|payload| payload.pointer("/ref/surface")).and_then(Value::as_str).unwrap_or_default();
     let engine = match kind {
@@ -54,7 +76,11 @@ pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bo
         "chat.pending.update" => crate::domain::chat::update_steers(payload),
         _ => false,
     };
-    engine && owns(hub, surface)
+    let design_send = kind == "chat.send" && surface == "design" && hub.is_some_and(|hub| hub.run_context().is_some());
+    let decide = kind == "chat.decide" && hub.is_some_and(|hub| hub.run_context().is_some());
+    let message = kind == "workstream.message" && owns(hub, "workstream");
+    let supervised = matches!(kind, "chat.send" | "chat.stop") && surface == "supervisor" && owns_supervisor(hub);
+    (engine && owns(hub, surface)) || design_send || decide || message || supervised
 }
 
 fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
@@ -62,12 +88,17 @@ fn chat_error(status: StatusCode, message: &str) -> anyhow::Error {
 }
 
 /// A command's answer: `{ ok, result }` or `{ ok: false, error }` with the refusal's message (`viaChat`).
-pub async fn execute(hub: &WorkerHub, command: &CommandInput) -> Result<Value> {
+pub async fn execute(hub: &WorkerHub, command: &CommandInput, actor_id: &str) -> Result<Value> {
     let outcome = match command {
-        CommandInput::ChatSend(input) => send(hub, input).await,
+        CommandInput::ChatSend(input) => send(hub, input, actor_id).await,
+        CommandInput::WorkstreamMessage(input) => {
+            let attachments = input.attachments.iter().map(attachment_json).collect();
+            send_message(hub, ChatSurface::Workstream, &input.workstream_id, Outgoing::message(input.text.clone(), attachments, input.interrupt == Some(true), actor_id)).await
+        }
         CommandInput::ChatStop(ChatStop { r#ref }) => stop(hub, surface_of(r#ref.surface.as_str()), &r#ref.id).await,
         CommandInput::ChatPendingDeliver(ChatPendingDeliver { r#ref, id }) => deliver_pending(hub, surface_of(r#ref.surface.as_str()), &r#ref.id, id.as_deref()).await,
         CommandInput::ChatPendingUpdate(input) => update_pending(hub, input).await,
+        CommandInput::ChatDecide(input) => decide(hub, input).await,
         _ => anyhow::bail!("not a chat engine command"),
     };
     Ok(match outcome {
@@ -91,6 +122,7 @@ async fn changed(db: &PgPool, surface: ChatSurface, id: &str) -> Result<()> {
 /* Sending */
 
 /// A message to send, as `ChatSendInput`.
+#[derive(Default)]
 pub struct Outgoing {
     pub text: String,
     pub attachments: Vec<Value>,
@@ -100,26 +132,45 @@ pub struct Outgoing {
     pub model: Option<String>,
     pub profile_id: Option<String>,
     pub request_key: Option<String>,
+    pub actor_id: String,
+    /// The supervisor chats only: the project (and escalation) an instruction is for.
+    pub supervisor_target: Option<(String, Option<i64>)>,
+    /// The voice chat only: who raised the message, what it is about and what the app showed.
+    pub voice: Option<Value>,
 }
 
-async fn send(hub: &WorkerHub, input: &ChatSend) -> Result<Value> {
+impl Outgoing {
+    /// A message with no harness of its own and no request key (`messageToWorkstream`).
+    pub fn message(text: String, attachments: Vec<Value>, interrupt: bool, actor_id: &str) -> Outgoing {
+        Outgoing { text, attachments, interrupt, actor_id: actor_id.to_string(), ..Outgoing::default() }
+    }
+}
+
+fn attachment_json(attachment: &autopilot_contracts::commands::ImageAttachmentInput) -> Value {
+    json!({ "name": attachment.name, "mimeType": attachment.mime_type, "data": attachment.data })
+}
+
+async fn send(hub: &WorkerHub, input: &ChatSend, actor_id: &str) -> Result<Value> {
     let outgoing = Outgoing {
         text: input.text.clone(),
-        attachments: input.attachments.iter().flatten().map(|attachment| json!({ "name": attachment.name, "mimeType": attachment.mime_type, "data": attachment.data })).collect(),
+        attachments: input.attachments.iter().flatten().map(attachment_json).collect(),
         interrupt: input.interrupt == Some(true),
         mode: input.mode,
         adapter: input.adapter.clone(),
         model: input.model.clone(),
         profile_id: input.profile_id.clone(),
         request_key: Some(input.request_key.clone()),
+        actor_id: actor_id.to_string(),
+        ..Outgoing::default()
     };
     send_message(hub, surface_of(input.r#ref.surface.as_str()), &input.r#ref.id, outgoing).await
 }
 
-/// `ChatEngine.send` for a planning, breakout or canvas chat.
+/// `ChatEngine.send` for a planning, breakout, canvas or supervisor chat.
 pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut input: Outgoing) -> Result<Value> {
     let db = hub.db();
     let spec = chat_spec(surface);
+    let supervised = surface == ChatSurface::Supervisor;
     exists(db, surface, id).await?;
     if !input.attachments.is_empty() && !spec.composer.attachments {
         return Err(chat_error(StatusCode::BAD_REQUEST, "This chat does not take attachments."));
@@ -147,9 +198,15 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
         if let Some(prior) = claim_request(db, surface, id, key).await? {
             return Ok(duplicate(prior));
         }
-        let existing: Option<String> = sqlx::query_scalar("select id from chat_turns where conversation_id = $1 and request_key = $2").bind(id).bind(key).fetch_optional(db).await?;
-        if let Some(turn) = existing {
-            let result = json!({ "turnId": turn });
+        let existing = match surface {
+            _ if supervised => supervisor_turns::existing(db, id, key).await?,
+            ChatSurface::Design | ChatSurface::Workstream => None,
+            _ => {
+                let turn: Option<String> = sqlx::query_scalar("select id from chat_turns where conversation_id = $1 and request_key = $2").bind(id).bind(key).fetch_optional(db).await?;
+                turn.map(|turn| json!({ "turnId": turn }))
+            }
+        };
+        if let Some(result) = existing {
             finish_request(db, surface, id, key, &result).await?;
             return Ok(duplicate(result));
         }
@@ -158,7 +215,17 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
     let sent = async {
         let active = turn_store::active_turn(db, surface.as_str(), id).await?;
         if active.is_some() && !spec.composer.queue_while_running {
-            return Err(chat_error(StatusCode::CONFLICT, BUSY));
+            return Err(chat_error(StatusCode::CONFLICT, if supervised { supervisor_turns::BUSY } else if surface == ChatSurface::Design { DESIGN_BUSY } else { BUSY }));
+        }
+        if supervised {
+            return supervisor_turns::enqueue(hub, id, &input).await;
+        }
+        if surface == ChatSurface::Design {
+            let data_dir = &hub.run_context().ok_or_else(|| anyhow::anyhow!("The design turns are not this server's"))?.data_dir;
+            let choice = (input.adapter.as_deref(), input.model.as_deref().filter(|model| !model.is_empty()), input.profile_id.as_deref());
+            return crate::domain::design_commands::send_from_chat(hub, data_dir, id, &input.text, &input.attachments, choice)
+                .await?
+                .map_err(|error| chat_error(StatusCode::BAD_REQUEST, &error));
         }
         send_pending(hub, surface, id, input, active.is_some()).await
     };
@@ -197,8 +264,28 @@ fn head_of_product(request_key: &str) -> Option<Value> {
     request_key.starts_with("supervisor:").then(|| json!({ "kind": "agent", "role": "head_of_product", "name": "Head of Product" }))
 }
 
-/// The planning handler's `enqueue`: the turn this message starts.
-async fn enqueue(hub: &WorkerHub, id: &str, text: &str, attachments: &[Value], request_key: Option<&str>, harness: (Option<String>, Option<String>, Option<String>), delivery: Option<Value>) -> Result<Value> {
+/// What a delivery hands the surface's handler (`ChatSendInput`).
+struct Enqueued<'a> {
+    text: &'a str,
+    attachments: &'a [Value],
+    request_key: Option<&'a str>,
+    harness: (Option<String>, Option<String>, Option<String>),
+    delivery: Option<Value>,
+    interrupt: bool,
+    actor_id: &'a str,
+}
+
+/// The handler's `enqueue`: the turn this message starts.
+async fn enqueue(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Enqueued<'_>) -> Result<Value> {
+    if surface == ChatSurface::Workstream {
+        let sent = crate::domain::workstream_messages::message_workstream(hub, id, input.text, input.attachments, input.actor_id, input.interrupt, "work", &Map::new()).await?;
+        return sent.map_err(|error| chat_error(StatusCode::BAD_REQUEST, &error));
+    }
+    planning_enqueue(hub, id, input.text, input.attachments, input.request_key, input.harness, input.delivery).await
+}
+
+/// The planning handler's `enqueue`.
+async fn planning_enqueue(hub: &WorkerHub, id: &str, text: &str, attachments: &[Value], request_key: Option<&str>, harness: (Option<String>, Option<String>, Option<String>), delivery: Option<Value>) -> Result<Value> {
     let request_id = request_key.map(str::to_string).unwrap_or_else(random_uuid);
     let images = attachments
         .iter()
@@ -223,7 +310,16 @@ async fn send_pending(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Ou
     let mode = input.mode.unwrap_or(if input.interrupt { ChatDeliveryMode::Steer } else { ChatDeliveryMode::Queue });
     let harness = (input.adapter.clone(), input.model.clone().filter(|model| !model.is_empty()), input.profile_id.clone());
     if !active && waiting(db, surface, id).await? == 0 {
-        match enqueue(hub, id, &input.text, &input.attachments, input.request_key.as_deref(), harness.clone(), None).await {
+        let direct = Enqueued {
+            text: &input.text,
+            attachments: &input.attachments,
+            request_key: input.request_key.as_deref(),
+            harness: harness.clone(),
+            delivery: None,
+            interrupt: input.interrupt,
+            actor_id: &input.actor_id,
+        };
+        match enqueue(hub, surface, id, direct).await {
             Ok(mut result) => {
                 result["queued"] = json!(false);
                 return Ok(result);
@@ -280,14 +376,24 @@ async fn send_pending(hub: &WorkerHub, surface: ChatSurface, id: &str, input: Ou
 
 /// Stop the running turn for a steering message; its end delivers the steer.
 async fn steer(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<()> {
-    if turn_store::active_turn(hub.db(), surface.as_str(), id).await?.is_some() {
-        stop_turn(hub, id, STEER_REASON).await?;
+    if let Some(active) = turn_store::active_turn(hub.db(), surface.as_str(), id).await? {
+        stop_turn(hub, surface, id, &active, STEER_REASON).await?;
     }
     Ok(())
 }
 
-/// The planning handler's `stop`: cancel the turn and tell the worker holding it.
-async fn stop_turn(hub: &WorkerHub, id: &str, reason: &str) -> Result<()> {
+/// The handler's `stop`. A workstream's steer keeps the run's partial work;
+/// its Stop cancels the run outright.
+async fn stop_turn(hub: &WorkerHub, surface: ChatSurface, id: &str, active: &turn_store::TurnRow, reason: &str) -> Result<()> {
+    if surface == ChatSurface::Workstream {
+        let run_id = turn_store::text(active, "id").unwrap_or_default();
+        if reason == STEER_REASON {
+            crate::domain::workstream_messages::stop_for_steering(hub.db(), id, &run_id, DECIDING_ACTOR).await?;
+        } else {
+            unwrap_command(crate::domain::commands::cancel_run_command(hub.db(), &run_id, DECIDING_ACTOR).await?)?;
+        }
+        return Ok(());
+    }
     if let Some((turn, runtime)) = planning_turns::cancel(hub, id, reason).await? {
         if let Some(runtime) = &runtime {
             hub.cancel_turn(runtime, &turn);
@@ -302,7 +408,14 @@ pub async fn stop(hub: &WorkerHub, surface: ChatSurface, id: &str) -> Result<Val
     let db = hub.db();
     exists(db, surface, id).await?;
     let Some(active) = turn_store::active_turn(db, surface.as_str(), id).await? else { return Ok(json!({ "stopped": false })) };
-    stop_turn(hub, id, STOPPED).await?;
+    if surface == ChatSurface::Supervisor {
+        let turn = turn_store::text(&active, "id").unwrap_or_default();
+        if let Some((turn, Some(runtime))) = supervisor_turns::cancel(hub, &turn).await? {
+            hub.cancel_turn(&runtime, &turn);
+        }
+    } else {
+        stop_turn(hub, surface, id, &active, STOPPED).await?;
+    }
     changed(db, surface, id).await?;
     hub.wake();
     Ok(json!({ "stopped": true, "turnId": turn_store::text(&active, "id") }))
@@ -380,7 +493,7 @@ impl Drop for DeliveryLock {
 /// send order. A failed message holds the ones behind it until the user
 /// retries, edits or removes it.
 pub async fn deliver_next(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_only: bool) -> Result<()> {
-    if !SURFACES.contains(&surface.as_str()) {
+    if !ENGINE_SURFACES.contains(&surface.as_str()) {
         return Ok(());
     }
     let lock = DeliveryLock::take(hub.db(), surface, id).await?;
@@ -423,7 +536,8 @@ async fn deliver_locked(hub: &WorkerHub, surface: ChatSurface, id: &str, steer_o
         );
         let key: String = row.try_get("request_key")?;
         let text: String = row.try_get("text")?;
-        match enqueue(hub, id, &text, &attachments, Some(&key), harness, Some(delivery)).await {
+        let next = Enqueued { text: &text, attachments: &attachments, request_key: Some(&key), harness, delivery: Some(delivery), interrupt: false, actor_id: DECIDING_ACTOR };
+        match enqueue(hub, surface, id, next).await {
             Ok(result) => {
                 sqlx::query(
                     "update chat_pending_messages set status = 'delivered', turn_id = $2, delivered_at = now(), updated_at = now() where id = $1 and status = 'delivering'",
@@ -521,11 +635,11 @@ async fn deliver_pending(hub: &WorkerHub, surface: ChatSurface, chat: &str, id: 
 pub async fn resume_pending(hub: &WorkerHub) -> Result<usize> {
     let db = hub.db();
     sqlx::query("update chat_pending_messages set status = 'pending', updated_at = now() where status = 'delivering' and surface = any($1::text[])")
-        .bind(SURFACES)
+        .bind(ENGINE_SURFACES)
         .execute(db)
         .await?;
     let chats: Vec<(String, String)> =
-        sqlx::query_as("select distinct surface, chat_id from chat_pending_messages where status = 'pending' and surface = any($1::text[])").bind(SURFACES).fetch_all(db).await?;
+        sqlx::query_as("select distinct surface, chat_id from chat_pending_messages where status = 'pending' and surface = any($1::text[])").bind(ENGINE_SURFACES).fetch_all(db).await?;
     let mut resumed = 0;
     for (surface, id) in chats {
         let latest = turn_store::latest_turn(db, &surface, &id).await?;
@@ -593,4 +707,140 @@ async fn finish_request(db: &PgPool, surface: ChatSurface, id: &str, key: &str, 
         .execute(db)
         .await?;
     Ok(())
+}
+
+/* Decisions */
+
+/// A command's result as a chat result; a refusal becomes the chat's error (`unwrap`).
+fn unwrap_command(result: Value) -> Result<Value> {
+    if result["ok"] != Value::Bool(true) {
+        return Err(chat_error(StatusCode::BAD_REQUEST, &js::to_string(result.get("error")).unwrap_or_else(|| "The command failed".into())));
+    }
+    Ok(result.get("result").filter(|result| !result.is_null()).cloned().unwrap_or_else(|| json!({})))
+}
+
+/// Approve or deny an approval card that belongs to this chat (`decideApproval`).
+async fn decide_approval(reach: &Reach<'_>, input: &ChatDecide, owner: &str) -> Result<Value> {
+    let column = if owner == "conversation" { "scope->'chat'->>'id'" } else { owner };
+    let found: Option<Option<String>> =
+        sqlx::query_scalar(&format!("select {column} as owner from approvals where id = $1")).bind(&input.target_id).fetch_optional(reach.db).await?;
+    let place = match owner {
+        "review_id" => "design",
+        "workstream_id" => "workstream",
+        _ => "conversation",
+    };
+    if found.flatten().as_deref() != Some(input.r#ref.id.as_str()) {
+        return Err(chat_error(StatusCode::NOT_FOUND, &format!("Approval not found in this {place}")));
+    }
+    if input.decision != "approved" && input.decision != "denied" {
+        return Err(chat_error(StatusCode::BAD_REQUEST, "An approval is approved or denied."));
+    }
+    let mut payload = Map::new();
+    payload.insert("approvalId".into(), json!(input.target_id));
+    payload.insert("decision".into(), json!(input.decision));
+    if let Some(note) = &input.note {
+        payload.insert("note".into(), json!(note));
+    }
+    unwrap_command(board_start::execute_command(reach, "approval.resolve", Value::Object(payload), DECIDING_ACTOR).await?)
+}
+
+const DECIDING_ACTOR: &str = "local-user";
+
+async fn decide_design(reach: &Reach<'_>, input: &ChatDecide, widget: &str) -> Result<Value> {
+    let review = &input.r#ref.id;
+    match widget {
+        "approval" => decide_approval(reach, input, "review_id").await,
+        "design.gate" => {
+            let stage: Option<String> =
+                sqlx::query_scalar("select stage from design_versions where id = $1 and review_id = $2").bind(&input.target_id).bind(review).fetch_optional(reach.db).await?;
+            let Some(stage) = stage else { return Err(chat_error(StatusCode::NOT_FOUND, "Design version not found in this review")) };
+            let gate = autopilot_contracts::design_review::design_gates()
+                .iter()
+                .find(|gate| serde_json::to_value(gate.stage).ok().and_then(|value| value.as_str().map(str::to_string)).as_deref() == Some(stage.as_str()))
+                .map(|gate| gate.id);
+            let Some(gate) = gate else { return Err(chat_error(StatusCode::BAD_REQUEST, "This design stage has no gate.")) };
+            if input.decision != "approved" && input.decision != "rejected" {
+                return Err(chat_error(StatusCode::BAD_REQUEST, "A design gate is approved or rejected."));
+            }
+            let mut payload = Map::new();
+            payload.insert("reviewId".into(), json!(review));
+            payload.insert("gate".into(), json!(gate));
+            payload.insert("decision".into(), json!(input.decision));
+            payload.insert("versionId".into(), json!(input.target_id));
+            if let Some(direction) = input.ids.as_ref().and_then(|ids| ids.first()).filter(|id| !id.is_empty()) {
+                payload.insert("directionId".into(), json!(direction));
+            }
+            payload.insert("note".into(), json!(input.note.clone().unwrap_or_default()));
+            unwrap_command(board_start::execute_command(reach, "design.gate.decide", Value::Object(payload), DECIDING_ACTOR).await?)
+        }
+        "design.options" => {
+            if input.decision != "pick" {
+                return Err(chat_error(StatusCode::BAD_REQUEST, "A design option is picked."));
+            }
+            let payload = json!({ "reviewId": review, "optionId": input.target_id, "note": input.note.clone().unwrap_or_default() });
+            unwrap_command(board_start::execute_command(reach, "design.design.pick", payload, DECIDING_ACTOR).await?)
+        }
+        other => Err(chat_error(StatusCode::BAD_REQUEST, &format!("A design chat has no {other} decisions."))),
+    }
+}
+
+async fn decide_planning(p: &Planning<'_>, input: &ChatDecide, surface: ChatSurface, widget: &str) -> Result<Value> {
+    if widget == "approval" {
+        return decide_approval(&p.reach, input, "conversation").await;
+    }
+    let apply = input.decision == "apply" || input.decision == "approve";
+    if !apply && input.decision != "dismiss" && input.decision != "reject" {
+        return Err(chat_error(StatusCode::BAD_REQUEST, "A PM decision is apply or dismiss."));
+    }
+    let chat = &input.r#ref.id;
+    match widget {
+        "planning.action" => {
+            let found: Option<String> =
+                sqlx::query_scalar("select id from planning_actions where id = $1 and conversation_id = $2").bind(&input.target_id).bind(chat).fetch_optional(p.db()).await?;
+            if found.is_none() {
+                return Err(chat_error(StatusCode::NOT_FOUND, "Action not found in this conversation"));
+            }
+            if apply {
+                planning_actions::apply_action(p, &input.target_id).await
+            } else {
+                planning_actions::dismiss(p, &input.target_id).await
+            }
+        }
+        "planning.refinement" => {
+            let found: Option<String> = sqlx::query_scalar("select id from note_refinement_sessions where id = $1 and conversation_id = $2")
+                .bind(&input.target_id)
+                .bind(chat)
+                .fetch_optional(p.db())
+                .await?;
+            if found.is_none() {
+                return Err(chat_error(StatusCode::NOT_FOUND, "Refinement session not found in this conversation"));
+            }
+            planning_refinement::decide_refinement(p, chat, &input.target_id, apply, input.ids.as_deref()).await
+        }
+        other => Err(chat_error(StatusCode::BAD_REQUEST, &format!("A {} chat has no {other} decisions.", surface.as_str()))),
+    }
+}
+
+/// `ChatEngine.decide`: a decision widget of any chat, with both switches at `rust`.
+async fn decide(hub: &WorkerHub, input: &ChatDecide) -> Result<Value> {
+    let db = hub.db();
+    let surface = surface_of(input.r#ref.surface.as_str());
+    let chat = &input.r#ref.id;
+    exists(db, surface, chat).await?;
+    let widget = serde_json::to_value(input.widget)?.as_str().unwrap_or_default().to_string();
+    let offered = chat_spec(surface).widgets.iter().any(|kind| serde_json::to_value(kind).ok().and_then(|kind| kind.as_str().map(str::to_string)).as_deref() == Some(widget.as_str()));
+    if !offered {
+        return Err(chat_error(StatusCode::BAD_REQUEST, &format!("A {} chat has no {widget} decisions.", surface.as_str())));
+    }
+    let p = Planning::new(hub)?;
+    let result = match surface {
+        ChatSurface::Workstream if widget == "approval" => decide_approval(&p.reach, input, "workstream_id").await?,
+        ChatSurface::Workstream => return Err(chat_error(StatusCode::BAD_REQUEST, &format!("A workstream has no {widget} decisions."))),
+        ChatSurface::Design => decide_design(&p.reach, input, &widget).await?,
+        ChatSurface::Supervisor => return Err(chat_error(StatusCode::BAD_REQUEST, "Use the originating project's existing approval controls.")),
+        _ => decide_planning(&p, input, surface, &widget).await?,
+    };
+    changed(db, surface, chat).await?;
+    hub.wake();
+    Ok(result)
 }

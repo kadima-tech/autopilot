@@ -394,6 +394,7 @@ constants! {
     "MAX_RUN_IMAGES" => attachments::MAX_RUN_IMAGES,
     "MCP_DEFAULT_SCOPES" => mcp::MCP_DEFAULT_SCOPES,
     "MCP_SCOPES" => mcp::MCP_SCOPES,
+    "MCP_TOOLS" => mcp::mcp_tools(),
     "PROJECT_MCP_ACCESS_MAX" => project_mcps::PROJECT_MCP_ACCESS_MAX,
     "PROJECT_MCP_ARGS_MAX" => project_mcps::PROJECT_MCP_ARGS_MAX,
     "PROJECT_MCP_AUTHS" => project_mcps::PROJECT_MCP_AUTHS,
@@ -484,6 +485,20 @@ constants! {
     "SUPERVISOR_INITIATIVE_SUMMARY_MAX" => supervisor::SUPERVISOR_INITIATIVE_SUMMARY_MAX,
     "SUPERVISOR_LIMITS" => supervisor::SUPERVISOR_LIMITS,
     "SUPERVISOR_RULES" => prompt_parts::supervisor_rules(),
+    "SUPERVISOR_CHAT_TOOLS" => [voice::VOICE_CHAT_ID, supervisor::SUPERVISOR_ID]
+        .into_iter()
+        .filter_map(|chat| voice::supervisor_chat_tools(chat).map(|(prefix, tools)| (chat, serde_json::json!({ "prefix": prefix, "tools": tools }))))
+        .collect::<indexmap::IndexMap<_, _>>(),
+    "SUPERVISOR_TOOL_USAGE" => voice::VOICE_TOOLS
+        .iter()
+        .chain(voice::HEAD_OF_PRODUCT_TOOLS)
+        .map(|tool| (*tool, voice::supervisor_tool_usage(tool)))
+        .collect::<indexmap::IndexMap<_, _>>(),
+    "HEAD_OF_PRODUCT_TOOLS" => voice::HEAD_OF_PRODUCT_TOOLS,
+    "VOICE_TOOLS" => voice::VOICE_TOOLS,
+    "VOICE_OBJECTIVE" => voice::voice_objective(),
+    "VOICE_SYSTEM_NOTICE" => voice::voice_system_notice(),
+    "VOICE_LIKELY_NOTE" => voice::voice_likely_note(),
     "TERMINAL_REFRESH_ERROR_CODES" => credential_broker::TERMINAL_REFRESH_ERROR_CODES,
     "TOOL_ENV_SECRET_NAMES" => tools::TOOL_ENV_SECRET_NAMES,
     "TOOL_INTEGRATION_SECRET_FIELDS" => tools::TOOL_INTEGRATION_SECRET_FIELDS,

@@ -1,11 +1,10 @@
 //! The planning reads: port of `PlanningService.detail`, `chatEntries` and
 //! the `reconcileDelegations` they run first (`apps/api/src/domain/planning.ts`).
 //!
-//! Everything else the planning service does (turns, tools, applying and
-//! dismissing actions, breakouts and refinement sessions) starts or stops
-//! turns held in the TypeScript API's memory, so it stays there with its own
-//! copy of `detail` for the action and decision routes (`docs/server.md`,
-//! "The chat engine").
+//! With both switches at `rust` the rest of the planning service runs here
+//! too (`planning_turns`, `planning_tools`, `planning_actions`,
+//! `planning_refinement`); otherwise the TypeScript `PlanningService` does
+//! (`docs/server.md`, "The chat engine").
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,9 +25,9 @@ use crate::domain::note_refinement::list_refinement_sessions;
 use crate::domain::task_worker::planning_settings_from;
 use crate::domain::{agent_threads, store};
 
-const SUPERSEDED_BY_NEWER: &str = "Replaced by a newer worker-start proposal for this ticket.";
-const ALREADY_STARTED: &str = "This ticket already has an active worker, so this proposal can no longer start one.";
-const STALE_PROPOSAL: &str = "This task changed after the proposal. Ask the PM to refresh its plan before applying it.";
+pub(crate) const SUPERSEDED_BY_NEWER: &str = "Replaced by a newer worker-start proposal for this ticket.";
+pub(crate) const ALREADY_STARTED: &str = "This ticket already has an active worker, so this proposal can no longer start one.";
+pub(crate) const STALE_PROPOSAL: &str = "This task changed after the proposal. Ask the PM to refresh its plan before applying it.";
 
 /// The agent stream the PM workspace's history never shows (`PLANNING_STREAM_ONLY_TYPES`).
 fn planning_stream_only_types() -> Vec<&'static str> {
@@ -39,7 +38,7 @@ fn planning_stream_only_types() -> Vec<&'static str> {
 const DETAIL_EVENTS: usize = 100;
 const DETAIL_EVENT_BYTES: usize = 1_000_000;
 
-fn active_workstream_sql() -> String {
+pub(crate) fn active_workstream_sql() -> String {
     ACTIVE_WORKSTREAM_STATUSES.iter().map(|status| format!("'{status}'")).collect::<Vec<_>>().join(",")
 }
 
@@ -86,7 +85,7 @@ pub async fn conversation(db: &PgPool, id: &str) -> sqlx::Result<Option<Conversa
 /// its `action.proposed` event stay; the update is guarded by
 /// `status='pending'`, so two readers reconciling the same proposal record
 /// one event. Each step commits on its own, as the TypeScript service's did.
-async fn supersede_action(db: &PgPool, id: &str, reason: &str, superseded_by: Option<&str>) -> anyhow::Result<bool> {
+pub(crate) async fn supersede_action(db: &PgPool, id: &str, reason: &str, superseded_by: Option<&str>) -> anyhow::Result<bool> {
     let result = json!({ "ok": false, "error": reason, "supersededBy": superseded_by });
     let Some(action) = sqlx::query(
         "update planning_actions set status='superseded', result=$2::jsonb where id=$1 and status='pending'
@@ -276,7 +275,7 @@ pub async fn breakout_for_conversation(db: &PgPool, conversation_id: &str) -> an
 }
 
 /// The breakouts whose `column` is `value`, newest activity first.
-async fn breakouts(db: &PgPool, column: &'static str, value: &str) -> anyhow::Result<Vec<PlanningBreakout>> {
+pub(crate) async fn breakouts(db: &PgPool, column: &'static str, value: &str) -> anyhow::Result<Vec<PlanningBreakout>> {
     sqlx::query(&format!(
         "select b.*, p.title as parent_title,
                 exists(select 1 from note_refinement_sessions s where s.conversation_id=b.conversation_id)
@@ -336,7 +335,7 @@ async fn cards(db: &PgPool, c: &Conversation) -> anyhow::Result<Cards> {
 
 /* Reads */
 
-async fn plan(db: &PgPool, project_id: &str) -> sqlx::Result<Value> {
+pub(crate) async fn plan(db: &PgPool, project_id: &str) -> sqlx::Result<Value> {
     let row = sqlx::query("select body, revision, updated_at from planning_plans where project_id=$1").bind(project_id).fetch_optional(db).await?;
     let Some(row) = row else { return Ok(Value::Null) };
     Ok(json!({

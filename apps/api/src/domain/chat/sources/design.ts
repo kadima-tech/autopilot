@@ -7,11 +7,7 @@ import type { EndedTurn, LeaseCompleteMessage, LeaseEventMessage, LeaseFence, Le
 export class DesignTurnSource implements TurnSource {
   readonly surface = "design" as const;
   readonly handles = ["design"] as const;
-  /**
-   * The Rust server grants, counts, expires and recovers these turns
-   * (`apps/server/src/domain/design_agent.rs`); a completion it fenced is
-   * still finished here.
-   */
+  /** The Rust server runs these turns whole (`apps/server/src/domain/design_agent.rs`). */
   serverOwnsTurns = false;
 
   constructor(private db: Db, private design: DesignAgentService) {}

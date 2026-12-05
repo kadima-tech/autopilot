@@ -132,27 +132,11 @@ pub fn ticket_access(project_id: &str) -> Value {
     json!({ "kind": "ticket-access", "projectId": project_id })
 }
 
-/// A reply reached an asking agent whose turns the TypeScript API still runs
-/// (the Head of Product): it starts that agent's turn for the replies it has
-/// not read (`AgentThreads.wake`). The Rust chat engine sends it when a PM
-/// turn it finished answered another agent's question.
-pub fn agent_wake(surface: &str, id: &str) -> Value {
-    json!({ "kind": "agent-wake", "surface": surface, "id": id })
-}
-
 /// The Rust plugin host reloaded the plugins in effect
 /// (`AUTOPILOT_PLUGIN_HOST=rust`): the TypeScript API reloads its copy of
 /// their registries for the callers still in that process.
 pub fn plugins_changed() -> Value {
     json!({ "kind": "plugins-changed" })
-}
-
-/// A workstream run ended (this server finished its completion): the
-/// TypeScript chat engine delivers the chat's next pending message
-/// (`ChatEngine.turnEnded`). Sent after the completion's rows, so its
-/// listener has published every event of the run first.
-pub fn turn_ended(surface: &str, id: &str, status: &str) -> Value {
-    json!({ "kind": "turn-ended", "surface": surface, "id": id, "status": status })
 }
 
 /// A notification's payload as the listener reads it (`readBridgedMessage`).
@@ -162,12 +146,8 @@ pub enum BridgedMessage {
     RuntimeControl(Value),
     /// For the planning service, never for clients.
     TicketAccess { project_id: String },
-    /// For the TypeScript API's agent threads, never for clients.
-    AgentWake { surface: String, id: String },
     /// For the TypeScript API's copy of the plugin registries, never for clients.
     PluginsChanged,
-    /// For the TypeScript chat engine, never for clients.
-    TurnEnded { surface: String, id: String, status: String },
     /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
     /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
@@ -223,12 +203,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
             Some(BridgedMessage::RuntimeControl(normalised))
         }
         Some("ticket-access") => id(message, "projectId").map(|project_id| BridgedMessage::TicketAccess { project_id }),
-        Some("agent-wake") => {
-            let (surface, id) = (id(message, "surface")?, id(message, "id")?);
-            Some(BridgedMessage::AgentWake { surface, id })
-        }
         Some("plugins-changed") => Some(BridgedMessage::PluginsChanged),
-        Some("turn-ended") => Some(BridgedMessage::TurnEnded { surface: id(message, "surface")?, id: id(message, "id")?, status: id(message, "status")? }),
         Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
         Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
         Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
@@ -328,16 +303,6 @@ mod tests {
         );
         assert_eq!(read_bridged_message(r#"{"kind":"ticket-access","projectId":"p1"}"#), Some(BridgedMessage::TicketAccess { project_id: "p1".into() }));
         assert_eq!(read_bridged_message(&plugins_changed().to_string()), Some(BridgedMessage::PluginsChanged));
-        assert_eq!(
-            read_bridged_message(&agent_wake("supervisor", "supervisor").to_string()),
-            Some(BridgedMessage::AgentWake { surface: "supervisor".into(), id: "supervisor".into() })
-        );
-        assert_eq!(read_bridged_message(r#"{"kind":"agent-wake","surface":"supervisor"}"#), None);
-        assert_eq!(
-            read_bridged_message(&turn_ended("workstream", "ws_1", "completed").to_string()),
-            Some(BridgedMessage::TurnEnded { surface: "workstream".into(), id: "ws_1".into(), status: "completed".into() })
-        );
-        assert_eq!(read_bridged_message(r#"{"kind":"turn-ended","surface":"workstream"}"#), None);
         assert_eq!(
             read_bridged_message(&release_workspaces(&["ws_1".into()]).to_string()),
             Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))

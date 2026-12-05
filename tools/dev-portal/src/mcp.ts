@@ -1,13 +1,12 @@
 /**
  * The MCP reference: the tools, their input schemas and the scopes, read from
- * `MCP_TOOLS` in the API and `MCP_SCOPES` in the contracts.
+ * `MCP_TOOLS` and `MCP_SCOPES` in the contracts.
  */
-import { MCP_DEFAULT_SCOPES, MCP_SCOPE_LABELS, MCP_SCOPES } from "@autopilot/contracts";
-import { MCP_TOOLS, type McpToolDefinition } from "../../../apps/api/src/domain/mcp";
+import { MCP_DEFAULT_SCOPES, MCP_SCOPE_LABELS, MCP_SCOPES, MCP_TOOLS, type McpToolDefinition } from "@autopilot/contracts";
 import { code, firstSentence, generatedBanner, table, relativePath } from "./markdown";
 import { fieldRows } from "./schema";
 
-export const MCP_TOOLS_SOURCE = "apps/api/src/domain/mcp.ts";
+export const MCP_TOOLS_SOURCE = "packages/contracts/src/mcp.ts";
 export const MCP_SCOPES_SOURCE = "packages/contracts/src/mcp.ts";
 export const MCP_TOOLS_PAGE = "docs/portal/reference/mcp-tools.md";
 

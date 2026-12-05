@@ -3,6 +3,7 @@ import { Investigations, type InvestigateHub } from "./investigate";
 import {
   createConfiguredScreenCapture,
   createDesignGroundingCollector,
+  ensureDesignGrounding,
   type DesignGroundingCollector,
 } from "./design-grounding";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -157,7 +158,7 @@ import {
 } from "./discovery";
 import { deliverWorkflowEvent, discoveryGate, workflowEntryNodeId, workflowNodeIdForAgent } from "./workflow-dispatch";
 import "./discovery-lead";
-import { requestForTicket, requestsOf, ticketAccessChanged } from "./discovery-requests";
+import { ticketAccessChanged } from "./discovery-requests";
 import { ENGINEERING_AGENT, ensureEngineeringHandler, setDiscoveryEngineeringStart } from "./ci-responder";
 import {
   INVESTIGATION_START_NOTE,
@@ -2011,18 +2012,27 @@ export class CommandService {
     return { repo };
   }
 
+  private serverCalls = new Map<string, (params: Record<string, unknown>) => Promise<unknown>>();
+
+  /** Answer `method` for the Rust server with a service this one does not hold. */
+  attachServerCall(method: string, handler: (params: Record<string, unknown>) => Promise<unknown>) {
+    this.serverCalls.set(method, handler);
+  }
+
   /**
-   * What the Rust server's board start asks of this process over the worker
-   * hub's link, for the services still here: a command it has not ported,
-   * and asking the user for what a blocked discovery lacks.
+   * What the Rust server asks of this process over the worker hub's link,
+   * for the services still here: a command it has not ported, a design
+   * review's grounding pack, and the attached calls.
    */
   async serverCall(method: string, params: Record<string, unknown>): Promise<unknown> {
     const text = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
+    const attached = this.serverCalls.get(method);
+    if (attached) return attached(params);
     switch (method) {
       case "command":
         return this.execute(parseCommand({ type: text("type"), payload: params.payload ?? {} }), text("actorId") || "local-user");
-      case "discovery.request":
-        return requestForTicket(this.db, text("projectId"), text("taskId"), requestsOf(params.blockers));
+      case "design.grounding":
+        return ensureDesignGrounding(this.db, text("reviewId"), this.designStageExecution().grounding);
       default:
         throw new Error(`Unknown call: ${method}`);
     }

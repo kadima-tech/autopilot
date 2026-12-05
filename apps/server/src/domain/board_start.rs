@@ -10,11 +10,11 @@
 //! gates, the agent slots of the connected computers (`dispatch::capacity_refusal`),
 //! the tracker's automatic-start setting and claim (`tracker.call` on the
 //! plugin host), and `tasks::create_task`. A design ticket's start queues its
-//! design turn through the TypeScript `design.ticket.start`, since the design
-//! turn source still runs there. Starts run one at a time, as `serializeBoardStart`.
+//! design turn here (`design_commands::start_design_ticket`). Starts run one
+//! at a time, as `serializeBoardStart`.
 
 use anyhow::{anyhow, Result};
-use autopilot_contracts::commands::{parse_command, TaskCreate};
+use autopilot_contracts::commands::{parse_command, DesignTicketStart, TaskCreate};
 use autopilot_contracts::domain::Risk;
 use autopilot_contracts::js;
 use autopilot_contracts::planning::PlanningAutonomy;
@@ -164,6 +164,12 @@ pub async fn typescript_command(reach: &Reach<'_>, kind: &str, payload: Value, a
 pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, actor: &str) -> Result<Value> {
     crate::plugins::refresh_harness_registry(reach.db).await?;
     let owns_runs = reach.hub.is_some_and(|hub| hub.run_context().is_some());
+    if let Some(hub) = reach.hub.filter(|_| crate::domain::chat_engine::takes(reach.hub, kind, Some(&payload))) {
+        return match parse_command(kind, Some(&payload)) {
+            Ok(command) => Box::pin(crate::domain::chat_engine::execute(hub, &command, actor)).await,
+            Err(err) => Ok(refused(err.message())),
+        };
+    }
     let lifecycle = owns_runs && workstream_lifecycle::COMMANDS.contains(&kind);
     if lifecycle || hosted_commands::runs_here(kind, Some(&payload), reach.hub) {
         let command = match parse_command(kind, Some(&payload)) {
@@ -177,7 +183,9 @@ pub async fn execute_command(reach: &Reach<'_>, kind: &str, payload: Value, acto
             Ok(command) => command,
             Err(err) => return Ok(refused(err.message())),
         };
-        return commands::execute(reach.db, &command).await;
+        let result = commands::execute(reach.db, &command).await?;
+        crate::domain::discovery_requests::after_command(reach.hub, kind, &result).await;
+        return Ok(result);
     }
     typescript_command(reach, kind, payload, actor).await
 }
@@ -306,9 +314,10 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         if let Some(full) = capacity_refusal(reach).await? {
             return attempt.refuse(reach, full).await;
         }
-        let started = typescript_command(reach, "design.ticket.start", json!({ "taskId": task_id }), actor).await?;
-        if started["ok"] != Value::Bool(true) {
-            let error = js::to_string(started.get("error")).filter(|error| !error.is_empty()).unwrap_or_else(|| "The design ticket could not be started.".into());
+        let hub = reach.hub.ok_or_else(|| anyhow!("The worker hub is not running"))?;
+        let design = crate::domain::design_commands::Design::of(hub, reach.data_dir);
+        let input = DesignTicketStart { task_id: task_id.to_string(), harness: None, notes: String::new() };
+        if let Err(error) = crate::domain::design_commands::start_design_ticket(&design, &input).await? {
             return attempt.refuse(reach, error).await;
         }
         let outcome = Outcome {
