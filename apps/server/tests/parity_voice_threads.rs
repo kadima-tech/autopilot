@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use support::http_stub::{self, Stub};
-use support::parity::{records_here, rows_json, Check};
+use support::parity::{Check, compare_transcripts, records_here, rows_json, typescript_transcript};
 use support::worker::{wait_for, SETTLE};
 use support::{start_with, Database, Side};
 
@@ -250,15 +250,10 @@ async fn agent_threads_hear_a_run_end_the_same_way() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = threads(&[]).await;
-    for (name, envs) in [("all rust", ALL_RUST), ("all rust with the Rust stream", &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", "rust")][..])] {
-        let rust = threads(envs).await;
-        assert_eq!(
-            typescript,
-            rust,
-            "{name} differs\n typescript: {}\n {name}: {}",
-            serde_json::to_string_pretty(&typescript).unwrap(),
-            serde_json::to_string_pretty(&rust).unwrap()
-        );
+    let typescript = typescript_transcript("agent-threads", || async { vec![threads(&[]).await] }).await;
+    let mut sides = Vec::new();
+    for (name, envs) in [("all rust with the Rust stream", &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", "rust")][..]), ("all rust", ALL_RUST)] {
+        sides.push((name, vec![threads(envs).await]));
     }
+    compare_transcripts("agent-threads", &typescript, &sides);
 }

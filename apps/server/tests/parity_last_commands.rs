@@ -16,7 +16,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, normalize, rows_json, Check};
+use support::parity::{Check, command, compare_transcripts, normalize, rows_json, typescript_transcript};
 use support::worker::{admit, mask, wait_for, Worker, SETTLE};
 use support::{repo_root, start_with, Database, Server, Side};
 
@@ -378,31 +378,15 @@ async fn machine_requests(envs: &[(&str, &str)]) -> Vec<Value> {
     steps
 }
 
-fn compare(typescript: &[Value], sides: &[(&str, Vec<Value>)]) {
-    for (name, steps) in sides {
-        for (expected, actual) in typescript.iter().zip(steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn requests_that_wait_on_a_worker_are_the_same_whichever_side_holds_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = machine_requests(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let typescript = typescript_transcript("machine-requests", || machine_requests(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
     let rust_hub = machine_requests(&[("AUTOPILOT_WORKER_HUB", "rust")]).await;
     let all_rust = machine_requests(ALL_RUST).await;
-    compare(&typescript, &[("rust hub", rust_hub), ("all rust", all_rust)]);
+    compare_transcripts("machine-requests", &typescript, &[("all rust", all_rust), ("rust hub", rust_hub)]);
 }
 
 /// An installed harness plugin's worker half reaching an approved worker, and leaving it when the plugin is turned off.
@@ -452,7 +436,7 @@ async fn a_plugins_worker_half_is_the_same_whichever_side_packages_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = worker_halves(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let typescript = typescript_transcript("worker-halves", || worker_halves(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
     let all_rust = worker_halves(ALL_RUST).await;
-    compare(&typescript, &[("all rust", all_rust)]);
+    compare_transcripts("worker-halves", &typescript, &[("all rust", all_rust)]);
 }

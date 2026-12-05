@@ -20,7 +20,7 @@ use autopilot_server::stream::publish_planning;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 
-use support::parity::{command, normalize};
+use support::parity::{command, compare_transcripts, mode, normalize, typescript_transcript, Mode};
 use support::{start_with, Database, Server, Side, TOKEN};
 
 /// How long a step's messages may keep arriving after the last one.
@@ -341,12 +341,20 @@ async fn ok_any(server: &Server, path: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_stream_is_the_same_from_either_side() {
-    let Some(typescript) = record("typescript").await else { return };
-    let rust = record("rust").await.expect("the database opened once");
+    if Database::open().await.is_none() {
+        return;
+    }
+    let as_steps = |steps: Vec<(String, Value)>| steps.into_iter().map(|(step, frames)| json!({ "step": step, "frames": frames })).collect::<Vec<_>>();
+    let typescript = typescript_transcript("stream", || async { as_steps(record("typescript").await.expect("the database opened")) }).await;
+    let rust = as_steps(record("rust").await.expect("the database opened"));
+    if mode("live/stream") == Mode::Record(Side::Rust) {
+        return compare_transcripts("stream", &typescript, &[("rust", rust)]);
+    }
     let mut failures = Vec::new();
-    for ((step, expected), (_, actual)) in typescript.iter().zip(&rust) {
+    for (expected, actual) in typescript.iter().zip(&rust) {
         if expected != actual {
-            failures.push(format!("{step}: {}", first_difference(expected, actual, String::new()).unwrap_or_else(|| "arrays of different lengths".into())));
+            let difference = first_difference(&expected["frames"], &actual["frames"], String::new());
+            failures.push(format!("{}: {}", expected["step"].as_str().unwrap_or_default(), difference.unwrap_or_else(|| "arrays of different lengths".into())));
         }
     }
     assert_eq!(typescript.len(), rust.len());
