@@ -33,6 +33,48 @@ pub fn builtin_tool_seed() -> &'static BuiltinToolSeed {
     &SEED
 }
 
+const SEED_PROJECT_JSON: &str = include_str!("../../../packages/contracts/src/database/seed-project.json");
+
+/// The demo project a fresh install starts with (`SEED_PROJECT`).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SeedProject {
+    pub project: SeedProjectRow,
+    pub repo: SeedRepo,
+    pub runtime: SeedRuntime,
+    /// The demo repository's files by path, in the order they are written.
+    pub files: indexmap::IndexMap<String, String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SeedProjectRow {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeedRepo {
+    pub id: String,
+    pub name: String,
+    pub default_branch: String,
+    pub commit_message: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SeedRuntime {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub token: String,
+    pub capabilities: serde_json::Value,
+}
+
+pub fn seed_project() -> &'static SeedProject {
+    static SEED: LazyLock<SeedProject> = LazyLock::new(|| serde_json::from_str(SEED_PROJECT_JSON).expect("seed-project.json parses"));
+    &SEED
+}
+
 /// `splitMigrations`: the text after each `-- migration` line, in order.
 pub fn split_migrations(sql: &str) -> Vec<&str> {
     static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^-- migration$").expect("static pattern"));

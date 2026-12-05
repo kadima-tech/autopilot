@@ -58,6 +58,13 @@ impl Drop for Server {
     }
 }
 
+/// Whether the control plane under test runs a TypeScript API to compare
+/// with: not with `AUTOPILOT_LEGACY=off`, where a check of the TypeScript
+/// side itself has nothing to check and is skipped.
+pub fn typescript_runs() -> bool {
+    std::env::var("AUTOPILOT_LEGACY").as_deref() != Ok("off")
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }

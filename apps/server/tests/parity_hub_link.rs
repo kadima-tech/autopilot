@@ -2,9 +2,10 @@
 //! to: a cancelled run reaches the worker holding it (with `keepWork` after a
 //! steering stop), finished workstreams reach every `git` computer, whichever
 //! side holds the sockets; and with `AUTOPILOT_LEGACY=off` the server starts
-//! with no TypeScript API, applies the schema, seeds the tool catalog, admits
-//! a worker and refuses what it would have forwarded with a 501 naming the
-//! route ("Running without the TypeScript API" in `docs/server.md`).
+//! with no TypeScript API, applies the schema, seeds the tool catalog and the
+//! demo project, admits a worker and refuses what it would have forwarded
+//! with a 501 naming the route ("Running without the TypeScript API" in
+//! `docs/server.md`).
 
 mod support;
 
@@ -100,8 +101,9 @@ async fn without_the_typescript_api_the_server_boots_alone_and_names_what_it_can
     let seeded: i64 = sqlx::query_scalar("select count(*) from tool_definitions where created_by = 'system:seed'").fetch_one(&db).await.unwrap();
     assert_eq!(seeded as usize, autopilot_contracts::database::builtin_tool_seed().tools.len());
     wait_for(&db, "select count(*) = 1 from schema_markers where id = 'chat_store.workstream_backfill'").await;
+    // Seeded with the demo project, as the TypeScript API seeds a fresh install.
     let (status, projects) = server.call(Side::Rust, "GET", "/api/projects", None).await;
-    assert_eq!((status, projects), (200, json!({ "projects": [] })));
+    assert_eq!((status, &projects["projects"][0]["id"]), (200, &json!("proj_notes")), "{projects}");
 
     // Whatever this server has no route for would be forwarded.
     let (status, refused) = server.call(Side::Rust, "POST", "/api/not-served-here", None).await;
@@ -121,4 +123,40 @@ async fn without_the_typescript_api_the_server_boots_alone_and_names_what_it_can
 
     drop(server);
     database.close().await;
+}
+
+/// What a fresh install was seeded with: the demo project, its repository and
+/// the commit in its mirror, and the local runtime.
+async fn seeded(envs: &[(&str, &str)]) -> Value {
+    let database = Database::open().await.expect("pnpm install first");
+    let data_dir = database.data_dir();
+    let server = start_with(&data_dir, &database.url, envs).await;
+    let db = database.pool().await;
+    let one = |sql: &'static str| {
+        let db = db.clone();
+        async move { sqlx::query_scalar::<_, Value>(&format!("select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from ({sql}) t")).fetch_one(&db).await.unwrap() }
+    };
+    let mirror = data_dir.join("repos/repo_notes.git");
+    let log = support::git::git(&data_dir, &["--git-dir", mirror.to_str().unwrap(), "log", "--format=%s %T", "main"]);
+    let seeded = json!({
+        "projects": one("select id, name, slug from projects").await,
+        "repos": one("select id, project_id, name, mirror_path, remote_url, default_branch from repos").await,
+        "runtimes": one("select id, name, host, os, arch, capabilities, status, token from runtimes").await,
+        // The commit's subject and tree: its id carries the time it was made.
+        "mirror": log,
+    });
+    let base = server.base.clone();
+    drop(server);
+    database.close().await;
+    support::worker::mask(&seeded, &base, &data_dir.display().to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_typescript_api_a_fresh_install_is_seeded_the_same() {
+    if Database::open().await.is_none() {
+        return;
+    }
+    let typescript = seeded(&[]).await;
+    assert_eq!(typescript["projects"][0]["id"], json!("proj_notes"), "{typescript:#}");
+    assert_eq!(seeded(&[("AUTOPILOT_LEGACY", "off")]).await, typescript);
 }

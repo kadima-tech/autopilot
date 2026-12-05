@@ -347,8 +347,10 @@ async fn checkout_leases(server: &Server, db: &PgPool, data_dir: &std::path::Pat
     .await
     .unwrap();
     let rust = checkout_lease_git(server, &work, false);
-    let typescript = checkout_lease_git(server, &work, true);
-    assert_eq!(rust, typescript, "a checkout lease's git access differs from the TypeScript endpoint's");
+    if support::typescript_runs() {
+        let typescript = checkout_lease_git(server, &work, true);
+        assert_eq!(rust, typescript, "a checkout lease's git access differs from the TypeScript endpoint's");
+    }
     rust
 }
 

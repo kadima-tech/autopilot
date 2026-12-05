@@ -55,6 +55,12 @@ async fn run() -> Result<()> {
         }
     };
 
+    // The demo project a fresh install starts with; the TypeScript API seeds it when it runs.
+    if config.legacy_off {
+        if let Err(err) = autopilot_server::domain::seed::ensure_seed(&database.pool, &config.data_dir).await {
+            eprintln!("[server] could not seed the demo project: {err:#}");
+        }
+    }
     // After the TypeScript API applied the schema, before any request is served, as its boot did.
     autopilot_server::domain::conductor::sync_at_start(&database.pool, &config.data_dir).await;
     match autopilot_server::domain::note_capture::recover(&database.pool).await {

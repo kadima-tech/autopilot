@@ -32,6 +32,10 @@ async fn approved_worker(server: &Server, expect: &str) -> (Child, Lines<BufRead
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revocation_missed_during_reconnect_still_disconnects_the_worker() {
+    // The TypeScript hub's stream listener: there is none without the TypeScript API.
+    if !support::typescript_runs() {
+        return;
+    }
     let Some(database) = Database::open().await else { return };
     let db = database.pool().await;
     let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_WORKER_HUB", "typescript")]).await;

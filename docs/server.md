@@ -1618,9 +1618,19 @@ server sends it itself (`proxy::ask`). The worker
 hub has no link (`WorkerHub::run_unlinked`): hellos are admitted at once with
 `heartbeatMs` 5000 and this server's own workspace probe (`DATA_DIR/install-id`),
 so a computer shows whether it shares this disk; a `call` over the link fails with "the TypeScript API is not
-linked". A data directory with an unmoved WebAssembly database, or a database
-with an older build's chat tables, is refused at start ("The database",
-above). It is for finding what is left, not for running an install.
+linked". A fresh install is seeded with the demo project, its repository and
+mirror, and the local runtime (`domain/seed.rs`, from the contracts'
+`seed-project.json`, which the TypeScript seed reads too). A data
+directory with an unmoved WebAssembly database, or a database with an
+older build's chat tables, is refused at start ("The database", above). It is for finding what is left, not for running an install.
+
+`AUTOPILOT_LEGACY=off cargo nextest run -p autopilot-server` runs the
+suite this way. Checks of the TypeScript side itself (a command sent
+straight to it, its stream listener, its restart, its git endpoint) are
+skipped there (`support::typescript_runs`). Because the switches are all
+`rust`, a test that compares a TypeScript-hub run with a Rust one compares
+two Rust runs in this mode: it shows the server stands alone, not that it
+matches what TypeScript did.
 
 ## Status
 

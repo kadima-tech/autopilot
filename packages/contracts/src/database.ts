@@ -24,6 +24,16 @@ export interface BuiltinTool {
 /** The tool catalog every install is seeded with, and the version an install records once it has it. */
 export const BUILTIN_TOOL_SEED: { version: number; tools: BuiltinTool[] } = JSON.parse(read("builtin-tools.json"));
 
+/** The demo project a fresh install starts with: its repository's files and the local runtime. */
+export interface SeedProject {
+  project: { id: string; name: string; slug: string };
+  repo: { id: string; name: string; defaultBranch: string; commitMessage: string };
+  runtime: { id: string; name: string; host: string; token: string; capabilities: Record<string, unknown> };
+  files: Record<string, string>;
+}
+
+export const SEED_PROJECT: SeedProject = JSON.parse(read("seed-project.json"));
+
 export function splitMigrations(sql: string): string[] {
   return sql
     .split(/^-- migration$/m)

@@ -716,6 +716,9 @@ async fn commands(server: &Server) -> Vec<String> {
 /// Types this server does not run are forwarded unchanged: through the
 /// server or straight to the TypeScript API, the answer is the same.
 async fn forwarded_commands(server: &Server) {
+    if !support::typescript_runs() {
+        return;
+    }
     for body in [
         json!({ "type": "no.such.command", "payload": {} }),
         command("task.retry", json!({})),
@@ -733,6 +736,9 @@ async fn forwarded_commands(server: &Server) {
 /// read and write the same `command_log`), and the replay does not run the
 /// command again.
 async fn idempotency_across_languages(server: &Server, db: &sqlx::PgPool) {
+    if !support::typescript_runs() {
+        return;
+    }
     let first = command("app.settings.update", json!({ "autoUpdate": true }));
     let second = command("app.settings.update", json!({ "autoUpdate": false }));
     for (writer, reader, key) in [(Side::TypeScript, Side::Rust, "parity-key-1"), (Side::Rust, Side::TypeScript, "parity-key-2")] {

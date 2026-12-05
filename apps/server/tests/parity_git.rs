@@ -23,7 +23,7 @@ const TS: &str = "typescript";
 
 /// Who answers a diff that needs the forge plugin: the plugin host that runs it.
 fn forge_owner() -> &'static str {
-    if std::env::var("AUTOPILOT_PLUGIN_HOST").as_deref() == Ok("rust") { RUST } else { TS }
+    if std::env::var("AUTOPILOT_PLUGIN_HOST").as_deref() == Ok("rust") || !support::typescript_runs() { RUST } else { TS }
 }
 
 /// What `ensureMirrorConfig` leaves, so the mirror is answered without a write.
@@ -490,12 +490,17 @@ async fn mirror_writes_wait_for_the_advisory_lock() {
             (served, response.json::<Value>().await.unwrap())
         })
     };
-    let (rust, typescript) = (read(Side::Rust), read(Side::TypeScript));
+    // With no TypeScript API only this server's write is held back.
+    let (rust, typescript) = (read(Side::Rust), support::typescript_runs().then(|| read(Side::TypeScript)));
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    let waited = !rust.is_finished() && !typescript.is_finished() && config_stale(&mirror);
+    let waited = !rust.is_finished() && typescript.as_ref().is_none_or(|read| !read.is_finished()) && config_stale(&mirror);
     release.send(()).unwrap();
     holder.await.unwrap();
-    let (rust, typescript) = (rust.await.unwrap(), typescript.await.unwrap());
+    let rust = rust.await.unwrap();
+    let typescript = match typescript {
+        Some(read) => read.await.unwrap(),
+        None => ("typescript".to_string(), rust.1.clone()),
+    };
     let written = !config_stale(&mirror);
 
     drop(server);
