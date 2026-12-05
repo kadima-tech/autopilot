@@ -39,58 +39,58 @@
           "toolGrants": [
             {
               "id": "autopilot.github.repository.search",
-              "url": "http://192.168.2.188:3011/api/agent/tools/call/autopilot.github.repository.search",
+              "url": "<server>/api/agent/tools/call/autopilot.github.repository.search",
               "usage": "autopilot tool autopilot.github.repository.search '{\"query\":\"billing\"}' — returns candidates, or a state: no_connection, needs_reauthorization, no_matches, refused. Then propose one with planning action add_repository (forge, fullName) or a new one with create_repository (forge, owner, name, visibility). The user always approves the exact repository first.",
               "version": 1.0
             },
             {
               "id": "planning.action",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.ask",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.config",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.context",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.focus",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.initiative",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.memory",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.note",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.plan",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.refine",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             }
           ],
@@ -129,10 +129,10 @@
           "title": "Project manager: Release"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
+          "approvalUrl": "<server>/api/agent/tools/approval",
           "imageUrl": "",
           "openChangeUrl": null,
-          "planningUrl": "http://192.168.2.188:3011/api/planning/tools",
+          "planningUrl": "<server>/api/planning/tools",
           "token": "<generated>"
         },
         "type": "lease",
@@ -553,58 +553,58 @@
           "toolGrants": [
             {
               "id": "autopilot.github.repository.search",
-              "url": "http://192.168.2.188:3011/api/agent/tools/call/autopilot.github.repository.search",
+              "url": "<server>/api/agent/tools/call/autopilot.github.repository.search",
               "usage": "autopilot tool autopilot.github.repository.search '{\"query\":\"billing\"}' — returns candidates, or a state: no_connection, needs_reauthorization, no_matches, refused. Then propose one with planning action add_repository (forge, fullName) or a new one with create_repository (forge, owner, name, visibility). The user always approves the exact repository first.",
               "version": 1.0
             },
             {
               "id": "planning.action",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.ask",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.config",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.context",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.focus",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.initiative",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.memory",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.note",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.plan",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.refine",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             }
           ],
@@ -643,10 +643,10 @@
           "title": "Project manager: Release"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
+          "approvalUrl": "<server>/api/agent/tools/approval",
           "imageUrl": "",
           "openChangeUrl": null,
-          "planningUrl": "http://192.168.2.188:3011/api/planning/tools",
+          "planningUrl": "<server>/api/planning/tools",
           "token": "<generated>"
         },
         "type": "lease",

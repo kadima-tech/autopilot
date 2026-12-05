@@ -1137,7 +1137,7 @@
                   },
                   "source": {
                     "kind": "path",
-                    "path": "/Volumes/Development/Web/Kadima/autopilot/.claude/worktrees/nextest/examples/plugins/echo-harness"
+                    "path": "<repo>/examples/plugins/echo-harness"
                   },
                   "version": "0.1.0",
                   "worker": {
@@ -2433,7 +2433,7 @@
                   },
                   "source": {
                     "kind": "path",
-                    "path": "/Volumes/Development/Web/Kadima/autopilot/.claude/worktrees/nextest/examples/plugins/echo-harness"
+                    "path": "<repo>/examples/plugins/echo-harness"
                   },
                   "version": "0.1.0",
                   "worker": {
@@ -3705,7 +3705,7 @@
                   },
                   "source": {
                     "kind": "path",
-                    "path": "/Volumes/Development/Web/Kadima/autopilot/.claude/worktrees/nextest/examples/plugins/echo-harness"
+                    "path": "<repo>/examples/plugins/echo-harness"
                   },
                   "version": "0.1.0",
                   "worker": {

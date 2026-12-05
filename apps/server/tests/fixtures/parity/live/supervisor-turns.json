@@ -30,22 +30,22 @@
           "toolGrants": [
             {
               "id": "supervisor.status",
-              "url": "http://192.168.2.188:3011/api/voice/tools/status",
+              "url": "<server>/api/voice/tools/status",
               "usage": "What is going on. No input for the whole portfolio; one project, ticket or workstream by id; or \"query\" to resolve what the user said (a tracker identifier or part of a title) into candidates: {\"query\":\"COR-4262\"} or {\"projectId\":\"<project id>\"}"
             },
             {
               "id": "supervisor.pending",
-              "url": "http://192.168.2.188:3011/api/voice/tools/pending",
+              "url": "<server>/api/voice/tools/pending",
               "usage": "Everything waiting on the user (approvals, proposed decisions, requested configuration, blocked or failed work), each with the target to show or decide: {} or {\"projectId\":\"<project id>\"}"
             },
             {
               "id": "supervisor.instruct_pm",
-              "url": "http://192.168.2.188:3011/api/voice/tools/instruct_pm",
+              "url": "<server>/api/voice/tools/instruct_pm",
               "usage": "Send an instruction to one project's project manager, who acts on it within that project's autonomy and approval rules; returns the receipt: {\"projectId\":\"<project id>\",\"text\":\"Prioritise the login bug this week\"}"
             },
             {
               "id": "supervisor.ask_pm",
-              "url": "http://192.168.2.188:3011/api/voice/tools/ask_pm",
+              "url": "<server>/api/voice/tools/ask_pm",
               "usage": "Ask one project's project manager a question in an agent-to-agent thread, apart from both of your conversations with the user. The PM's reply comes back to you in a later turn that starts by itself: {\"projectId\":\"<project id>\",\"question\":\"What is the brief for the checkout initiative?\"}"
             }
           ],
@@ -359,58 +359,58 @@
           "toolGrants": [
             {
               "id": "autopilot.github.repository.search",
-              "url": "http://192.168.2.188:3011/api/agent/tools/call/autopilot.github.repository.search",
+              "url": "<server>/api/agent/tools/call/autopilot.github.repository.search",
               "usage": "autopilot tool autopilot.github.repository.search '{\"query\":\"billing\"}' — returns candidates, or a state: no_connection, needs_reauthorization, no_matches, refused. Then propose one with planning action add_repository (forge, fullName) or a new one with create_repository (forge, owner, name, visibility). The user always approves the exact repository first.",
               "version": 1.0
             },
             {
               "id": "planning.action",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.ask",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.config",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.context",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.focus",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.initiative",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.memory",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.note",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.plan",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.refine",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             }
           ],
@@ -449,10 +449,10 @@
           "title": "Project manager: Release"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
+          "approvalUrl": "<server>/api/agent/tools/approval",
           "imageUrl": "",
           "openChangeUrl": null,
-          "planningUrl": "http://192.168.2.188:3011/api/planning/tools",
+          "planningUrl": "<server>/api/planning/tools",
           "token": "<generated>"
         },
         "type": "lease",
@@ -964,22 +964,22 @@
           "toolGrants": [
             {
               "id": "supervisor.status",
-              "url": "http://192.168.2.188:3011/api/voice/tools/status",
+              "url": "<server>/api/voice/tools/status",
               "usage": "What is going on. No input for the whole portfolio; one project, ticket or workstream by id; or \"query\" to resolve what the user said (a tracker identifier or part of a title) into candidates: {\"query\":\"COR-4262\"} or {\"projectId\":\"<project id>\"}"
             },
             {
               "id": "supervisor.pending",
-              "url": "http://192.168.2.188:3011/api/voice/tools/pending",
+              "url": "<server>/api/voice/tools/pending",
               "usage": "Everything waiting on the user (approvals, proposed decisions, requested configuration, blocked or failed work), each with the target to show or decide: {} or {\"projectId\":\"<project id>\"}"
             },
             {
               "id": "supervisor.instruct_pm",
-              "url": "http://192.168.2.188:3011/api/voice/tools/instruct_pm",
+              "url": "<server>/api/voice/tools/instruct_pm",
               "usage": "Send an instruction to one project's project manager, who acts on it within that project's autonomy and approval rules; returns the receipt: {\"projectId\":\"<project id>\",\"text\":\"Prioritise the login bug this week\"}"
             },
             {
               "id": "supervisor.ask_pm",
-              "url": "http://192.168.2.188:3011/api/voice/tools/ask_pm",
+              "url": "<server>/api/voice/tools/ask_pm",
               "usage": "Ask one project's project manager a question in an agent-to-agent thread, apart from both of your conversations with the user. The PM's reply comes back to you in a later turn that starts by itself: {\"projectId\":\"<project id>\",\"question\":\"What is the brief for the checkout initiative?\"}"
             }
           ],
@@ -1769,37 +1769,37 @@
           "toolGrants": [
             {
               "id": "voice.status",
-              "url": "http://192.168.2.188:3011/api/voice/tools/status",
+              "url": "<server>/api/voice/tools/status",
               "usage": "What is going on. No input for the whole portfolio; one project, ticket or workstream by id; or \"query\" to resolve what the user said (a tracker identifier or part of a title) into candidates: {\"query\":\"COR-4262\"} or {\"projectId\":\"<project id>\"}"
             },
             {
               "id": "voice.pending",
-              "url": "http://192.168.2.188:3011/api/voice/tools/pending",
+              "url": "<server>/api/voice/tools/pending",
               "usage": "Everything waiting on the user (approvals, proposed decisions, requested configuration, blocked or failed work), each with the target to show or decide: {} or {\"projectId\":\"<project id>\"}"
             },
             {
               "id": "voice.show",
-              "url": "http://192.168.2.188:3011/api/voice/tools/show",
+              "url": "<server>/api/voice/tools/show",
               "usage": "Navigate the app to an item and highlight it, with a few words on why: {\"target\":{\"kind\":\"task\",\"projectId\":\"<project id>\",\"taskId\":\"<ticket id>\"},\"reason\":\"The ticket you asked about\"}. One of the app's views, listed under \"views\" in your context, is {\"kind\":\"view\",\"screen\":\"<view id>\",\"tab\":\"<optional tab id>\"}"
             },
             {
               "id": "voice.instruct_pm",
-              "url": "http://192.168.2.188:3011/api/voice/tools/instruct_pm",
+              "url": "<server>/api/voice/tools/instruct_pm",
               "usage": "Send an instruction to one project's project manager, who acts on it within that project's autonomy and approval rules; returns the receipt: {\"projectId\":\"<project id>\",\"text\":\"Prioritise the login bug this week\"}"
             },
             {
               "id": "voice.start_work",
-              "url": "http://192.168.2.188:3011/api/voice/tools/start_work",
+              "url": "<server>/api/voice/tools/start_work",
               "usage": "Start work on a ticket. Needs the user's spoken confirmation; in a project with several repositories it returns the choices until repoId is given: {\"projectId\":\"<project id>\",\"taskId\":\"<ticket id or identifier>\",\"confirmationKey\":\"<only on the confirmed second call>\"}"
             },
             {
               "id": "voice.stop_work",
-              "url": "http://192.168.2.188:3011/api/voice/tools/stop_work",
+              "url": "<server>/api/voice/tools/stop_work",
               "usage": "Stop the running work on a workstream. Needs the user's spoken confirmation: {\"workstreamId\":\"<workstream id>\",\"confirmationKey\":\"<only on the confirmed second call>\"}"
             },
             {
               "id": "voice.decide",
-              "url": "http://192.168.2.188:3011/api/voice/tools/decide",
+              "url": "<server>/api/voice/tools/decide",
               "usage": "Approve or reject a pending decision or approval, using its target from pending. Needs the user's spoken confirmation: {\"target\":{\"kind\":\"approval\",\"workstreamId\":\"<workstream id>\",\"approvalId\":\"<approval id>\"},\"decision\":\"approve\",\"confirmationKey\":\"<only on the confirmed second call>\"}"
             }
           ],
@@ -3415,58 +3415,58 @@
           "toolGrants": [
             {
               "id": "autopilot.github.repository.search",
-              "url": "http://192.168.2.188:3011/api/agent/tools/call/autopilot.github.repository.search",
+              "url": "<server>/api/agent/tools/call/autopilot.github.repository.search",
               "usage": "autopilot tool autopilot.github.repository.search '{\"query\":\"billing\"}' — returns candidates, or a state: no_connection, needs_reauthorization, no_matches, refused. Then propose one with planning action add_repository (forge, fullName) or a new one with create_repository (forge, owner, name, visibility). The user always approves the exact repository first.",
               "version": 1.0
             },
             {
               "id": "planning.action",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.ask",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.config",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.context",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.focus",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.initiative",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.memory",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.note",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.plan",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             },
             {
               "id": "planning.refine",
-              "url": "http://192.168.2.188:3011/api/planning/tools",
+              "url": "<server>/api/planning/tools",
               "version": 1.0
             }
           ],
@@ -3505,10 +3505,10 @@
           "title": "Project manager: Release"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
+          "approvalUrl": "<server>/api/agent/tools/approval",
           "imageUrl": "",
           "openChangeUrl": null,
-          "planningUrl": "http://192.168.2.188:3011/api/planning/tools",
+          "planningUrl": "<server>/api/planning/tools",
           "token": "<generated>"
         },
         "type": "lease",

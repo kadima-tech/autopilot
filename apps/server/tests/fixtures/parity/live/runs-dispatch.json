@@ -43,7 +43,7 @@
           "title": "Design: brief"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
+          "approvalUrl": "<server>/api/agent/tools/approval",
           "imageUrl": "",
           "openChangeUrl": null,
           "token": "<generated>"
@@ -107,32 +107,32 @@
           "toolGrants": [
             {
               "id": "discovery.record",
-              "url": "http://192.168.2.188:3011/api/agent/tools/discovery",
+              "url": "<server>/api/agent/tools/discovery",
               "version": 1.0
             },
             {
               "id": "image.add",
-              "url": "http://192.168.2.188:3011/api/agent/tools/attach-image",
+              "url": "<server>/api/agent/tools/attach-image",
               "version": 1.0
             },
             {
               "id": "investigate",
-              "url": "http://192.168.2.188:3011/api/agent/tools/investigate",
+              "url": "<server>/api/agent/tools/investigate",
               "version": 1.0
             },
             {
               "id": "memory.propose",
-              "url": "http://192.168.2.188:3011/api/agent/tools/memory-candidate",
+              "url": "<server>/api/agent/tools/memory-candidate",
               "version": 1.0
             },
             {
               "id": "playbook.record",
-              "url": "http://192.168.2.188:3011/api/agent/tools/playbook",
+              "url": "<server>/api/agent/tools/playbook",
               "version": 1.0
             },
             {
               "id": "workstream.status",
-              "url": "http://192.168.2.188:3011/api/agent/tools/status",
+              "url": "<server>/api/agent/tools/status",
               "version": 1.0
             }
           ],
@@ -153,9 +153,9 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
-          "imageUrl": "http://192.168.2.188:3011/api/agent/tools/attach-image",
-          "memoryUrl": "http://192.168.2.188:3011/api/agent/tools/memory-candidate",
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
           "token": "<generated>"
         },
@@ -190,32 +190,32 @@
           "toolGrants": [
             {
               "id": "discovery.record",
-              "url": "http://192.168.2.188:3011/api/agent/tools/discovery",
+              "url": "<server>/api/agent/tools/discovery",
               "version": 1.0
             },
             {
               "id": "image.add",
-              "url": "http://192.168.2.188:3011/api/agent/tools/attach-image",
+              "url": "<server>/api/agent/tools/attach-image",
               "version": 1.0
             },
             {
               "id": "investigate",
-              "url": "http://192.168.2.188:3011/api/agent/tools/investigate",
+              "url": "<server>/api/agent/tools/investigate",
               "version": 1.0
             },
             {
               "id": "memory.propose",
-              "url": "http://192.168.2.188:3011/api/agent/tools/memory-candidate",
+              "url": "<server>/api/agent/tools/memory-candidate",
               "version": 1.0
             },
             {
               "id": "playbook.record",
-              "url": "http://192.168.2.188:3011/api/agent/tools/playbook",
+              "url": "<server>/api/agent/tools/playbook",
               "version": 1.0
             },
             {
               "id": "workstream.status",
-              "url": "http://192.168.2.188:3011/api/agent/tools/status",
+              "url": "<server>/api/agent/tools/status",
               "version": 1.0
             }
           ],
@@ -236,9 +236,9 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
-          "imageUrl": "http://192.168.2.188:3011/api/agent/tools/attach-image",
-          "memoryUrl": "http://192.168.2.188:3011/api/agent/tools/memory-candidate",
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
           "token": "<generated>"
         },
@@ -335,32 +335,32 @@
           "toolGrants": [
             {
               "id": "discovery.record",
-              "url": "http://192.168.2.188:3011/api/agent/tools/discovery",
+              "url": "<server>/api/agent/tools/discovery",
               "version": 1.0
             },
             {
               "id": "image.add",
-              "url": "http://192.168.2.188:3011/api/agent/tools/attach-image",
+              "url": "<server>/api/agent/tools/attach-image",
               "version": 1.0
             },
             {
               "id": "investigate",
-              "url": "http://192.168.2.188:3011/api/agent/tools/investigate",
+              "url": "<server>/api/agent/tools/investigate",
               "version": 1.0
             },
             {
               "id": "memory.propose",
-              "url": "http://192.168.2.188:3011/api/agent/tools/memory-candidate",
+              "url": "<server>/api/agent/tools/memory-candidate",
               "version": 1.0
             },
             {
               "id": "playbook.record",
-              "url": "http://192.168.2.188:3011/api/agent/tools/playbook",
+              "url": "<server>/api/agent/tools/playbook",
               "version": 1.0
             },
             {
               "id": "workstream.status",
-              "url": "http://192.168.2.188:3011/api/agent/tools/status",
+              "url": "<server>/api/agent/tools/status",
               "version": 1.0
             }
           ],
@@ -381,9 +381,9 @@
           "title": "Task"
         },
         "tools": {
-          "approvalUrl": "http://192.168.2.188:3011/api/agent/tools/approval",
-          "imageUrl": "http://192.168.2.188:3011/api/agent/tools/attach-image",
-          "memoryUrl": "http://192.168.2.188:3011/api/agent/tools/memory-candidate",
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
           "openChangeUrl": null,
           "token": "<generated>"
         },

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use super::parity::normalize;
-use super::{Server, Side, TOKEN};
+use super::{repo_root, Server, Side, TOKEN};
 
 pub const RUNTIME: &str = "rt_parity";
 pub const KEY: &str = "x25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -130,7 +130,7 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
 }
 
 /// Values that differ between two runs by design: lease ids and tokens, and
-/// whatever names the server's port or data directory.
+/// whatever names the server's port, its data directory or this checkout.
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -144,7 +144,10 @@ pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
                 .collect(),
         ),
         Value::Array(items) => Value::Array(items.iter().map(|item| mask(item, base, data_dir)).collect()),
-        Value::String(text) => json!(wall_clock(&text.replace(base, "<server>").replace(data_dir, "<data>"))),
+        Value::String(text) => {
+            let text = text.replace(base, "<server>").replace(data_dir, "<data>").replace(&repo_root().display().to_string(), "<repo>");
+            json!(wall_clock(&text))
+        }
         other => other.clone(),
     }
 }
