@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use super::parity::normalize;
+use super::parity::{is_host_platform, normalize};
 use super::{repo_root, Server, Side, TOKEN};
 
 pub const RUNTIME: &str = "rt_parity";
@@ -129,8 +129,9 @@ pub async fn wait_for(db: &PgPool, sql: &str) {
     panic!("timed out waiting for {sql}");
 }
 
-/// Values that differ between two runs by design: lease ids and tokens, and
-/// whatever names the server's port, its data directory or this checkout.
+/// Values that differ between two runs by design: lease ids and tokens,
+/// whatever names the server's port, its data directory or this checkout, and
+/// the platform of the machine the server runs on (its own `rt_local`).
 pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
     match value {
         Value::Object(map) => Value::Object(
@@ -139,7 +140,14 @@ pub fn mask(value: &Value, base: &str, data_dir: &str) -> Value {
                     let lower = key.to_ascii_lowercase();
                     let generated = key == "leaseId" || key == "id" && value.as_str().is_some_and(|id| id.starts_with("lease_"))
                         || lower.ends_with("token") && value.is_string();
-                    (key.clone(), if generated { json!("<generated>") } else { mask(value, base, data_dir) })
+                    let masked = if generated {
+                        json!("<generated>")
+                    } else if is_host_platform(map, key) {
+                        json!("<host>")
+                    } else {
+                        mask(value, base, data_dir)
+                    };
+                    (key.clone(), masked)
                 })
                 .collect(),
         ),

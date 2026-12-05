@@ -102,6 +102,13 @@ pub fn fixture(group: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/parity/{group}.json"))
 }
 
+/// Whether `key` of this object is the platform of the machine the server
+/// runs on (`os` or `arch` of its own runtime, `rt_local`), masked as
+/// `<host>` so a recording made on one machine holds on another.
+pub fn is_host_platform(object: &serde_json::Map<String, Value>, key: &str) -> bool {
+    (key == "os" || key == "arch") && object.get("id").and_then(Value::as_str) == Some("rt_local")
+}
+
 /// A path with its generated ids masked, so it names the same step in every run.
 pub fn masked_path(path: &str) -> String {
     path.split('/').map(|segment| if is_generated(segment) { "<generated>" } else { segment }).collect::<Vec<_>>().join("/")

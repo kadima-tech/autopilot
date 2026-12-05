@@ -20,7 +20,7 @@ use autopilot_server::stream::publish_planning;
 use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 
-use support::parity::{command, compare_transcripts, mode, normalize, typescript_transcript, Mode};
+use support::parity::{command, compare_transcripts, is_host_platform, mode, normalize, typescript_transcript, Mode};
 use support::{start_with, Database, Server, Side, TOKEN};
 
 /// How long a step's messages may keep arriving after the last one.
@@ -39,13 +39,18 @@ fn frame_value(id: Option<&str>, data: &str) -> Value {
     json!({ "id": id, "message": message })
 }
 
-/// Ids the shared masking does not know (`ncap_…`) and the data directory are masked here.
+/// Ids the shared masking does not know (`ncap_…`), the data directory and
+/// the server's own platform are masked here.
 fn masked(value: &Value, data_dir: &str) -> Value {
     match normalize(value, true) {
         Value::String(text) if text.starts_with("ncap_") => json!("<generated>"),
         Value::String(text) => json!(text.replace(data_dir, "<data>")),
         Value::Array(items) => Value::Array(items.iter().map(|item| masked(item, data_dir)).collect()),
-        Value::Object(map) => Value::Object(map.iter().map(|(key, item)| (key.clone(), masked(item, data_dir))).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), if is_host_platform(&map, key) { json!("<host>") } else { masked(item, data_dir) }))
+                .collect(),
+        ),
         other => other,
     }
 }

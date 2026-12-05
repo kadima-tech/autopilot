@@ -18,7 +18,7 @@
     "rows": [
       {
         "approval_state": "pending",
-        "arch": "arm64",
+        "arch": "<host>",
         "capabilities": {
           "adapters": [
             "scripted",
@@ -37,7 +37,7 @@
         "machine_id": null,
         "max_concurrent": null,
         "name": "local-runtime",
-        "os": "darwin",
+        "os": "<host>",
         "public_key": null,
         "status": "offline"
       },
@@ -79,7 +79,7 @@
     "rows": [
       {
         "approval_state": "pending",
-        "arch": "arm64",
+        "arch": "<host>",
         "capabilities": {
           "adapters": [
             "scripted",
@@ -98,7 +98,7 @@
         "machine_id": null,
         "max_concurrent": null,
         "name": "local-runtime",
-        "os": "darwin",
+        "os": "<host>",
         "public_key": null,
         "status": "offline"
       },
@@ -155,7 +155,7 @@
     "rows": [
       {
         "approval_state": "pending",
-        "arch": "arm64",
+        "arch": "<host>",
         "capabilities": {
           "adapters": [
             "scripted",
@@ -174,7 +174,7 @@
         "machine_id": null,
         "max_concurrent": null,
         "name": "local-runtime",
-        "os": "darwin",
+        "os": "<host>",
         "public_key": null,
         "status": "offline"
       },
@@ -221,7 +221,7 @@
       "runtime": [
         {
           "approval_state": "pending",
-          "arch": "arm64",
+          "arch": "<host>",
           "capabilities": {
             "adapters": [
               "scripted",
@@ -240,7 +240,7 @@
           "machine_id": null,
           "max_concurrent": null,
           "name": "local-runtime",
-          "os": "darwin",
+          "os": "<host>",
           "public_key": null,
           "status": "offline"
         },
@@ -1597,7 +1597,7 @@
       "runtime": [
         {
           "approval_state": "pending",
-          "arch": "arm64",
+          "arch": "<host>",
           "capabilities": {
             "adapters": [
               "scripted",
@@ -1616,7 +1616,7 @@
           "machine_id": null,
           "max_concurrent": null,
           "name": "local-runtime",
-          "os": "darwin",
+          "os": "<host>",
           "public_key": null,
           "status": "offline"
         },

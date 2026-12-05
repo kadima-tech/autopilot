@@ -134,7 +134,7 @@
                 "approvalState": "pending",
                 "approvedAt": null,
                 "approvedBy": null,
-                "arch": "arm64",
+                "arch": "<host>",
                 "capabilities": {
                   "adapters": [
                     "scripted",
@@ -156,7 +156,7 @@
                 "maxConcurrent": 4.0,
                 "maxConcurrentSetting": null,
                 "name": "local-runtime",
-                "os": "darwin",
+                "os": "<host>",
                 "publicKey": null,
                 "rejectedAt": null,
                 "removedAt": null,
@@ -2679,7 +2679,7 @@
                 "approvalState": "pending",
                 "approvedAt": null,
                 "approvedBy": null,
-                "arch": "arm64",
+                "arch": "<host>",
                 "capabilities": {
                   "adapters": [
                     "scripted",
@@ -2701,7 +2701,7 @@
                 "maxConcurrent": 4.0,
                 "maxConcurrentSetting": null,
                 "name": "local-runtime",
-                "os": "darwin",
+                "os": "<host>",
                 "publicKey": null,
                 "rejectedAt": null,
                 "removedAt": null,
@@ -3131,7 +3131,7 @@
                 "approvalState": "pending",
                 "approvedAt": null,
                 "approvedBy": null,
-                "arch": "arm64",
+                "arch": "<host>",
                 "capabilities": {
                   "adapters": [
                     "scripted",
@@ -3153,7 +3153,7 @@
                 "maxConcurrent": 4.0,
                 "maxConcurrentSetting": null,
                 "name": "local-runtime",
-                "os": "darwin",
+                "os": "<host>",
                 "publicKey": null,
                 "rejectedAt": null,
                 "removedAt": null,
@@ -3583,7 +3583,7 @@
                 "approvalState": "pending",
                 "approvedAt": null,
                 "approvedBy": null,
-                "arch": "arm64",
+                "arch": "<host>",
                 "capabilities": {
                   "adapters": [
                     "scripted",
@@ -3605,7 +3605,7 @@
                 "maxConcurrent": 4.0,
                 "maxConcurrentSetting": null,
                 "name": "local-runtime",
-                "os": "darwin",
+                "os": "<host>",
                 "publicKey": null,
                 "rejectedAt": null,
                 "removedAt": null,
@@ -3981,7 +3981,7 @@
                 "approvalState": "pending",
                 "approvedAt": null,
                 "approvedBy": null,
-                "arch": "arm64",
+                "arch": "<host>",
                 "capabilities": {
                   "adapters": [
                     "scripted",
@@ -4003,7 +4003,7 @@
                 "maxConcurrent": 4.0,
                 "maxConcurrentSetting": null,
                 "name": "local-runtime",
-                "os": "darwin",
+                "os": "<host>",
                 "publicKey": null,
                 "rejectedAt": null,
                 "removedAt": null,
@@ -4390,7 +4390,7 @@
                 "approvalState": "pending",
                 "approvedAt": null,
                 "approvedBy": null,
-                "arch": "arm64",
+                "arch": "<host>",
                 "capabilities": {
                   "adapters": [
                     "scripted",
@@ -4412,7 +4412,7 @@
                 "maxConcurrent": 4.0,
                 "maxConcurrentSetting": null,
                 "name": "local-runtime",
-                "os": "darwin",
+                "os": "<host>",
                 "publicKey": null,
                 "rejectedAt": null,
                 "removedAt": null,
