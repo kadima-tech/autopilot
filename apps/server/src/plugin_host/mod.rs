@@ -32,7 +32,7 @@ use indexmap::IndexMap;
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::tools::ToolRole;
 use autopilot_contracts::workspace::{
-    active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PERMISSION_AGENTS_EXTEND,
+    active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PluginServer, PERMISSION_AGENTS_EXTEND,
     PERMISSION_WORKER_EXECUTE,
 };
 use futures_util::future::{join_all, FutureExt};
@@ -419,12 +419,12 @@ impl PluginHost {
     async fn isolated_for(&self, manifest: &PluginManifest) -> Result<Arc<Isolated>, String> {
         let server = manifest.server.as_ref();
         let dir = source::plugin_dir(&self.data_dir, &manifest.id, &manifest.source);
-        let (Some(dir), Some(server)) = (dir, server) else {
+        let (Some(dir), Some(entry)) = (dir, server.and_then(|server| server.entry.clone())) else {
             return Err("Its source cannot be run by this Autopilot".into());
         };
         let mut isolated = self.isolated.lock().await;
         if let Some(existing) = isolated.get(&manifest.id) {
-            if existing.version == manifest.version && existing.dir == dir && existing.entry == server.entry {
+            if existing.version == manifest.version && existing.dir == dir && existing.entry == entry {
                 return Ok(existing.clone());
             }
             existing.process.stop().await;
@@ -462,7 +462,7 @@ impl PluginHost {
         let plugin = Arc::new(Isolated {
             version: manifest.version.clone(),
             dir,
-            entry: server.entry.clone(),
+            entry,
             process: PluginProcess::new(
                 Launch { name: manifest.id.clone(), command: Box::new(command), inherit_output: false, announces_ready: false },
                 serve,
@@ -557,15 +557,19 @@ impl PluginHost {
         })
     }
 
-    /// A built-in plugin's registrations, from the built-in host.
+    /// A built-in plugin's registrations: a native one's from this server, any
+    /// other's from the built-in host.
     async fn setup_builtin(&self, manifest: &PluginManifest) -> Result<Provided, String> {
-        let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
-        let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
         let harnesses = builtin_server_plugins()
             .iter()
             .find(|plugin| plugin.manifest.id == manifest.id)
             .map(|plugin| plugin.harnesses.clone())
             .unwrap_or_default();
+        if manifest.server.as_ref().is_some_and(PluginServer::is_native) {
+            return Ok(Provided { harnesses, ..Provided::default() });
+        }
+        let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
+        let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
         let tools: Vec<PluginToolEntry> =
             setup.tools.iter().map(|tool| serde_json::from_value(tool.clone())).collect::<Result<_, _>>().map_err(message_of)?;
         Ok(Provided {
@@ -614,6 +618,7 @@ impl PluginHost {
         let mut isolated_trackers: HashMap<String, (String, String)> = HashMap::new();
         let mut forges: Vec<Forge> = Vec::new();
         let mut harnesses: Vec<HarnessDefinition> = Vec::new();
+        // The built-ins the plugin host runs; a native one is not among them.
         let mut builtins_in_effect: Vec<String> = Vec::new();
         let mut workflow: Vec<(String, bool, WorkflowBinding)> = Vec::new();
         let mut turns: Vec<(String, String, bool)> = Vec::new();
@@ -664,7 +669,7 @@ impl PluginHost {
                     workflow.extend(provided.workflow.into_iter().map(|binding| (manifest.id.clone(), plugin.builtin, binding)));
                     turns.extend(provided.turns.into_iter().map(|agent| (agent, manifest.id.clone(), plugin.builtin)));
                     packages.extend(provided.worker);
-                    if plugin.builtin {
+                    if plugin.builtin && !manifest.server.as_ref().is_some_and(PluginServer::is_native) {
                         builtins_in_effect.push(manifest.id.clone());
                     }
                     status.insert(manifest.id.clone(), json!({ "state": "running" }));

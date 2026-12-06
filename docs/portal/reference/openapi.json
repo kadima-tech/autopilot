@@ -10175,17 +10175,24 @@
               "server": {
                 "type": "object",
                 "properties": {
-                  "entry": {
-                    "type": "string",
-                    "description": "The module inside the source the control plane loads."
-                  },
                   "api": {
                     "type": "number",
                     "description": "The server plugin API version it was written against."
+                  },
+                  "entry": {
+                    "type": "string",
+                    "description": "The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server."
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "enum": [
+                      "node",
+                      "native"
+                    ],
+                    "description": "Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only."
                   }
                 },
                 "required": [
-                  "entry",
                   "api"
                 ],
                 "additionalProperties": {},

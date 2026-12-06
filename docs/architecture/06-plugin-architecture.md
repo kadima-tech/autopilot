@@ -153,7 +153,14 @@ older one supports. Each of these is tested.
 
 ## Server plugins
 
-A plugin's `server.entry` module default-exports an object with
+`server.runtime` says where a plugin's server half runs. `node`, the
+default, is a module (`server.entry`) the plugin host loads. `native` is code
+compiled into the Rust server and has no entry; only a built-in plugin can be
+native (`manifest_problem` refuses one from any other source). The built-in
+plugins are moving to `native` one by one (the harness plugins first), and
+the Node host leaves a native one out (`builtins.ts`).
+
+A Node plugin's `server.entry` module default-exports an object with
 `setup(host)`. `setup` registers what the plugin provides, one method per
 extension point, and is run again whenever the plugins in effect change, so
 everything a disabled plugin provided is gone. The interface is
@@ -271,8 +278,9 @@ client can offer a connection for a tracker without knowing it.
 A harness has two halves. Its **definition** (`HarnessDefinition`, in
 `packages/contracts/src/harnesses/types.ts`) is data: its name, how to detect
 it, its settings, its sign-in methods, where it keeps its config. A built-in
-harness keeps it in `plugins/harness-*/definition.json`, which the server half
-registers and the worker half compiles in. Its **worker half** is a Rust
+harness keeps it in `plugins/harness-*/definition.json`, which the server
+compiles in and registers (the harness plugins' server half is native) and
+the worker half compiles in too. Its **worker half** is a Rust
 crate, `apps/worker/plugins/harness-*`, implementing `WorkerHarness`
 (`apps/worker/kit`): the adapter that drives one run, and optionally its
 account, usage and model probes and a helper command its CLI can call back
@@ -281,7 +289,9 @@ account, usage and model probes and a helper command its CLI can call back
 `packages/contracts/src/harnesses` holds no harness. It is a registry
 (`HARNESS_DEFINITIONS`, replaced in place by `setHarnessDefinitions`) and the
 tables derived from it are functions, so they follow the plugins in effect.
-The control plane fills it from the server plugins' `host.harnesses.define`;
+The control plane fills it with the harnesses the plugins in effect define: a
+built-in plugin's `definition.json`, an installed plugin's
+`host.harnesses.define`;
 the worker fills the Rust registry (`harnesses::set_harness_definitions`) and
 its module map from the harness crates listed in
 `apps/worker/src/registry.rs`. `scripted` is not a plugin: it is the

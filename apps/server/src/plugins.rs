@@ -4,6 +4,10 @@
 //! plugin list (`builtins.ts`) and the harness definitions a reload puts in
 //! effect (`runtime.ts`). A built-in plugin's files are compiled in by
 //! `build.rs` from the repository's `plugins/` folder.
+//!
+//! A built-in whose manifest says `"server": { "runtime": "native" }` runs
+//! here only and the Node plugin host never loads it. So far that is the
+//! harness plugins, whose server half is their `definition.json`.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;

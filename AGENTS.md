@@ -38,8 +38,10 @@ routes go in `apps/server`.
   `apps/plugin-host`. Tests that need a tracker or forge in effect call
   `startBuiltinPlugins`.
 - Harnesses are plugins, in two halves. `plugins/harness-*` holds the
-  harness's declaration as data (`definition.json`, typed by `definition.ts`)
-  and `server.ts`, which registers it on the control plane. Its worker half
+  harness's declaration as data (`definition.json`, typed by
+  `HarnessDefinition`) and a manifest whose server half is native
+  (`"server": { "runtime": "native", "api": 1 }`): the Rust server compiles
+  the definition in (`apps/server/build.rs`) and registers it itself. Its worker half
   is a Rust crate, `apps/worker/plugins/harness-*`, that implements
   `WorkerHarness` from `apps/worker/kit` (`autopilot-worker-kit`) and
   `include_str!`s the same `definition.json`; the worker lists the crates in

@@ -136,6 +136,7 @@ named! {
     "schema:PluginContribution" => crate::workspace::PluginContribution,
     "schema:PluginManifest" => crate::workspace::PluginManifest,
     "schema:PluginServer" => crate::workspace::PluginServer,
+    "schema:PluginServerRuntime" => crate::workspace::PluginServerRuntime,
     "schema:PluginSource" => crate::workspace::PluginSource,
     "schema:PluginWorker" => crate::workspace::PluginWorker,
 }

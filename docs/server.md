@@ -868,7 +868,8 @@ handlers raise.
 
 **Reloads.** `PluginHost::reload` lists the installed plugins, takes those
 in effect (`active_plugins`), runs `setup` for each with a server half
-(built-in: `setup` on the built-in host; installed: its own process, reused
+(native built-in: its definitions from this server, no host call; other
+built-in: `setup` on the built-in host; installed: its own process, reused
 while version, folder and entry match), refuses a plugin as a whole when its
 harness clashes or its registrations need a permission its manifest does not
 ask for (`agents:extend`, `tasks:write`, `worker:execute` with a `worker`
