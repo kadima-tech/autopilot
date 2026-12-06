@@ -143,6 +143,7 @@ pub mod workstream_grant;
 pub mod workstream_prepare;
 pub mod seed;
 pub mod workstream_lifecycle;
+pub mod workstream_transcript;
 pub mod workstream_messages;
 pub mod workstream_turns;
 pub mod workstream_verify;

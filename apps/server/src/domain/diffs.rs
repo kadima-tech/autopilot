@@ -157,6 +157,30 @@ async fn read_change_request_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow) -
     }
 }
 
+/// What a change request changed, read from its forge: the request's own
+/// diff when it has a number (so it answers after the branch is gone, as a
+/// merged one's is) and the forge can read one, else the head branch compared
+/// with the base. Nodes that look at a change (review, technical debt) and the
+/// lifecycle's changed paths read it here.
+pub async fn forge_change_diff(host: &PluginHost, provider: &Provider, remote_url: &str, number: Option<i64>, base: &str, head: &str) -> Result<Value, String> {
+    let Provider::Forge(forge) = provider else { return Err("the local mirror has no forge to compare branches on".into()) };
+    let compared = match number {
+        Some(number) => match host.forge_call(&forge.id, "changeRequestDiff", json!([remote_url, number])).await {
+            Err(error) if error.message == "It has no changeRequestDiff" => host.forge_call(&forge.id, "compare", json!([remote_url, base, head])).await,
+            other => other,
+        },
+        None => host.forge_call(&forge.id, "compare", json!([remote_url, base, head])).await,
+    };
+    compared.map_err(|error| error.message)
+}
+
+/// `readChangeDiff`: [`forge_change_diff`] on the forge the remote belongs to; the base defaults to `main`.
+pub async fn read_change_diff(host: &PluginHost, remote_url: &str, number: Option<i64>, base: Option<&str>, head: Option<&str>) -> Result<Value, String> {
+    let provider = host.provider_for_remote(Some(remote_url), None);
+    let base = base.map(str::trim).filter(|base| !base.is_empty()).unwrap_or("main");
+    forge_change_diff(host, &provider, remote_url, number, base, head.map(str::trim).unwrap_or_default()).await
+}
+
 /// `forgeDiff`: a forge workspace's changes, from the forge's comparison. An
 /// empty comparison (the branch was merged) or a failed one (the forge
 /// deleted the branch) falls back to the linked change request's own diff.

@@ -27,6 +27,20 @@ fn optional(input: &Value, name: &str) -> Option<String> {
 }
 
 /// Store the turn as `queued`; refuses one that names another project's workstream or ticket.
+/// Queue a node turn (`NodeTurnRequest` without its harness) on the harness
+/// chosen for its node; the answer is the turn's id.
+pub async fn enqueue_on_harness(db: &PgPool, mut turn: Value, harness: crate::domain::task_worker::NodeTurnHarness) -> Result<String, String> {
+    turn["adapter"] = Value::String(harness.adapter);
+    if let Some(model) = harness.model {
+        turn["model"] = Value::String(model);
+    }
+    if let Some(profile_id) = harness.profile_id {
+        turn["profileId"] = Value::String(profile_id);
+    }
+    let queued = enqueue_node_turn(db, &turn).await?;
+    Ok(queued["id"].as_str().unwrap_or_default().to_string())
+}
+
 pub async fn enqueue_node_turn(db: &PgPool, input: &Value) -> Result<Value, String> {
     static AGENT: OnceLock<Regex> = OnceLock::new();
     let agent_pattern = AGENT.get_or_init(|| Regex::new(r"^[a-z0-9.-]+/[a-z0-9.-]+$").expect("valid pattern"));

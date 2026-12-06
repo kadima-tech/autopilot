@@ -18,8 +18,7 @@
 use anyhow::Result;
 use autopilot_contracts::discovery::{ticket_is_bug, user_constraints, DISCOVERY_ITEM_MAX};
 use autopilot_contracts::js;
-use autopilot_contracts::project_workflow::{project_workflow, ProjectWorkflowNode};
-use autopilot_contracts::workflow_events::node_agent_ref;
+use autopilot_contracts::project_workflow::ProjectWorkflowNode;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
@@ -27,7 +26,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use super::discovery_assess::{assess_discovery, finding, DiscoveryOutcome, DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS};
-use super::native::{NativeBinding, NativePlugin, WorkflowCall};
+use super::native::{project_node, NativeBinding, NativePlugin, WorkflowCall};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::workflow_dispatch::{deliver_workflow_event, Delivered, WorkflowEvent};
 
@@ -331,12 +330,6 @@ pub fn needs_human(headline: &str) -> DiscoveryOutcome {
 }
 
 /// The project's discovery node: the first node whose container is discovery's.
-async fn discovery_node(db: &PgPool, project_id: &str) -> Result<Option<ProjectWorkflowNode>> {
-    let configuration: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
-    let view = project_workflow(&configuration.flatten().map(|stored| crate::db::stored_json(&stored)).unwrap_or(Value::Null));
-    Ok(view.workflow.nodes.into_iter().find(|node| node_agent_ref(node) == Some(DISCOVERY_AGENT)))
-}
-
 async fn emit(reach: &Reach<'_>, project_id: &str, kind: &str, node_id: Option<String>, task_id: &str, mut body: Value) -> Result<Delivered> {
     body["taskId"] = json!(task_id);
     body["fromDiscovery"] = json!(true);
@@ -349,7 +342,7 @@ fn judgement(verdict: &str, headline: &str, repo_id: Option<&str>, delivery: &De
 
 /// `emitOutcome`: record the outcome on the ticket and emit the next event from the discovery node.
 async fn emit_outcome(reach: &Reach<'_>, project_id: &str, task_id: &str, outcome: &DiscoveryOutcome, bug: bool, payload: &Value, constraints: &[String]) -> Result<Value> {
-    let node_id = discovery_node(reach.db, project_id).await?.map(|node| node.id);
+    let node_id = project_node(reach.db, project_id, DISCOVERY_AGENT).await?.map(|node| node.id);
     let record = stored_record(outcome, bug, constraints, &js::now_iso());
     sqlx::query("update project_tasks set discovery = $2::jsonb, updated_at = now() where id = $1").bind(task_id).bind(&record).execute(reach.db).await?;
     if let (Some(brief), "ready") = (&outcome.brief, outcome.verdict) {
@@ -431,7 +424,7 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
     let task_id = payload.get("taskId").and_then(Value::as_str).map(js::trim).unwrap_or_default().to_string();
     let target = match delivered_to {
         Some(node) => Some(node),
-        None => discovery_node(reach.db, project_id).await?,
+        None => project_node(reach.db, project_id, DISCOVERY_AGENT).await?,
     };
     let node_id = target.as_ref().map(|node| node.id.clone());
     let refuse = |headline: String| {
@@ -454,22 +447,15 @@ async fn handle_ticket_ready(reach: &Reach<'_>, project_id: &str, payload: &Valu
         Err(error) => return refuse(error).await,
     };
     let title = js::truncate(&format!("Discovery: {}", snapshot["package"]["title"].as_str().unwrap_or_default()), 200);
-    let mut turn = json!({
+    let turn = json!({
         "agent": DISCOVERY_AGENT,
         "projectId": project_id,
         "projectTaskId": task_id,
-        "adapter": harness.adapter,
         "title": title,
         "objective": objective_for(&task_id, &snapshot, payload),
         "instructions": [DISCOVERY_INSTRUCTIONS],
     });
-    if let Some(model) = harness.model {
-        turn["model"] = json!(model);
-    }
-    if let Some(profile_id) = harness.profile_id {
-        turn["profileId"] = json!(profile_id);
-    }
-    crate::domain::node_turns::enqueue_node_turn(reach.db, &turn).await.map_err(anyhow::Error::msg)?;
+    crate::domain::node_turns::enqueue_on_harness(reach.db, turn, harness).await.map_err(anyhow::Error::msg)?;
     Ok(json!({ "pending": true, "headline": PENDING }))
 }
 
