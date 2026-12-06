@@ -139,6 +139,18 @@ The recordings also change when something a route reports changes elsewhere,
 such as a new built-in tool, plugin or default layout tab; re-record the same
 way.
 
+### Live transcripts
+
+A scenario that needs workers, runs and turns (a full run, a workstream
+chat, the stream) is compared as a transcript: the steps it took and the
+rows and frames each left. The TypeScript side's transcript is recorded in
+`tests/fixtures/parity/live/<name>.json` (`support::parity::typescript_transcript`)
+and each Rust side is compared with it step by step (`compare_transcripts`);
+the TypeScript run is not repeated. `PARITY_RECORD=typescript` with
+`PARITY_RECORD_GROUPS=live/<name>` records it again from TypeScript, and
+`PARITY_RECORD=rust` writes the first Rust side's transcript after a
+deliberate change.
+
 State that lives only in the TypeScript API's memory is published for the
 server rather than worked out twice. The plugin runtime writes what the
 plugins in effect provide to `plugin_runtime` after every reload
@@ -1630,10 +1642,10 @@ older build's chat tables, is refused at start ("The database", above). It is fo
 `AUTOPILOT_LEGACY=off cargo nextest run -p autopilot-server` runs the
 suite this way. Checks of the TypeScript side itself (a command sent
 straight to it, its stream listener, its restart, its git endpoint) are
-skipped there (`support::typescript_runs`). Because the switches are all
-`rust`, a test that compares a TypeScript-hub run with a Rust one compares
-two Rust runs in this mode: it shows the server stands alone, not that it
-matches what TypeScript did.
+skipped there (`support::typescript_runs`). A test that compares a
+scenario run with the TypeScript side against the Rust side reads the
+TypeScript run from its recording ("Live transcripts", below), so in this
+mode too the server is held to what TypeScript did.
 
 ## Status
 

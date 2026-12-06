@@ -109,6 +109,10 @@ fn spawn_server(cwd: &Path, data_dir: &Path, database_url: &str, envs: &[(&str, 
         .env("AUTOPILOT_BROKER_SECRET_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
         .env_remove("AUTOPILOT_BROKER_SECRET_KEY_FILE")
         .env_remove("AUTOPILOT_API_TOKEN_FILE")
+        // The URLs agents are given are this server's own (masked as
+        // `<server>`), never the developer's own control plane.
+        .env_remove("AUTOPILOT_API_URL")
+        .env_remove("AUTOPILOT_REMOTE_URL")
         .env_remove("AUTOPILOT_LEGACY_API_URL")
         .envs(envs.iter().copied())
         .stdin(Stdio::null())

@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, rows_json};
+use support::parity::{command, compare_transcripts, rows_json, typescript_transcript};
 use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
 use support::{start_with, Database, Side};
 
@@ -182,19 +182,9 @@ async fn a_worker_sees_the_same_hub_whichever_side_holds_its_socket() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = transcript("typescript").await;
+    let typescript = typescript_transcript("runs-worker-hub", || transcript("typescript")).await;
     let rust = transcript("rust").await;
-    for (expected, actual) in typescript.iter().zip(&rust) {
-        assert_eq!(
-            expected,
-            actual,
-            "step {} differs\n typescript: {}\n rust:       {}",
-            expected["step"],
-            serde_json::to_string_pretty(expected).unwrap(),
-            serde_json::to_string_pretty(actual).unwrap()
-        );
-    }
-    assert_eq!(typescript.len(), rust.len());
+    compare_transcripts("runs-worker-hub", &typescript, &[("rust", rust)]);
 }
 
 /// Where the full run's repository lives as far as the control plane knows: a
@@ -341,25 +331,13 @@ async fn a_full_run_is_the_same_whichever_side_runs_its_lifecycle() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let typescript = typescript_transcript("runs-full-run", || full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
     let mut sides = vec![("rust hub, TypeScript grant", full_run_transcript(&[("AUTOPILOT_WORKER_HUB", "rust")]).await)];
     for stream in ["typescript", "rust"] {
         let envs = [("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", stream)];
         sides.push((if stream == "rust" { "all rust" } else { "rust lifecycle" }, full_run_transcript(&envs).await));
     }
-    for (name, steps) in &sides {
-        for (expected, actual) in typescript.iter().zip(steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
-    }
+    compare_transcripts("runs-full-run", &typescript, &sides);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -591,19 +569,9 @@ async fn dispatch_is_the_same_whichever_side_decides_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = dispatch_transcript("typescript").await;
+    let typescript = typescript_transcript("runs-dispatch", || dispatch_transcript("typescript")).await;
     let rust = dispatch_transcript("rust").await;
-    for (expected, actual) in typescript.iter().zip(&rust) {
-        assert_eq!(
-            expected,
-            actual,
-            "step {} differs\n typescript: {}\n rust:       {}",
-            expected["step"],
-            serde_json::to_string_pretty(expected).unwrap(),
-            serde_json::to_string_pretty(actual).unwrap()
-        );
-    }
-    assert_eq!(typescript.len(), rust.len());
+    compare_transcripts("runs-dispatch", &typescript, &[("rust", rust)]);
 }
 
 const NODE_AGENT: &str = "autopilot.discovery/agent";
@@ -688,22 +656,10 @@ async fn a_node_turn_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await;
+    let typescript = typescript_transcript("runs-node-turn", || node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "rust")])).await;
     let sides = [
         ("all typescript", node_turn_transcript(&[]).await),
         ("all rust", node_turn_transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await),
     ];
-    for (name, steps) in &sides {
-        for (expected, actual) in typescript.iter().zip(steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript hub: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
-    }
+    compare_transcripts("runs-node-turn", &typescript, &sides);
 }

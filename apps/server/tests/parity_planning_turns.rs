@@ -17,7 +17,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, normalize, rows_json};
+use support::parity::{command, compare_transcripts, normalize, rows_json, typescript_transcript};
 use support::worker::{admit, wait_for, Worker, KEY, RUNTIME};
 use support::{start_with, Database, Side};
 
@@ -178,22 +178,10 @@ async fn a_pm_turn_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let typescript = typescript_transcript("planning-turns", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
     let sides = [
         ("rust hub, TypeScript turns", transcript(&[("AUTOPILOT_WORKER_HUB", "rust")]).await),
         ("rust turns", transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust")]).await),
     ];
-    for (name, steps) in &sides {
-        for (expected, actual) in typescript.iter().zip(steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
-    }
+    compare_transcripts("planning-turns", &typescript, &sides);
 }

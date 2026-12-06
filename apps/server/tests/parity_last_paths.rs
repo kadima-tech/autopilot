@@ -13,7 +13,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, normalize, rows_json};
+use support::parity::{command, compare_transcripts, normalize, rows_json, typescript_transcript};
 use support::worker::{admit, fence, mask, wait_for, with, Worker, SETTLE};
 use support::{start_with, Database, Side};
 
@@ -45,22 +45,6 @@ impl Transcript {
         let received: Vec<Value> = worker.received.drain(..).map(|frame| self.clean(&frame)).collect();
         let step = json!({ "step": name, "answer": self.clean(&answer), "received": received, "rows": self.clean(&rows) });
         self.steps.push(step);
-    }
-}
-
-fn compare(typescript: &[Value], sides: &[(&str, Vec<Value>)]) {
-    for (name, steps) in sides {
-        for (expected, actual) in typescript.iter().zip(steps) {
-            assert_eq!(
-                expected,
-                actual,
-                "{name}: step {} differs\n typescript: {}\n {name}: {}",
-                expected["step"],
-                serde_json::to_string_pretty(expected).unwrap(),
-                serde_json::to_string_pretty(actual).unwrap()
-            );
-        }
-        assert_eq!(typescript.len(), steps.len(), "{name}");
     }
 }
 
@@ -245,9 +229,9 @@ async fn a_workstream_chat_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = workstream_chat(&[("AUTOPILOT_WORKER_HUB", "typescript")]).await;
+    let typescript = typescript_transcript("workstream-chat", || workstream_chat(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
     let all_rust = workstream_chat(ALL_RUST).await;
-    compare(&typescript, &[("all rust", all_rust)]);
+    compare_transcripts("workstream-chat", &typescript, &[("all rust", all_rust)]);
 }
 
 const DISCOVERY_AGENT: &str = "autopilot.discovery/agent";
@@ -333,9 +317,9 @@ async fn a_blocked_discovery_asks_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = discovery_requests(&[]).await;
+    let typescript = typescript_transcript("discovery-requests", || discovery_requests(&[])).await;
     let all_rust = discovery_requests(ALL_RUST).await;
-    compare(&typescript, &[("all rust", all_rust)]);
+    compare_transcripts("discovery-requests", &typescript, &[("all rust", all_rust)]);
 }
 
 async fn project_rows(db: &PgPool) -> Value {
