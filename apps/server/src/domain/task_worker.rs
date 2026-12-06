@@ -1,6 +1,6 @@
-//! One ticket's worker harness/account/model choice as the board shows it.
-//! Port of `apps/plugin-host/src/domain/task-worker.ts`: the board's view and what a
-//! run start routes to (`storedTaskWorker`, `taskWorkerRequest`).
+//! One ticket's worker harness/account/model choice as the board shows it,
+//! what a run start routes to (`storedTaskWorker`, `taskWorkerRequest`), and
+//! the harness a workflow step's agent turn is queued on.
 
 use autopilot_contracts::harnesses::harness_definition;
 use autopilot_contracts::js;
@@ -104,14 +104,14 @@ fn worker_choice_problem(adapter: &str, model: Option<&str>, profile_id: Option<
     check_worker_choice(adapter, model, profile_id, policy, fleet).err()
 }
 
-/// The harness a workflow step's agent turn is queued on (`nodeTurnHarness`).
+/// The harness a workflow step's agent turn is queued on.
 pub struct NodeTurnHarness {
     pub adapter: String,
     pub model: Option<String>,
     pub profile_id: Option<String>,
 }
 
-/// `nodeTurnHarness`: the step's own choice from the workflow screen, else the
+/// The step's own choice from the workflow screen, else the
 /// project worker default, checked as a ticket's worker choice is. A harness
 /// that cannot run is the sentence the step reports (`step` names it, such as
 /// "Discovery"), never a quiet switch to another harness.

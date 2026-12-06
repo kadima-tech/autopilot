@@ -6,7 +6,7 @@
   "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
   "source": { "kind": "builtin" },
   "permissions": [],
-  "server": { "entry": "server.ts", "api": 1 },
+  "server": { "runtime": "native", "api": 1 },
   "contributes": [
     {
       "id": "agent",

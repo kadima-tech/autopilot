@@ -804,8 +804,8 @@ leaves for the questions waiting on it (`live/agent-threads`).
 The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
 tech debt and CI nodes are plugins. A built-in plugin's server half is either
 TypeScript the built-in Node host runs or native Rust compiled into this
-server (`"runtime": "native"`: the harness plugins, the CI responder, discovery
-and technical debt so far, in `src/plugins`); an installed plugin's is JavaScript in
+server (`"runtime": "native"`: the harness plugins, the CI responder, discovery,
+technical debt and review so far, in `src/plugins`); an installed plugin's is JavaScript in
 its own process. The host is this server (`src/plugin_host`): it starts the plugin
 processes, decides which plugins are in effect, calls them and publishes
 what they provide.
@@ -1045,7 +1045,7 @@ then for each delivery
    installed plugin's in its own process. The host keeps each plugin's
    `(container, event)` bindings from its `setup`.
 
-A Node plugin handler that emits an event (review's verdict, say) asks this server (`workflow.deliver`, `setWorkflowDelivery` in
+A Node plugin handler that emits an event asks this server (`workflow.deliver`, `setWorkflowDelivery` in
 `workflow-dispatch.ts`), so nested events reach the built-in handlers too.
 `discovery_gate` decides whether a ticket starts with discovery.
 
