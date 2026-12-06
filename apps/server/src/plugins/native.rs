@@ -145,7 +145,7 @@ impl NativeStorage<'_> {
     }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin];
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {

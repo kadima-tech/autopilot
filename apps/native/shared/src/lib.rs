@@ -105,6 +105,8 @@ pub mod routing;
 pub mod routing_canvas;
 /// Runtime identity and approval: the contracts' implementation.
 pub use autopilot_contracts::runtime_identity;
+/// The design canvas's document model and element vocabulary: the contracts' own, which the server applies.
+pub use autopilot_contracts::{canvas, canvas_design};
 pub mod stages;
 pub mod stream;
 pub mod surface;

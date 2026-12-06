@@ -471,9 +471,9 @@
       "AccountKind": {
         "type": "string",
         "enum": [
-          "local",
           "vault",
-          "broker"
+          "broker",
+          "local"
         ],
         "x-generated": "typescript"
       },
@@ -2149,8 +2149,7 @@
           "frames",
           "pending",
           "updatedAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasFrame": {
         "type": "object",
@@ -2254,8 +2253,7 @@
           "image",
           "design",
           "author"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasOp": {
         "anyOf": [
@@ -3043,8 +3041,7 @@
               "node"
             ]
           }
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasRoom": {
         "type": "object",
@@ -3092,6 +3089,10 @@
               "user",
               "agent"
             ]
+          },
+          "stamp": {
+            "type": "string",
+            "description": "How the Canvas view labels the room, on reads only - \"App\", or the direction's letter among its feature's alternatives."
           }
         },
         "required": [
@@ -3103,8 +3104,7 @@
           "current",
           "merged",
           "author"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "CanvasTicket": {
         "type": "object",
@@ -3176,8 +3176,7 @@
           "approved",
           "conversationId"
         ],
-        "description": "A ticket as the Canvas view lists it.",
-        "x-generated": "typescript"
+        "description": "A ticket as the Canvas view lists it."
       },
       "CanvasVersion": {
         "type": "object",
@@ -3218,8 +3217,7 @@
           "at",
           "rooms",
           "frames"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "ChangeRequestReadiness": {
         "type": "string",
@@ -3397,8 +3395,8 @@
             "type": "string",
             "enum": [
               "user",
-              "agent",
-              "system"
+              "system",
+              "agent"
             ]
           },
           "kind": {
@@ -3668,9 +3666,9 @@
           "session": {
             "type": "string",
             "enum": [
-              "none",
               "harness-resume",
-              "transcript-replay"
+              "transcript-replay",
+              "none"
             ]
           },
           "output": {
@@ -4394,8 +4392,8 @@
       "ComputerRole": {
         "type": "string",
         "enum": [
-          "app",
-          "worker"
+          "worker",
+          "app"
         ],
         "description": "What a computer does for this install.",
         "x-generated": "typescript"
@@ -5158,8 +5156,8 @@
       "DesignArtifactFormat": {
         "type": "string",
         "enum": [
-          "html",
           "image",
+          "html",
           "markdown"
         ],
         "x-generated": "typescript"
@@ -5384,8 +5382,8 @@
         "type": "string",
         "enum": [
           "user",
-          "agent",
-          "system"
+          "system",
+          "agent"
         ],
         "x-generated": "typescript"
       },
@@ -5800,8 +5798,8 @@
             "type": "string",
             "enum": [
               "runtime",
-              "screen",
               "commit",
+              "screen",
               "component",
               "token",
               "convention",
@@ -6058,10 +6056,10 @@
       "DesignHarnessNeed": {
         "type": "string",
         "enum": [
-          "html",
           "image",
           "text",
-          "files"
+          "files",
+          "html"
         ],
         "x-generated": "typescript"
       },
@@ -6147,8 +6145,7 @@
         "required": [
           "type"
         ],
-        "additionalProperties": {},
-        "x-generated": "typescript"
+        "additionalProperties": {}
       },
       "DesignPackModeOffering": {
         "type": "object",
@@ -6935,8 +6932,8 @@
           "stage": {
             "type": "string",
             "enum": [
-              "select",
               "explore",
+              "select",
               "prototype"
             ]
           },
@@ -7240,8 +7237,7 @@
           "radius",
           "minTarget",
           "contrast"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "DesignVersionView": {
         "type": "object",
@@ -9147,8 +9143,8 @@
             "enum": [
               "number",
               "boolean",
-              "select",
-              "text"
+              "text",
+              "select"
             ]
           },
           "options": {
@@ -9606,8 +9602,8 @@
           "actorKind": {
             "type": "string",
             "enum": [
-              "user",
-              "pm"
+              "pm",
+              "user"
             ]
           },
           "actorName": {
@@ -9647,8 +9643,8 @@
             "type": "string",
             "enum": [
               "check",
-              "brief",
               "user",
+              "brief",
               "run",
               "pr",
               "ticket"
@@ -10186,8 +10182,8 @@
                   "runtime": {
                     "type": "string",
                     "enum": [
-                      "node",
-                      "native"
+                      "native",
+                      "node"
                     ],
                     "description": "Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only."
                   }
@@ -10358,9 +10354,9 @@
       "InvestigationTargetKind": {
         "type": "string",
         "enum": [
-          "app",
           "system",
           "computer",
+          "app",
           "control_plane",
           "login"
         ],
@@ -10910,8 +10906,8 @@
           "kind": {
             "type": "string",
             "enum": [
-              "user",
               "pm",
+              "user",
               "worker",
               "system"
             ]
@@ -12827,8 +12823,7 @@
           "ops",
           "baseRevision",
           "createdAt"
-        ],
-        "x-generated": "typescript"
+        ]
       },
       "PlanningAction": {
         "type": "object",
@@ -13635,8 +13630,8 @@
             "enum": [
               "breakout",
               "canvas",
-              "agent",
               "pm",
+              "agent",
               "mcp"
             ]
           }
@@ -15375,9 +15370,9 @@
               {
                 "type": "string",
                 "enum": [
-                  "options",
                   "split",
-                  "proceed"
+                  "proceed",
+                  "options"
                 ]
               },
               {
@@ -15682,40 +15677,6 @@
           "id": {
             "type": "string"
           },
-          "title": {
-            "type": "string"
-          },
-          "progress": {
-            "type": "object",
-            "properties": {
-              "total": {
-                "type": "number"
-              },
-              "done": {
-                "type": "number"
-              },
-              "running": {
-                "type": "number"
-              },
-              "needsAction": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "total",
-              "done",
-              "running",
-              "needsAction"
-            ]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "design",
-              "feature"
-            ],
-            "description": "Feature (ordinary work) or design (the optional design loop)."
-          },
           "worker": {
             "allOf": [
               {
@@ -15734,6 +15695,17 @@
               "in_review",
               "planned"
             ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "design",
+              "feature"
+            ],
+            "description": "Feature (ordinary work) or design (the optional design loop)."
           },
           "projectId": {
             "type": "string"
@@ -15982,6 +15954,29 @@
             ],
             "description": "Aggregate progress of the sub-tasks; the board status stays manual."
           },
+          "progress": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "number"
+              },
+              "done": {
+                "type": "number"
+              },
+              "running": {
+                "type": "number"
+              },
+              "needsAction": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "total",
+              "done",
+              "running",
+              "needsAction"
+            ]
+          },
           "designSpecSummary": {
             "anyOf": [
               {
@@ -15998,11 +15993,10 @@
           "createdAt",
           "design",
           "id",
-          "title",
-          "progress",
-          "kind",
           "worker",
           "status",
+          "title",
+          "kind",
           "projectId",
           "sortOrder",
           "needsDesign",
@@ -16027,6 +16021,7 @@
           "updatedAt",
           "workstreams",
           "stats",
+          "progress",
           "designSpecSummary"
         ],
         "description": "What a board card renders. The objective and the pinned spec body are often kilobytes (imported tickets carry whole descriptions), and a planner can hold thousands of tasks — so they are fetched with the task itself, when one is opened, not with every card.",
@@ -17503,8 +17498,8 @@
             "type": "string",
             "enum": [
               "merged",
-              "split",
               "revised",
+              "split",
               "dropped"
             ]
           },
@@ -17796,9 +17791,9 @@
                 "type": "string",
                 "enum": [
                   "number",
+                  "text",
                   "textarea",
-                  "checkbox",
-                  "text"
+                  "checkbox"
                 ]
               },
               "placeholder": {
@@ -18193,9 +18188,9 @@
         "type": "string",
         "enum": [
           "input",
-          "target",
           "condition",
-          "selector"
+          "selector",
+          "target"
         ],
         "x-generated": "typescript"
       },
@@ -21185,8 +21180,7 @@
           "approved",
           "pickedAt"
         ],
-        "description": "What is kept beside a ticket's isolated canvas.",
-        "x-generated": "typescript"
+        "description": "What is kept beside a ticket's isolated canvas."
       },
       "ToolApprovalRuleSource": {
         "type": "string",
@@ -22626,8 +22620,7 @@
           "author",
           "at"
         ],
-        "description": "What a version list entry carries; the frames are read one version at a time.",
-        "x-generated": "typescript"
+        "description": "What a version list entry carries; the frames are read one version at a time."
       },
       "VoiceMessage": {
         "type": "object",
@@ -22793,7 +22786,6 @@
         "enum": [
           "error",
           "approval",
-          "image",
           "planning.focus",
           "planning.action",
           "planning.memory",
@@ -22804,6 +22796,7 @@
           "file.changed",
           "git.commit",
           "test.result",
+          "image",
           "change",
           "planning.refinement",
           "planning.breakout",
@@ -25493,7 +25486,7 @@
     },
     {
       "name": "Design and canvas",
-      "description": "Design reviews, and the design canvas the user and the design agent edit\ntogether. The canvas routes belong to the built-in `autopilot.canvas`\nplugin (`plugins/canvas/routes.ts`): while it is turned off every one of\nthem answers 404. How the canvas works is in `plugins/canvas/README.md`.\n",
+      "description": "Design reviews, and the design canvas the user and the design agent edit\ntogether. The canvas routes belong to the built-in `autopilot.canvas`\nplugin (`apps/server/src/routes/canvas.rs`): while it is turned off every one of\nthem answers 404. How the canvas works is in `plugins/canvas/README.md`.\n",
       "x-area": "design"
     },
     {
@@ -30076,8 +30069,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30136,8 +30129,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30250,8 +30243,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30347,8 +30340,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30443,8 +30436,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30626,8 +30619,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30716,8 +30709,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30825,8 +30818,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -30952,8 +30945,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31060,8 +31053,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31150,8 +31143,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []
@@ -31265,8 +31258,8 @@
         "tags": [
           "Design and canvas"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/canvas/routes.ts",
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/canvas.rs",
         "security": [
           {
             "operatorToken": []

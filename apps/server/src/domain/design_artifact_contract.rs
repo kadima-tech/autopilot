@@ -1,5 +1,4 @@
-//! The output contract appended to a design turn's objective. Port of
-//! `apps/plugin-host/src/domain/design-artifact-contract.ts`.
+//! The output contract appended to a design turn's objective.
 
 use autopilot_contracts::design_review::DesignStage;
 use autopilot_contracts::js;
@@ -89,4 +88,51 @@ pub fn design_output_contract(stage: DesignStage, format: &str) -> String {
     rules.push("- Do not write grounding or currentState: the platform attaches them from the grounding pack.".into());
     rules.push("Only when you need the reviewer's decision before you can produce this stage, write the questions object the platform rules describe instead of this artifact.".into());
     rules.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use autopilot_contracts::design_review::DesignArtifact;
+    use autopilot_contracts::schema::Contract;
+
+    #[test]
+    fn every_stage_template_is_itself_a_valid_artifact_so_the_example_cannot_drift_from_the_schema() {
+        let runs = [
+            (DesignStage::Brief, "annotated-spec"),
+            (DesignStage::Critique, "annotated-spec"),
+            (DesignStage::Directions, "html-prototype"),
+            (DesignStage::Spec, "annotated-spec"),
+            (DesignStage::Spec, "html-prototype"),
+        ];
+        for (stage, mode) in runs {
+            let template = design_artifact_template(stage, expected_artifact_format(stage, mode));
+            if let Err(error) = DesignArtifact::schema().parse(&template) {
+                panic!("{}/{mode}: {:?}", stage.as_str(), error.issues);
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_html_prototype_spec_is_html() {
+        assert_eq!(expected_artifact_format(DesignStage::Spec, "html-prototype"), "html");
+        assert_eq!(expected_artifact_format(DesignStage::Spec, "annotated-spec"), "markdown");
+        assert_eq!(expected_artifact_format(DesignStage::Directions, "html-prototype"), "markdown");
+    }
+
+    #[test]
+    fn the_directions_contract_shows_every_field_the_platform_checks() {
+        let contract = design_output_contract(DesignStage::Directions, "markdown");
+        for key in ["tradeoffs", "bestFor", "impact", "options", "html", "annotations", r#""kind": "directions""#, r#""format": "markdown""#] {
+            assert!(contract.contains(key), "missing {key}");
+        }
+        assert!(contract.contains("never an object keyed by section"));
+    }
+
+    #[test]
+    fn an_html_spec_contract_requires_annotations_and_a_markdown_brief_does_not() {
+        assert!(design_artifact_template(DesignStage::Spec, "html")["annotations"].as_array().is_some_and(|notes| !notes.is_empty()));
+        assert!(design_artifact_template(DesignStage::Brief, "markdown").get("annotations").is_none());
+        assert!(design_output_contract(DesignStage::Spec, "html").contains("annotations is a non-empty list"));
+    }
 }

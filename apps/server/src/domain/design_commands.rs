@@ -1,10 +1,6 @@
 //! The design commands: `design.ticket.start`, `design.review.start`,
 //! `design.stage.run`, `design.prototype.run`, `design.message.send`,
-//! `design.design.pick` and `design.gate.decide`. Port of
-//! `startDesignTicket`, `startDesignReview`, `sendDesignMessage`,
-//! `pickDesignOption` and `runDesignPrototype` in
-//! `apps/plugin-host/src/domain/design-review.ts` and of their cases in
-//! `CommandService.execute`.
+//! `design.design.pick` and `design.gate.decide`.
 
 use std::path::Path;
 

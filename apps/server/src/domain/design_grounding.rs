@@ -630,6 +630,28 @@ fn chrome_capture() -> Option<Capture> {
 }
 
 /// One screen to screenshot.
+/// One screen of the project's product, rendered by its playbook's capture
+/// command (`playbookRenderer`), for an agent to rebuild from. The error is a
+/// sentence the agent can act on.
+pub async fn render_screen(hub: &WorkerHub, project_id: &str, screen: &str) -> Result<Vec<u8>, String> {
+    let db = hub.db();
+    let failed = |error: anyhow::Error| format!("{error:#}");
+    let configuration: Option<Value> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await.map_err(|error| failed(error.into()))?.flatten();
+    let playbook = crate::domain::project_playbook::project_playbook(&configuration.map(|value| crate::db::stored_json(&value)).unwrap_or(Value::Null));
+    let Some(command) = playbook.get("capture") else {
+        return Err("This project's playbook has no screenshot command, so its screens cannot be rendered. Ask the user to add one (autopilot playbook set capture), or work from screenshots they attach.".into());
+    };
+    let repo: Option<(String, Option<String>)> = sqlx::query_as("select id, source_path from repos where project_id = $1 order by sort_order asc, created_at asc limit 1")
+        .bind(project_id)
+        .fetch_optional(db)
+        .await
+        .map_err(|error| failed(error.into()))?;
+    let (repo_id, source) = repo.unwrap_or_default();
+    let (capture, missing) = playbook_capture(hub, project_id, &repo_id, source.as_deref(), command).await.map_err(failed)?;
+    let Some(capture) = capture else { return Err(missing.unwrap_or_else(|| "The project's screenshot command cannot run here.".into())) };
+    capture.checked_png(hub, &Shot { url: screen, clicks: &[] }).await
+}
+
 struct Shot<'a> {
     url: &'a str,
     clicks: &'a [String],
@@ -646,6 +668,15 @@ impl Capture {
             }
             Capture::BaseCheckout { repo_id, remote_url, base_branch, command } => base_checkout_capture(hub, repo_id, remote_url, base_branch, command, shot.url).await,
             Capture::Chrome(chrome) => chrome_screenshot(chrome, shot.url, shot.clicks).await.map_err(|err| format!("{err:#}")),
+        }
+    }
+
+    /// The screen's PNG, refused when it holds no usable picture.
+    async fn checked_png(&self, hub: &WorkerHub, shot: &Shot<'_>) -> Result<Vec<u8>, String> {
+        let png = self.capture(hub, shot).await?;
+        match crate::domain::png_evidence::png_problem(&png) {
+            Some(problem) => Err(problem.to_string()),
+            None => Ok(png),
         }
     }
 }
@@ -999,10 +1030,7 @@ async fn collect(hub: &WorkerHub, project_id: &str, context: &Value) -> anyhow::
                     continue;
                 }
                 let url = runtime_url.as_deref().map_or_else(|| screen.route.clone(), |base| screen_url(base, &screen.route));
-                let shot = capture.capture(hub, &Shot { url: &url, clicks: &screen.clicks }).await.and_then(|bytes| match crate::domain::png_evidence::png_problem(&bytes) {
-                    Some(problem) => Err(problem.to_string()),
-                    None => Ok(bytes),
-                });
+                let shot = capture.checked_png(hub, &Shot { url: &url, clicks: &screen.clicks }).await;
                 match shot {
                     Ok(bytes) => {
                         let id = insert_grounding_attachment(db, &format!("{}-{short}.png", slug(&screen.name)), &bytes).await?;

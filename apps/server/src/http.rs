@@ -54,6 +54,11 @@ pub fn route_not_found(request: &Request) -> Response {
     json_response(StatusCode::NOT_FOUND, &json!({ "message": message, "error": "Not Found", "statusCode": 404 }))
 }
 
+/// What a built-in plugin's route answers while the plugin is turned off.
+pub fn plugin_turned_off() -> Response {
+    error(StatusCode::NOT_FOUND, "The plugin that serves this is turned off.")
+}
+
 /// A route's failure: a status and the message the caller sees.
 #[derive(Debug)]
 pub struct ApiError {
