@@ -2,7 +2,7 @@
 //! the wrong repository of its project asks to move the work. Port of
 //! `projectRepos`, `repoSwitchOffered`, `repoSwitchPrompt` (the run brief),
 //! `checkRepoSwitch`, `repoSwitchAccepted`, `repoSwitchOf`, `repoSwitchMessage`
-//! and `repoSwitchObjective` in `apps/plugin-host/src/domain/repo-switch.ts`; the
+//! and `repoSwitchObjective` in `apps/api/src/domain/repo-switch.ts`; the
 //! switch is applied when the run ends (`run_completion.rs`).
 
 use autopilot_contracts::js;

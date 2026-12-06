@@ -1,5 +1,5 @@
 //! Tracker sync: one project's connections on request, and every enabled
-//! connection on a timer. Port of `apps/plugin-host/src/domain/integration-sync.ts`
+//! connection on a timer. Port of `apps/api/src/domain/integration-sync.ts`
 //! and the poll in `apps/api/src/server.ts`.
 //!
 //! A pass is tracker code (`syncProject`, `syncAll`), called through the

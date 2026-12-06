@@ -1,5 +1,5 @@
 //! What an intent-only chat (PM, breakout, Head of Product) stores for one
-//! streamed worker event. Port of `apps/plugin-host/src/domain/chat/agent-stream.ts`.
+//! streamed worker event. Port of `apps/api/src/domain/chat/agent-stream.ts`.
 
 use std::sync::LazyLock;
 

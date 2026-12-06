@@ -1,7 +1,7 @@
 //! An agent's retained access to an external environment: revoking a grant,
 //! storing its issued credential, completing a setup step, and the agent's
 //! access tools (propose an identity, read through a grant, ask for one write
-//! and use it). Port of `apps/plugin-host/src/domain/access-grants.ts`. Finishing
+//! and use it). Port of `apps/api/src/domain/access-grants.ts`. Finishing
 //! setup closes the run's "Verify setup" approvals, appending
 //! `approval.resolved` with the workstream's projection. Deciding an access
 //! approval (`precheckAccessApproval`, `resolveAccessApproval`) is here too,

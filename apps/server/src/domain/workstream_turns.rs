@@ -1,7 +1,7 @@
 //! A workstream run's events and completion. Port of
 //! `WorkstreamTurnSource.onEvent` and of `onComplete` up to
 //! `CommandService.completeRun`
-//! (`apps/plugin-host/src/domain/chat/sources/workstream.ts`).
+//! (`apps/api/src/domain/chat/sources/workstream.ts`).
 //!
 //! Events are appended here (`store::append_workstream`) with the turn
 //! source's bookkeeping: the run's fetched base, the project MCP report, the

@@ -1069,6 +1069,7 @@
           "branch",
           "startedAt"
         ],
+        "description": "The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`).",
         "x-generated": "typescript"
       },
       "AttentionItem": {
@@ -4338,6 +4339,7 @@
         "required": [
           "ok"
         ],
+        "description": "What a command the Rust server ran answered (`POST /api/commands`).",
         "x-generated": "typescript"
       },
       "ComposerSpec": {
@@ -10250,33 +10252,6 @@
           "manifest",
           "enabled",
           "builtin"
-        ],
-        "x-generated": "typescript"
-      },
-      "IntegrationSyncSummary": {
-        "type": "object",
-        "properties": {
-          "integrationId": {
-            "type": "string"
-          },
-          "projectId": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "integrationId",
-          "projectId",
-          "provider",
-          "errors"
         ],
         "x-generated": "typescript"
       },
@@ -21701,6 +21676,34 @@
         ],
         "x-generated": "typescript"
       },
+      "TrackerSyncSummary": {
+        "type": "object",
+        "properties": {
+          "integrationId": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "integrationId",
+          "projectId",
+          "provider",
+          "errors"
+        ],
+        "description": "What one tracker connection did in a sync pass. Each tracker adds its own counters.",
+        "x-generated": "typescript"
+      },
       "UsageHarnessRow": {
         "type": "object",
         "properties": {
@@ -23731,7 +23734,7 @@
           "previousRun",
           "attentions"
         ],
-        "description": "A workstream's state as the platform recorded it, built from its projection (the workstream view and its projected columns). It is what a run is briefed with and what `autopilot status` returns, so an agent reads the same state the header and the sidebar show.",
+        "description": "A workstream's state as the platform recorded it, built by the Rust server from its projection (`apps/server/src/domain/workstream_brief.rs`). It is what a run is briefed with and what `autopilot status` returns, so an agent reads the same state the header and the sidebar show.",
         "x-generated": "typescript"
       },
       "WorkstreamStats": {
@@ -36369,7 +36372,7 @@
                           "type": "array",
                           "description": "What each connection that synced did.",
                           "items": {
-                            "$ref": "#/components/schemas/IntegrationSyncSummary"
+                            "$ref": "#/components/schemas/TrackerSyncSummary"
                           }
                         },
                         "errors": {

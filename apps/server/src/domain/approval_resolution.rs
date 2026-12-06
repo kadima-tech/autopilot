@@ -1,6 +1,6 @@
 //! `approval.resolve`. Port of `resolveApproval`, `answerDiscoveryAccess`,
 //! `approvalProjectId`, `setProjectAutoApprove` and
-//! `releasePendingToolApprovals` in `apps/plugin-host/src/domain/commands.ts`; the
+//! `releasePendingToolApprovals` in `apps/api/src/domain/commands.ts`; the
 //! investigation, access and discovery halves are in their own modules
 //! (`investigations::resolve_approval`,
 //! `access_grants::resolve_access_approval`,

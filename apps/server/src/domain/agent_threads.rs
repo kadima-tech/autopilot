@@ -1,7 +1,7 @@
 //! What a transcript reads of agent threads (`withThreads`, `view`,
 //! `workstreamThreads`), and what a PM turn this server finished does with
 //! them (`markRead`, `unread`, `answerFromTurn`): port of
-//! `apps/plugin-host/src/domain/agent-threads.ts`; also asking (the PM's `ask` tool)
+//! `apps/api/src/domain/agent-threads.ts`; also asking (the PM's `ask` tool)
 //! and a worker's answer, heard when its run ends (`listen_for_run_ends`).
 
 use std::collections::{HashMap, HashSet};

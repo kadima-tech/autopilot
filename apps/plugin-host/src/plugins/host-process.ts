@@ -21,7 +21,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { connectPg } from "../db";
 import { notifyBranchCiFailed } from "../domain/ci-observation";
 import { setCiResponderCommands } from "../domain/ci-responder";
-import type { CommandResult } from "../domain/commands";
+import type { CommandResult } from "../domain/ci-responder";
 import { setNodeTurnHandlers } from "../domain/chat/node-turns";
 import { publishIntegrationViews } from "../domain/project-integrations";
 import { setForges, type RepoProvider } from "../domain/providers";

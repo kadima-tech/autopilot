@@ -4,14 +4,12 @@ import {
   projectTaskDelivery,
   type ProjectIntegrationView,
 } from "@autopilot/contracts";
-import { CommandService } from "./commands";
 import {
   advanceProjectTaskForDelivery,
   deliveryClosingPhrase,
   ticketForProjectTask,
   withDeliveryTicket,
 } from "./delivery";
-import { EventStore } from "./store";
 import { openMemoryDb } from "../db/testing";
 import { startBuiltinPlugins } from "../plugins/testing";
 import { trackerLabels } from "./trackers";
@@ -180,39 +178,6 @@ test("a local card stays on the platform until a tracker adopts it", () => {
   assert.equal(delivery.source, "platform");
   assert.equal(delivery.provider, "github");
   assert.match(delivery.reason ?? "", /No ticket is linked yet/);
-});
-
-test("a finished workstream never marks its ticket done by itself", async (t) => {
-  const db = await openMemoryDb();
-  t.after(() => db.close());
-  await db.rows(`insert into projects (id, name, slug) values ('p1','One','one')`);
-  await db.rows(
-    `insert into project_tasks (id, project_id, title, status, sort_order)
-     values ('task_1','p1','Ship it','in_progress',0)`,
-  );
-  await db.rows(
-    `insert into workstreams
-       (id, project_id, project_task_id, title, objective, status, branch, base_branch)
-     values ('ws_1','p1','task_1','Ship it','Ship it','running','agent/ship-it','main')`,
-  );
-  await db.rows(
-    `insert into tasks (id, workstream_id, title, objective, risk, status, requires_approval)
-     values ('work_1','ws_1','Ship it','Ship it','low','running',false)`,
-  );
-  await db.rows(
-    `insert into runs (id, task_id, workstream_id, attempt, status, adapter, model)
-     values ('run_1','work_1','ws_1',1,'running','scripted','scripted/deterministic')`,
-  );
-  const commands = new CommandService(db, new EventStore(db), {} as any, {} as any);
-
-  await commands.completeRun("run_1", "completed", "Done, but not merged.", undefined);
-
-  const task = await db.one<Record<string, any>>(`select * from project_tasks where id = 'task_1'`);
-  assert.equal(
-    task?.status,
-    "in_progress",
-    "a completed run proves the branch exists, not that the change was delivered",
-  );
 });
 
 test("delivery status only advances from a real review or merge", async (t) => {

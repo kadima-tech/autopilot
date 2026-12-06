@@ -1,6 +1,6 @@
 //! The board's start. Port of `autoStartProjectTaskNow`, `startProjectTask`,
 //! `recordProjectTaskStart` and `capacityRefusal` of `CommandService` in
-//! `apps/plugin-host/src/domain/commands.ts`.
+//! `apps/api/src/domain/commands.ts`.
 //!
 //! A feature ticket is offered to the project's workflow first
 //! (`ticket.ready`, then `discovery_gate`); then the design and discovery

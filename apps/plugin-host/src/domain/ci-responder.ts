@@ -40,7 +40,6 @@ import {
   type ProjectWorkflowNode,
 } from "@autopilot/contracts";
 import type { Db } from "../db";
-import type { CommandResult } from "./commands";
 import { parseRepoSlug, providerForRemote, type CiCheck, type CiRunDetail, type CiScope } from "./providers";
 import { deliverWorkflowEvent } from "./workflow-dispatch";
 import { registerWorkflowHandler } from "./workflow-hooks";
@@ -617,6 +616,13 @@ export class CiResponder {
     if (decision.action === "report") this.ports.log(`${target.repositoryName}: the default branch is red with no commit; no engineer was started`);
     return watch;
   }
+}
+
+/** What a command the Rust server ran answered (`POST /api/commands`). */
+export interface CommandResult {
+  ok: boolean;
+  result?: Record<string, unknown>;
+  error?: string;
 }
 
 export interface DispatchCommands {

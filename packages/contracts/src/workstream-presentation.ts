@@ -8,7 +8,7 @@
  * by `fixtures/presentation.json`.
  */
 
-import { changeRequestReadiness, type ChangeRequestStatus } from "./index";
+import { changeRequestReadiness, type ChangeRequestReadiness, type ChangeRequestStatus, type PushRefusalKind } from "./index";
 
 export const WORKSTREAM_STATES = [
   "archived",
@@ -162,4 +162,30 @@ export function workstreamPresentation(input: PresentationInput): WorkstreamPres
     needsAction: workstreamNeedsAction(input),
     stopped: !input.archived && (input.latestRunStatus === "failed" || input.latestRunStatus === "stalled"),
   };
+}
+
+/**
+ * A workstream's state as the platform recorded it, built by the Rust server
+ * from its projection (`apps/server/src/domain/workstream_brief.rs`). It is what a
+ * run is briefed with and what `autopilot status` returns, so an agent reads
+ * the same state the header and the sidebar show.
+ */
+export interface WorkstreamStateBrief {
+  workstreamId: string;
+  title: string;
+  branch: string;
+  baseBranch: string;
+  status: string;
+  /** The last event folded into this state. */
+  version: number;
+  presentation: WorkstreamPresentation;
+  /** The newest commit known to be on the forge. */
+  headSha: string | null;
+  /** Commits only one computer holds, and why the forge refused them when it did. */
+  unpushed: { computer: string; sha: string; refused: PushRefusalKind | null; fix: string | null } | null;
+  changeRequest: { url: string; number: number; state: string; readiness: ChangeRequestReadiness } | null;
+  ci: CiObservation | null;
+  /** How the run before this one ended; null on a first run. */
+  previousRun: { id: string; status: "completed" | "failed" | "cancelled"; error: string | null } | null;
+  attentions: Array<{ kind: string; severity: string; title: string }>;
 }

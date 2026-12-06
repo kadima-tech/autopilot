@@ -1,6 +1,6 @@
 //! Initiatives: the PM's living account of one outcome above its tickets, and
 //! a person's edits to it (`initiative.edit`). Port of the read model and
-//! `applyInitiativeOperation` in `apps/plugin-host/src/domain/initiatives.ts`, which
+//! `applyInitiativeOperation` in `apps/api/src/domain/initiatives.ts`, which
 //! keeps its copy for the PM's tool and the planning context.
 //!
 //! A phase or an item is checked off only with evidence verified against the

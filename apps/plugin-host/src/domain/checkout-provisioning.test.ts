@@ -1,41 +1,15 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { SEALED_BOX_ALGORITHM, type LeaseGitForgeWorkspace, type LeaseGitMirror } from "@autopilot/contracts";
 import { openMemoryDb } from "../db/testing";
 import {
-  CHECKOUT_PROVISIONER_SETTING,
   CheckoutLeases,
   LocalCheckoutProvisioner,
-  registerCheckoutProvisioner,
-  type CheckoutProvisioner,
   type CheckoutRequest,
   type VerifyRuntime,
 } from "./checkout-provisioning";
-import { CommandService } from "./commands";
-import { setForges, type RepoProvider } from "./providers";
-import { EventStore } from "./store";
 
 const TIP = "a".repeat(40);
-
-/** A real runtime key, so the forge credential can be sealed to it. */
-function runtimeKey(): string {
-  const spki = generateKeyPairSync("x25519").publicKey.export({ type: "spki", format: "der" });
-  return `x25519:${spki.subarray(spki.length - 32).toString("base64url")}`;
-}
-
-/** A forge with a git credential for `forge.example`, until the test ends. */
-function fakeForge(t: { after(fn: () => unknown): void }) {
-  setForges([
-    {
-      id: "fake-forge",
-      label: "Fake forge",
-      remoteHostsContaining: ["forge.example"],
-      gitEnv: async () => ({ FAKE_FORGE_TOKEN: "tok-123" }),
-    } as unknown as RepoProvider,
-  ]);
-  t.after(() => setForges([]));
-}
 
 function runtime(id: string, overrides: Partial<VerifyRuntime> = {}): VerifyRuntime {
   return { runtimeId: id, name: `Computer ${id}`, transport: "git", forgeWorkspace: true, checkoutOnDemand: true, publicKey: "x25519:key", ...overrides };
@@ -177,138 +151,4 @@ test("each refusal is named: no credential, an older worker, unpushed commits el
   assert.equal(sharedOnly.ok, false);
   if (!sharedOnly.ok) assert.equal(sharedOnly.state, "no_checkout");
   assert.equal(await held(db, "rt_b"), 0, "no refusal leaves a lease behind");
-});
-
-/** A workstream on the forge whose last run was on rt_a, and a hub with rt_b online. */
-async function verifyFixture(t: { after(fn: () => unknown): void }, runtimes: VerifyRuntime[], answer: (input: any) => any) {
-  const db = await openMemoryDb();
-  t.after(() => db.close());
-  await db.exec(`
-    insert into projects (id, name, slug, configuration) values ('p1','P','p','{"playbook":{"test":"pnpm test"}}');
-    insert into repos (id, project_id, name, mirror_path, remote_url) values ('repo1','p1','app','/m','https://forge.example/acme/app.git');
-    insert into workstreams (id, project_id, repo_id, title, branch, workspace_mode, head_sha, status)
-      values ('ws1','p1','repo1','W','agent/w','forge','${TIP}','ready_for_review');
-    insert into tasks (id, workstream_id, title) values ('t1','ws1','T');
-    insert into runtimes (id, name, token) values ('rt_a','Laptop','x'), ('rt_b','Mac mini','x');
-    insert into runs (id, task_id, workstream_id, adapter, runtime_id, status) values ('r1','t1','ws1','claude','rt_a','completed');
-  `);
-  const asked: any[] = [];
-  const leases = new CheckoutLeases(db);
-  const commands = new CommandService(db, new EventStore(db), { homePath: (id: string) => `/data/${id}/home` } as any, {} as any);
-  commands.attachHub({
-    cancelRun() {},
-    installSandbox: async () => ({ ok: true, detail: "" }),
-    refreshModels: async () => ({ ok: true, detail: "" }),
-    installHarness: async () => ({ ok: true, detail: "" }),
-    pushVault: async () => {},
-    releaseWorkspaces: () => undefined,
-    wake: () => undefined,
-    checkoutLeases: leases,
-    verifyRuntimes: async () => runtimes,
-    execInWorkspace: async (input: any) => {
-      asked.push(input);
-      return answer(input);
-    },
-  } as any);
-  return { db, commands, asked, leases };
-}
-
-test("the setting chooses the provisioner, so another kind of runtime needs no change at the Verify call site", async (t) => {
-  const planned: CheckoutRequest[] = [];
-  const microvm: CheckoutProvisioner = {
-    kind: "microvm",
-    async plan(req) {
-      planned.push(req);
-      return { ok: true, runtimeId: "vm_1", runtimeName: "MicroVM 1", workspace: "/vm/checkout", release: async () => undefined };
-    },
-  };
-  const unregister = registerCheckoutProvisioner("microvm", () => microvm);
-  const previous = process.env[CHECKOUT_PROVISIONER_SETTING];
-  process.env[CHECKOUT_PROVISIONER_SETTING] = "microvm";
-  t.after(() => {
-    unregister();
-    if (previous === undefined) delete process.env[CHECKOUT_PROVISIONER_SETTING];
-    else process.env[CHECKOUT_PROVISIONER_SETTING] = previous;
-  });
-  const { commands, asked } = await verifyFixture(t, [], () => ({ ok: true, detail: "Finished successfully.", output: "ok", checkout: "existing" }));
-  const result = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(planned[0]?.recordedHead, TIP);
-  assert.equal(asked[0].runtimeId, "vm_1");
-  assert.equal(asked[0].workspace, "/vm/checkout");
-  assert.equal((result as any).result.runtimeName, "MicroVM 1");
-
-  process.env[CHECKOUT_PROVISIONER_SETTING] = "nowhere";
-  const unknown = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal(unknown.ok, false);
-  assert.equal((unknown as any).result.state, "error");
-  assert.match(String(unknown.error), /names "nowhere"/);
-});
-
-test("a step sent to a computer that never ran the work names it, reports progress, and ends its lease", async (t) => {
-  const progress: string[] = [];
-  let dbRef: Db | null = null;
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
-  const { db, commands, asked } = await verifyFixture(t, [runtime("rt_b", { name: "Mac mini", publicKey: runtimeKey() })], async (input) => {
-    input.onProgress("Fetching agent/w: 40%");
-    await settle();
-    progress.push(JSON.stringify(await activity(dbRef!, "ws1")));
-    input.onProgress(`Prepared agent/w at ${TIP.slice(0, 7)}`);
-    await settle();
-    progress.push(JSON.stringify(await activity(dbRef!, "ws1")));
-    assert.equal(await held(dbRef!, "rt_b"), 1, "the lease is held while the step runs");
-    return { ok: true, detail: "Finished successfully.", output: "12 passing", checkout: "prepared" };
-  });
-  dbRef = db;
-  fakeForge(t);
-  const result = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(asked[0].runtimeId, "rt_b");
-  assert.equal(asked[0].checkout.expectedHead, TIP);
-  assert.equal(asked[0].workspace, undefined);
-  assert.ok(asked[0].checkout.git.forge.access, "the forge credential is sealed into the checkout lease");
-  assert.doesNotMatch(JSON.stringify(asked[0].checkout), /tok-123/, "never in the clear");
-  assert.deepEqual((result as any).result.state, "prepared");
-  assert.equal((result as any).result.runtimeName, "Mac mini");
-  assert.match(progress[0]!, /"state":"preparing".*Fetching agent\/w: 40%/);
-  assert.match(progress[1]!, /"state":"running"/);
-  assert.equal(await held(db, "rt_b"), 0, "the lease ended with the step");
-  assert.equal(await activity(db, "ws1"), null, "and the activity with it");
-});
-
-test("a stale checkout, a busy workstream and a second request come back as their own states", async (t) => {
-  fakeForge(t);
-  let reply: any = { ok: false, detail: "agent/w on the forge is at bbbbbbb, but Autopilot recorded aaaaaaa", checkout: "stale" };
-  let release: (() => void) | null = null;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  let hold = false;
-  const { db, commands } = await verifyFixture(t, [runtime("rt_b", { publicKey: runtimeKey() })], async () => {
-    if (hold) await gate;
-    return reply;
-  });
-  const stale = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal(stale.ok, false);
-  assert.equal((stale as any).result.state, "stale");
-  assert.equal((stale as any).result.runtimeName, "Computer rt_b");
-
-  reply = { ok: false, detail: "A run on this computer is working in this workstream's checkout", checkout: "busy" };
-  const busy = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal((busy as any).result.state, "skipped");
-
-  // A second request while one runs is skipped, not queued behind it.
-  hold = true;
-  reply = { ok: true, detail: "Finished successfully.", checkout: "prepared" };
-  const first = commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  const second = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal((second as any).result.state, "skipped");
-  release!();
-  assert.equal((await first).ok, true);
-
-  // While an agent works on it, nothing runs.
-  hold = false;
-  await db.exec(`update runs set status = 'running' where id = 'r1'`);
-  const working = await commands.execute({ type: "workstream.verify", payload: { workstreamId: "ws1", action: "test" } } as any);
-  assert.equal((working as any).result.state, "skipped");
-  assert.match(String(working.error), /agent is working/);
 });

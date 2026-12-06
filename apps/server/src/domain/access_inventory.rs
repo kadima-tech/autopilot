@@ -1,7 +1,7 @@
 //! Settings › External access: every environment grant across projects, with
 //! the identity request waiting on the user and the writes approved through
 //! it. Port of `listAccessInventory` and `projectAccessInventory` (for the run
-//! context snapshot) in `apps/plugin-host/src/domain/access-inventory.ts`.
+//! context snapshot) in `apps/api/src/domain/access-inventory.ts`.
 
 use std::collections::HashMap;
 

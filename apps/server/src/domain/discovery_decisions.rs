@@ -3,7 +3,7 @@
 //! accept the risk) and `projectTask.chooseDiscoveryOption` (one of the
 //! approaches, or their own), and the Project Lead acting on a split
 //! (`work.state_changed`). Port of `decideDiscovery` and
-//! `chooseDiscoveryOption` in `apps/plugin-host/src/domain/discovery.ts` and of
+//! `chooseDiscoveryOption` in `apps/api/src/domain/discovery.ts` and of
 //! `decideProjectTaskDiscovery`, `chooseProjectTaskDiscoveryOption` and
 //! `answerDiscoveryChoice` of `CommandService`, which keep them for their
 //! TypeScript callers.

@@ -1,5 +1,5 @@
 //! A run that stopped because its harness account hit a usage limit. Port of
-//! `apps/plugin-host/src/domain/usage-limit.ts` and of `decideRunPause`,
+//! `apps/api/src/domain/usage-limit.ts` and of `decideRunPause`,
 //! `pauseOutcome` and `autoContinueEnabled` (`run-pause.ts`), for the run
 //! completion this server finishes (`run_completion.rs`). The TypeScript copy
 //! stays for its own completion path and the pause sweep.

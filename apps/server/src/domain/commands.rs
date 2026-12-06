@@ -1,6 +1,6 @@
 //! Commands: the writes clients send to `POST /api/commands`. Port of the
 //! matching cases of `CommandService.execute` in
-//! `apps/plugin-host/src/domain/commands.ts`; `board_start::run_command` decides
+//! `apps/api/src/domain/commands.ts`; `board_start::run_command` decides
 //! which module runs each type.
 //!
 //! Payloads are parsed by `autopilot_contracts::commands::parse_command`,

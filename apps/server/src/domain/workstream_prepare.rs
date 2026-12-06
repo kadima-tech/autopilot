@@ -1,7 +1,7 @@
 //! Preparing a `mirror` workstream's repository before its first run is
 //! leased, with the Rust run lifecycle. Port of `CommandService.prepareWorkstream`,
 //! `preparePending`, `prepareWorkstreamRepository` and `cloneAdvice`
-//! (`apps/plugin-host/src/domain/commands.ts`): the mirror, a fresh base and the
+//! (`apps/api/src/domain/commands.ts`): the mirror, a fresh base and the
 //! branch ref; the checkout itself is added when a run is leased.
 //!
 //! A clone can take minutes, so it runs in the background, once per

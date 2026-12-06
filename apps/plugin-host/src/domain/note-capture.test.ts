@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openMemoryDb } from "../db/testing";
-import { CommandService } from "./commands";
 import { NoteCaptureService, routeNote, type RouteProject } from "./note-capture";
 import { getProjectNoteView } from "./project-notes";
 import { EventStore } from "./store";
@@ -20,10 +19,8 @@ async function fixture(
     );
   }
   const store = new EventStore(db);
-  const commands = new CommandService(db, store, {} as any, {} as any);
   const captures = new NoteCaptureService(db, store);
-  commands.attachNoteCapture(captures);
-  return { db, store, commands, captures, close: () => db.close() };
+  return { db, store, captures, close: () => db.close() };
 }
 
 async function waitForCapture(

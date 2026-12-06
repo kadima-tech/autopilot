@@ -9,68 +9,11 @@ import {
   type SealedBoxEnvelope,
   type VaultRotationProjectFile,
 } from "@autopilot/contracts";
-import type { ChatRef } from "@autopilot/contracts";
 import type { Db } from "../db";
-import type { ChatEngine } from "./chat/engine";
-import { pendingView } from "./chat/pending";
-import { latestTurn } from "./chat/turn-store";
 import { newId } from "./ids";
 import { getProjectNoteView } from "./project-notes";
 import type { RepoManager } from "./repo-manager";
 import type { EventStore } from "./store";
-
-/** A stored chat message as a test reads it. */
-export interface StoredChatMessage {
-  eventType: string;
-  role: "user" | "agent" | "system";
-  text: string;
-  turnId: string | null;
-  delivery: { mode: string; sentAt: string } | null;
-  author: string | null;
-  attachments: Array<{ id?: string; name?: string }> | null;
-  /** False for a streamed draft the agent replaced. */
-  final: boolean;
-}
-
-export type StoredChat = Awaited<ReturnType<typeof storedChat>>;
-
-/**
- * What a chat holds in its tables: its waiting messages, newest turn, harness
- * choice, stored messages and agent-thread lines (a workstream stores a PM's
- * question as a user message naming its thread). Chat pages are read by the
- * Rust server (`apps/server/src/domain/chat.rs`), so tests of what still runs
- * here read these instead.
- */
-export async function storedChat(db: Db, engine: ChatEngine, ref: ChatRef) {
-  const latest = await latestTurn(db, ref.surface, ref.id);
-  const rows = await db.rows<Record<string, any>>(
-    `select type, turn_id, payload from events where chat_surface = $1 and chat_id = $2 order by seq`,
-    [ref.surface, ref.id],
-  );
-  const thread = (row: Record<string, any>) => (row.type === "agent.thread" ? row.payload : row.type === "user.message" ? row.payload.agentThread : null);
-  const messages: StoredChatMessage[] = rows
-    .filter((row) => (row.type === "user.message" || row.type === "agent.message") && !thread(row))
-    .map((row) => ({
-      eventType: String(row.type),
-      role: row.type === "agent.message" ? "agent" : row.payload.origin === "system" ? "system" : "user",
-      text: String(row.payload.text ?? ""),
-      turnId: row.turn_id ?? null,
-      delivery: row.payload.delivery ?? null,
-      author: row.payload.from?.name ?? null,
-      attachments: Array.isArray(row.payload.attachments) ? row.payload.attachments : null,
-      final: row.payload.final !== false,
-    }));
-  return {
-    pending: (await engine.pending.list(ref)).map(pendingView),
-    turn: latest ? { id: String(latest.id), status: latest.status === "leased" ? "running" : String(latest.status) } : null,
-    harness: await engine.harnessChoice(ref),
-    messages,
-    threads: rows.flatMap((row) => {
-      const ref = thread(row);
-      return ref ? [{ threadId: String(ref.threadId), exchangeId: String(ref.exchangeId) }] : [];
-    }),
-  };
-}
 
 /** Enough of RepoManager to create and prepare a task; nothing touches git or the disk. */
 export function fakeRepos(root = "/tmp/autopilot-test"): RepoManager {
