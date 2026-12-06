@@ -9,7 +9,7 @@
 //! overlays (`overlays`). Design tickets are picked up from the canvas and
 //! open on an isolated canvas of their own, paired with their design
 //! sub-agent (`ticket`, rules in `tickets`). The rules and payloads are in
-//! `model`; the document lives in the plugin's server half (`plugins/canvas`).
+//! `model`; the document lives in the plugin's server half (`apps/server/src/plugins/canvas.rs`).
 
 mod agent;
 mod artboard;

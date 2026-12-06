@@ -7,6 +7,7 @@ mod app_update;
 mod attachments;
 mod broker;
 mod chat;
+mod canvas;
 mod ci_hook;
 mod client_devices;
 mod commands;
@@ -60,6 +61,7 @@ pub fn router() -> Router<AppState> {
         .merge(app_update::routes())
         .merge(attachments::routes())
         .merge(broker::routes())
+        .merge(canvas::routes())
         .merge(chat::routes())
         .merge(ci_hook::routes())
         .merge(client_devices::routes())

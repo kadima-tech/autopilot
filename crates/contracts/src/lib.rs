@@ -27,6 +27,8 @@ pub mod accounts;
 pub mod agent_threads;
 pub mod attachments;
 pub mod bug_report;
+pub mod canvas;
+pub mod canvas_design;
 pub mod change_request;
 pub mod chat;
 pub mod command_line;

@@ -1,10 +1,8 @@
-//! The pinned design a design-gated ticket's worker is handed at kick-off.
-//! Port of `buildWorkerKickoffTask`, `prepareDesignHandoff` and what they
-//! call (`resolvePinnedDesign`, the unpinned gate, the chosen option's mock,
+//! The pinned design a design-gated ticket's worker is handed at kick-off:
+//! resolving the pinned design, the unpinned gate, the chosen option's mock,
 //! materialising the artifact under `.autopilot/design` in the worktree, and
-//! the workflow check that an approved design reaches engineering) in
-//! `apps/plugin-host/src/domain/design-handoff.ts`, which keeps its copy and the
-//! change-request stamping (`withDesignReference`) for the TypeScript callers.
+//! the workflow check that an approved design reaches engineering (which the
+//! canvas's approval asks too).
 
 use std::path::{Path, PathBuf};
 
@@ -320,7 +318,7 @@ async fn resolve_pinned_design(db: &PgPool, project_task_id: &str) -> sqlx::Resu
 }
 
 /// `approvedDesignReachesEngineering`.
-fn approved_design_reaches_engineering(workflow: &ProjectWorkflow, source_node_id: Option<&str>) -> bool {
+pub fn approved_design_reaches_engineering(workflow: &ProjectWorkflow, source_node_id: Option<&str>) -> bool {
     route_workflow_event(workflow, "design.approved", source_node_id).iter().any(|delivery| match delivery.capability.as_deref() {
         Some("engineering") => true,
         Some("discovery") => route_workflow_event(workflow, "ticket.ready", Some(delivery.to_id))
@@ -513,5 +511,18 @@ mod tests {
     #[test]
     fn the_default_workflow_hands_approved_designs_to_engineering() {
         assert!(workflow_hands_approved_designs_to_engineering(autopilot_contracts::project_workflow::default_project_workflow()));
+    }
+
+    #[test]
+    fn an_approved_design_reaches_engineering_from_canvas_only_when_linked_on() {
+        let mut through_canvas = autopilot_contracts::project_workflow::default_project_workflow().clone();
+        through_canvas.nodes.retain(|node| node.id != "design");
+        let link = |from: &str, to: &str, trigger: &str| serde_json::from_value(serde_json::json!({ "from": from, "to": to, "trigger": trigger })).expect("a link");
+        through_canvas.links = vec![link("planning", "canvas", "design.requested"), link("canvas", "engineering", "design.approved")];
+        assert!(approved_design_reaches_engineering(&through_canvas, Some("canvas")));
+        assert!(workflow_hands_approved_designs_to_engineering(&through_canvas));
+        through_canvas.links.truncate(1);
+        assert!(!approved_design_reaches_engineering(&through_canvas, Some("canvas")));
+        assert!(!workflow_hands_approved_designs_to_engineering(&through_canvas));
     }
 }

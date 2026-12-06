@@ -151,7 +151,7 @@ function activate(params: { plugins?: string[]; isolatedTrackers?: Array<{ key: 
   return null;
 }
 
-/** A route the built-in plugins serve, as Fastify registered it (`/api/canvas/:projectId`). */
+/** A route the built-in plugins serve, as Fastify registered it (`/api/projects/:id/integrations/github/repositories`). */
 interface ServedRoute {
   method: string;
   url: string;

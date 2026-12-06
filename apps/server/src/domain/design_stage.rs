@@ -1,15 +1,15 @@
 //! The design stage engine: queueing a stage as a design turn, recording a
 //! turn's artifact or questions, compiling a picked design's spec, the three
-//! gates and the handoff. Port of `runDesignStage`, `decideDesignGate`,
-//! `pinApprovedSpec` and `recordDesignQuestions` in
-//! `apps/plugin-host/src/domain/design-review.ts`, with `DesignAgentService.enqueue`
-//! (`design-agent.ts`). The commands over it are `design_commands.rs`.
+//! gates and the handoff, and a design ticket's proposal approved on the
+//! canvas (`approve_design_proposal`), which pins the same way as G3. The
+//! commands over it are `design_commands.rs`.
 //!
 //! The context a queued turn's objective carries is the TypeScript
 //! `JSON.stringify`, byte for byte: stored versions keep the key order
 //! Postgres returns their artifacts in, as the TypeScript read model did.
 
 use anyhow::Result;
+use autopilot_contracts::schema::Contract;
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::design_review::{design_skill_pack, design_stage_prompt, normalize_design_count, DesignSkillPack, DesignStage, DESIGN_DEFAULT_COUNT, DESIGN_MAX_COUNT, DESIGN_MIN_COUNT};
 use autopilot_contracts::harnesses::harness_fallback_order;
@@ -1124,6 +1124,73 @@ pub async fn decide_design_gate(db: &PgPool, input: &GateDecision<'_>, actor_id:
     let view = review_value(db, input.review_id).await?;
     follow_review(db, nullable(&review, "project_task_id"), view.as_ref()).await?;
     Ok(Ok(view))
+}
+
+/// `approveDesignProposal`: approve a proposal from a design ticket's canvas as
+/// the review's spec and hand it off, the way G3 does: the spec is recorded as
+/// an approved version with its gate decision, then pinned to the feature
+/// ticket. Returns the feature ticket, or the sentence that refused it.
+pub async fn approve_design_proposal(db: &PgPool, design_task_id: &str, artifact: &Value, note: &str, actor_id: &str) -> Result<Result<String, String>> {
+    let Some(review) = row(db, "select * from design_reviews where project_task_id = $1 order by updated_at desc limit 1", design_task_id).await? else {
+        return Ok(Err("This design ticket has no design review to approve the proposal into.".into()));
+    };
+    let review_id = text(&review, "id");
+    if text(&review, "status") == "handed_off" {
+        return Ok(Err("This design ticket is already handed off to engineering.".into()));
+    }
+    if has_active_turn(db, &review_id).await? {
+        return Ok(Err("A design run for this ticket is still working in Design. Wait for it to finish, then approve again.".into()));
+    }
+    let artifact = match autopilot_contracts::design_review::DesignArtifact::schema().parse(artifact) {
+        Ok(parsed) if parsed["kind"] == "spec" => parsed,
+        Ok(_) => return Ok(Err("The proposal could not be turned into a spec: it is not a spec.".into())),
+        Err(error) => {
+            let first = error.issues.first().map_or("invalid".to_string(), |issue| issue.message.clone());
+            return Ok(Err(format!("The proposal could not be turned into a spec: {first}.")));
+        }
+    };
+    let context = normalize_design_context(review.get("context"));
+    let grounding = match ensure_design_grounding(db, &review_id, None).await? {
+        Some(grounding) => grounding,
+        None => no_pack_grounding(&text(&review, "title")),
+    };
+    let note = js::trim(note).to_string();
+    let mut tx = db.begin().await?;
+    let numbered: i32 = sqlx::query_scalar("select coalesce(max(version), 0)::int from design_versions where review_id = $1 and stage = 'spec'").bind(&review_id).fetch_one(&mut *tx).await?;
+    let version_id = new_id("dver");
+    sqlx::query(
+        "insert into design_versions
+           (id, review_id, stage, version, artifact, mode, pack_id, harness, harness_reason,
+            generator, prompt, notes, status, approved_at, approved_by)
+         values ($1,$2,'spec',$3,$4::jsonb,$5,$6,'canvas','Approved on the design ticket''s canvas.','canvas','',$7,'approved',now(),$8)",
+    )
+    .bind(&version_id)
+    .bind(&review_id)
+    .bind(numbered + 1)
+    .bind(artifact.to_string())
+    .bind(nullable(&review, "mode"))
+    .bind(nullable(&review, "pack_id"))
+    .bind(&note)
+    .bind(actor_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("insert into design_gate_decisions (id, review_id, gate, version_id, decision, direction_id, note, actor_id) values ($1,$2,'g3',$3,'approved',null,$4,$5)")
+        .bind(new_id("dgate"))
+        .bind(&review_id)
+        .bind(&version_id)
+        .bind(&note)
+        .bind(actor_id)
+        .execute(&mut *tx)
+        .await?;
+    let versions = load_versions(&mut *tx, &review_id).await?;
+    let Some(version) = versions.iter().find(|entry| entry["id"] == version_id.as_str()) else { return Ok(Err("The approved version could not be read back.".into())) };
+    let pin = Pin { review: &review, version, versions: &versions, chosen: None, note: &note, grounding: &grounding, context: &context, actor_id };
+    let task_id = match pin_approved_spec(&mut tx, &pin).await? {
+        Ok(task_id) => task_id,
+        Err(error) => return Ok(Err(error)),
+    };
+    tx.commit().await?;
+    Ok(Ok(task_id))
 }
 
 pub struct Pin<'a> {

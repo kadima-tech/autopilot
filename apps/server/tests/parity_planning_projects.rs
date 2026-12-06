@@ -97,10 +97,11 @@ async fn a_projects_planning_answers_as_recorded() {
 }
 
 /// The canvas plugin opens its agent's conversation by asking its own app for
-/// `POST …/planning/canvas`; the built-in host has no such route and sends
-/// the request on to this server with the caller's credentials.
+/// The canvas plugin's `POST /api/canvas/:projectId/agent` opens the
+/// project's canvas conversation through the same `open_canvas` as
+/// `POST …/planning/canvas`.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_canvas_plugin_opens_its_agent_through_the_server() {
+async fn the_canvas_plugin_opens_its_agent_conversation() {
     let Some(database) = Database::open().await else { return };
     let server = start(&database.data_dir(), &database.url).await;
     let db = database.pool().await;

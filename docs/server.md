@@ -805,7 +805,7 @@ The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
 tech debt and CI nodes are plugins. A built-in plugin's server half is either
 TypeScript the built-in Node host runs or native Rust compiled into this
 server (`"runtime": "native"`: the harness plugins, the CI responder, discovery,
-technical debt and review so far, in `src/plugins`); an installed plugin's is JavaScript in
+technical debt, review and the canvas so far, in `src/plugins`); an installed plugin's is JavaScript in
 its own process. The host is this server (`src/plugin_host`): it starts the plugin
 processes, decides which plugins are in effect, calls them and publishes
 what they provide.
@@ -894,9 +894,11 @@ fails every call in flight with the reason (`The plugin's process stopped
 back by a reload. A plugin that fails to start is `failed` with its error in
 `plugin_runtime`; the others are unaffected.
 
-**Routes.** A built-in plugin's HTTP routes (the GitHub plugin's OAuth,
-repository, bug report and release routes, `/api/canvas/*`, `/api/hooks/ci`)
-are Fastify handlers. The built-in host serves them on a loopback port of
+**Routes.** A native plugin's HTTP routes are this server's own (`/api/hooks/ci`
+in `src/routes/ci_hook.rs`, `/api/canvas/*` in `src/routes/canvas.rs`), each
+answering 404 while its plugin is off. The other built-in plugins' routes (the
+GitHub plugin's OAuth, repository, bug report and release routes) are Fastify
+handlers. The built-in host serves them on a loopback port of
 its own (`registerBuiltinPluginRoutes`): every built-in plugin's routes,
 registered whether the plugin is on or not and answering 404 while it is
 off. After each reload this server asks it `routes`, which answers the port
@@ -906,11 +908,9 @@ matches (`plugin_host::routes`) is checked as the server's own routes are
 (the operator token, the public paths, CORS) and forwarded there
 (`proxy::forward`), answering with `x-autopilot-served-by: plugins`; a host
 that had stopped is started again first. A request a plugin makes of its own
-app that no plugin registered (the canvas opening its agent's conversation
-with `app.inject`) is sent on to this server (`forwardToServer`, at
-`AUTOPILOT_SERVER_URL`, `Config::local_url`) with the caller's credentials,
-and checked as any request is; `tests/parity_planning_projects.rs` opens the
-canvas agent that way.
+app that no plugin registered (`app.inject`) is sent on to this server
+(`forwardToServer`, at `AUTOPILOT_SERVER_URL`, `Config::local_url`) with the
+caller's credentials, and checked as any request is.
 
 **What a plugin may reach.** An installed plugin reaches its folder, its
 storage and the requests above; a built-in plugin reaches what the built-in
@@ -1137,9 +1137,9 @@ callback's code exchange) against a stub authorization server.
 1. **Harnesses defined by an installed plugin** are passed to the built-in
    host, but the harness registry reads built-in plugins only
    (`plugins::harnesses_in_effect`).
-2. **The `runtimes` capability** (`CaptureRuntimes`) is absent in the
-   built-in host, so a canvas playbook command that runs on a
-   worker has no way to reach one.
+2. **The canvas capture tool** (`design_grounding::render_screen`) does not
+   try the calling workstream's own checkout, as `playbookScreenCapture`
+   did: the canvas agent runs in a planning conversation, which has none.
 3. `PUT /api/routing/selection` writes the project's *effective*
    configuration back, resolving the global harness defaults into the
    project's own, as the TypeScript route did. It should be fixed and

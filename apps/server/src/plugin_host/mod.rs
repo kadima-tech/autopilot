@@ -333,6 +333,11 @@ impl PluginHost {
         crate::domain::hosted_commands::Reach { db: &self.db, data_dir: &self.data_dir, host: self, hub: self.hub.get().map(Arc::as_ref) }
     }
 
+    /// The worker hub, owned, for work that outlives one call (a screen still rendering).
+    pub fn worker_hub(&self) -> Option<Arc<crate::domain::worker_hub::WorkerHub>> {
+        self.hub.get().cloned()
+    }
+
     fn core(self: &Arc<Self>) -> crate::domain::hosted_commands::Core {
         crate::domain::hosted_commands::Core {
             db: self.db.clone(),

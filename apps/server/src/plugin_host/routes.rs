@@ -1,6 +1,6 @@
-//! The built-in plugins' HTTP routes (`/api/canvas/*`, `/api/hooks/ci`, the
-//! GitHub plugin's OAuth, bug report and release routes, …), which the
-//! built-in host serves on a loopback port. It reports the port and every
+//! The built-in plugins' HTTP routes (the GitHub plugin's OAuth, bug report
+//! and release routes, …), which the built-in host serves on a loopback
+//! port. It reports the port and every
 //! route it registered (`routes`); this server forwards a request whose method
 //! and path one of them matches there, after checking the caller as it checks
 //! its own routes. Nothing here names a plugin.

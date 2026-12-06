@@ -183,6 +183,11 @@ impl Database {
             return None;
         }
         let dir = tempfile::tempdir().unwrap();
+        // The first open in a process unpacks the runtime into a staging
+        // directory named by the process id; tests opening at once race to
+        // unpack it, so they open one at a time.
+        static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = OPENING.lock().await;
         autopilot_server::pglite_runtime::repair();
         let engine = pglite::PGlite::open_multi_process(dir.path().join("pg"), pglite::MultiProcessOptions {
             extra_connections: 30,

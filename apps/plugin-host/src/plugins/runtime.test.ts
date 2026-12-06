@@ -147,18 +147,19 @@ test("a built-in plugin turned on after the server started answers on its routes
   const db = await openMemoryDb();
   const app = Fastify();
   const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {}, store: new EventStore(db), app });
-  assert.ok((await setPluginEnabled(db, "autopilot.canvas", false)).ok);
+  assert.ok((await setPluginEnabled(db, "autopilot.github", false)).ok);
   await runtime.reload();
   await app.ready();
-  const read = () => app.inject({ method: "GET", url: "/api/canvas/proj_missing" });
+  const read = () => app.inject({ method: "GET", url: "/api/integrations/github/oauth/status" });
   const off = await read();
   assert.equal(off.statusCode, 404);
   assert.equal(off.json().error, "The plugin that serves this is turned off.");
 
-  assert.ok((await setPluginEnabled(db, "autopilot.canvas", true)).ok);
+  assert.ok((await setPluginEnabled(db, "autopilot.github", true)).ok);
   await runtime.reload();
   const on = await read();
-  assert.equal(on.json().error, "Project not found", "the canvas's own route answers, not the server's bare Not Found");
+  assert.equal(on.statusCode, 200);
+  assert.equal(typeof on.json().available, "boolean", "the plugin's own route answers, not the server's bare Not Found");
   runtime.stop();
   await app.close();
   await db.close();

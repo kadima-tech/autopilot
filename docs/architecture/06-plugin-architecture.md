@@ -237,7 +237,7 @@ has its routes.
 | `plugins/gitlab` | The GitLab forge |
 | `plugins/harness-claude`, `-codex`, `-opencode`, `-antigravity`, `-grok`, `-dsh` | One harness each: its definition, the worker module that runs it, its adapter and its own helpers |
 | `plugins/harness-detect` | The coding agents that are recognised on a computer but not driven |
-| `plugins/canvas` | The design canvas (`autopilot.canvas`): one document per project in its own storage, its routes (`/api/canvas/:projectId…`), the `read` and `apply` tools the agents edit it with, and the design agent's instructions. Its client half is `apps/native/plugins/canvas`, the Canvas view, which is off the default layout and added (or swapped for Design) in Settings → Layout |
+| `plugins/canvas` | The design canvas (`autopilot.canvas`), native in the server: one document per project in its own storage (the model in `crates/contracts/src/canvas.rs`, the store and tools in `apps/server/src/plugins/canvas.rs`), its routes (`/api/canvas/:projectId…`, `apps/server/src/routes/canvas.rs`), the `read`, `apply` and `capture` tools the canvas agent works with, and the design agent's instructions. Its client half is `apps/native/plugins/canvas`, the Canvas view, which is off the default layout and added (or swapped for Design) in Settings → Layout |
 
 **Extension points so far.**
 

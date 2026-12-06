@@ -43,7 +43,7 @@ to the lead. Routing the design through the Project Lead would only relay
 it: the lead would hand `ticket.ready` to discovery anyway. That adds a
 turn that judges nothing new, and it fixes a route that the workflow should
 leave to the project. The pinned spec still reaches engineering. At
-kick-off, `approvedDesignReachesEngineering` (`design-handoff.ts`) accepts
+kick-off, `approved_design_reaches_engineering` (`apps/server/src/domain/design_handoff.rs`) accepts
 `design.approved` that goes to engineering directly, or to discovery whose
 `ticket.ready` is linked on to engineering. A discovery node with no line on
 to engineering does not count.
