@@ -22,6 +22,9 @@ use sqlx::PgPool;
 
 use crate::domain::workspace::list_plugins;
 
+pub mod ci_responder;
+pub mod native;
+
 pub struct BuiltinSource {
     pub dir: &'static str,
     pub manifest: &'static str,

@@ -19,9 +19,6 @@ import {
 } from "@autopilot/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { connectPg } from "../db";
-import { notifyBranchCiFailed } from "../domain/ci-observation";
-import { setCiResponderCommands } from "../domain/ci-responder";
-import type { CommandResult } from "../domain/ci-responder";
 import { setNodeTurnHandlers } from "../domain/chat/node-turns";
 import { publishIntegrationViews } from "../domain/project-integrations";
 import { setForges, type RepoProvider } from "../domain/providers";
@@ -80,13 +77,6 @@ function request(method: string, params: unknown): Promise<unknown> {
 }
 
 setWorkflowDelivery(async (event) => (await request("workflow.deliver", event)) as WorkflowPublishResult);
-// The CI responder opens and steers its fixes through the server's commands and board start.
-setCiResponderCommands({
-  execute: async (input, actorId) =>
-    (await request("commands.execute", { type: input.type, payload: input.payload, actorId: actorId ?? "local-user" })) as CommandResult,
-  startProjectTask: async (taskId, actorId, trigger, overrides) =>
-    (await request("tasks.start", { taskId, actorId, trigger, overrides: overrides ?? {} })) as CommandResult,
-});
 
 function manifestOf(pluginId: string) {
   const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === pluginId);
@@ -285,9 +275,6 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       if (!available) return true;
       return await available(String(params.projectId ?? "")).catch(() => false);
     }
-    case "ci.branchFailed":
-      await notifyBranchCiFailed(String(params.workstreamId ?? ""));
-      return null;
     case "tool": {
       const tool = tools.get(String(params.key ?? ""));
       if (!tool) throw new Error("This tool's plugin is not running.");

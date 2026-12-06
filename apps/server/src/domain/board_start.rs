@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use sqlx::Row;
 use tokio::sync::Mutex;
 
-use crate::domain::commands::{done, refused};
+use crate::domain::commands::refused;
 use crate::domain::discovery::discovery_from_row;
 use crate::domain::hosted_commands::{self, Reach};
 use crate::domain::project_task_start::{active_project_task_work, board_start_requires_approval, design_block};
@@ -185,16 +185,6 @@ pub async fn run_command(reach: &Reach<'_>, kind: &str, payload: Option<&Value>,
     };
     crate::domain::discovery_requests::after_command(reach.hub, kind, &result).await;
     Ok(result)
-}
-
-/// `tasks.start` from the built-in host: the CI responder starting the ticket it opened.
-pub async fn start_from_host(reach: &Reach<'_>, params: &Value) -> Result<Value> {
-    let text = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or_default();
-    let overrides = Overrides::from_value(params.get("overrides").unwrap_or(&Value::Null));
-    Ok(match start_project_task(reach, text("taskId"), text("actorId"), text("trigger"), overrides).await? {
-        Ok(result) => done(result),
-        Err(error) => refused(error),
-    })
 }
 
 /// `startProjectTask`: the ticket moves to In Progress and starts through the board's own path.

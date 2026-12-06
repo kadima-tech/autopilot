@@ -137,7 +137,7 @@ fn board_starts_here(reach: &Reach<'_>) -> bool {
 }
 
 /// The built-in container with this capability (`ENGINEERING_AGENT`, the planning container).
-fn builtin_agent(capability: &str) -> Option<&'static str> {
+pub(crate) fn builtin_agent(capability: &str) -> Option<&'static str> {
     builtin_node_containers().iter().find(|container| container.capability == capability).map(|container| container.id.as_str())
 }
 
@@ -175,7 +175,7 @@ fn opened(task_id: Option<&str>, workstream_id: Option<&str>, state: &str, messa
 }
 
 /// `engineeringDispatch.open` with `startImmediately`: the ticket, its start, and its approval released.
-async fn open_engineering(reach: &Reach<'_>, project_id: &str, repo_id: &str, title: &str, objective: &str) -> Result<Value> {
+pub(crate) async fn open_engineering(reach: &Reach<'_>, project_id: &str, repo_id: &str, title: &str, objective: &str) -> Result<Value> {
     let created = board_start::execute_command(
         reach,
         "projectTask.create",

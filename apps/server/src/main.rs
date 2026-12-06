@@ -69,6 +69,7 @@ async fn run() -> Result<()> {
     if let Err(err) = plugin_host.reload().await {
         eprintln!("[server] the plugins did not start: {err:#}");
     }
+    autopilot_server::plugins::ci_responder::poll_loop(plugin_host.clone());
     if let Some(every) = integration_sync::poll_interval(|name| std::env::var(name).ok()) {
         integration_sync::start_polling(database.pool.clone(), &plugin_host, every);
     }
