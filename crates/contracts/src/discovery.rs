@@ -675,6 +675,19 @@ pub fn normalized_violations(option: &DiscoveryOptionInput, constraints: &[Strin
         .collect()
 }
 
+/// An option as the ticket stores it, its violations quoted as the brief states them.
+pub fn discovery_option(option: &DiscoveryOptionInput, constraints: &[String]) -> DiscoveryOption {
+    DiscoveryOption {
+        title: option.title.clone(),
+        changes: option.changes.clone(),
+        manual_steps: option.manual_steps.clone(),
+        repositories: option.repositories.clone(),
+        size: option.size.as_str().to_string(),
+        risk: option.risk.clone(),
+        violates: normalized_violations(option, constraints),
+    }
+}
+
 /// The rule behind "never judge an unverified picture" (`discoveryRecordProblem`).
 pub fn discovery_record_problem(input: &DiscoveryRecordInput, constraints: &[String]) -> Option<String> {
     if input.recommendation == DiscoveryRecommendation::Blocked {
@@ -759,15 +772,7 @@ pub fn recorded_discovery(input: DiscoveryRecordInput, context: &DiscoveryRecord
         input
             .options
             .iter()
-            .map(|option| DiscoveryOption {
-                title: option.title.clone(),
-                changes: option.changes.clone(),
-                manual_steps: option.manual_steps.clone(),
-                repositories: option.repositories.clone(),
-                size: option.size.as_str().to_string(),
-                risk: option.risk.clone(),
-                violates: normalized_violations(option, &context.constraints),
-            })
+            .map(|option| discovery_option(option, &context.constraints))
             .collect()
     } else {
         Vec::new()

@@ -80,15 +80,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  plugins/discovery:
-    dependencies:
-      '@autopilot/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@autopilot/plugin-api':
-        specifier: workspace:*
-        version: link:../../packages/plugin-api
-
   plugins/github:
     dependencies:
       '@autopilot/contracts':

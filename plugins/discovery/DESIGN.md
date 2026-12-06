@@ -49,9 +49,11 @@ kick-off, `approvedDesignReachesEngineering` (`design-handoff.ts`) accepts
 to engineering does not count.
 
 A feature start delivers `ticket.ready` from the entry. When a discovery
-capability receives it, the handler queues a node turn (`host.turns`,
-prompt `role.discovery`, output `discovery.json`). The start waits. When
-the worker finishes, `onDiscoveryResult` judges the JSON (`assess.ts`):
+capability receives it, the handler queues a node turn (prompt
+`role.discovery`, output `discovery.json`). The start waits. When the worker
+finishes, the result is judged (`assess_discovery`). The server half is
+native: `apps/server/src/plugins/discovery.rs` (the handler and the snapshot)
+and `discovery_assess.rs` (the judgement).
 
 | Outcome | Record on the ticket | Event emitted, from this node |
 |---|---|---|

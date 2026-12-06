@@ -559,10 +559,12 @@ impl PluginHost {
             .map(|plugin| plugin.harnesses.clone())
             .unwrap_or_default();
         if manifest.server.as_ref().is_some_and(PluginServer::is_native) {
-            let workflow = crate::plugins::native::native_plugin(&manifest.id)
+            let native = crate::plugins::native::native_plugin(&manifest.id);
+            let workflow = native
                 .map(|plugin| plugin.workflow().into_iter().map(|binding| WorkflowBinding { agent: binding.agent, event: binding.event.to_string() }).collect())
                 .unwrap_or_default();
-            return Ok(Provided { harnesses, workflow, ..Provided::default() });
+            let turns = native.map(|plugin| plugin.turns()).unwrap_or_default();
+            return Ok(Provided { harnesses, workflow, turns, ..Provided::default() });
         }
         let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
         let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
@@ -829,6 +831,9 @@ impl PluginHost {
     pub async fn turns_result(&self, agent: &str, result: Value) -> Result<Value, CallError> {
         let owner = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).turns.iter().find(|(known, ..)| known == agent).cloned();
         let (_, plugin_id, builtin) = owner.ok_or_else(|| CallError::new(format!("No turn handler for {agent}")))?;
+        if let Some(native) = crate::plugins::native::native_plugin(&plugin_id).filter(|_| builtin) {
+            return native.turn_result(&self.reach(), &result).await.map_err(|err| CallError::new(format!("{err:#}")));
+        }
         let params = json!({ "agent": agent, "result": result });
         if builtin {
             return self.trusted_call("turns.result", params).await;

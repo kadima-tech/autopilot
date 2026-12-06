@@ -157,12 +157,14 @@ older one supports. Each of these is tested.
 default, is a module (`server.entry`) the plugin host loads. `native` is code
 compiled into the Rust server and has no entry; only a built-in plugin can be
 native (`manifest_problem` refuses one from any other source). The built-in
-plugins are moving to `native` one by one (the harness plugins and the CI
-responder so far), and the Node host leaves a native one out (`builtins.ts`).
+plugins are moving to `native` one by one (the harness plugins, the CI
+responder and discovery so far), and the Node host leaves a native one out (`builtins.ts`).
 A native plugin with handlers implements `NativePlugin`
 (`apps/server/src/plugins/native.rs`): the workflow events it subscribes to,
-which a reload puts in effect, and the handler the plugin host calls instead
-of the Node host. Its routes, timers and listeners are the server's own
+and the node containers whose finished turns it handles, which a reload puts
+in effect, and the handlers the plugin host calls instead of the Node host.
+A plugin step's turn is queued on the harness `node_turn_harness`
+(`domain/task_worker.rs`) picks for its node. Its routes, timers and listeners are the server's own
 (the CI responder's `POST /api/hooks/ci`, its backup poll and its
 branch-failure listener, in `apps/server/src/plugins/ci_responder.rs`), each
 doing nothing while the plugin is disabled.

@@ -6,7 +6,7 @@
   "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
   "source": { "kind": "builtin" },
   "permissions": [],
-  "server": { "entry": "server.ts", "api": 1 },
+  "server": { "runtime": "native", "api": 1 },
   "contributes": [
     {
       "id": "agent",

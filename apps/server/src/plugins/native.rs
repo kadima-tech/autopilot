@@ -39,9 +39,19 @@ pub trait NativePlugin: Sync {
 
     /// Handle one delivered event it subscribed to; the answer is the handler's result.
     fn workflow_event<'a>(&'a self, reach: &'a Reach<'a>, call: WorkflowCall<'a>) -> BoxFuture<'a, Result<Value>>;
+
+    /// The node containers whose finished turns it handles (`turns.handle`).
+    fn turns(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// One finished turn of a container it handles (`NodeTurnResult`); the answer is the handler's.
+    fn turn_result<'a>(&'a self, _reach: &'a Reach<'a>, _result: &'a Value) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async { Ok(Value::Null) })
+    }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin];
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {

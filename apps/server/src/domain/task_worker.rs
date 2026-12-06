@@ -12,7 +12,7 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::accounts;
 use crate::domain::harness_resolver::{
-    account_not_configured, account_required, harness_availability, resolve_workstream_override, HarnessAccounts, HarnessAvailability,
+    account_not_configured, account_required, harness_availability, resolve_workstream_harness, HarnessAccounts, HarnessAvailability,
 };
 
 /// The project's planning settings, with the schema's defaults for old projects.
@@ -82,21 +82,57 @@ pub async fn task_worker_availability(db: &PgPool) -> anyhow::Result<TaskWorkerA
     Ok(TaskWorkerAvailability { availability: harness_availability(&runtimes, &accounts), accounts })
 }
 
-/// Whether an explicit choice can run now, through the run start's resolver;
-/// the sentence naming the missing piece when it cannot.
+/// `checkWorkerChoice`: an explicit choice checked through the run start's
+/// resolver. `Ok` is the adapter and model it runs on; `Err` the sentence
+/// naming the missing piece.
+pub fn check_worker_choice(adapter: &str, model: Option<&str>, profile_id: Option<&str>, policy: &ProjectHarnessPolicy, fleet: &TaskWorkerAvailability) -> Result<(String, String), String> {
+    let resolved = resolve_workstream_harness(policy, Some(adapter), model, &fleet.availability, &[])?;
+    if resolved.adapter != "scripted" {
+        let configured = fleet.accounts.get(adapter).map(Vec::as_slice).unwrap_or_default();
+        if configured.is_empty() {
+            return Err(account_required(adapter));
+        }
+        if profile_id.is_some_and(|profile| !configured.iter().any(|id| id == profile)) {
+            return Err(account_not_configured(adapter));
+        }
+    }
+    Ok((resolved.adapter, resolved.model))
+}
+
+/// Whether an explicit choice can run now; the sentence naming the missing piece when it cannot.
 fn worker_choice_problem(adapter: &str, model: Option<&str>, profile_id: Option<&str>, policy: &ProjectHarnessPolicy, fleet: &TaskWorkerAvailability) -> Option<String> {
-    let resolved = match resolve_workstream_override(policy, adapter, model, &fleet.availability) {
-        Ok(resolved) => resolved,
-        Err(error) => return Some(error),
-    };
-    if resolved == "scripted" {
-        return None;
+    check_worker_choice(adapter, model, profile_id, policy, fleet).err()
+}
+
+/// The harness a workflow step's agent turn is queued on (`nodeTurnHarness`).
+pub struct NodeTurnHarness {
+    pub adapter: String,
+    pub model: Option<String>,
+    pub profile_id: Option<String>,
+}
+
+/// `nodeTurnHarness`: the step's own choice from the workflow screen, else the
+/// project worker default, checked as a ticket's worker choice is. A harness
+/// that cannot run is the sentence the step reports (`step` names it, such as
+/// "Discovery"), never a quiet switch to another harness.
+pub async fn node_turn_harness(db: &PgPool, project_id: &str, node: Option<&autopilot_contracts::project_workflow::ProjectWorkflowNode>, step: &str) -> anyhow::Result<Result<NodeTurnHarness, String>> {
+    use autopilot_contracts::node_harness::{node_harness_choice, node_harness_missing, NodeHarnessSource};
+    let configuration: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
+    let Some(configuration) = configuration else { return Ok(Err(format!("{step} cannot find this project."))) };
+    let configuration = configuration.map(|stored| crate::db::stored_json(&stored)).unwrap_or(Value::Null);
+    let policy = autopilot_contracts::views::project_harness_policy(&Value::Object(crate::domain::app_settings::effective_configuration(db, &configuration).await?));
+    let Some(choice) = node_harness_choice(node.and_then(|node| node.harness.as_ref()), &configuration, &policy) else { return Ok(Err(node_harness_missing(step))) };
+    let fleet = task_worker_availability(db).await?;
+    match check_worker_choice(&choice.adapter, choice.model.as_deref(), choice.profile_id.as_deref(), &policy, &fleet) {
+        Err(error) => {
+            let whose = if choice.source == NodeHarnessSource::Node { format!("{step}'s harness") } else { format!("The project worker default {step} uses") };
+            Ok(Err(format!("{whose} cannot run: {error}")))
+        }
+        Ok((adapter, model)) => {
+            let profile_id = choice.profile_id.clone().or_else(|| policy.harness_accounts.get(&choice.adapter).cloned());
+            Ok(Ok(NodeTurnHarness { adapter, model: Some(model).filter(|model| !model.is_empty()), profile_id }))
+        }
     }
-    let configured = fleet.accounts.get(adapter).map(Vec::as_slice).unwrap_or_default();
-    if configured.is_empty() {
-        return Some(account_required(adapter));
-    }
-    profile_id.filter(|profile| !configured.iter().any(|id| id == profile)).map(|_| account_not_configured(adapter))
 }
 
 /// Where a run's harness/account/model choice came from.
