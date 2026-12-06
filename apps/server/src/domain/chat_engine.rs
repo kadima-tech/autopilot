@@ -2,7 +2,7 @@
 //! workstream, and the supervisor chats' sends and stops. Port of
 //! `ChatEngine.send`, `stop`, `deliverNext`, `turnEnded`, `updatePending` (a
 //! steer), `deliverPending` and `resumePending`
-//! (`apps/plugin-host/src/domain/chat/engine.ts`) with the planning, workstream and
+//! (`apps/api/src/domain/chat/engine.ts`) with the planning, workstream and
 //! supervisor handlers (`handlers/planning.ts`, `handlers/workstream.ts`,
 //! `supervisor_turns.rs`). A design review's `send` runs here too, with the
 //! design handler's reply (`design_commands::send_from_chat`).

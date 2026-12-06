@@ -2,25 +2,19 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import Fastify from "fastify";
-import { HARNESS_DEFINITIONS, PluginManifest, setHarnessDefinitions, type PluginsInEffect, type PublishedIntegration } from "@autopilot/contracts";
-import type { AppUpdater } from "../domain/app-update";
-import { CommandService } from "../domain/commands";
-import type { RepoManager } from "../domain/repo-manager";
-import { offeredCapabilities } from "../domain/runtime-capabilities";
+import { PluginManifest, type PluginsInEffect, type PublishedIntegration } from "@autopilot/contracts";
 import { EventStore } from "../domain/store";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
-import { syncProjectIntegrations } from "../domain/integration-sync";
 import { saveProjectIntegration } from "../domain/project-integrations";
 import { pluginTool, resolveLeaseToolGrants } from "../domain/tools";
 import { trackerDriver } from "../domain/trackers";
-import { installPlugin, listPlugins, setPluginEnabled, uninstallPlugin } from "../domain/workspace";
+import { installPlugin, setPluginEnabled, uninstallPlugin } from "../domain/workspace";
 import { permissionFlag } from "./isolated";
 import { PluginRuntime } from "./runtime";
 
 const PROBE = fileURLToPath(new URL("./fixtures/probe", import.meta.url));
 const HELLO = fileURLToPath(new URL("../../../../examples/plugins/hello", import.meta.url));
-const ECHO = fileURLToPath(new URL("../../../../examples/plugins/echo-harness", import.meta.url));
 const OUTSIDE = fileURLToPath(new URL("../../package.json", import.meta.url));
 const caller = { projectId: "proj_1", role: "engineering", workstreamId: "ws_1" };
 
@@ -184,66 +178,6 @@ test("a manifest for a newer server plugin API is refused before anything is sto
   await db.close();
 });
 
-test("an installed plugin's tracker imports and refreshes cards; the plugin only lists tickets", { skip: !isolates }, async () => {
-  const { db, runtime } = await runtimeWith(PROBE);
-  const provider = "test.probe.tickets";
-  assert.equal(trackerDriver(provider)?.label, "Probe tickets");
-  assert.deepEqual((await published(db, "test.probe"))?.provides, {
-    trackers: [{ id: provider, label: "Probe tickets" }],
-  });
-  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
-  const connect = (config: unknown) =>
-    db.rows(
-      `insert into project_integrations (id, project_id, provider, name, config) values ('int_1','proj_1',$1,'Probe',$2::jsonb)
-       on conflict (id) do update set config = excluded.config`,
-      [provider, JSON.stringify(config)],
-    );
-  const cards = () =>
-    db.rows(`select title, status, external_id, external_url from project_tasks where external_source = $1 order by external_id`, [provider]);
-
-  await connect({
-    token: "secret-for-the-tracker",
-    tickets: [
-      { id: "T-1", title: "Fix checkout", status: "planned", url: "https://tracker.test/T-1" },
-      { id: "T-2", title: "Add export", status: "nonsense", url: "javascript:alert(1)" },
-      { id: "", title: "No id" },
-    ],
-  });
-  const first = await syncProjectIntegrations(db, "proj_1");
-  assert.deepEqual(first.errors, []);
-  assert.deepEqual(await cards(), [
-    { title: "Fix checkout", status: "planned", external_id: "T-1", external_url: "https://tracker.test/T-1" },
-    { title: "Add export", status: "backlog", external_id: "T-2", external_url: null },
-  ]);
-
-  await connect({ tickets: [{ id: "T-1", title: "Fix checkout totals", status: "in_progress" }] });
-  await syncProjectIntegrations(db, "proj_1");
-  const after = await cards();
-  assert.deepEqual(after[0], { title: "Fix checkout totals", status: "in_progress", external_id: "T-1", external_url: null });
-  assert.equal(after.length, 2, "a ticket the tracker stopped listing keeps its card");
-
-  // A card the user moves on the board stays put while the tracker still
-  // reports the old status, and follows the tracker once it moves there.
-  await db.rows(`update project_tasks set status = 'in_review' where external_id = 'T-1'`);
-  await syncProjectIntegrations(db, "proj_1");
-  await syncProjectIntegrations(db, "proj_1");
-  assert.equal((await cards())[0]?.status, "in_review", "a sync does not snap a moved card back");
-  await connect({ tickets: [{ id: "T-1", title: "Fix checkout totals", status: "done" }] });
-  await syncProjectIntegrations(db, "proj_1");
-  assert.equal((await cards())[0]?.status, "done");
-
-  await connect({ fail: true });
-  const failed = await syncProjectIntegrations(db, "proj_1");
-  assert.match(failed.errors[0] ?? "", /tracker is down/);
-  const status = await db.one(`select status from project_integrations where id = 'int_1'`);
-  assert.equal((typeof status.status === "string" ? JSON.parse(status.status) : status.status).state, "error");
-
-  const view = trackerDriver(provider)!.publicConfig({ token: "secret-for-the-tracker", team: "web" });
-  assert.equal(JSON.stringify(view).includes("secret-for-the-tracker"), false, "a connection's credential is not sent to the app");
-  runtime.stop();
-  await db.close();
-});
-
 test("a plugin that provides a tracker without asking for the permission does not start", { skip: !isolates }, async () => {
   const db = await openMemoryDb();
   const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {} });
@@ -254,46 +188,6 @@ test("a plugin that provides a tracker without asking for the permission does no
   assert.match(runtime.serverStatus("test.probe")?.error ?? "", /tasks:write/);
   assert.equal(trackerDriver("test.probe.tickets"), undefined);
   assert.equal(pluginTool("test.probe.count"), null, "none of its contributions are in effect");
-  runtime.stop();
-  await db.close();
-});
-
-test("an installed plugin's harness needs its worker code approved, then joins the catalog and is handed to workers", { skip: !isolates }, async (t) => {
-  const builtin = [...HARNESS_DEFINITIONS];
-  t.after(() => setHarnessDefinitions(builtin));
-  const db = await openMemoryDb();
-  let reloads = 0;
-  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {}, onReload: () => void reloads++ });
-  const commands = new CommandService(db, new EventStore(db), {} as RepoManager, {} as AppUpdater);
-  commands.attachPlugins(runtime);
-  const install = (approve?: string[]) =>
-    commands.execute({
-      type: "plugin.install",
-      idempotencyKey: `install-${approve?.join() ?? "none"}`,
-      payload: { source: { kind: "path", path: ECHO }, ...(approve ? { approve } : {}) },
-    } as Parameters<CommandService["execute"]>[0]);
-
-  const refused = await install();
-  assert.equal(refused.ok, false);
-  assert.match(String((refused as { error?: string }).error), /runs its own programs on your worker computers/);
-  assert.equal((await listPlugins(db)).some((plugin) => plugin.manifest.id === "example.echo-harness"), false);
-
-  assert.ok((await install(["worker:execute"])).ok);
-  assert.ok(reloads > 0);
-  assert.deepEqual(runtime.serverStatus("example.echo-harness"), { state: "running" });
-  const echo = HARNESS_DEFINITIONS.find((definition) => definition.id === "echo");
-  assert.equal(echo?.adapter, "echo");
-  assert.deepEqual(offeredCapabilities({ adapters: ["scripted", "echo", "mystery"] }).adapters, ["scripted", "echo"]);
-
-  const [handed] = runtime.workerPackages();
-  assert.equal(handed?.id, "example.echo-harness");
-  assert.equal(handed?.entry, "worker.mjs");
-  assert.deepEqual(handed?.files.map((file) => file.path).sort(), ["autopilot-plugin.json", "definition.mjs", "server.mjs", "worker.mjs"]);
-
-  assert.ok((await setPluginEnabled(db, "example.echo-harness", false)).ok);
-  await runtime.reload();
-  assert.deepEqual(runtime.workerPackages(), []);
-  assert.equal(HARNESS_DEFINITIONS.some((definition) => definition.id === "echo"), false);
   runtime.stop();
   await db.close();
 });

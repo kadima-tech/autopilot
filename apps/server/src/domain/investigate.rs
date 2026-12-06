@@ -1,7 +1,7 @@
 //! The agent's investigation tool: `autopilot investigate
 //! targets|request|propose|run|read|watch|output|stop|note`, and the watches
 //! a run holds open. Port of the `Investigations` class in
-//! `apps/plugin-host/src/domain/investigate.ts` and of `investigateTool` in
+//! `apps/api/src/domain/investigate.ts` and of `investigateTool` in
 //! `commands.ts`.
 //!
 //! A target is a computer, an app on one, a live system reached through an

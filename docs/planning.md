@@ -16,7 +16,7 @@ project's assigned harness account. It runs in one scratch directory per
 conversation with a per-turn capability token.
 
 A PM or breakout conversation resumes its harness session
-(`apps/plugin-host/src/domain/planning-session.ts`). Each turn records the session the
+(`apps/server/src/domain/harness_session.rs`, `planning_turns.rs`). Each turn records the session the
 harness reported on its turn row (`chat_turns.data.session`). The next turn on
 the same computer, harness and account resumes that session. It receives only
 what is new since the last turn: the new messages, results of earlier proposals,
@@ -36,7 +36,7 @@ still has it; the agent reads the file when the recent messages do not settle
 what the user means.
 
 A fresh session starts from a project brief
-(`apps/plugin-host/src/domain/planning-brief.ts`) selected by relevance rather than age:
+(`apps/server/src/domain/planning_context.rs`) selected by relevance rather than age:
 the plan and instructions; what needs a decision (pending proposals, workstreams
 that are blocked, failed or asking something, with their latest reply, and
 memory candidates); open tickets and active workstreams as a compact index; notes
@@ -109,7 +109,7 @@ a worker or changes autonomy.
 ### Initiatives
 
 An initiative is the PM's living account of one outcome above its tickets
-(`apps/plugin-host/src/domain/initiatives.ts`, tables `project_initiatives` and
+(`apps/server/src/domain/initiatives.rs`, tables `project_initiatives` and
 `project_initiative_events`). It is project-owned, so every conversation reads
 the same record: the brief and `autopilot planning context` carry it as
 `initiatives`, and the Conversation tab shows it in the **In flight** panel

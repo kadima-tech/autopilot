@@ -1,7 +1,7 @@
 //! A harness asking whether it may run a tool call, and polling the answer.
 //! Port of `requestToolApproval`, `toolApprovalStatus`, `toolApprovalRequester`
 //! and the approval half of `appendApprovalEvents` in
-//! `apps/plugin-host/src/domain/commands.ts`.
+//! `apps/api/src/domain/commands.ts`.
 //!
 //! A call covered by the project's policy, or any call in a project that
 //! auto-approves, is allowed at once; anything else becomes a pending `tool`

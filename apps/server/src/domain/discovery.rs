@@ -1,6 +1,6 @@
 //! A ticket's discovery as its views carry it, and the agent's record of it
 //! (`autopilot discovery record`). Port of `discoveryViewFromRow` in
-//! `apps/plugin-host/src/domain/discovery.ts`, of `recordDiscoveryTool`, and of the
+//! `apps/api/src/domain/discovery.ts`, of `recordDiscoveryTool`, and of the
 //! answer to a choice of approach (`discoveryChoiceAnswer`), and what a run
 //! is told about discovery when its lease is granted (`prepareDiscoveryRun`,
 //! which starts the record); the rules and wording are the contracts'. Deciding a discovery and choosing an approach

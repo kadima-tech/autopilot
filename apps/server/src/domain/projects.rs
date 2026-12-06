@@ -1,5 +1,5 @@
 //! Lookups on the project a request names, and the project writes ported
-//! from `CommandService` (`apps/plugin-host/src/domain/commands.ts`).
+//! from `CommandService` (`apps/api/src/domain/commands.ts`).
 
 use autopilot_contracts::applications::{new_application_id, project_applications, ProjectApplication, APPLICATIONS_MAX};
 use autopilot_contracts::commands::{ProjectApplicationSave, ProjectRepositoryRef};

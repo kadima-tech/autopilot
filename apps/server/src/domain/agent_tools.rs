@@ -1,7 +1,7 @@
 //! The run-scoped agent tools: what a harness calls with the bearer token
 //! minted for its lease. Port of `activeRunForToken`, `verifyRunToolAccess`
 //! and the tool bodies of `CommandService` in
-//! `apps/plugin-host/src/domain/commands.ts` (`workstreamStatusTool`,
+//! `apps/api/src/domain/commands.ts` (`workstreamStatusTool`,
 //! `switchRepoTool`, `recordPlaybookTool`, `attachImage`,
 //! `reportImageUnavailable`, `accessTool`, `recordDiscoveryTool`,
 //! `discoveryAccessStatus` and the `status` operation of `investigateTool`).

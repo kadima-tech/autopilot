@@ -1,9 +1,9 @@
 //! Integrating a workstream: the rule (`decideIntegration`,
-//! `apps/plugin-host/src/domain/integration.ts`) and `workstream.integrate` with what
+//! `apps/api/src/domain/integration.ts`) and `workstream.integrate` with what
 //! it shares with the change-request poller (`integrate`,
 //! `readSettledChange`, `reconcileMergedChange`, `recordMergedChange`,
 //! `recordIntegrated` and `publishMergedEvent` in
-//! `apps/plugin-host/src/domain/commands.ts`; `ChangeRequestSync.start` and `syncAll`
+//! `apps/api/src/domain/commands.ts`; `ChangeRequestSync.start` and `syncAll`
 //! in `change-sync.ts`). Forge code runs on the plugin host.
 
 use std::collections::HashMap;

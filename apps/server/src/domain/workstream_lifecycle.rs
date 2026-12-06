@@ -4,7 +4,7 @@
 //! `publishChangeEvent`, `recordChangeFailure`, `requestedChange`,
 //! `setArchived`, `releaseCheckouts`, `closeArchivedChange`,
 //! `recordUnpushedWork`, `retryUnpushed` and `discardUnpushed` in
-//! `apps/plugin-host/src/domain/commands.ts`, and `closeSupersededChangeRequest`
+//! `apps/api/src/domain/commands.ts`, and `closeSupersededChangeRequest`
 //! (`change-sync.ts`). Forge code runs on the plugin host.
 
 use autopilot_contracts::change_request::{change_request_number, readiness_of, ChangeRequestReadiness};

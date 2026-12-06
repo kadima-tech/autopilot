@@ -1,5 +1,5 @@
 //! A run's recovery point across a restart or a lost worker. Port of
-//! `apps/plugin-host/src/domain/run-checkpoint.ts` for the lease lifecycle
+//! `apps/api/src/domain/run-checkpoint.ts` for the lease lifecycle
 //! (`domain/lease_fence.rs`), the grant (`saveRunCheckpoint`,
 //! `recordRunRecovery`) and the event fold (`observeCheckpointEvent`); the
 //! resume action (`reopenParkedRun`) stays TypeScript with its caller.

@@ -4816,6 +4816,13 @@ export type ControlToWorker =
     }
   | { type: "error"; message: string };
 
+/** The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`). */
+export interface AppVersion {
+  sha: string;
+  branch: string;
+  startedAt: string;
+}
+
 export * from "./planning";
 
 export * from "./configuration";

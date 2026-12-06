@@ -178,7 +178,7 @@ the store and out of the transcript. That is the whole rule and the only
 place it is written. `intentActivityEntries(row)` projects both row types for
 the PM, breakout and Head of Product chats.
 
-`agentStreamRows` (`apps/plugin-host/src/domain/chat/agent-stream.ts`) decides what
+`agentStreamRows` (`apps/server/src/domain/agent_stream.rs`) decides what
 those chats store for one streamed worker event: the raw event, plus the
 `agent.progress` intent line. The Head of Product stores them as they arrive
 with the turn id; its `agent.message` is still published only at completion,

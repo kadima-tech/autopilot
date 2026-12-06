@@ -1,6 +1,6 @@
 //! The PM's capture tool: file one or many raw notes, each into the
 //! conversation's project or wherever its `#shorthand` or an explicit
-//! project points. Port of `createPmNotes` in `apps/plugin-host/src/domain/pm-notes.ts`.
+//! project points. Port of `createPmNotes` in `apps/api/src/domain/pm-notes.ts`.
 //! A retry with the same request key replays the notes it already filed.
 
 use autopilot_contracts::domain::{NoteRouteCandidate, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE};

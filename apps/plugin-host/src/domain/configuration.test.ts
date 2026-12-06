@@ -197,38 +197,3 @@ test("a configuration request cannot be made from a breakout conversation", asyn
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.error, /PM conversation/);
 });
-
-test("the command returns masked presence and records one update event", async (t) => {
-  const db = await fixture(t);
-  const { CommandService } = await import("./commands");
-  const { EventStore } = await import("./store");
-  const store = new EventStore(db);
-  const commands = new CommandService(db, store, {} as any, {} as any);
-  const created = await request(db);
-
-  const saved = await commands.execute({
-    type: "config.value.save",
-    payload: { requestId: created.request.id, value: SECRET, scope: "project" },
-  });
-  assert.equal(saved.ok, true);
-  assert.equal(JSON.stringify(saved).includes(SECRET), false);
-  assert.equal((saved.result as any).request.status, "set");
-  assert.equal((saved.result as any).request.valueScope, "project");
-
-  const page = await store.readChat({ surface: "planning", id: "pm1" });
-  const updates = page.events.filter((event) => event.type === "config.updated");
-  assert.equal(updates.length, 1);
-  assert.equal(updates[0]!.payload.requestId, created.request.id);
-  assert.equal(updates[0]!.payload.status, "set");
-  assert.equal(JSON.stringify(updates).includes(SECRET), false);
-
-  const revoked = await commands.execute({
-    type: "config.value.revoke",
-    payload: { requestId: created.request.id },
-  });
-  assert.equal(revoked.ok, true);
-  assert.equal((revoked.result as any).request.status, "revoked");
-  assert.equal(JSON.stringify(revoked).includes(SECRET), false);
-  const after = await store.readChat({ surface: "planning", id: "pm1" });
-  assert.equal(after.events.filter((event) => event.type === "config.updated").length, 2);
-});

@@ -3,20 +3,16 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
-import { projectTaskDelivery } from "@autopilot/contracts";
 import type { Db } from "../../apps/plugin-host/src/db";
-import { CommandService } from "../../apps/plugin-host/src/domain/commands";
 import {
   claimGithubTask,
   githubImageRequest,
   githubIssueBranch,
   githubStateForStatus,
-  isGithubAuthError,
   createGithubRepository,
   listGithubRepositoryOwners,
   listGithubRepositories,
@@ -27,11 +23,7 @@ import {
   withGithubIssueClosingReference,
   type GithubFetchLike,
 } from "./github";
-import { syncProjectIntegrations } from "../../apps/plugin-host/src/domain/integration-sync";
-import { RepoManager } from "../../apps/plugin-host/src/domain/repo-manager";
-import { EventStore } from "../../apps/plugin-host/src/domain/store";
 import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
-import { configureAttachmentStore, readAttachment } from "../../apps/plugin-host/src/domain/attachments";
 
 const run = promisify(execFile);
 
@@ -456,56 +448,6 @@ test("sync imports issues, skips pull requests and excluded labels", async (t) =
   );
 });
 
-test("a rejected device-flow credential becomes an explicit, durable needs-reauthorization state", async (t) => {
-  const db = await openMemoryDb();
-  await startBuiltinPlugins(db);
-  const stub = await startGithubStub({ issues: [issue()] });
-  t.after(async () => {
-    await stub.close();
-    await db.close();
-  });
-  await seedIntegration(db, stub.url, {
-    token: "gho_revoked_secret",
-    tokenSource: "oauth",
-    oauthLogin: "octocat",
-    oauthConnectedAt: "2026-01-01T00:00:00.000Z",
-  });
-
-  const result = await syncProjectIntegrations(db, "proj_1");
-  assert.equal(result.integrations.length, 0);
-  assert.match(result.errors.join(" "), /rejected the saved credential/i);
-
-  const row = await db.one<Record<string, any>>(
-    `select * from project_integrations where id = 'int_1'`,
-  );
-  assert.equal(row?.status.auth, "needs_reauth");
-  assert.equal(row?.status.state, "error");
-  assert.match(String(row?.status.authMessage), /Reconnect GitHub/);
-  assert.doesNotMatch(JSON.stringify(row?.status), /gho_revoked_secret/);
-  assert.equal(
-    row?.config.token,
-    "gho_revoked_secret",
-    "the rejected credential stays stored so the UI can explain and replace it",
-  );
-
-  const view = mapGithubIntegration(row!);
-  assert.equal(view.auth.state, "needs_reauth");
-  assert.match(view.auth.message ?? "", /Reconnect GitHub/);
-  assert.doesNotMatch(JSON.stringify(view), /gho_revoked_secret/);
-
-  const delivery = projectTaskDelivery({ externalSource: "github" }, [view], { github: "GitHub Issues" });
-  assert.equal(delivery.source, "platform");
-  assert.equal(delivery.needsReauthorization, true);
-  assert.match(delivery.reason ?? "", /needs reauthorization/i);
-  assert.doesNotMatch(JSON.stringify(delivery), /gho_revoked_secret/);
-
-  // Restart: the state comes from the row, not from process memory.
-  const restarted = mapGithubIntegration(
-    (await db.one<Record<string, any>>(`select * from project_integrations where id = 'int_1'`))!,
-  );
-  assert.equal(restarted.auth.state, "needs_reauth");
-});
-
 test("an expired OAuth token without a refresh token is never sent to GitHub", async (t) => {
   const db = await openMemoryDb();
   await startBuiltinPlugins(db);
@@ -632,57 +574,6 @@ test("an inbound issue edit is applied within one sync", async (t) => {
   assert.equal(Number(workstreams?.n ?? 0), 0, "an inbound edit must not start work");
 });
 
-test("an ignored imported ticket stays ignored and unique across a sync", async (t) => {
-  const db = await openMemoryDb();
-  await startBuiltinPlugins(db);
-  const stub = await startGithubStub({ issues: [issue()] });
-  t.after(async () => {
-    await stub.close();
-    await db.close();
-  });
-  await seedIntegration(db, stub.url);
-  await syncGithubIntegration(db, "int_1");
-
-  const imported = await db.one<Record<string, any>>(
-    `select * from project_tasks where external_id = '1'`,
-  );
-  assert.ok(imported);
-  const commands = new CommandService(db, new EventStore(db), {} as any, {} as any);
-  const hidden = await commands.execute({
-    type: "projectTask.ignore",
-    payload: { taskId: imported.id },
-  } as any);
-  assert.equal(hidden.ok, true, hidden.error);
-
-  // The same issue changes remotely. The next sync updates the row in place;
-  // it must not clear the display flag, resurrect the card as visible or
-  // import a second copy.
-  stub.state.issues[0]!.title = "Ship onboarding v3";
-  stub.state.issues[0]!.updated_at = "2026-01-04T10:00:00.000Z";
-  await syncGithubIntegration(db, "int_1");
-
-  const rows = await db.rows<Record<string, any>>(
-    `select * from project_tasks where external_id = '1'`,
-  );
-  assert.equal(rows.length, 1, "the same external issue keeps one card");
-  assert.equal(rows[0]?.title, "Ship onboarding v3");
-  assert.ok(rows[0]?.ignored_at, "a sync must not un-ignore the ticket");
-  assert.equal(rows[0]?.external_identifier, "acme/web#1");
-  const workstreams = await db.one<Record<string, any>>(`select count(*)::int as n from workstreams`);
-  assert.equal(Number(workstreams?.n ?? 0), 0, "ignoring and syncing never start work");
-
-  const restored = await commands.execute({
-    type: "projectTask.ignore",
-    payload: { taskId: imported.id, ignored: false },
-  } as any);
-  assert.equal(restored.ok, true, restored.error);
-  const after = await db.one<Record<string, any>>(
-    `select * from project_tasks where external_id = '1'`,
-  );
-  assert.equal(after?.ignored_at, null);
-  assert.equal(after?.external_identifier, "acme/web#1", "restoring keeps the external link");
-});
-
 test("a local status change closes the issue, and reopening it reopens the issue", async (t) => {
   const db = await openMemoryDb();
   await startBuiltinPlugins(db);
@@ -787,105 +678,6 @@ test("a polling pass reports when it stops at the issue cap", async (t) => {
 /* Dispatch and branch pairing wiring                                  */
 /* ------------------------------------------------------------------ */
 
-test("the project sync dispatcher runs GitHub and reports an unknown stored provider", async (t) => {
-  const db = await openMemoryDb();
-  await startBuiltinPlugins(db);
-  const stub = await startGithubStub({ issues: [issue()] });
-  t.after(async () => {
-    await stub.close();
-    await db.close();
-  });
-  await seedIntegration(db, stub.url);
-  await db.rows(
-    `insert into project_integrations (id, project_id, provider, name, config)
-     values ('int_other','proj_1','jira','Jira','{}'::jsonb)`,
-  );
-
-  const result = await syncProjectIntegrations(db, "proj_1");
-
-  assert.equal(result.integrations.length, 1);
-  assert.equal(result.integrations[0]!.provider, "github");
-  assert.ok(result.errors.some((error) => /Unsupported integration provider: jira/.test(error)));
-});
-
-test("an unsupported integration provider returns a readable error", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-provider-"));
-  const db = await openMemoryDb();
-  await startBuiltinPlugins(db);
-  t.after(async () => {
-    await db.close();
-    await rm(root, { recursive: true, force: true });
-  });
-  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
-  const commands = new CommandService(
-    db,
-    new EventStore(db),
-    new RepoManager(root),
-    {} as any,
-  );
-
-  const result = await commands.execute({
-    type: "project.integration.save",
-    payload: { projectId: "proj_1", provider: "jira", config: {} },
-  } as any);
-
-  assert.equal(result.ok, false);
-  assert.match(result.error ?? "", /Unsupported integration provider: jira/);
-  const count = await db.one<Record<string, any>>(`select count(*)::int as n from project_integrations`);
-  assert.equal(Number(count?.n ?? 0), 0, "nothing is persisted for an unknown provider");
-});
-
-test("starting a GitHub-backed planning task names the branch after the issue", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-branch-"));
-  const repoPath = path.join(root, "repo");
-  const dataDir = path.join(root, "data");
-  const db = await openMemoryDb();
-  await startBuiltinPlugins(db);
-  t.after(async () => {
-    await commands.preparationSettled();
-    await db.close();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  await git(["init", "-b", "main", repoPath], root);
-  await writeFile(path.join(repoPath, "README.md"), "# test\n");
-  await git(["add", "."], repoPath);
-  await git(["commit", "-m", "init"], repoPath);
-
-  await db.rows(`insert into projects (id, name, slug) values ('proj_1','Checkout','checkout')`);
-  await db.rows(
-    `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
-     values ('repo_1','proj_1','local',$1,$2,'main')`,
-    [path.join(root, "mirror"), repoPath],
-  );
-  await db.rows(
-    `insert into project_tasks
-       (id, project_id, title, objective, status, sort_order, external_source, external_id,
-        external_identifier, external_number, external_metadata)
-     values ('ptask_42','proj_1','Ship onboarding','Make the first run obvious.','planned',0,
-             'github','101','acme/web#42',42,$1::jsonb)`,
-    [JSON.stringify({ provider: "github", repository: { owner: "acme", repo: "web" } })],
-  );
-
-  const commands = new CommandService(db, new EventStore(db), new RepoManager(dataDir), {} as any);
-  const created = await commands.execute(
-    {
-      type: "task.create",
-      payload: { projectId: "proj_1", title: "Ship onboarding", projectTaskId: "ptask_42" },
-    } as any,
-    "test",
-  );
-
-  assert.equal(created.ok, true, created.error);
-  assert.match(String(created.result?.branch ?? ""), /^agent\/gh-42-ship-onboarding-/);
-  const workstream = await db.one<Record<string, any>>(
-    `select * from workstreams where id = $1`,
-    [String(created.result?.workstreamId)],
-  );
-  assert.equal(workstream?.external_source, "github");
-  assert.equal(workstream?.external_id, "acme/web#42");
-});
-
 test("an issue's images are requested through GitHub with the token, and only from GitHub", () => {
   const config = { token: "ghp_test", apiBaseUrl: "https://api.github.com" };
   assert.deepEqual(
@@ -911,84 +703,6 @@ test("an issue's images are requested through GitHub with the token, and only fr
     githubImageRequest("https://ghe.acme.dev/acme/web/blob/abc/a.png?raw=true", { token: "t", apiBaseUrl: "https://ghe.acme.dev/api/v3" })?.url,
     "https://ghe.acme.dev/api/v3/repos/acme/web/contents/a.png?ref=abc",
   );
-});
-
-test("starting work on a bug report attaches its screenshot, downloaded with the connection's token", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "autopilot-github-images-"));
-  const repoPath = path.join(root, "repo");
-  const dataDir = path.join(root, "data");
-  configureAttachmentStore(path.join(root, "attachments"));
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
-    "base64",
-  );
-  const requests: Array<{ url: string; authorization: string | undefined; accept: string | undefined }> = [];
-  const server = createServer((req, res) => {
-    requests.push({ url: req.url ?? "", authorization: req.headers.authorization, accept: req.headers.accept });
-    if (req.url === "/repos/acme/web/contents/screenshots/shot.png?ref=abc123" && req.headers.authorization === "Bearer ghp_test") {
-      res.writeHead(200, { "content-type": "application/octet-stream" });
-      return res.end(png);
-    }
-    res.writeHead(404, { "content-type": "application/json" });
-    res.end(JSON.stringify({ message: "Not Found" }));
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const db = await openMemoryDb();
-  await startBuiltinPlugins(db);
-  t.after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await commands.preparationSettled();
-    await db.close();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  await git(["init", "-b", "main", repoPath], root);
-  await writeFile(path.join(repoPath, "README.md"), "# test\n");
-  await git(["add", "."], repoPath);
-  await git(["commit", "-m", "init"], repoPath);
-
-  await seedIntegration(db, base);
-  await db.rows(
-    `insert into repos (id, project_id, name, mirror_path, source_path, default_branch)
-     values ('repo_1','proj_1','local',$1,$2,'main')`,
-    [path.join(root, "mirror"), repoPath],
-  );
-  const body = [
-    "### Description",
-    "The merge fails.",
-    "### Screenshot",
-    `![Screenshot of the reported screen](${base}/acme/web/blob/abc123/screenshots/shot.png?raw=true)`,
-    "![Elsewhere](https://example.invalid/not-sent-the-token.png)",
-  ].join("\n\n");
-  await db.rows(
-    `insert into project_tasks
-       (id, project_id, title, objective, status, sort_order, external_source, external_id,
-        external_identifier, external_number, external_metadata)
-     values ('ptask_7','proj_1','Merge fails',$1,'planned',0,'github','107','acme/web#7',7,$2::jsonb)`,
-    [body, JSON.stringify({ provider: "github", repository: { owner: "acme", repo: "web" } })],
-  );
-
-  const commands = new CommandService(db, new EventStore(db), new RepoManager(dataDir), {} as any);
-  const created = await commands.execute(
-    { type: "task.create", payload: { projectId: "proj_1", title: "Merge fails", projectTaskId: "ptask_7" } } as any,
-    "test",
-  );
-
-  assert.equal(created.ok, true, created.error);
-  const rows = await db.rows<Record<string, any>>(
-    `select a.id, a.name, a.mime_type from attachments a join tasks t on t.id = a.task_id
-      where t.workstream_id = $1`,
-    [String(created.result?.workstreamId)],
-  );
-  assert.deepEqual(
-    rows.map((row) => [row.name, row.mime_type]),
-    [["Screenshot of the reported screen", "image/png"]],
-  );
-  const stored = await readAttachment(db, String(rows[0]!.id));
-  assert.deepEqual(stored?.bytes, png);
-  assert.equal(requests.length, 1, "nothing outside GitHub is fetched");
-  assert.equal(requests[0]!.accept, "application/vnd.github.raw");
 });
 
 test("repository creation posts to the user or the organization and reports GitHub's own reason", async () => {

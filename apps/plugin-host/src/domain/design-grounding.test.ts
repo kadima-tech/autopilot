@@ -6,7 +6,6 @@ import { playbookPrompt, projectPlaybook } from "./project-playbook";
 import test from "node:test";
 import { splitCommandLine, DesignArtifactSchema, type DesignArtifact, type DesignGrounding } from "@autopilot/contracts";
 import type { Db } from "../db";
-import { CommandService } from "./commands";
 import {
   attachGroundingToArtifact,
   discoverComponentFiles,
@@ -20,7 +19,6 @@ import {
   type DesignGroundingRepoReader,
   type DesignGroundingScreenCapture,
 } from "./design-grounding";
-import { EventStore } from "./store";
 import { CheckoutLeases } from "./checkout-provisioning";
 import { execFileSync } from "node:child_process";
 import { openMemoryDb, seedAccounts } from "../db/testing";
@@ -33,8 +31,9 @@ process.env.AUTOPILOT_GROUNDING_COMPONENT_DIR = "product/src/components";
 process.env.AUTOPILOT_GROUNDING_TOKEN_SOURCE = "product/src/styles.css";
 
 const FILES: Record<string, string> = {
-  "product/src/App.tsx": `import { DesignWorkspace } from "./components/DesignWorkspace";
-import { ProjectTaskDetail } from "./components/ProjectTaskDetail";`,
+  "product/src/App.tsx": `import None{ DesignWorkspace } from "./components/DesignWorkspace";
+import { ProjectTaskDetail } from "./components/ProjectTaskDetail";
+`,
   "product/src/components/DesignReview.tsx": `export function DesignReview() {
   return <div className="task-page-panel"><button className="btn primary">Send</button><span className="status-dot" /><span className="hint">hi</span></div>;
 }`,
@@ -399,90 +398,6 @@ test("a proposal cannot claim an uninventoried component or add a pattern withou
       ),
     /cites commit fffffff/i,
   );
-});
-
-test("starting a design ticket stores the pack on the review and emits a current-state artifact", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(async () => db.close());
-  await seedProject(db);
-  await db.rows(
-    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
-     values ('ptask_feature','proj_1','Checkout review','Make the current review visible.','backlog',0)`,
-  );
-  const commands = new CommandService(db, new EventStore(db), fakeRepos() as any, {} as any);
-  commands.attachDesignExecution({ grounding: collector(db) });
-
-  const created = await commands.execute({
-    type: "projectTask.update",
-    payload: {
-      taskId: "ptask_feature",
-      needsDesign: true,
-      designIntent: "iteration",
-      designMode: "annotated-spec",
-      designContext: CONTEXT,
-    },
-  } as any);
-  assert.equal(created.ok, true, created.error);
-  const design = await db.one<any>(`select id from project_tasks where kind = 'design'`);
-  assert.ok(design);
-
-  const started = await commands.execute({
-    type: "design.ticket.start",
-    payload: { taskId: String(design.id) },
-  } as any);
-  assert.equal(started.ok, true, started.error);
-  const review = (started.result as any).review;
-  assert.equal(review.grounding.status, "captured");
-  assert.equal(review.grounding.provenance.commit, COMMIT);
-  const brief = review.stageVersions.brief[0];
-  assert.equal(brief.artifact.currentState.provenance.commit, COMMIT);
-  assert.match(brief.artifact.body, /## Current state \(grounding\)/);
-  assert.match(brief.artifact.body, /Current design ticket \(\/design\)/);
-  assert.match(brief.artifact.body, /\/api\/attachments\/att_/);
-  assert.equal((await db.rows(`select id from workstreams`)).length, 0, "grounding never starts engineering");
-});
-
-test("the design worker objective carries the grounding pack and its usage contract", async (t) => {
-  const db = await seedAccounts(await openMemoryDb());
-  t.after(async () => db.close());
-  await seedProject(db);
-  await db.rows(
-    `insert into project_tasks (id, project_id, title, objective, status, sort_order)
-     values ('ptask_feature','proj_1','Checkout review','Make the current review visible.','backlog',0)`,
-  );
-  const captured: Array<{ objective: string; prompt: string }> = [];
-  const commands = new CommandService(db, new EventStore(db), fakeRepos() as any, {} as any);
-  commands.attachDesignExecution({
-    grounding: collector(db),
-    enqueue: async (request) => void captured.push({ objective: request.objective, prompt: request.prompt }),
-  });
-
-  const created = await commands.execute({
-    type: "projectTask.update",
-    payload: {
-      taskId: "ptask_feature",
-      needsDesign: true,
-      designIntent: "iteration",
-      designMode: "annotated-spec",
-      designContext: CONTEXT,
-    },
-  } as any);
-  assert.equal(created.ok, true, created.error);
-  const design = await db.one<any>(`select id from project_tasks where kind = 'design'`);
-  const started = await commands.execute({
-    type: "design.ticket.start",
-    payload: { taskId: String(design.id) },
-  } as any);
-  assert.equal(started.ok, true, started.error);
-
-  assert.equal(captured.length, 1);
-  assert.match(captured[0]!.objective, new RegExp(COMMIT));
-  assert.match(captured[0]!.objective, /Current design ticket/);
-  assert.match(captured[0]!.objective, /api\/attachments\/att_/);
-  assert.match(captured[0]!.objective, /grounding pack/i);
-  assert.match(captured[0]!.objective, /Base the proposal on the current-state grounding pack/);
-  assert.match(captured[0]!.objective, /Do not write grounding or currentState/);
-  assert.match(captured[0]!.prompt, /Design the|Brief|grounding/i);
 });
 
 test("a pass with no collector writes a provisional pack onto the review", async (t) => {

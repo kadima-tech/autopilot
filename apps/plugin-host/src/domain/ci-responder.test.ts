@@ -14,7 +14,7 @@ import {
 } from "@autopilot/contracts";
 import { readFileSync } from "node:fs";
 import type { Db } from "../db";
-import type { CommandResult } from "./commands";
+
 import { ciObserver, setBranchCiFailedListener } from "./ci-observation";
 import type { EventStore } from "./store";
 import { registerWorkflowHandler } from "./workflow-hooks";
@@ -63,6 +63,7 @@ import {
   type FailingRun,
   type OpenedWork,
   type WorkstreamSnap,
+  type CommandResult,
 } from "./ci-responder";
 
 const SECRET = "test-hook-secret";
