@@ -1,10 +1,7 @@
-//! The commands this server runs only when it hosts the plugins
-//! (`AUTOPILOT_PLUGIN_HOST=rust`), because they call forge or tracker code
-//! or deliver workflow events whose handlers are plugin code: creating
-//! projects and repositories, starting work, and the board commands that ask
-//! the project's workflow for a design ticket (`design.requested`). With
-//! `typescript` they are forwarded, since the TypeScript runtime holds the
-//! plugins then.
+//! The commands that call forge or tracker code or deliver workflow events
+//! whose handlers are plugin code: creating projects and repositories,
+//! starting work, and the board commands that ask the project's workflow for
+//! a design ticket (`design.requested`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,12 +27,11 @@ pub const COMMANDS: &[&str] = &[
     "projectNote.refineUpdate",
 ];
 
-/// Commands that resolve approvals, fork a workstream's transcript, or ask a worker to run a reviewer's step, which run here only when this server owns the runs too.
+/// Commands that resolve approvals, fork a workstream's transcript, or ask a worker to run a reviewer's step, which need the worker hub.
 pub const APPROVING_COMMANDS: &[&str] = &["project.update", "workstream.forkTranscript", "workstream.verify"];
 
 /// The commands that may start a ticket through the board's start, which
-/// counts the connected computers' slots: they run here only when this
-/// server holds the workers' sockets too (`AUTOPILOT_WORKER_HUB=rust`).
+/// counts the connected computers' slots, so they need the worker hub.
 pub const BOARD_START_COMMANDS: &[&str] = &["projectTask.update", "projectTask.reorder", "projectTask.decideDiscovery", "projectTask.chooseDiscoveryOption"];
 
 /// Whether this server runs one request with the plugin host: one of
@@ -46,7 +42,7 @@ pub fn runs_here(kind: &str, payload: Option<&Value>, hub: Option<&WorkerHub>) -
     if COMMANDS.contains(&kind) {
         return true;
     }
-    let owns_turns = hub.is_some_and(|hub| hub.run_context().is_some());
+    let owns_turns = hub.is_some();
     owns_turns
         && (BOARD_START_COMMANDS.contains(&kind)
             || APPROVING_COMMANDS.contains(&kind)

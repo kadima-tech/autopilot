@@ -1,12 +1,10 @@
-//! The last commands the all-rust control plane (`AUTOPILOT_WORKER_HUB=rust`,
-//! `AUTOPILOT_PLUGIN_HOST=rust`) forwarded to the TypeScript API, and the
+//! The last commands the server forwarded to the TypeScript API, and the
 //! worker requests behind them: the capture tray, importing a harness
 //! profile, continuing a workstream from its transcript, and the requests
 //! that wait on a worker (installs, model refreshes) with the reports a
 //! worker sends on its own (credentials, allowances, `broker.token`) and the
 //! plugins' worker halves. Each is held to what the TypeScript side did, as a
-//! recorded group or as a scripted worker's transcript compared between the
-//! TypeScript hub and this server's.
+//! recorded group or as a scripted worker's recorded transcript.
 
 mod support;
 
@@ -16,11 +14,12 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{Check, command, compare_transcripts, normalize, rows_json, typescript_transcript};
+use support::parity::{Check, command, compare_transcript, normalize, rows_json};
 use support::worker::{admit, mask, wait_for, Worker, SETTLE};
-use support::{repo_root, start_with, Database, Server, Side};
+use support::{repo_root, start, start_with, Database, Server};
 
-const ALL_RUST: &[(&str, &str)] = &[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("CI_RESPONDER_POLL_MS", "0")];
+/// No CI poll may read a forge between the steps.
+const NO_POLLING: &[(&str, &str)] = &[("CI_RESPONDER_POLL_MS", "0")];
 
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(ncap|pnote|prof)_[0-9a-f]{10}\b").unwrap());
 /// A new workstream's branch ends in the last five characters of its generated id.
@@ -47,7 +46,7 @@ fn clean(value: &Value, paths: &[(&str, &str)]) -> Value {
 /// One request through the side under test, recorded or compared with the paths and ids cleaned.
 async fn step(check: &mut Check<'_>, paths: &[(&str, &str)], name: &str, payload: Value) -> Value {
     let body = command(name, payload);
-    let (status, answer) = check.server.call(check.side(), "POST", "/api/commands", Some(&body)).await;
+    let (status, answer) = check.server.call("POST", "/api/commands", Some(&body)).await;
     check.observe(&format!("POST /api/commands {name}"), Some(clean(&body, paths)), (status, clean(&answer, paths)));
     answer
 }
@@ -72,7 +71,7 @@ const NOTES: &str = "select n.project_id, n.title, n.body, n.status, n.captured_
 async fn routed(check: &mut Check<'_>, db: &PgPool, answer: &Value) {
     let id = answer.pointer("/result/capture/id").and_then(Value::as_str).unwrap_or_else(|| panic!("no capture in {answer}"));
     wait_for(db, &format!("select status <> 'pending' from note_captures where id = '{id}'")).await;
-    let (status, read) = check.server.call(Side::Rust, "GET", &format!("/api/note-captures/{id}"), None).await;
+    let (status, read) = check.server.call("GET", &format!("/api/note-captures/{id}"), None).await;
     check.observe("GET /api/note-captures/<capture> once routed", None, (status, clean(&read, &[])));
 }
 
@@ -81,7 +80,7 @@ async fn routed(check: &mut Check<'_>, db: &PgPool, answer: &Value) {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_capture_tray_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, ALL_RUST).await;
+    let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
     let db = database.pool().await;
     seed(&db, &[
         "insert into projects (id, name, slug, description, sort_order) values
@@ -136,7 +135,7 @@ async fn the_capture_tray_answers_as_recorded() {
 #[tokio::test(flavor = "multi_thread")]
 async fn importing_a_harness_profile_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, ALL_RUST).await;
+    let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
     let db = database.pool().await;
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().canonicalize().unwrap();
@@ -204,7 +203,7 @@ async fn importing_a_harness_profile_answers_as_recorded() {
 #[tokio::test(flavor = "multi_thread")]
 async fn continuing_a_workstream_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, ALL_RUST).await;
+    let server = start_with(&database.data_dir(), &database.url, NO_POLLING).await;
     let db = database.pool().await;
     seed(&db, &[
         "insert into runtimes (id, name, host, machine_id, status, token, last_seen, capabilities) values
@@ -274,7 +273,7 @@ impl Transcript {
 }
 
 async fn post(server: &Server, kind: &str, payload: Value) -> Value {
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
     json!({ "status": status, "answer": answer })
 }
 
@@ -302,10 +301,10 @@ async fn answer(worker: &mut Worker, kind: &str, reply: Value) {
 
 /// The requests that wait on a worker, and what a worker reports by itself,
 /// against one control plane.
-async fn machine_requests(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn machine_requests() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
     let mut worker = Worker::connect_as(
@@ -383,17 +382,14 @@ async fn requests_that_wait_on_a_worker_are_the_same_whichever_side_holds_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("machine-requests", || machine_requests(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    let rust_hub = machine_requests(&[("AUTOPILOT_WORKER_HUB", "rust")]).await;
-    let all_rust = machine_requests(ALL_RUST).await;
-    compare_transcripts("machine-requests", &typescript, &[("all rust", all_rust), ("rust hub", rust_hub)]);
+    compare_transcript("machine-requests", &machine_requests().await);
 }
 
 /// An installed harness plugin's worker half reaching an approved worker, and leaving it when the plugin is turned off.
-async fn worker_halves(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn worker_halves() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
     let mut worker = Worker::connect(&server).await;
@@ -436,7 +432,5 @@ async fn a_plugins_worker_half_is_the_same_whichever_side_packages_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("worker-halves", || worker_halves(&[("AUTOPILOT_WORKER_HUB", "typescript")])).await;
-    let all_rust = worker_halves(ALL_RUST).await;
-    compare_transcripts("worker-halves", &typescript, &[("all rust", all_rust)]);
+    compare_transcript("worker-halves", &worker_halves().await);
 }

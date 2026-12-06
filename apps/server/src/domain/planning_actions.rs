@@ -1,15 +1,12 @@
-//! A PM's proposals and applying them, with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`: the `action` tool's proposal, worker-start
-//! proposals (a PM's and an external MCP client's), `applyAction` with every
-//! action kind and `dismiss`. Port of those parts of `PlanningService`
-//! (`apps/api/src/domain/planning.ts`), which keeps its copy for the default
-//! switches and the voice assistant.
+//! A PM's proposals and applying them: the `action` tool's proposal,
+//! worker-start proposals (a PM's and an external MCP client's),
+//! `applyAction` with every action kind and `dismiss`. Port of those parts of
+//! `PlanningService` (`apps/api/src/domain/planning.ts`).
 //!
-//! Applying runs each action's command wherever it runs now
-//! (`board_start::execute_command`): here when it is ported, else in the
-//! TypeScript API over the hub's link. Applications serialize, so two turns
-//! cannot both pass the agent-slot check; the `applying` claim on the row
-//! keeps the TypeScript copy from applying the same one.
+//! Applying runs each action's command (`board_start::execute_command`).
+//! Applications serialize, so two turns cannot both pass the agent-slot
+//! check; the `applying` claim on the row keeps two applications of the same
+//! one apart.
 
 use std::collections::HashSet;
 use std::sync::{LazyLock, Mutex as StdMutex};

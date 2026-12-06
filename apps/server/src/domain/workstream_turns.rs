@@ -1,14 +1,15 @@
-//! A workstream run's events and completion with `AUTOPILOT_WORKER_HUB=rust`
-//! and `AUTOPILOT_PLUGIN_HOST=rust`. Port of `WorkstreamTurnSource.onEvent`
-//! and of `onComplete` up to `CommandService.completeRun`
+//! A workstream run's events and completion. Port of
+//! `WorkstreamTurnSource.onEvent` and of `onComplete` up to
+//! `CommandService.completeRun`
 //! (`apps/api/src/domain/chat/sources/workstream.ts`).
 //!
 //! Events are appended here (`store::append_workstream`) with the turn
 //! source's bookkeeping: the run's fetched base, the project MCP report, the
 //! checkpoint fold and the harness session row. A completion is fenced here
 //! (the lease ends before the pushed ref is read) and the pushed commit is
-//! fast-forwarded into the workstream's home; `run_completion.rs` finishes it.
-//! See "A workstream run's lifecycle with the plugin host" in `docs/server.md`.
+//! fast-forwarded into the workstream's home; `run_completion.rs` finishes
+//! it. See "A workstream run's lifecycle with the plugin host" in
+//! `docs/server.md`.
 
 use std::path::Path;
 use std::sync::LazyLock;

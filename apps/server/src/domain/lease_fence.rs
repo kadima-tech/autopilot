@@ -1,13 +1,12 @@
-//! The workstream lease table, as this server owns it with
-//! `AUTOPILOT_WORKER_HUB=rust`: the fence and renewal of every lease message
-//! a worker sends, heartbeats, expiry, adoption after a reconnect and the
-//! rebuild at boot. Port of `apps/api/src/domain/lease-fence.ts` and the lease
-//! lifecycle of `WorkstreamTurnSource` (`chat/sources/workstream.ts`).
+//! The workstream lease table, as the worker hub keeps it: the fence and
+//! renewal of every lease message a worker sends, heartbeats, expiry,
+//! adoption after a reconnect and the rebuild at boot. Port of
+//! `apps/api/src/domain/lease-fence.ts` and the lease lifecycle of
+//! `WorkstreamTurnSource` (`chat/sources/workstream.ts`).
 //!
-//! A lease is its `leases` row and nothing else, so the TypeScript hub, which
-//! still grants leases and ends them on completion, works on the same rows:
-//! each step is one statement, and the row lock decides every race between
-//! the two processes. See "The worker hub" in `docs/server.md`.
+//! A lease is its `leases` row and nothing else: each step is one statement,
+//! and the row lock decides every race. See "The worker hub" in
+//! `docs/server.md`.
 
 use anyhow::Result;
 use autopilot_contracts::stream::StreamHintKind;

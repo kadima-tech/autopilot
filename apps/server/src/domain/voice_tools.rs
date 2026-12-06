@@ -1,6 +1,6 @@
 //! The voice agent's and the Head of Product's tools, the spoken-confirmation
-//! gate, a voice message's fast tiers and `GET /api/voice/turns`, with both
-//! switches at `rust`. Port of `VoiceService` (`apps/api/src/domain/voice.ts`).
+//! gate, a voice message's fast tiers and `GET /api/voice/turns`. Port of
+//! `VoiceService` (`apps/api/src/domain/voice.ts`).
 //!
 //! Every tool reuses what the app's own controls call: the board's start
 //! (`board_start`), `run.cancel` and `approval.resolve` through the command

@@ -2,14 +2,14 @@
 //! held to the answers the TypeScript API gave (see `docs/server.md`, "The
 //! plugin host").
 //!
-//! `integrations` runs under both values of `AUTOPILOT_PLUGIN_HOST`: saving,
-//! syncing and deleting tracker connections (the real GitHub Issues tracker,
-//! pointed at a local stub by its `apiBaseUrl`), the rows and published views
-//! they leave, the sync route, a built-in plugin's routes on and off, and a
-//! worker renewing its forge credential. `mcp-oauth` is a project MCP server's
-//! browser sign-in against a stub authorization server: discovery,
-//! registration, the authorization URL, the callback and what it stores.
-//! Every request the stub receives is part of the recording.
+//! `integrations` covers saving, syncing and deleting tracker connections
+//! (the real GitHub Issues tracker, pointed at a local stub by its
+//! `apiBaseUrl`), the rows and published views they leave, the sync route, a
+//! built-in plugin's routes on and off, and a worker renewing its forge
+//! credential. `mcp-oauth` is a project MCP server's browser sign-in against
+//! a stub authorization server: discovery, registration, the authorization
+//! URL, the callback and what it stores. Every request the stub receives is
+//! part of the recording.
 
 mod support;
 
@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use support::parity::{command, id_of, records_here, rows_json, Check};
-use support::{failing_clis, start_with, Database, Server, Side};
+use support::parity::{command, id_of, rows_json, Check};
+use support::{failing_clis, start_with, Database, Server};
 
 /// Every request a stub received, in order.
 type Seen = Arc<Mutex<Vec<Value>>>;
@@ -195,12 +195,7 @@ fn masked(value: &Value, stub: &Stub) -> Value {
 }
 
 async fn step(check: &mut Check<'_>, stub: &Stub, method: &str, path: &str, body: Option<Value>) -> Value {
-    let side = check.side();
-    step_on(check, side, stub, method, path, body).await
-}
-
-async fn step_on(check: &mut Check<'_>, side: Side, stub: &Stub, method: &str, path: &str, body: Option<Value>) -> Value {
-    let (status, answer) = check.server.call(side, method, path, body.as_ref()).await;
+    let (status, answer) = check.server.call(method, path, body.as_ref()).await;
     let label = format!("{method} {}", masked_text(&support::parity::masked_path(path), stub));
     check.observe(&label, body.map(|body| masked(&body, stub)), (status, masked(&answer, stub)));
     observe_seen(check, stub, path);
@@ -218,7 +213,7 @@ async fn rows(check: &mut Check<'_>, db: &sqlx::PgPool, stub: &Stub, label: &str
     check.observe(label, None, (200, masked(&found, stub)));
 }
 
-async fn start(database: &Database, host: &str) -> Server {
+async fn start(database: &Database) -> Server {
     let bin = database.data_dir().with_file_name("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let path = failing_clis(&bin);
@@ -226,7 +221,6 @@ async fn start(database: &Database, host: &str) -> Server {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_PLUGIN_HOST", host),
             ("PATH", &path),
             ("GITHUB_TOKEN", ""),
             ("GH_TOKEN", ""),
@@ -241,38 +235,26 @@ async fn start(database: &Database, host: &str) -> Server {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn integrations_answer_as_recorded_with_the_typescript_plugin_runtime() {
-    integrations_answer_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn integrations_answer_as_recorded_with_the_rust_plugin_host() {
-    integrations_answer_as_recorded("rust").await;
-}
-
-async fn integrations_answer_as_recorded(host: &str) {
-    if !records_here("integrations", host) {
-        return;
-    }
+async fn integrations_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let stub = stub().await;
-    let server = start(&database, host).await;
+    let server = start(&database).await;
     let db = database.pool().await;
     seed(&db).await;
 
-    let failures = integrations(&server, &db, &stub, host).await;
+    let failures = integrations(&server, &db, &stub).await;
 
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({host}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn mcp_oauth_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
     let stub = stub().await;
-    let server = start(&database, "typescript").await;
+    let server = start(&database).await;
     let db = database.pool().await;
     seed(&db).await;
 
@@ -325,7 +307,7 @@ async fn seed(db: &sqlx::PgPool) {
 const INTEGRATION_ROWS: &str = "select name, provider, enabled, config, published, status, last_synced_at is not null as synced
                                   from project_integrations where provider not in ('jev', 'config') order by created_at";
 
-async fn integrations(server: &Server, db: &sqlx::PgPool, stub: &Stub, host: &str) -> Vec<String> {
+async fn integrations(server: &Server, db: &sqlx::PgPool, stub: &Stub) -> Vec<String> {
     let mut check = Check::new(server, "integrations");
     let api = stub.base();
     let save = |payload: Value| Some(command("project.integration.save", payload));
@@ -390,21 +372,21 @@ async fn integrations(server: &Server, db: &sqlx::PgPool, stub: &Stub, host: &st
     let revoked = id_of(&revoked, "/result/integration/id");
     step(&mut check, stub, "POST", "/api/commands", Some(command("project.integration.sync", json!({ "projectId": "proj_int", "integrationId": revoked })))).await;
     rows(&mut check, db, stub, "connections after a refused credential", INTEGRATION_ROWS).await;
-    // This server's under both values: it serves what the writes published.
-    step_on(&mut check, Side::Rust, stub, "GET", "/api/projects/proj_int/integrations", None).await;
+    // What the writes published.
+    step(&mut check, stub, "GET", "/api/projects/proj_int/integrations", None).await;
 
     step(&mut check, stub, "POST", "/api/commands", Some(command("project.integration.delete", json!({ "projectId": "proj_int", "integrationId": "int_missing" })))).await;
     step(&mut check, stub, "POST", "/api/commands", Some(command("project.integration.delete", json!({ "projectId": "proj_none", "integrationId": revoked })))).await;
     step(&mut check, stub, "POST", "/api/commands", Some(command("project.integration.delete", json!({ "projectId": "proj_int", "integrationId": revoked })))).await;
     rows(&mut check, db, stub, "connections after deleting", INTEGRATION_ROWS).await;
 
-    plugin_routes(&mut check, stub, host).await;
+    plugin_routes(&mut check, stub).await;
     forge_access(&mut check, stub).await;
     check.finish()
 }
 
 /// A built-in plugin's routes, and the 404 they answer while it is off.
-async fn plugin_routes(check: &mut Check<'_>, stub: &Stub, host: &str) {
+async fn plugin_routes(check: &mut Check<'_>, stub: &Stub) {
     step(check, stub, "GET", "/api/integrations/github/oauth/status", None).await;
     step(check, stub, "GET", "/api/canvas/proj_gone", None).await;
     step(check, stub, "POST", "/api/hooks/ci", Some(json!({ "event": "unsigned" }))).await;
@@ -412,12 +394,10 @@ async fn plugin_routes(check: &mut Check<'_>, stub: &Stub, host: &str) {
     step(check, stub, "GET", "/api/integrations/github/oauth/status", None).await;
     step(check, stub, "POST", "/api/commands", Some(command("plugin.enable", json!({ "pluginId": "autopilot.github" })))).await;
     step(check, stub, "GET", "/api/integrations/github/oauth/status", None).await;
-    if host == "rust" && check.side() == Side::Rust {
-        let response = check.server.http.get(format!("{}/api/integrations/github/oauth/status", check.server.base)).bearer_auth(support::TOKEN).send().await.unwrap();
-        assert_eq!(response.headers()["x-autopilot-served-by"], "plugins", "the plugin host answers the plugins' routes");
-        let refused = check.server.http.get(format!("{}/api/integrations/github/oauth/status", check.server.base)).send().await.unwrap();
-        assert_eq!(refused.status().as_u16(), 401, "a plugin route is checked like the server's own");
-    }
+    let response = check.server.http.get(format!("{}/api/integrations/github/oauth/status", check.server.base)).bearer_auth(support::TOKEN).send().await.unwrap();
+    assert_eq!(response.headers()["x-autopilot-served-by"], "plugins", "the plugin host answers the plugins' routes");
+    let refused = check.server.http.get(format!("{}/api/integrations/github/oauth/status", check.server.base)).send().await.unwrap();
+    assert_eq!(refused.status().as_u16(), 401, "a plugin route is checked like the server's own");
 }
 
 /// A worker renewing its lease's forge credential.
@@ -433,9 +413,6 @@ async fn forge_access(check: &mut Check<'_>, stub: &Stub) {
         (None, json!({ "token": " tok-hub " })),
     ] {
         let mut request = check.server.http.post(format!("{}{path}", check.server.base)).json(&body);
-        if check.side() == Side::TypeScript {
-            request = request.header("x-autopilot-legacy", "1");
-        }
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }

@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:api": "cargo run -p autopilot-server",
-    "dev:api:typescript": "pnpm --filter @autopilot/api dev",
     "dev:worker": "cargo run -p autopilot-worker",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @autopilot/contracts test && pnpm --filter @autopilot/api test && pnpm --filter @autopilot/plugin-linear test && pnpm --filter @autopilot/plugin-github test && pnpm --filter @autopilot/plugin-gitlab test && pnpm --filter @autopilot/plugin-canvas test && pnpm --filter @autopilot/plugin-review test && pnpm --filter @autopilot/plugin-discovery test && pnpm --filter @autopilot/plugin-tech-debt test && pnpm --filter @autopilot/dev-portal test",

@@ -1,7 +1,7 @@
 //! WebSockets on this server's own hyper connections: accepting a worker's
-//! (`/api/worker`) and opening the worker hub's link to the TypeScript API.
-//! The handshake is done here, as `proxy` does for forwarded upgrades, and
-//! the frames by `tokio-tungstenite`.
+//! (`/api/worker`) and connecting to one (a grounding capture's viewer, the
+//! tests' workers). The handshake is done here and the frames by
+//! `tokio-tungstenite`.
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -22,7 +22,7 @@ pub type Socket = WebSocketStream<TokioIo<Upgraded>>;
 /// RFC 6455 §1.3.
 const ACCEPT_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-/// The payload limit of the `ws` package the TypeScript hub used (100 MiB).
+/// The payload limit of the `ws` package workers use (100 MiB).
 const MAX_PAYLOAD: usize = 100 * 1024 * 1024;
 
 fn config() -> WebSocketConfig {

@@ -2,9 +2,9 @@
 
 # Commands
 
-Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. The Rust server owns the route: the types it has ported ([`PORTED`](../../../apps/server/src/domain/commands.rs)) run there, and every other type is forwarded to the TypeScript API unchanged.
+Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload": { … } }`, optionally with an `x-idempotency-key` header so a retry replays the first answer instead of running twice. The payload is validated by the command's zod schema in [`packages/contracts/src/index.ts`](../../../packages/contracts/src/index.ts); a field with a default may be left out. An unknown type is refused with `400`.
 
-104 command types, 53 of them served by Rust.
+104 command types.
 
 | Group | Commands |
 | --- | --- |
@@ -33,8 +33,6 @@ Most writes are commands: `POST /api/commands` with `{ "type": "…", "payload":
 
 ### task.create
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -54,8 +52,6 @@ Served by the TypeScript API.
 
 ### task.retry
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `runId` | string | yes |  | Not empty. |
@@ -64,15 +60,11 @@ Served by the TypeScript API.
 
 ### run.cancel
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `runId` | string | yes |  | Not empty. |
 
 ### run.message
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -83,8 +75,6 @@ Served by the Rust server.
 
 ### workstream.forkTranscript
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
@@ -94,8 +84,6 @@ Served by the TypeScript API.
 | `profileId` | string |  |  | The harness instance (imported config) to run on. Omitted keeps the last run's when the harness is unchanged; an empty string is the ambient config (or the project's assigned account). |
 
 ### workstream.message
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -109,8 +97,6 @@ Served by the TypeScript API.
 
 ### workstream.integrate
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
@@ -118,8 +104,6 @@ Served by the TypeScript API.
 ### workstream.verify
 
 Run one of the project's playbook operations in a workstream's checkout, so a reviewer can run the tests, start the app (`fake` or `real` data) or take a screenshot before approving. `route` names the screen for `capture`.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -131,8 +115,6 @@ Served by the TypeScript API.
 
 Mark a draft pull/merge request ready for review.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
@@ -141,23 +123,17 @@ Served by the TypeScript API.
 
 Start a follow-up run that brings the latest base in and resolves conflicts.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
 
 ### workstream.archive
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
 
 ### workstream.unarchive
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -167,8 +143,6 @@ Served by the Rust server.
 
 Give up the commits one computer holds unpushed, so the next run may start elsewhere from what the remote has.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
@@ -177,15 +151,11 @@ Served by the TypeScript API.
 
 Push commits the forge refused once more, after the cause was fixed (e.g. the credential's scope).
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `workstreamId` | string | yes |  | Not empty. |
 
 ### workstream.openChange
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -198,8 +168,6 @@ Served by the TypeScript API.
 ## approval
 
 ### approval.resolve
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -215,8 +183,6 @@ Served by the TypeScript API.
 
 ### harness.profile.import
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `harnessId` | string | yes |  | Not empty. |
@@ -225,8 +191,6 @@ Served by the Rust server.
 | `settings` | map of any |  |  |  |
 
 ### harness.profile.delete
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -238,8 +202,6 @@ Ask the runtime that owns a harness to re-read its live model list.
 
 Normal reads come from the freshly validated catalog the runtime reports; this command is the manual refresh for when a provider changed its set.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `harnessId` | string |  |  | Not empty. |
@@ -249,16 +211,12 @@ Served by the TypeScript API.
 
 Install a harness CLI on one computer's worker (Settings → Computers).
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `harnessId` | string | yes |  | Not empty. |
 | `runtimeId` | string | yes |  | Not empty. |
 
 ### harness.profile.create
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -267,8 +225,6 @@ Served by the Rust server.
 | `settings` | map of any |  |  |  |
 
 ### harness.profile.update
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -280,8 +236,6 @@ Served by the Rust server.
 Create or replace the install's credential vault.
 
 The native app creates the vault key, recovery key and every wrapped copy; the control plane stores only the recovery ciphertext and the sealed envelopes. Re-sending the same vault is idempotent for a reconnect.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -301,8 +255,6 @@ Served by the Rust server.
 
 Add wrapped copies after a fresh-device recovery or a newly approved runtime.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `recipients` | array of object | yes |  | At most 200 items. |
@@ -316,8 +268,6 @@ Served by the Rust server.
 Attach an encrypted credential to a harness profile.
 
 There is deliberately no plaintext field: the only accepted value is the AEAD envelope the native app produced.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -334,8 +284,6 @@ Served by the Rust server.
 Rotate the vault key in one atomic write.
 
 The native app decrypts every credential under the old key, generates a new vault key, re-encrypts every credential, seals the new key to every remaining approved device and re-wraps it for recovery. Only envelopes travel here; neither key nor plaintext ever reaches the control plane.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -369,8 +317,6 @@ Served by the Rust server.
 
 Store one local configuration file in the project vault, or replace the one at that path. Ciphertext only: the native app encrypted it under the vault key with `projectVaultAad`.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -388,8 +334,6 @@ Served by the Rust server.
 
 ### project.vault.file.remove
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -398,8 +342,6 @@ Served by the Rust server.
 ### project.repository.linkCheckout
 
 Record where a repository is checked out on one computer.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -410,8 +352,6 @@ Served by the Rust server.
 | `localCheckout.machineId` | string | yes |  | 1–80 characters. |
 
 ### project.create
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -437,8 +377,6 @@ Served by the TypeScript API.
 
 ### project.update
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -450,8 +388,6 @@ Served by the TypeScript API.
 ### project.addRepository
 
 Attach another repository to an existing project.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -473,8 +409,6 @@ Attach a repository that already exists in another project.
 
 Importing a multi-repository product can leave one project per checkout. Assigning the repository row (rather than cloning it again) lets the user group those checkouts after the fact; the workstreams follow the repository.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -484,16 +418,12 @@ Served by the Rust server.
 
 Detach a repository. A repository with workstreams is kept: deleting it would silently orphan branches and history.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
 | `repoId` | string | yes |  | Not empty. |
 
 ### project.reorder
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -505,8 +435,6 @@ Create or update a project-scoped integration.
 
 `config` is deliberately open-ended: each provider driver validates the fields it needs, so adding a tracker never requires a schema migration or a new command. Credentials in `config` are masked by the read model.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -517,8 +445,6 @@ Served by the TypeScript API.
 | `config` | map of any |  | `{}` |  |
 
 ### project.integration.delete
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -533,8 +459,6 @@ The Jev key is written to the project credential store and never returned. `null
 
 Add, rename or remove one of the project's applications. With no `applicationId`, `name` adds a new one. Removing needs `remove: true`.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -545,8 +469,6 @@ Served by the Rust server.
 
 ### project.routing.save
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -556,8 +478,6 @@ Served by the Rust server.
 ### project.mcp.save
 
 Add (no `mcpId`) or change one of the project's MCP servers, including which agents may use it. The PM's `save_mcp` proposal applies this same command once the project's autonomy allows it.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -580,8 +500,6 @@ Served by the Rust server.
 
 Remove one of the project's MCP servers and its stored credentials.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -590,8 +508,6 @@ Served by the Rust server.
 ### project.mcp.credential
 
 Ask for one of a server's credentials through the protected reply. The answer is the configuration request to fill with `config.value.save`; no value is ever returned.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -602,8 +518,6 @@ Served by the Rust server.
 ### project.mcp.oauth.start
 
 Begin signing in to an OAuth MCP server through the browser. The answer is `{ authorizationUrl }` to open; the browser returns to `GET /api/mcp-oauth/callback`, which stores the tokens in the project credential store. No token is ever returned.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -616,8 +530,6 @@ Served by the Rust server.
 
 Forget an OAuth MCP server's tokens; it then shows that it needs a sign-in.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -627,8 +539,6 @@ Served by the Rust server.
 
 Run one integration, or every enabled integration on the project.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -636,16 +546,12 @@ Served by the TypeScript API.
 
 ### project.importConductor
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `externalIds` | array of string |  |  | Specific Conductor repository ids. Omitted imports every available project. |
 | `includeHidden` | boolean |  | `false` |  |
 
 ### project.syncConductor
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -656,8 +562,6 @@ Served by the TypeScript API.
 ### forge.repository.create
 
 Create an empty private repository on a forge for a checkout that has no remote. The answer carries the forge's git credential sealed to the calling device, so the app can push the checkout from the computer that has it.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -671,8 +575,6 @@ Served by the TypeScript API.
 ### device.register
 
 Register this native app as a trusted client device (idempotent by key).
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -688,8 +590,6 @@ Served by the Rust server.
 ### projectTask.create
 
 Planning tasks live above workstreams. Creating one only records intent; it never starts an agent. A worker is spawned with `task.create` (which carries the optional `projectTaskId`).
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -720,8 +620,6 @@ Served by the TypeScript API.
 | `assigneeEmail` | string |  |  |  |
 
 ### projectTask.update
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -757,8 +655,6 @@ Set or clear the worker harness/account/model this ticket starts on.
 
 This records a choice; it never starts, approves, retries or merges work. A null adapter returns the ticket to the project worker default.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
@@ -771,8 +667,6 @@ Served by the Rust server.
 Assign or unassign a planning task.
 
 The assignee is provider-neutral in the contract. For a Linear-backed task the id is the Linear user id, so a local assignment can be pushed back to the ticket without a display-name lookup.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -787,8 +681,6 @@ Hide an imported ticket from the board's default view.
 
 This is display state, never a workflow state: it does not change status, cancel or delete the ticket, or touch the external issue. Local tickets have no external origin to ignore, so the server rejects them.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
@@ -800,8 +692,6 @@ Move/reorder a task on the board.
 
 `taskIds` is the complete destination column order, exactly like `project.reorder`. A drag sends the order it rendered, so the server can persist one coherent column instead of interpreting pixel offsets.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
@@ -811,8 +701,6 @@ Served by the TypeScript API.
 
 ### projectTask.delete
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
@@ -820,8 +708,6 @@ Served by the Rust server.
 ### projectTask.skipDesign
 
 A human skips the design gate of one ticket, with a reason. Only the current gate is skipped; the design ticket stays, and the skip is stored as a skip, never as an approval.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -832,8 +718,6 @@ Served by the Rust server.
 
 Re-enable the design pass of a skipped ticket: the block returns.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
@@ -841,8 +725,6 @@ Served by the TypeScript API.
 ### projectTask.decideDiscovery
 
 Resolve an open discovery: split the ticket (as suggested or adjusted) or accept the risk and continue. The PM or the ticket's decision form sends it; the engineering agent never does.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -855,8 +737,6 @@ Served by the TypeScript API.
 ### projectTask.chooseDiscoveryOption
 
 Choose among the approaches discovery offered on a ticket, from the ticket page: one by number, or the user's own in `text`. A run waiting on the choice receives it, as from the workstream's card; when nothing waits (the separate Discovery step), the ticket starts with it.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -872,8 +752,6 @@ Rough notes are project-scoped scratch material above the planning board.
 
 Every note command carries the project id so a note can never be read or mutated through another project's route. There is deliberately no command that moves a note between projects.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -881,8 +759,6 @@ Served by the Rust server.
 | `body` | string |  | `""` | At most 30000 characters. |
 
 ### projectNote.update
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -894,8 +770,6 @@ Served by the Rust server.
 
 ### projectNote.shape
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -903,8 +777,6 @@ Served by the Rust server.
 | `expectedRevision` | integer |  |  |  |
 
 ### projectNote.archive
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -914,8 +786,6 @@ Served by the Rust server.
 
 ### projectNote.restore
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -923,8 +793,6 @@ Served by the Rust server.
 | `expectedRevision` | integer |  |  |  |
 
 ### projectNote.promote
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -940,8 +808,6 @@ Served by the Rust server.
 Create one planning ticket from an approved refinement proposal.
 
 `proposalId` is the planning action that was approved. It is recorded on the note→ticket link so the same proposal can never create two tickets, even if two windows race the approval.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -959,8 +825,6 @@ Served by the TypeScript API.
 ### projectNote.refineUpdate
 
 Apply an update proposal to the ticket already linked to the note.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -980,8 +844,6 @@ Move a filed note to another project.
 
 The note keeps its body, author and capture time. The source project stops listing it and the move is recorded so both project histories stay honest. Promotion links a ticket to one project, so promoted notes cannot move.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -994,8 +856,6 @@ Served by the Rust server.
 ### initiative.edit
 
 A person edits an initiative: rename it, change an owner, add or remove an item, complete or reopen with linked evidence, or sign it off. The same rules as the PM's `initiative` tool decide it; only a person signs off.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1010,8 +870,6 @@ Store the value the user entered in a protected reply for one request.
 
 The value is written to the existing credential store and never returned, logged or echoed into the conversation. The card only learns presence.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `requestId` | string | yes |  | Not empty. |
@@ -1021,8 +879,6 @@ Served by the Rust server.
 ### config.value.revoke
 
 Delete a stored value so dependent work reports it as missing again.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1035,8 +891,6 @@ Served by the Rust server.
 Design review v1 entry point (kept for compatibility).
 
 Design is now feature-scoped: starting from a feature ticket resolves to that ticket's one design ticket/review. Starting without a ticket is rejected because project-level reviews are migrated to design tickets.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1057,8 +911,6 @@ Run (or re-run) one fixed-artifact stage.
 
 `count` sets the directions breadth for this run (and for later runs until changed). It is ignored by other stages.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `reviewId` | string | yes |  | Not empty. |
@@ -1075,8 +927,6 @@ Change how many directions the next directions iteration should produce.
 
 This edits only unstarted work: it never rewrites an earlier set, and it refuses while a stage is running or after the review is handed off.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `reviewId` | string | yes |  | Not empty. |
@@ -1087,8 +937,6 @@ Served by the Rust server.
 Keep or discard one direction in the latest directions iteration.
 
 This is a carry-forward decision, not a gate. It is refused once G2 has chosen a direction so reviewed sessions cannot be rewritten.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1104,8 +952,6 @@ Turn a kept direction into a clickable prototype for review.
 
 Records G2 for the direction if it is still pending, then runs the Spec stage in HTML prototype mode. It does not approve G3 or hand off: the human still reviews the prototype and pins it through the normal gate.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `reviewId` | string | yes |  | Not empty. |
@@ -1118,8 +964,6 @@ Served by the TypeScript API.
 ### design.gate.decide
 
 Decide one of the exactly three human gates. Rejection leaves the stage open so a new version can be run; only approval advances the review.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1139,8 +983,6 @@ Start (or continue) the design loop owned by a design ticket.
 
 This is an explicit human action, like starting a worker. It runs the next runnable stage, moves the design ticket to in_progress/in_review and never creates a workstream or a run. When a gate is pending the command refuses until the gate is decided.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `taskId` | string | yes |  | Not empty. |
@@ -1152,8 +994,6 @@ Served by the TypeScript API.
 Reply to the design agent from the studio.
 
 The reply becomes the notes for the next runnable stage, so an answer during discovery refines the brief/critique, and an answer while the four designs are pending produces a new, informed set of options.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1173,8 +1013,6 @@ Finalize the design step by choosing one of the visual options.
 
 This records G2 for the option, compiles the spec from it and pins the spec into handoff in one human action. The implementation ticket is the only thing created; no worker starts.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `reviewId` | string | yes |  | Not empty. |
@@ -1188,8 +1026,6 @@ Served by the TypeScript API.
 
 ### app.settings.update
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `autoUpdate` | boolean |  |  |  |
@@ -1199,8 +1035,6 @@ Served by the Rust server.
 
 ### app.update
 
-Served by the Rust server.
-
 No payload fields.
 
 ## plugin
@@ -1208,8 +1042,6 @@ No payload fields.
 ### plugin.install
 
 Add a plugin to the workspace, or replace the installed version of it.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1231,23 +1063,17 @@ Served by the TypeScript API.
 
 ### plugin.enable
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `pluginId` | string | yes |  | Not empty. |
 
 ### plugin.disable
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `pluginId` | string | yes |  | Not empty. |
 
 ### plugin.uninstall
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1256,8 +1082,6 @@ Served by the TypeScript API.
 ## layout
 
 ### layout.save
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1271,15 +1095,11 @@ Served by the Rust server.
 
 ### layout.reset
 
-Served by the Rust server.
-
 No payload fields.
 
 ## sandbox
 
 ### sandbox.install
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1293,8 +1113,6 @@ Capture a note from anywhere, with no project required.
 
 The command returns the accepted `pending` record immediately; routing happens in the background. An inline `#project` token is optional and is interpreted by the server, never by a picker.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `title` | string |  | `""` | At most 300 characters. |
@@ -1303,8 +1121,6 @@ Served by the Rust server.
 ### note.capture.resolve
 
 Answer an ambiguous/unknown route by choosing the destination yourself.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1315,8 +1131,6 @@ Served by the Rust server.
 
 Re-run the router for a capture whose processing failed.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `captureId` | string | yes |  | Not empty. |
@@ -1324,8 +1138,6 @@ Served by the Rust server.
 ### note.capture.ack
 
 Mark a filed/failed notification as seen.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1336,8 +1148,6 @@ Served by the Rust server.
 ### chat.send
 
 Send a message to any chat. `requestKey` makes a retry return the first result instead of sending twice. `interrupt` stops a running workstream turn and delivers now; a chat that cannot queue refuses while busy.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1360,8 +1170,6 @@ Served by the TypeScript API.
 
 Stop the chat's queued or running turn.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ref` | object | yes |  |  |
@@ -1371,8 +1179,6 @@ Served by the TypeScript API.
 ### chat.harness.select
 
 Choose the harness, account and model for a chat that has a harness picker. It is kept for that chat until changed and applies to every turn sent without one. No `adapter` returns the chat to its default routing.
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1384,8 +1190,6 @@ Served by the Rust server.
 | `profileId` | string \| null |  |  |  |
 
 ### chat.pending.update
-
-Served by the Rust server.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1400,8 +1204,6 @@ Served by the Rust server.
 
 Remove a message that is still pending. Refused once delivery has started.
 
-Served by the Rust server.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ref` | object | yes |  |  |
@@ -1413,8 +1215,6 @@ Served by the Rust server.
 
 Deliver held pending messages now (after a failed or stopped turn). With `id`, a message whose delivery failed is retried first.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `ref` | object | yes |  |  |
@@ -1425,8 +1225,6 @@ Served by the TypeScript API.
 ### chat.decide
 
 Decide a widget in a chat: an approval, a PM action or refinement, a design gate or a design option. `targetId` is the approval, action, refinement session, design version or option id.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1448,8 +1246,6 @@ Change a message that is still pending: its text, or whether it queues or steers
 Declare or edit one environment on a project.
 
 `environmentId` updates an existing row; omitting it appends a new one. A production environment is protected by default, so it can never be silently converted into an unprotected preview.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
@@ -1478,8 +1274,6 @@ Served by the TypeScript API.
 
 Look at the project's repositories again for production, staging and preview environments and the release flow that deploys them. Manually declared environments are never overwritten.
 
-Served by the TypeScript API.
-
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `projectId` | string | yes |  | Not empty. |
@@ -1489,8 +1283,6 @@ Served by the TypeScript API.
 Release the reviewed production candidate to one environment.
 
 `confirm` must be literally true and the two confirmation strings must name the environment and version the user saw. The server re-reads the candidate and its blockers; a changed candidate is refused rather than releasing something the user did not confirm.
-
-Served by the TypeScript API.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |

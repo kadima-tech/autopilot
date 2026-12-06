@@ -1,6 +1,5 @@
-//! A project's environment ledger, read through the plugin host
-//! (`AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` it is forwarded). Port of
-//! `GET /api/projects/:id/environments` in `apps/api/src/routes.ts`.
+//! A project's environment ledger, read through the plugin host. Port of `GET
+//! /api/projects/:id/environments` in `apps/api/src/routes.ts`.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -16,8 +15,7 @@ async fn ledger(State(state): State<AppState>, Path(id): Path<String>) -> ApiRes
     if !projects::exists(&state.db, &id).await? {
         return Ok(json_response(StatusCode::NOT_FOUND, &json!({ "error": "not found" })));
     }
-    let host = state.plugin_host.as_deref().expect("routed only with a plugin host");
-    Ok(ok(&json!({ "ledger": environments::ledger(&state.db, host, &id).await? })))
+    Ok(ok(&json!({ "ledger": environments::ledger(&state.db, &state.plugin_host, &id).await? })))
 }
 
 pub fn routes() -> Router<AppState> {

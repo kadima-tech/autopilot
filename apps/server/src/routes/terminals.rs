@@ -5,8 +5,7 @@
 //!
 //! Opening one first prepares the checkout (`ensureHomeCheckout`,
 //! `ensureMainCheckout`) under the mirror's lock, fetching with the forge's
-//! credential through the worker hub. Without the Rust hub that credential is
-//! the TypeScript API's, so it prepares the checkout (`/api/internal/checkouts/…`).
+//! credential from the plugin host.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -15,7 +14,7 @@ use autopilot_contracts::js;
 use autopilot_contracts::schema::js_to_number;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
@@ -26,7 +25,6 @@ use tokio::sync::mpsc;
 use crate::domain::repo_manager::{home_path, HomeCheckout, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::terminals::{CreateTerminalOptions, Subscription, TerminalMessage, TerminalScope};
 use crate::http::{json_response, ok, ApiResult, JsonBody};
-use crate::proxy;
 use crate::state::AppState;
 
 const MAX_INPUT_CHARS: usize = 64_000;
@@ -51,15 +49,8 @@ async fn exists(state: &AppState, table: &str, id: &str) -> Result<bool, sqlx::E
 }
 
 /// The prepared checkout's directory, or why it could not be made.
-async fn checkout(state: &AppState, headers: &HeaderMap, scope: &TerminalScope) -> Result<String, Box<Response>> {
-    let Some(hub) = state.hub.as_deref() else {
-        let path = match scope {
-            TerminalScope::Workstream(id) => format!("/api/internal/checkouts/workstreams/{}", urlencode(id)),
-            TerminalScope::Repository(id) => format!("/api/internal/checkouts/repositories/{}", urlencode(id)),
-        };
-        return forwarded_checkout(state, headers, &path).await;
-    };
-    let mirrors = Mirrors { db: &state.db, data_dir: &state.config.data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
+async fn checkout(state: &AppState, scope: &TerminalScope) -> Result<String, Box<Response>> {
+    let mirrors = Mirrors { db: &state.db, data_dir: &state.config.data_dir, hub: Some(&state.hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
     let refused = |message: String| Box::new(json_response(StatusCode::BAD_REQUEST, &json!({ "error": message })));
     let failed = |err: sqlx::Error| Box::new(crate::http::error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()));
     match scope {
@@ -109,18 +100,8 @@ async fn checkout(state: &AppState, headers: &HeaderMap, scope: &TerminalScope) 
     }
 }
 
-/// The checkout the TypeScript API prepared, or its refusal as it answered it.
-async fn forwarded_checkout(state: &AppState, headers: &HeaderMap, path: &str) -> Result<String, Box<Response>> {
-    let (status, body) = proxy::ask(state, headers, Method::POST, path).await?;
-    let answer: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    match answer.get("cwd").and_then(Value::as_str) {
-        Some(cwd) if status == StatusCode::OK => Ok(cwd.to_string()),
-        _ => Err(Box::new(json_response(status, &answer))),
-    }
-}
-
-async fn open(state: AppState, headers: HeaderMap, body: Value, scope: TerminalScope) -> Response {
-    let cwd = match checkout(&state, &headers, &scope).await {
+async fn open(state: AppState, body: Value, scope: TerminalScope) -> Response {
+    let cwd = match checkout(&state, &scope).await {
         Ok(cwd) => cwd,
         Err(response) => return *response,
     };
@@ -130,10 +111,6 @@ async fn open(state: AppState, headers: HeaderMap, body: Value, scope: TerminalS
     }
 }
 
-fn urlencode(segment: &str) -> String {
-    url::form_urlencoded::byte_serialize(segment.as_bytes()).collect::<String>().replace('+', "%20")
-}
-
 async fn list_workstream(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     if !exists(&state, "workstreams", &id).await? {
         return Ok(not_found());
@@ -141,8 +118,8 @@ async fn list_workstream(State(state): State<AppState>, Path(id): Path<String>) 
     Ok(ok(&json!({ "terminals": state.terminals.list(&id) })))
 }
 
-async fn open_workstream(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
-    open(state, headers, body, TerminalScope::Workstream(id)).await
+async fn open_workstream(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> Response {
+    open(state, body, TerminalScope::Workstream(id)).await
 }
 
 async fn list_repository(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
@@ -152,8 +129,8 @@ async fn list_repository(State(state): State<AppState>, Path(id): Path<String>) 
     Ok(ok(&json!({ "terminals": state.terminals.list_for_repository(&id) })))
 }
 
-async fn open_repository(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {
-    open(state, headers, body, TerminalScope::Repository(id)).await
+async fn open_repository(State(state): State<AppState>, Path(id): Path<String>, JsonBody(body): JsonBody) -> Response {
+    open(state, body, TerminalScope::Repository(id)).await
 }
 
 fn frame(value: &impl serde::Serialize) -> Bytes {

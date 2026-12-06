@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::{json, Value};
-use support::{start, Database, Side};
+use support::{start, Database};
 
 fn node(id: &str, order: i64, lead: bool) -> Value {
     json!({ "id": id, "title": id, "plugin": format!("autopilot.{id}"), "view": format!("autopilot.{id}/view"), "order": order, "lead": lead })
@@ -32,7 +32,7 @@ async fn a_project_reads_and_saves_its_own_workflow() {
     let (a, b) = ("/api/projects/proj_wf_a/workflow", "/api/projects/proj_wf_b/workflow");
 
     // Never saved: the default, Planning leading Engineering, Design, Canvas.
-    let (status, answer) = server.call(Side::Rust, "GET", a, None).await;
+    let (status, answer) = server.call("GET", a, None).await;
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["source"], "default");
     assert_eq!(
@@ -43,28 +43,28 @@ async fn a_project_reads_and_saves_its_own_workflow() {
     assert_eq!(answer["workflow"]["nodes"][0]["lead"], true);
 
     // Nodes without an entry are refused. Two leads are still refused.
-    let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&workflow("x", vec![node("planning", 0, false)]))).await;
+    let (status, answer) = server.call("PUT", a, Some(&workflow("x", vec![node("planning", 0, false)]))).await;
     assert_eq!(status, 400, "{answer}");
     assert_eq!(answer["error"], "A workflow with nodes needs an entry point, the Project Lead.");
     let two = workflow("x", vec![node("planning", 0, true), node("design", 1, true)]);
-    let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&two)).await;
+    let (status, answer) = server.call("PUT", a, Some(&two)).await;
     assert_eq!(status, 400);
     assert_eq!(answer["error"], "A workflow can mark at most one Project Lead; 2 nodes are marked as the lead (planning, design).");
-    let (status, _) = server.call(Side::Rust, "PUT", a, Some(&json!({}))).await;
+    let (status, _) = server.call("PUT", a, Some(&json!({}))).await;
     assert_eq!(status, 400);
-    let (status, _) = server.call(Side::Rust, "GET", "/api/projects/nope/workflow", None).await;
+    let (status, _) = server.call("GET", "/api/projects/nope/workflow", None).await;
     assert_eq!(status, 404);
-    let (status, _) = server.call(Side::Rust, "GET", a, None).await;
+    let (status, _) = server.call("GET", a, None).await;
     assert_eq!(status, 200, "a refused save stores nothing");
 
     // Two projects, two workflows.
     let only_engineering = workflow("Lean", vec![node("planning", 0, true), node("engineering", 1, false)]);
-    let (status, answer) = server.call(Side::Rust, "PUT", a, Some(&only_engineering)).await;
+    let (status, answer) = server.call("PUT", a, Some(&only_engineering)).await;
     assert_eq!((status, answer["source"].clone(), answer["ok"].clone()), (200, json!("saved"), json!(true)), "{answer}");
     let design_first = workflow("Design led", vec![node("design", 0, false), node("planning", 5, true)]);
-    server.call(Side::Rust, "PUT", b, Some(&design_first)).await;
-    let (_, read_a) = server.call(Side::Rust, "GET", a, None).await;
-    let (_, read_b) = server.call(Side::Rust, "GET", b, None).await;
+    server.call("PUT", b, Some(&design_first)).await;
+    let (_, read_a) = server.call("GET", a, None).await;
+    let (_, read_b) = server.call("GET", b, None).await;
     assert_eq!(read_a["workflow"]["name"], "Lean");
     assert_eq!(views(&read_a), ["autopilot.planning/view", "autopilot.engineering/view"]);
     assert_eq!(read_b["workflow"]["name"], "Design led");
@@ -72,9 +72,9 @@ async fn a_project_reads_and_saves_its_own_workflow() {
 
     // Saving the configuration as a whole neither drops nor replaces it.
     let update = json!({ "type": "project.update", "payload": { "projectId": "proj_wf_a", "configuration": { "workflow": { "bogus": true }, "other": 1 } } });
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&update)).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&update)).await;
     assert_eq!(status, 200, "{answer}");
-    let (_, after_update) = server.call(Side::Rust, "GET", a, None).await;
+    let (_, after_update) = server.call("GET", a, None).await;
     assert_eq!(after_update["workflow"]["name"], "Lean");
     let other: Value = sqlx::query_scalar("select configuration -> 'other' from projects where id = 'proj_wf_a'")
         .fetch_one(&db)
@@ -85,7 +85,7 @@ async fn a_project_reads_and_saves_its_own_workflow() {
     // A restart reads what was saved.
     drop(server);
     let server = start(&database.data_dir(), &database.url).await;
-    let (_, restarted) = server.call(Side::Rust, "GET", a, None).await;
+    let (_, restarted) = server.call("GET", a, None).await;
     assert_eq!(restarted["workflow"]["name"], "Lean");
     assert_eq!(restarted["source"], "saved");
 

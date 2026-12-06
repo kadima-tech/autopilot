@@ -5,8 +5,7 @@
 //! setup closes the run's "Verify setup" approvals, appending
 //! `approval.resolved` with the workstream's projection. Deciding an access
 //! approval (`precheckAccessApproval`, `resolveAccessApproval`) is here too,
-//! for `approval_resolution.rs`; the TypeScript copy stays for the
-//! TypeScript hub and the investigation tool.
+//! for `approval_resolution.rs`.
 
 use anyhow::Result;
 use autopilot_contracts::access_grants::{

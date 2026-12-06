@@ -1,9 +1,9 @@
 //! A workstream whose branch lives on the forge. Port of
 //! `apps/api/src/domain/forge-workspace.ts`: the claim decisions a grant
 //! makes, unpushed work, renewing a run's forge credential
-//! (`forgeAccessForRun`) with `AUTOPILOT_PLUGIN_HOST=rust`, and the wording
-//! this server answers with. The forge comparison (`comparisonDiff`),
-//! `forgeReport` and the retry/discard wording stay there with their callers.
+//! (`forgeAccessForRun`), and the wording this server answers with. The forge
+//! comparison (`comparisonDiff`), `forgeReport` and the retry/discard wording
+//! stay there with their callers.
 
 use autopilot_contracts::domain::PushRefusalKind;
 use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_env};

@@ -1,0 +1,35 @@
+[
+  {
+    "step": "a cancelled run",
+    "received": [
+      {
+        "runId": "run_plain",
+        "type": "cancel"
+      }
+    ],
+    "rows": null
+  },
+  {
+    "step": "a run a steering message stopped keeps its work",
+    "received": [
+      {
+        "keepWork": true,
+        "runId": "run_steered",
+        "type": "cancel"
+      }
+    ],
+    "rows": null
+  },
+  {
+    "step": "a finished workstream's checkout",
+    "received": [
+      {
+        "type": "workspaces.release",
+        "workstreamIds": [
+          "ws_run_plain"
+        ]
+      }
+    ],
+    "rows": null
+  }
+]

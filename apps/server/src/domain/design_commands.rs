@@ -1,13 +1,10 @@
-//! The design commands with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`, where the design turns are this server's:
-//! `design.ticket.start`, `design.review.start`, `design.stage.run`,
-//! `design.prototype.run`, `design.message.send`, `design.design.pick` and
-//! `design.gate.decide`. Port of `startDesignTicket`, `startDesignReview`,
-//! `sendDesignMessage`, `pickDesignOption` and `runDesignPrototype` in
+//! The design commands: `design.ticket.start`, `design.review.start`,
+//! `design.stage.run`, `design.prototype.run`, `design.message.send`,
+//! `design.design.pick` and `design.gate.decide`. Port of
+//! `startDesignTicket`, `startDesignReview`, `sendDesignMessage`,
+//! `pickDesignOption` and `runDesignPrototype` in
 //! `apps/api/src/domain/design-review.ts` and of their cases in
-//! `CommandService.execute`. The TypeScript cases stay for the TypeScript
-//! callers (`chat.decide`'s gate and pick widgets) and the `typescript`
-//! switches.
+//! `CommandService.execute`.
 
 use std::path::Path;
 

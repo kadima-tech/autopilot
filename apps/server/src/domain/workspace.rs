@@ -1,9 +1,7 @@
 //! Installed plugins and the workspace layout. Port of `listPlugins`,
 //! `loadWorkspace`, `saveLayout` and `resetLayout` in
 //! `apps/api/src/domain/workspace.ts`, and of `installPlugin`,
-//! `setPluginEnabled` and `uninstallPlugin` for the plugin host
-//! (`AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` the TypeScript API runs
-//! those commands, since it starts and stops the plugins' code).
+//! `setPluginEnabled` and `uninstallPlugin` for the plugin host.
 
 use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::workspace::{builtin_plugins, default_layout, resolve_layout, with_new_defaults, InstalledPlugin, Layout, PluginManifest, WorkspaceConfig};

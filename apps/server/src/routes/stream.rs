@@ -1,9 +1,9 @@
-//! `GET /api/stream` with `AUTOPILOT_STREAM=rust`: server-sent events, as the
-//! TypeScript route sends them. Every row after the client's cursor (`?cursor=`
-//! or `Last-Event-ID`, whichever is later) is replayed with its seq as the id,
-//! then a `snapshot`, then each live message from the [`StreamHub`]. Messages
-//! that arrived during the replay follow it, without the rows it already sent.
-//! A comment every 20 s keeps the connection alive.
+//! `GET /api/stream`: server-sent events, as the TypeScript route sends them.
+//! Every row after the client's cursor (`?cursor=` or `Last-Event-ID`,
+//! whichever is later) is replayed with its seq as the id, then a `snapshot`,
+//! then each live message from the [`StreamHub`]. Messages that arrived
+//! during the replay follow it, without the rows it already sent. A comment
+//! every 20 s keeps the connection alive.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -48,10 +48,8 @@ async fn open(State(state): State<AppState>, Query(query): Query<HashMap<String,
     let from_header = cursor_of(headers.get("last-event-id").and_then(|value| value.to_str().ok()));
     let cursor = cursor_of(query.get("cursor").map(String::as_str)).max(from_header);
     let (out, body) = mpsc::channel::<Bytes>(64);
-    if let Some(hub) = &state.stream {
-        tokio::spawn(serve(state.db.clone(), hub.subscribe(), cursor, out.clone()));
-        tokio::spawn(ping(out));
-    }
+    tokio::spawn(serve(state.db.clone(), state.stream.subscribe(), cursor, out.clone()));
+    tokio::spawn(ping(out));
     let body = futures_util::stream::unfold(body, |mut body| async move { body.recv().await.map(|chunk| (Ok::<_, Infallible>(chunk), body)) });
     Response::builder()
         .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")

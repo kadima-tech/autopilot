@@ -1,15 +1,11 @@
-//! The workstream commands this server runs when it owns the run lifecycle
-//! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`, "The
-//! workstream commands" in `docs/server.md`) answer as the TypeScript
-//! commands did, with the events, runs and forge requests each leaves:
-//! archiving (its runs cancelled, its merge request closed on the forge),
-//! opening a change request's refusals, marking a draft ready, starting a
-//! conflict fix, and retrying and discarding unpushed commits.
+//! The workstream commands ("The workstream commands" in `docs/server.md`)
+//! answer as the TypeScript commands did, with the events, runs and forge
+//! requests each leaves: archiving (its runs cancelled, its merge request
+//! closed on the forge), opening a change request's refusals, marking a draft
+//! ready, starting a conflict fix, and retrying and discarding unpushed
+//! commits.
 //!
-//! GitLab runs for real with its API stubbed (`GITLAB_HOST`); the control
-//! plane is started with both switches at `rust` for recording and verifying
-//! alike, since the TypeScript side answers `x-autopilot-legacy` requests
-//! whatever they are.
+//! GitLab runs for real with its API stubbed (`GITLAB_HOST`).
 
 mod support;
 
@@ -93,8 +89,6 @@ async fn workstream_commands_answer_as_recorded() {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_WORKER_HUB", "rust"),
-            ("AUTOPILOT_PLUGIN_HOST", "rust"),
             ("PATH", &path),
             ("GITLAB_HOST", &gitlab),
             ("GITLAB_TOKEN", "stub-token"),

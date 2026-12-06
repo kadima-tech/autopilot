@@ -1,55 +1,34 @@
 //! The board commands that ask the project's workflow for a design ticket
-//! answer the same whichever side hosts the plugins (`AUTOPILOT_PLUGIN_HOST`,
-//! "The plugin host" in `docs/server.md`): `projectTask.create` (with and
-//! without Needs design, a refused design configuration, a workflow that
-//! routes `design.requested` to Canvas with its own breadth), turning a
-//! skipped design gate back on, and creating and updating a ticket from a
-//! refinement proposal, with the tickets, design tickets and reviews each
-//! leaves, held to the answers the TypeScript commands gave. A second group
-//! holds the board's starts (drops, edits and discovery decisions) with the
-//! plugin host and the worker hub on either side.
+//! answer as recorded ("The plugin host" in `docs/server.md`):
+//! `projectTask.create` (with and without Needs design, a refused design
+//! configuration, a workflow that routes `design.requested` to Canvas with
+//! its own breadth), turning a skipped design gate back on, and creating and
+//! updating a ticket from a refinement proposal, with the tickets, design
+//! tickets and reviews each leaves, held to the answers the TypeScript
+//! commands gave. A second group holds the board's starts (drops, edits and
+//! discovery decisions).
 
 mod support;
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, id_of, mode, rows_json, Check, Mode};
-use support::{start_with, Database, Server, Side};
+use support::parity::{command, id_of, rows_json, Check};
+use support::{start_with, Database, Server};
 
 const GROUP: &str = "workflow_board";
 
-fn records_here(host: &str) -> bool {
-    match mode(GROUP) {
-        Mode::Verify => true,
-        Mode::Record(Side::TypeScript) => host == "typescript",
-        Mode::Record(Side::Rust) => host == "rust",
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn workflow_board_commands_answer_as_recorded_with_the_typescript_plugin_runtime() {
-    workflow_answers_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn workflow_board_commands_answer_as_recorded_with_the_rust_plugin_host() {
-    workflow_answers_as_recorded("rust").await;
-}
-
-async fn workflow_answers_as_recorded(host: &str) {
-    if !records_here(host) {
-        return;
-    }
+async fn workflow_answers_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let server = start_with(&database.data_dir(), &database.url, &[("AUTOPILOT_PLUGIN_HOST", host), ("GITHUB_TOKEN", ""), ("GH_TOKEN", "")]).await;
+    let server = start_with(&database.data_dir(), &database.url, &[("GITHUB_TOKEN", ""), ("GH_TOKEN", "")]).await;
     let db = database.pool().await;
     seed(&db).await;
     let failures = board(&server, &db).await;
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({host}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 async fn run(db: &PgPool, statements: &[&str]) {
@@ -210,28 +189,16 @@ fn mask_generated(value: &Value) -> Value {
 
 async fn start_step(check: &mut Check<'_>, kind: &str, payload: Value) -> Value {
     let body = command(kind, payload);
-    let (status, answer) = check.server.call(check.side(), "POST", "/api/commands", Some(&body)).await;
+    let (status, answer) = check.server.call("POST", "/api/commands", Some(&body)).await;
     check.observe("POST /api/commands", Some(body), (status, mask_generated(&answer)));
     answer
 }
 
 
 #[tokio::test(flavor = "multi_thread")]
-async fn board_starts_answer_as_recorded_with_the_typescript_api() {
-    starts_answer_as_recorded("typescript").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn board_starts_answer_as_recorded_with_the_rust_host_and_hub() {
-    starts_answer_as_recorded("rust").await;
-}
-
-async fn starts_answer_as_recorded(side: &str) {
-    if !support::parity::records_here(STARTS, side) {
-        return;
-    }
+async fn starts_answer_as_recorded() {
     let Some(database) = Database::open().await else { return };
-    let envs = [("AUTOPILOT_PLUGIN_HOST", side), ("AUTOPILOT_WORKER_HUB", side), ("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
+    let envs = [("GITHUB_TOKEN", ""), ("GH_TOKEN", ""), ("LINEAR_API_KEY", "")];
     let server = start_with(&database.data_dir(), &database.url, &envs).await;
     let db = database.pool().await;
     seed_starts(&db).await;
@@ -239,7 +206,7 @@ async fn starts_answer_as_recorded(side: &str) {
     drop(server);
     db.close().await;
     database.close().await;
-    assert!(failures.is_empty(), "{} difference(s) from the recordings ({side}):\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} difference(s) from the recordings:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// A saved workflow with only the Project Lead: `ticket.ready` still reaches engineering.

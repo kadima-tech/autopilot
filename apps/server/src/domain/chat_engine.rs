@@ -1,22 +1,20 @@
-//! The chat engine's writes for the surfaces whose turns this server runs
-//! (`AUTOPILOT_WORKER_HUB=rust` and `AUTOPILOT_PLUGIN_HOST=rust`): planning,
-//! breakout, canvas and workstream, and the supervisor chats' sends and
-//! stops. Port of `ChatEngine.send`, `stop`, `deliverNext`, `turnEnded`,
-//! `updatePending` (a steer), `deliverPending` and `resumePending`
+//! The chat engine's writes for the surfaces: planning, breakout, canvas and
+//! workstream, and the supervisor chats' sends and stops. Port of
+//! `ChatEngine.send`, `stop`, `deliverNext`, `turnEnded`, `updatePending` (a
+//! steer), `deliverPending` and `resumePending`
 //! (`apps/api/src/domain/chat/engine.ts`) with the planning, workstream and
 //! supervisor handlers (`handlers/planning.ts`, `handlers/workstream.ts`,
-//! `supervisor_turns.rs`). A design review's `send` runs here too,
-//! with the design handler's reply (`design_commands::send_from_chat`).
+//! `supervisor_turns.rs`). A design review's `send` runs here too, with the
+//! design handler's reply (`design_commands::send_from_chat`).
 //!
-//! One delivery at a time per chat: the TypeScript engine chained promises
-//! by chat in its memory; here a delivery holds a Postgres advisory lock on
-//! the chat for its whole length, so the TypeScript engine's own sends to the
-//! same chat (the Head of Product's) cannot interleave with it either.
+//! One delivery at a time per chat: the TypeScript engine chained promises by
+//! chat in its memory; here a delivery holds a Postgres advisory lock on the
+//! chat for its whole length.
 //!
-//! `chat.decide` runs here for every surface with both switches: a planning
-//! widget applies or dismisses through `planning_actions`, and an approval,
-//! a design gate or a design pick runs its command wherever that command
-//! runs (`board_start::execute_command`).
+//! `chat.decide` runs here for every surface: a planning
+//! widget applies or dismisses through `planning_actions`, and an approval, a
+//! design gate or a design pick runs its command
+//! (`board_start::execute_command`).
 
 
 use std::time::{Duration, Instant};
@@ -59,12 +57,12 @@ pub const ENGINE_SURFACES: &[&str] = &["planning", "breakout", "canvas", "workst
 
 /// Whether this server runs the engine's writes for one chat surface.
 pub fn owns(hub: Option<&WorkerHub>, surface: &str) -> bool {
-    hub.is_some_and(|hub| hub.run_context().is_some()) && ENGINE_SURFACES.contains(&surface)
+    hub.is_some() && ENGINE_SURFACES.contains(&surface)
 }
 
 /// Whether this server runs the supervisor chats' sends and stops: it runs their turns.
 pub fn owns_supervisor(hub: Option<&WorkerHub>) -> bool {
-    hub.is_some_and(|hub| hub.run_context().is_some())
+    hub.is_some()
 }
 
 /// The command types the engine runs here for the surfaces it owns. The
@@ -76,8 +74,8 @@ pub fn takes(hub: Option<&WorkerHub>, kind: &str, payload: Option<&Value>) -> bo
         "chat.pending.update" => crate::domain::chat::update_steers(payload),
         _ => false,
     };
-    let design_send = kind == "chat.send" && surface == "design" && hub.is_some_and(|hub| hub.run_context().is_some());
-    let decide = kind == "chat.decide" && hub.is_some_and(|hub| hub.run_context().is_some());
+    let design_send = kind == "chat.send" && surface == "design" && hub.is_some();
+    let decide = kind == "chat.decide" && hub.is_some();
     let message = kind == "workstream.message" && owns(hub, "workstream");
     let supervised = matches!(kind, "chat.send" | "chat.stop") && surface == "supervisor" && owns_supervisor(hub);
     (engine && owns(hub, surface)) || design_send || decide || message || supervised
@@ -221,7 +219,7 @@ pub async fn send_message(hub: &WorkerHub, surface: ChatSurface, id: &str, mut i
             return supervisor_turns::enqueue(hub, id, &input).await;
         }
         if surface == ChatSurface::Design {
-            let data_dir = &hub.run_context().ok_or_else(|| anyhow::anyhow!("The design turns are not this server's"))?.data_dir;
+            let data_dir = &hub.run_context().data_dir;
             let choice = (input.adapter.as_deref(), input.model.as_deref().filter(|model| !model.is_empty()), input.profile_id.as_deref());
             return crate::domain::design_commands::send_from_chat(hub, data_dir, id, &input.text, &input.attachments, choice)
                 .await?
@@ -821,7 +819,7 @@ async fn decide_planning(p: &Planning<'_>, input: &ChatDecide, surface: ChatSurf
     }
 }
 
-/// `ChatEngine.decide`: a decision widget of any chat, with both switches at `rust`.
+/// `ChatEngine.decide`: a decision widget of any chat.
 async fn decide(hub: &WorkerHub, input: &ChatDecide) -> Result<Value> {
     let db = hub.db();
     let surface = surface_of(input.r#ref.surface.as_str());

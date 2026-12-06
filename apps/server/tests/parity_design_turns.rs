@@ -1,15 +1,13 @@
-//! A design stage turn is the same whichever side runs it ("The chat
-//! engine" in `docs/server.md`): one scripted worker is leased design turns
-//! by the TypeScript hub, by the Rust hub with the TypeScript turn source, and
-//! by the Rust turn source (`AUTOPILOT_WORKER_HUB=rust` with
-//! `AUTOPILOT_PLUGIN_HOST=rust`, under both stream values), and must receive
-//! the same frames and leave the same rows: the grant with the reviewer's,
-//! earlier and grounding images, heartbeats, events, a stale fence, the
-//! questions a completion records, a turn stopped from the chat, an expired
-//! lease, a failed completion, turns refused at the grant, a completion's
-//! artifact recorded as a version with its prototype link, the Directions
-//! turn a Critique continues with (its objective compared in full), and an
-//! artifact refused for its format.
+//! A design stage turn is as the TypeScript hub ran it ("The chat engine" in
+//! `docs/server.md`): one scripted worker is leased design turns and must
+//! receive the frames and leave the rows recorded in
+//! `tests/fixtures/parity/live/design-turns.json`: the grant with the
+//! reviewer's, earlier and grounding images, heartbeats, events, a stale
+//! fence, the questions a completion records, a turn stopped from the chat,
+//! an expired lease, a failed completion, turns refused at the grant, a
+//! completion's artifact recorded as a version with its prototype link, the
+//! Directions turn a Critique continues with (its objective compared in
+//! full), and an artifact refused for its format.
 
 mod support;
 
@@ -19,9 +17,9 @@ use autopilot_contracts::runtime_identity::runtime_fingerprint;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{command, compare_transcripts, rows_json, typescript_transcript};
+use support::parity::{command, compare_transcript, rows_json};
 use support::worker::{admit, fence, wait_for, with, Transcript, Worker, KEY, RUNTIME, SETTLE};
-use support::{start_with, Database, Side};
+use support::{start, Database};
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -197,10 +195,10 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
+async fn transcript() -> Vec<Value> {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, envs).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
     let mut t = Transcript { base: server.base.clone(), data_dir: data_dir.display().to_string(), steps: Vec::new() };
@@ -249,7 +247,7 @@ async fn transcript(envs: &[(&str, &str)]) -> Vec<Value> {
     queue(&db, "dturn_two", "dreview_two", None).await;
     worker.until(Some("lease")).await;
     let (status, answer) =
-        server.call(Side::Rust, "POST", "/api/commands", Some(&command("chat.stop", json!({ "ref": { "surface": "design", "id": "dreview_two" } })))).await;
+        server.call("POST", "/api/commands", Some(&command("chat.stop", json!({ "ref": { "surface": "design", "id": "dreview_two" } })))).await;
     assert_eq!(status, 200, "{answer}");
     worker.until(Some("cancel")).await;
     t.step("a turn stopped from the chat is cancelled on its worker", &mut worker, rows(&db).await);
@@ -314,11 +312,5 @@ async fn a_design_turn_is_the_same_whichever_side_runs_it() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("design-turns", || transcript(&[("AUTOPILOT_WORKER_HUB", "typescript"), ("AUTOPILOT_PLUGIN_HOST", "typescript")])).await;
-    let mut sides = vec![("rust hub, TypeScript source", transcript(&[("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "typescript")]).await)];
-    for stream in ["typescript", "rust"] {
-        let envs = [("AUTOPILOT_WORKER_HUB", "rust"), ("AUTOPILOT_PLUGIN_HOST", "rust"), ("AUTOPILOT_STREAM", stream)];
-        sides.push((if stream == "rust" { "all rust" } else { "rust source" }, transcript(&envs).await));
-    }
-    compare_transcripts("design-turns", &typescript, &sides);
+    compare_transcript("design-turns", &transcript().await);
 }

@@ -2,9 +2,6 @@
 //! The state machine is `autopilot_contracts::runtime_identity`; this records
 //! one hello's key on the runtime row and says whether the socket may take
 //! leases.
-//!
-//! The TypeScript copy (`claimRuntimeIdentity`) stays for the TypeScript
-//! worker hub, which still answers hellos with `AUTOPILOT_WORKER_HUB=typescript`.
 
 use autopilot_contracts::runtime_identity::{
     normalize_runtime_public_key, runtime_fingerprint, runtime_identity_after_hello, RuntimeApprovalState,

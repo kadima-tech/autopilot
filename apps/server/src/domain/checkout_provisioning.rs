@@ -5,9 +5,6 @@
 //! (`checkout_leases`, whose tokens `/api/git` authorizes), the local
 //! provisioner, reading a workstream's checkout request, and the Verify
 //! activity (`verify_activity`, which `…/verify-status` answers from).
-//!
-//! The TypeScript copy stays for `workstream.verify` and grounding while the
-//! TypeScript hub or plugin host runs them (either switch at `typescript`).
 
 use std::path::Path;
 

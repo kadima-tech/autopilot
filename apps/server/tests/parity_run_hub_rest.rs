@@ -1,13 +1,10 @@
-//! What moved to Rust with both switches at `rust` (`AUTOPILOT_WORKER_HUB` and
-//! `AUTOPILOT_PLUGIN_HOST`) after the run lifecycle: `approval.resolve`
-//! ("Resolving approvals" in `docs/server.md`) and `workstream.integrate`
-//! ("Integrating a workstream"). Each answers as the TypeScript command did,
-//! with the rows and events it leaves.
+//! What moved to Rust after the run lifecycle: `approval.resolve` ("Resolving
+//! approvals" in `docs/server.md`) and `workstream.integrate` ("Integrating a
+//! workstream"). Each answers as the TypeScript command did, with the rows
+//! and events it leaves.
 //!
-//! The control plane runs with both switches at `rust` for recording and
-//! verifying alike, since the TypeScript side answers `x-autopilot-legacy`
-//! requests whatever they are. GitLab runs for real with its API stubbed
-//! (`GITLAB_HOST`), over a local remote its repository's URL is rewritten to.
+//! GitLab runs for real with its API stubbed (`GITLAB_HOST`), over a local
+//! remote its repository's URL is rewritten to.
 
 mod support;
 
@@ -300,8 +297,6 @@ async fn approvals_and_integration_answer_as_recorded() {
         &database.data_dir(),
         &database.url,
         &[
-            ("AUTOPILOT_WORKER_HUB", "rust"),
-            ("AUTOPILOT_PLUGIN_HOST", "rust"),
             ("PATH", &path),
             ("GITLAB_HOST", &gitlab),
             ("GITLAB_TOKEN", "stub-token"),
@@ -384,9 +379,6 @@ async fn approvals_and_integration_answer_as_recorded() {
         let mut request = server.http.post(format!("{}{path}", server.base)).json(&body);
         if let Some(token) = token {
             request = request.bearer_auth(token);
-        }
-        if tools.side() == support::Side::TypeScript {
-            request = request.header("x-autopilot-legacy", "1");
         }
         let response = request.send().await.expect("request");
         let status = response.status().as_u16();

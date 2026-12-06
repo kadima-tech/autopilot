@@ -3,12 +3,7 @@
 //! (`repo_manager::Mirrors`).
 //!
 //! What needs the forge plugin (a `forge` workstream's comparison, a linked
-//! change request's own diff) is read through the plugin host's `forge.call`
-//! with `AUTOPILOT_PLUGIN_HOST=rust`; otherwise such a request is forwarded to
-//! the TypeScript handler, as is a fetch or clone from a forge's remote while
-//! the TypeScript API is not linked to lend its credential. A mirror write
-//! made before the forward is one the TypeScript handler would repeat as a
-//! no-op.
+//! change request's own diff) is read through the plugin host's `forge.call`.
 
 use std::path::{Path, PathBuf};
 
@@ -19,15 +14,13 @@ use sqlx::{PgPool, Row};
 
 use crate::domain::repo_manager::{
     diff, diff_numstat, diff_numstat_worktree, diff_worktree, has_ref, home_path, is_ancestor, log_range, merge_base, rev_parse,
-    DiffResult, Mirrors, NumstatEntry, WriteError, GIT_NETWORK_TIMEOUT_MS,
+    DiffResult, Mirrors, NumstatEntry, GIT_NETWORK_TIMEOUT_MS,
 };
 use crate::domain::worker_hub::WorkerHub;
 use crate::plugin_host::{PluginHost, Provider};
 
 pub enum DiffAnswer {
     Json(StatusCode, Value),
-    /// Only the TypeScript handler can answer: it needs the forge plugin or writes the mirror.
-    Forward,
 }
 
 fn answer(value: Value) -> Result<DiffAnswer, sqlx::Error> {
@@ -198,42 +191,16 @@ async fn forge_diff(host: &PluginHost, ws: &PgRow, repo: &PgRow, base: &str, hea
 }
 
 /// A linked change request's diff where the mirror cannot answer, or
-/// `unavailable` with `note` and why the change request cannot either;
-/// forwarded when only the TypeScript plugin host could read it.
-async fn change_request_or(host: Option<&PluginHost>, ws: &PgRow, repo: &PgRow, note: &str, base: &str, head: &str) -> Result<DiffAnswer, sqlx::Error> {
-    let remote = truthy(repo, "remote_url");
-    let Some(host) = host else {
-        if reads_change_request(ws, &remote) {
-            return Ok(DiffAnswer::Forward);
-        }
-        return answer(unavailable_diff(&format!("{note} This workstream has no linked change request."), base, head));
-    };
+/// `unavailable` with `note` and why the change request cannot either.
+async fn change_request_or(host: &PluginHost, ws: &PgRow, repo: &PgRow, note: &str, base: &str, head: &str) -> Result<DiffAnswer, sqlx::Error> {
     match read_change_request_diff(host, ws, repo).await {
         Ok((comparison, label)) => answer(settle(comparison_diff(&label, &comparison, base, head))),
         Err(error) => answer(unavailable_diff(&format!("{note} {error}"), base, head)),
     }
 }
 
-/// Whether `readChangeRequestDiff` would ask the forge plugin: a remote and a linked change request.
-fn reads_change_request(ws: &PgRow, remote: &Option<String>) -> bool {
-    remote.is_some()
-        && (ws.try_get::<Option<i32>, _>("pr_number").ok().flatten().is_some()
-            || truthy(ws, "pr_url").is_some()
-            || ws.try_get::<Option<Value>, _>("pr_status").ok().flatten().is_some_and(|status| !status.is_null()))
-}
-
-/// A best-effort write, as the TypeScript handler's `.catch(() => undefined)`, unless only it can make it.
-macro_rules! unless_unlinked {
-    ($write:expr) => {
-        match $write {
-            Err(WriteError::Unlinked) => return Ok(DiffAnswer::Forward),
-            other => other,
-        }
-    };
-}
-
 /// The workstream's changes, from the fork point its branch recorded once merged.
-pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHub>, host: Option<&PluginHost>, id: &str) -> Result<DiffAnswer, sqlx::Error> {
+pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: &WorkerHub, host: &PluginHost, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(ws) = row(db, "workstreams", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown workstream" })));
     };
@@ -244,10 +211,7 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
     let base = truthy(&ws, "base_branch").or_else(|| truthy(&repo, "default_branch")).unwrap_or_else(|| "main".into());
     let head = truthy(&ws, "branch").unwrap_or_default();
     if text(&ws, "workspace_mode").as_deref() == Some("forge") {
-        return match host {
-            Some(host) => answer(settle(forge_diff(host, &ws, &repo, &base, &head).await)),
-            None => Ok(DiffAnswer::Forward),
-        };
+        return answer(settle(forge_diff(host, &ws, &repo, &base, &head).await));
     }
     if ws.try_get::<Option<bool>, _>("repo_ready").ok().flatten() == Some(false) {
         return answer(unavailable_diff("The repository is not prepared for this workstream yet.", &base, &head));
@@ -269,21 +233,20 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
     let remote = truthy(&repo, "remote_url");
     let local_source = truthy(&repo, "source_path").filter(|path| Path::new(path).exists());
     let source = local_source.clone().or_else(|| remote.clone());
-    let mirrors = Mirrors { db, data_dir, hub, network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
+    let mirrors = Mirrors { db, data_dir, hub: Some(hub), network_timeout_ms: GIT_NETWORK_TIMEOUT_MS };
     let mirror = match mirrors.prepare_mirror(&repo_id, local_source.as_deref(), remote.as_deref()).await {
         Ok(mirror) => mirror,
-        Err(WriteError::Unlinked) => return Ok(DiffAnswer::Forward),
-        Err(WriteError::Failed(message)) => {
-            return answer(unavailable_diff(&format!("Could not prepare the repository mirror: {message}"), &base, &head));
+        Err(err) => {
+            return answer(unavailable_diff(&format!("Could not prepare the repository mirror: {}", err.message()), &base, &head));
         }
     };
 
     let branch_ref = format!("refs/heads/{head}");
     if let Some(local_source) = &local_source {
-        let _ = unless_unlinked!(mirrors.fetch_branch(&mirror, local_source, &head).await);
+        let _ = mirrors.fetch_branch(&mirror, local_source, &head).await;
     } else if let Some(source) = &source {
         if !has_ref(&mirror, &branch_ref).await {
-            let _ = unless_unlinked!(mirrors.fetch_branch(&mirror, source, &head).await);
+            let _ = mirrors.fetch_branch(&mirror, source, &head).await;
         }
     }
     if !has_ref(&mirror, &branch_ref).await {
@@ -296,7 +259,7 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
         if has_ref(&mirror, &tracking).await {
             base_ref = tracking;
         } else if let Some(remote) = &remote {
-            if let Ok((_, fetched)) = unless_unlinked!(mirrors.fetch_base(&mirror, remote, &base).await) {
+            if let Ok((_, fetched)) = mirrors.fetch_base(&mirror, remote, &base).await {
                 base_ref = fetched;
             }
         }
@@ -305,7 +268,14 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
         return answer(unavailable_diff(&format!("The base branch {base} is not available locally yet."), &base, &head));
     }
 
-    let Ok(branch_head) = rev_parse(&mirror, &branch_ref).await else { return Ok(DiffAnswer::Forward) };
+    // The handler did not catch this; Fastify answered the throw.
+    let branch_head = match rev_parse(&mirror, &branch_ref).await {
+        Ok(head) => head,
+        Err(err) => {
+            let message = crate::http::fastify_error(StatusCode::INTERNAL_SERVER_ERROR, None, &err.to_string());
+            return Ok(DiffAnswer::Json(StatusCode::INTERNAL_SERVER_ERROR, message));
+        }
+    };
     let base_head = rev_parse(&mirror, &base_ref).await.ok();
     let merged = match &base_head {
         Some(base_head) => is_ancestor(&mirror, &branch_head, base_head).await,
@@ -342,7 +312,7 @@ pub async fn workstream_diff(db: &PgPool, data_dir: &Path, hub: Option<&WorkerHu
 }
 
 /// One run's changes: its base commit to its branch, in the mirror.
-pub async fn run_diff(db: &PgPool, host: Option<&PluginHost>, id: &str) -> Result<DiffAnswer, sqlx::Error> {
+pub async fn run_diff(db: &PgPool, host: &PluginHost, id: &str) -> Result<DiffAnswer, sqlx::Error> {
     let Some(run) = row(db, "runs", id).await? else {
         return Ok(DiffAnswer::Json(StatusCode::NOT_FOUND, json!({ "error": "unknown run" })));
     };
@@ -359,10 +329,7 @@ pub async fn run_diff(db: &PgPool, host: Option<&PluginHost>, id: &str) -> Resul
     let head = text(&run, "branch").or_else(|| text(&ws, "branch"));
     let js = |value: &Option<String>| value.clone().unwrap_or_else(|| "null".into());
     if text(&ws, "workspace_mode").as_deref() == Some("forge") {
-        return match host {
-            Some(host) => answer(settle(forge_diff(host, &ws, &repo, &js(&base), &js(&head)).await)),
-            None => Ok(DiffAnswer::Forward),
-        };
+        return answer(settle(forge_diff(host, &ws, &repo, &js(&base), &js(&head)).await));
     }
     let (base_text, head_text) = (js(&base), js(&head));
     let mirror = text(&repo, "mirror_path").map(PathBuf::from);

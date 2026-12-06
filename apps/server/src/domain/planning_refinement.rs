@@ -1,8 +1,7 @@
-//! Breakouts and refinement sessions, with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`: opening and returning a breakout, starting
-//! and opening a refinement session (a breakout holding the notes and their
-//! drafts), the `refine` tool's drafts and deciding them. Port of those
-//! parts of `PlanningService` (`apps/api/src/domain/planning.ts`).
+//! Breakouts and refinement sessions: opening and returning a breakout,
+//! starting and opening a refinement session (a breakout holding the notes
+//! and their drafts), the `refine` tool's drafts and deciding them. Port of
+//! those parts of `PlanningService` (`apps/api/src/domain/planning.ts`).
 
 use anyhow::Result;
 use autopilot_contracts::js;

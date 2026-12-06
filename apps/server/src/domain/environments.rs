@@ -1,6 +1,5 @@
-//! A project's environment ledger, read and written through the plugin host
-//! (`AUTOPILOT_PLUGIN_HOST=rust`; with `typescript` the route and commands
-//! are forwarded). Port of `EnvironmentService` (`environments.ts`) and
+//! A project's environment ledger, read and written through the plugin host.
+//! Port of `EnvironmentService` (`environments.ts`) and
 //! `RepositoryEnvironments` (`environment-repository.ts`): the inventory a
 //! first read seeds, detection from each repository's forge, the state read
 //! through each release flow (deployment records, a workflow's runs, the

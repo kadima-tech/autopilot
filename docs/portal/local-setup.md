@@ -60,13 +60,11 @@ curl -s http://127.0.0.1:3001/api/health
 | --- | --- |
 | `PORT`, `DATA_DIR` | Port and data directory, as above. |
 | `DATABASE_URL` | Use this Postgres instead of embedded PGlite. `docker compose up -d postgres` starts one matching the commented example in `.env.example`. |
-| `AUTOPILOT_API=typescript` | Run the TypeScript API alone, over its own older `pgdata`. Only for comparing behaviour with the Rust server. |
 | `AUTOPILOT_API_URL`, `AUTOPILOT_API_TOKEN` | Point `pnpm native` (and a worker) at another control plane, with its operator token. |
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | How many runs this machine executes at once (default 4). |
 | `LINEAR_API_KEY`, `GITHUB_OAUTH_CLIENT_ID` | Fallback credentials for the Linear and GitHub Issues integrations. |
 
-The Rust server's own settings (`AUTOPILOT_NODE`, `AUTOPILOT_LEGACY_API_PORT`,
-`AUTOPILOT_DB_RECOVERY`, …) are listed in
+The Rust server's own settings (`AUTOPILOT_NODE`, `AUTOPILOT_DB_RECOVERY`, …) are listed in
 [The Rust control plane](../server.md#settings); running on a server with
 authentication is in [Deployment](../deployment.md).
 

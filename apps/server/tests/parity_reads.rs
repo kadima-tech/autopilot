@@ -7,7 +7,7 @@ mod support;
 use serde_json::{json, Value};
 
 use support::parity::{command, Check};
-use support::{start, Database, Server, Side};
+use support::{start, Database, Server};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_reads_answer_as_recorded() {
@@ -34,7 +34,7 @@ async fn run(db: &sqlx::PgPool, statements: &[&str]) {
 
 /// A command the TypeScript API runs, for setup; it must succeed.
 async fn setup(server: &Server, kind: &str, payload: Value) {
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
     assert!(status == 200 && answer["ok"] == true, "{kind}: {answer}");
 }
 

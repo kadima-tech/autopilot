@@ -22,7 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use support::parity::{command, rows_json, Check};
-use support::{repo_root, start, Database, Server, Side, TOKEN};
+use support::{repo_root, start, Database, Server, TOKEN};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workstream_event_writes_match_typescript() {
@@ -394,7 +394,7 @@ async fn stream(server: &Server, db: &sqlx::PgPool) {
     wait_for("the snapshot", &|message| message["kind"] == "snapshot").await;
 
     seed(db, &["insert into workstreams (id, project_id, title, branch, archived) values ('ws_stream', 'proj_events', 'Stream', 'stream', true)"]).await;
-    let restored = server.call(Side::Rust, "POST", "/api/workstreams/ws_stream/unarchive", None).await;
+    let restored = server.call("POST", "/api/workstreams/ws_stream/unarchive", None).await;
     assert_eq!(restored.0, 200, "{}", restored.1);
     let event = wait_for("the unarchived row", &|message| message["kind"] == "event" && message["event"]["workstreamId"] == "ws_stream").await;
     assert_eq!(event["event"]["type"], "workstream.unarchived");

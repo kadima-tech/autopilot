@@ -1,8 +1,7 @@
-//! The plugin host (`AUTOPILOT_PLUGIN_HOST=rust`): this server starts the
-//! plugins' server halves as processes, decides which are in effect,
-//! publishes what they provide and calls them. Port of `PluginRuntime`
-//! (`apps/api/src/plugins/runtime.ts`); "The plugin host" in docs/server.md
-//! is the design.
+//! The plugin host: this server starts the plugins' server halves as
+//! processes, decides which are in effect, publishes what they provide and
+//! calls them. Port of `PluginRuntime` (`apps/api/src/plugins/runtime.ts`);
+//! "The plugin host" in docs/server.md is the design.
 //!
 //! Two kinds of process, one protocol (`process`):
 //!
@@ -12,13 +11,6 @@
 //! - **One process per installed plugin**: `plugin-process.mjs` under Node's
 //!   permission model with an empty environment, exactly as
 //!   `isolated.ts` started it. Its storage requests are answered here.
-//!
-//! The TypeScript API keeps a copy of the registries for the callers still
-//! in it (forge and tracker calls, workflow handlers, the worker halves sent
-//! to workers); this server tells it to reload through the stream bridge
-//! (`plugins-changed`) after every reload. The copy starts no installed
-//! plugin itself: it reads what each registered from `plugin_runtime`'s
-//! `installed` row and calls this server's process (`call_isolated`).
 
 pub mod integrations;
 pub mod process;
@@ -51,7 +43,7 @@ use tokio::sync::OnceCell;
 
 use self::process::{CallError, Launch, PluginProcess, Serve};
 use self::source::normalize;
-use crate::config::{Config, LegacyConfig};
+use crate::config::Config;
 use crate::domain::commands::{done, refused};
 use crate::domain::providers::{provider_for_remote, LOCAL_PROVIDER};
 use crate::domain::tools::{register_plugin_tools, PluginLeaseTool, PluginToolEntry};
@@ -71,31 +63,11 @@ const PERMISSION_TASKS_WRITE: &str = "tasks:write";
 /// plugin a second time (`HostedPlugin`, `apps/api/src/plugins/hosted.ts`).
 const INSTALLED_ROW: &str = "installed";
 
-/// The header the TypeScript API's copy proves itself with on `POST /api/internal/plugin-host`.
-pub const LINK_HEADER: &str = "x-autopilot-plugin-host";
-pub const PLUGIN_LINK_URL_ENV: &str = "AUTOPILOT_PLUGIN_HOST_URL";
-pub const PLUGIN_LINK_TOKEN_ENV: &str = "AUTOPILOT_PLUGIN_HOST_TOKEN";
+/// The built-in plugin host and an installed plugin's process, under the checkout.
+pub const HOST_ENTRY: &str = "apps/api/src/plugins/host-process.ts";
+pub const PROCESS_ENTRY: &str = "apps/api/src/plugins/plugin-process.mjs";
 
-/// Where the TypeScript API's copy of the runtime calls an installed plugin's
-/// process: this server's loopback address, and the secret it shows.
-pub struct PluginLink {
-    pub url: String,
-    pub token: String,
-}
-
-impl PluginLink {
-    pub fn new(config: &Config) -> PluginLink {
-        let token = crate::auth::random_secret();
-        let host = match config.host.as_str() {
-            "" | "0.0.0.0" | "::" | "[::]" | "localhost" => "127.0.0.1".to_string(),
-            host if host.contains(':') && !host.starts_with('[') => format!("[{host}]"),
-            host => host.to_string(),
-        };
-        PluginLink { url: format!("http://{host}:{}", config.port), token }
-    }
-}
-
-/// The commands this server runs with `AUTOPILOT_PLUGIN_HOST=rust`.
+/// The commands the plugin host runs.
 pub const COMMANDS: &[&str] = &[
     "plugin.install",
     "plugin.enable",
@@ -219,9 +191,6 @@ enum ToolOwner {
     Isolated { plugin_id: String, tool_id: String },
 }
 
-/// What the TypeScript API's copy of the runtime may ask an installed plugin's process (`call_isolated`).
-const ISOLATED_METHODS: &[&str] = &["tool", "tracker.list", "workflow.event", "turns.result"];
-
 /// What a reload kept from one plugin.
 #[derive(Default)]
 struct Provided {
@@ -284,10 +253,9 @@ pub struct PluginHost {
     reloading: tokio::sync::Mutex<()>,
     detected: std::sync::Mutex<Option<(Instant, Value)>>,
     permission_flag: OnceCell<Option<String>>,
-    link_token: String,
     served: std::sync::RwLock<routes::Served>,
     /// The worker hub, when this server holds the sockets; set once at start.
-    hub: std::sync::OnceLock<Option<Arc<crate::domain::worker_hub::WorkerHub>>>,
+    hub: std::sync::OnceLock<Arc<crate::domain::worker_hub::WorkerHub>>,
 }
 
 /// Who a plugin tool call is for, as the tool's handler reads it (`ToolCaller`).
@@ -305,27 +273,22 @@ fn message_of(error: impl std::fmt::Display) -> String {
 }
 
 impl PluginHost {
-    /// `None` when this server does not start the TypeScript programs from a checkout.
-    pub fn new(config: &Config, db: PgPool, database_url: &str, link_token: String) -> Option<Arc<PluginHost>> {
-        let LegacyConfig::Spawn { node, .. } = &config.legacy else { return None };
-        let repo_root = config.repo_root.clone()?;
-        crate::legacy::typescript_command(config, "plugins/host-process.ts")?;
+    pub fn new(config: &Config, db: PgPool, database_url: &str) -> Arc<PluginHost> {
+        let node = config.node.clone();
+        let repo_root = config.repo_root.clone();
         let data_dir = config.data_dir.clone();
         let config = config.clone();
         let database_url = database_url.to_string();
-        Some(Arc::new_cyclic(|host: &Weak<PluginHost>| {
+        Arc::new_cyclic(|host: &Weak<PluginHost>| {
             let command = move || {
-                let mut command = crate::legacy::typescript_command(&config, "plugins/host-process.ts")
+                let mut command = crate::node::typescript_command(&config, HOST_ENTRY)
                     .ok_or_else(|| "the plugin host needs its checkout".to_string())?;
                 command
                     .env("DATABASE_URL", &database_url)
                     .env("DATA_DIR", config.data_dir.display().to_string())
                     .env("AUTOPILOT_API_URL", &config.public_url)
+                    .env("AUTOPILOT_SERVER_URL", config.local_url())
                     .process_group(0);
-                // The TypeScript API's copy of the plugins still polls CI; two pollers would open two fixes.
-                if !config.legacy_off {
-                    command.env("CI_RESPONDER_POLL_MS", "0");
-                }
                 Ok(command)
             };
             let weak = host.clone();
@@ -340,7 +303,7 @@ impl PluginHost {
             PluginHost {
                 db,
                 data_dir,
-                node: on_path(node),
+                node: on_path(&node),
                 repo_root,
                 trusted: PluginProcess::new(
                     Launch { name: "host".into(), command: Box::new(command), inherit_output: true, announces_ready: true },
@@ -351,15 +314,14 @@ impl PluginHost {
                 reloading: Default::default(),
                 detected: Default::default(),
                 permission_flag: OnceCell::new(),
-                link_token,
                 served: Default::default(),
                 hub: Default::default(),
             }
-        }))
+        })
     }
 
     /// Hand over the worker hub (or none), before any plugin handler calls back.
-    pub fn attach_hub(&self, hub: Option<Arc<crate::domain::worker_hub::WorkerHub>>) {
+    pub fn attach_hub(&self, hub: Arc<crate::domain::worker_hub::WorkerHub>) {
         let _ = self.hub.set(hub);
     }
 
@@ -368,7 +330,7 @@ impl PluginHost {
             db: self.db.clone(),
             data_dir: self.data_dir.clone(),
             host: self.clone(),
-            hub: self.hub.get().cloned().flatten(),
+            hub: self.hub.get().cloned(),
         }
     }
 
@@ -416,19 +378,6 @@ impl PluginHost {
         plugin.process.request(method, params, CALL_TIMEOUT).await.map_err(message_of)
     }
 
-    /// What the TypeScript API's copy of the runtime asks of an installed
-    /// plugin, whose only process is this server's.
-    pub async fn call_isolated(&self, plugin_id: &str, method: &str, params: Value) -> Result<Value, String> {
-        if !ISOLATED_METHODS.contains(&method) {
-            return Err(format!("Plugins cannot be asked \"{method}\" here"));
-        }
-        self.isolated_request(plugin_id, method, params).await
-    }
-
-    pub fn link_authorized(&self, presented: Option<&str>) -> bool {
-        presented.is_some_and(|token| crate::auth::safe_equal(token, &self.link_token))
-    }
-
     /// Whether a plugin in effect provides the tool (`pluginTool`).
     pub fn has_tool(&self, key: &str) -> bool {
         self.in_effect.read().unwrap_or_else(|p| p.into_inner()).tools.contains_key(key)
@@ -462,7 +411,7 @@ impl PluginHost {
     }
 
     fn process_entry(&self) -> PathBuf {
-        let entry = self.repo_root.join("apps/api/src/plugins/plugin-process.mjs");
+        let entry = self.repo_root.join(PROCESS_ENTRY);
         std::fs::canonicalize(&entry).unwrap_or(entry)
     }
 
@@ -820,7 +769,7 @@ impl PluginHost {
             }
         }
         *self.detected.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        if let Some(Some(hub)) = self.hub.get() {
+        if let Some(hub) = self.hub.get() {
             hub.set_worker_plugins(Value::Array(packages));
         }
         let mut conn = self.db.acquire().await?;

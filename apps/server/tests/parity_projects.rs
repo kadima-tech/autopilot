@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use support::parity::{command, rows_json, Check};
-use support::{start, Database, Server, Side, TOKEN};
+use support::{start, Database, Server, TOKEN};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn project_views_answer_as_recorded() {
@@ -41,7 +41,7 @@ async fn run(db: &sqlx::PgPool, statements: &[&str]) {
 
 /// A command the TypeScript API runs, for setup; it must succeed.
 async fn setup(server: &Server, kind: &str, payload: Value) -> Value {
-    let (status, answer) = server.call(Side::Rust, "POST", "/api/commands", Some(&command(kind, payload))).await;
+    let (status, answer) = server.call("POST", "/api/commands", Some(&command(kind, payload))).await;
     assert!(status == 200 && answer["ok"] == true, "{kind}: {answer}");
     answer
 }
@@ -156,7 +156,7 @@ async fn stream(server: &Server) {
             if message["kind"] == "snapshot" && !reordered {
                 reordered = true;
                 let (status, answer) = server
-                    .call(Side::Rust, "POST", "/api/commands", Some(&command("project.reorder", json!({ "projectIds": ["proj_ops"] }))))
+                    .call("POST", "/api/commands", Some(&command("project.reorder", json!({ "projectIds": ["proj_ops"] }))))
                     .await;
                 assert!(status == 200 && answer["ok"] == true, "{answer}");
             } else if reordered && message == json!({ "kind": "projects" }) {

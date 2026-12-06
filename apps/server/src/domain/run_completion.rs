@@ -1,14 +1,14 @@
-//! A workstream run's completion with `AUTOPILOT_WORKER_HUB=rust` and
-//! `AUTOPILOT_PLUGIN_HOST=rust`, after the fence and the fast-forward of the
-//! pushed commit (`workstream_turns.rs`). Port of `CommandService.completeRun`
-//! with `captureRunScreenshot`, `completionVisuals`, `applyQueuedMessages`,
-//! `applyRepoSwitch` and `handOffInvestigation`
-//! (`apps/api/src/domain/commands.ts`).
+//! A workstream run's completion, after the fence and the fast-forward of the
+//! pushed commit (`workstream_turns.rs`). Port of
+//! `CommandService.completeRun` with `captureRunScreenshot`,
+//! `completionVisuals`, `applyQueuedMessages`, `applyRepoSwitch` and
+//! `handOffInvestigation` (`apps/api/src/domain/commands.ts`).
 //!
 //! Starting a ticket again (a repository switch or an investigation's
 //! hand-off) goes through the board's start (`board_start`), and the chat's
 //! next pending message through the chat engine (`chat_engine::turn_ended`).
-//! See "A workstream run's lifecycle with the plugin host" in `docs/server.md`.
+//! See "A workstream run's lifecycle with the plugin host" in
+//! `docs/server.md`.
 
 use std::path::Path;
 use std::sync::LazyLock;

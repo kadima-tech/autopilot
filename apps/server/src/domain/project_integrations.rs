@@ -2,14 +2,13 @@
 //! `apps/api/src/domain/project-integrations.ts`.
 //!
 //! What a connection's tracker computes from its config and credentials (the
-//! public config, `configured`, the auth state) is plugin code. Whoever hosts
-//! the plugins stores the result on the row (`published`) after every write
-//! and plugin reload, and this reads it. A row never published reads as the
+//! public config, `configured`, the auth state) is plugin code. The plugin
+//! host stores the result on the row (`published`) after every write and
+//! plugin reload, and this reads it. A row never published reads as the
 //! TypeScript view reads a connection whose tracker is not in effect.
 //!
-//! With `AUTOPILOT_PLUGIN_HOST=rust` connections are saved and deleted here
-//! (`save`, `delete`; the commands are `plugin_host::integrations`). The
-//! TypeScript copy stays for its in-process callers and the `typescript` host.
+//! Connections are saved and deleted here (`save`, `delete`; the commands are
+//! `plugin_host::integrations`).
 
 use autopilot_contracts::js;
 use autopilot_contracts::views::{

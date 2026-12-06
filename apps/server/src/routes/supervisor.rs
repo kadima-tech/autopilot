@@ -1,13 +1,11 @@
 //! The Head of Product and the voice agent: `GET /api/supervisor`, the
-//! operator's portfolio (port of the read in `apps/api/src/supervisor-routes.ts`);
-//! sending to and stopping either chat (`POST /api/supervisor/messages`,
-//! `…/stop`, `POST /api/voice/messages`, `…/stop`), which run here when this
-//! server runs their turns (`AUTOPILOT_WORKER_HUB=rust` with
-//! `AUTOPILOT_PLUGIN_HOST=rust`) and are forwarded otherwise, as is the
-//! voice tool route (`POST /api/voice/tools/:key`); `GET /api/voice/turns`
-//! always. Port of `supervisor-routes.ts` and `voice-routes.ts`.
+//! operator's portfolio (port of the read in
+//! `apps/api/src/supervisor-routes.ts`); sending to and stopping either chat
+//! (`POST /api/supervisor/messages`, `…/stop`, `POST /api/voice/messages`,
+//! `…/stop`), the voice tool route (`POST /api/voice/tools/:key`), and `GET
+//! /api/voice/turns` always. Port of `supervisor-routes.ts` and
+//! `voice-routes.ts`.
 
-use std::sync::Arc;
 
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::supervisor::{SupervisorMessage, SUPERVISOR_ID};
@@ -25,16 +23,10 @@ use crate::domain::chat_engine::{self, Outgoing};
 use crate::domain::worker_hub::WorkerHub;
 use crate::domain::{supervisor, voice, voice_tools};
 use crate::http::{json_response, ok, ApiError, ApiResult, BODY_LIMIT};
-use crate::proxy;
 use crate::state::AppState;
 
 async fn overview(State(state): State<AppState>) -> ApiResult {
     Ok(ok(&supervisor::overview(&state.db).await?))
-}
-
-/// The hub when this server runs the supervisor chats' turns.
-fn owner(state: &AppState) -> Option<Arc<WorkerHub>> {
-    state.hub.clone().filter(|hub| chat_engine::owns_supervisor(Some(hub)))
 }
 
 /// `sendDeliveryFailure`: a refusal keeps its status. An unexpected failure
@@ -101,7 +93,7 @@ async fn send_to_voice(hub: &WorkerHub, body: &Value) -> anyhow::Result<Value> {
 /// `POST /api/supervisor/messages`: a message for the Head of Product, or a
 /// reply routed to one project's PM.
 async fn supervise(State(state): State<AppState>, request: Request) -> Response {
-    let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
+    let hub = state.hub.clone();
     match body_of(request).await {
         Ok(body) => answered(send_to_head_of_product(&hub, &body).await),
         Err(response) => *response,
@@ -110,34 +102,34 @@ async fn supervise(State(state): State<AppState>, request: Request) -> Response 
 
 /// `POST /api/voice/messages`: a spoken command, or a notice the app raises about an item.
 async fn speak(State(state): State<AppState>, request: Request) -> Response {
-    let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
+    let hub = state.hub.clone();
     match body_of(request).await {
         Ok(body) => answered(send_to_voice(&hub, &body).await),
         Err(response) => *response,
     }
 }
 
-async fn stop(state: AppState, request: Request, id: &str) -> Response {
-    let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
+async fn stop(state: AppState, id: &str) -> Response {
+    let hub = state.hub.clone();
     match chat_engine::stop(&hub, ChatSurface::Supervisor, id).await {
         Ok(result) => ok(&result),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
 
-async fn stop_supervisor(State(state): State<AppState>, request: Request) -> Response {
-    stop(state, request, SUPERVISOR_ID).await
+async fn stop_supervisor(State(state): State<AppState>) -> Response {
+    stop(state, SUPERVISOR_ID).await
 }
 
-async fn stop_voice(State(state): State<AppState>, request: Request) -> Response {
-    stop(state, request, VOICE_CHAT_ID).await
+async fn stop_voice(State(state): State<AppState>) -> Response {
+    stop(state, VOICE_CHAT_ID).await
 }
 
 /// `POST /api/voice/tools/:key`, authorised by a running voice or Head of
 /// Product turn's token alone: a chat refusal keeps its status, a failure
 /// naming a token is a 401, anything else a 400.
 async fn voice_tool(State(state): State<AppState>, Path(key): Path<String>, request: Request) -> Response {
-    let Some(hub) = owner(&state) else { return proxy::forward(State(state), request).await };
+    let hub = state.hub.clone();
     let auth = request.headers().get(axum::http::header::AUTHORIZATION).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
     let token = auth.strip_prefix("Bearer ").map(|token| autopilot_contracts::js::trim(token).to_string()).unwrap_or_default();
     let body = match body_of(request).await {

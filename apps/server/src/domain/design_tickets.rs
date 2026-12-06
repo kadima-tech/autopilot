@@ -1,11 +1,9 @@
-//! Design tickets: skipping a ticket's design gate (`projectTask.skipDesign`),
-//! the stored intent and mode as views read them, and moving legacy reviews
-//! into tickets; with `AUTOPILOT_PLUGIN_HOST=rust`, also the built-in Design
-//! and Canvas containers' `design.requested` handler (`ensureDesignTicket`),
+//! Design tickets: skipping a ticket's design gate
+//! (`projectTask.skipDesign`), the stored intent and mode as views read them,
+//! and moving legacy reviews into tickets; also the built-in Design and
+//! Canvas containers' `design.requested` handler (`ensureDesignTicket`),
 //! asking the workflow for a design ticket and turning the gate back on. Port
-//! of `apps/api/src/domain/design-tickets.ts`, which keeps its copy for the
-//! TypeScript callers (the design-ticket edits of `projectTask.update`, and
-//! the `typescript` plugin host).
+//! of `apps/api/src/domain/design-tickets.ts`.
 
 use autopilot_contracts::commands::ProjectTaskSkipDesign;
 use autopilot_contracts::design_review::design_mode_definitions;

@@ -1,11 +1,9 @@
 //! The git-backed routes against real repositories in a throwaway `DATA_DIR`:
-//! the diff routes answer as recorded (`git-diffs`, under both worker hubs),
-//! including the mirror writes a read makes first, and git's smart HTTP
-//! (`/api/git`) gives the same clone, fetch and push outcomes and leaves the
-//! same refs and lease rows (`git-transport`). In a verifying run each answer
-//! must also come from the side that owns it: Rust, or the TypeScript handler
-//! a request is forwarded to. A mirror write waits for the mirror's advisory
-//! lock in both processes (`mirror_writes_wait_for_the_advisory_lock`).
+//! the diff routes answer as recorded (`git-diffs`), including the mirror
+//! writes a read makes first, and git's smart HTTP (`/api/git`) gives the same
+//! clone, fetch and push outcomes and leaves the same refs and lease rows
+//! (`git-transport`). A mirror write waits for the mirror's advisory lock
+//! (`mirror_writes_wait_for_the_advisory_lock`).
 
 mod support;
 
@@ -14,17 +12,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use support::git::{commit, git, git_command, write};
-use support::parity::{rows_json, Check, Mode};
+use support::parity::{rows_json, Check};
 use autopilot_server::domain::repo_manager::with_mirror_lock;
-use support::{start_with, Database, Server, Side, TOKEN};
-
-const RUST: &str = "rust";
-const TS: &str = "typescript";
-
-/// Who answers a diff that needs the forge plugin: the plugin host that runs it.
-fn forge_owner() -> &'static str {
-    if std::env::var("AUTOPILOT_PLUGIN_HOST").as_deref() == Ok("rust") || !support::typescript_runs() { RUST } else { TS }
-}
+use support::{start, Database, Server, TOKEN};
 
 /// What `ensureMirrorConfig` leaves, so the mirror is answered without a write.
 fn configure_mirror(mirror: &Path) {
@@ -102,26 +92,21 @@ fn mask(value: Value, replacements: &[(&str, &str)]) -> Value {
     }
 }
 
-async fn get(server: &Server, side: Side, path: &str, bearer: Option<&str>) -> (u16, Value, String) {
+async fn get(server: &Server, path: &str, bearer: Option<&str>) -> (u16, Value) {
     let mut request = server.http.get(format!("{}{path}", server.base));
     if let Some(bearer) = bearer {
         request = request.bearer_auth(bearer);
     }
-    if side == Side::TypeScript {
-        request = request.header("x-autopilot-legacy", "1");
-    }
     let response = request.send().await.unwrap();
     let status = response.status().as_u16();
-    let served = response.headers().get("x-autopilot-served-by").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     let text = response.text().await.unwrap();
-    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)), served)
+    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
 }
 
-/// Steps of one group, each checked against the recording and, when verifying, against the side that must answer it.
+/// Steps of one group, each checked against the recording with the paths masked.
 struct Steps<'a> {
     check: Check<'a>,
     masks: Vec<(String, String)>,
-    served: Vec<String>,
 }
 
 impl<'a> Steps<'a> {
@@ -130,23 +115,18 @@ impl<'a> Steps<'a> {
         mask(value, &masks)
     }
 
-    fn observe(&mut self, step: &str, (status, value): (u16, Value), served: &str, owner: &str) {
+    fn observe(&mut self, step: &str, (status, value): (u16, Value)) {
         let value = self.masked(value);
         self.check.observe(step, None, (status, value));
-        if self.check.mode == Mode::Verify && served != owner {
-            self.served.push(format!("{step}: answered by {served:?}, owned by {owner}"));
-        }
     }
 
-    async fn read(&mut self, path: &str, owner: &str) {
-        let (status, value, served) = get(self.check.server, self.check.side(), path, Some(TOKEN)).await;
-        self.observe(&format!("GET {path}"), (status, value), &served, owner);
+    async fn read(&mut self, path: &str) {
+        let (status, value) = get(self.check.server, path, Some(TOKEN)).await;
+        self.observe(&format!("GET {path}"), (status, value));
     }
 
     fn finish(self) -> Vec<String> {
-        let mut failures = self.check.finish();
-        failures.extend(self.served);
-        failures
+        self.check.finish()
     }
 }
 
@@ -247,31 +227,31 @@ async fn seed(db: &sqlx::PgPool, data_dir: &Path, root: &Path, repos: &Repos) {
 }
 
 async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> Vec<String> {
-    let mut steps = Steps { check: Check::new(server, "git-diffs"), masks, served: Vec::new() };
-    for (id, owner) in [
-        ("ws_feature", RUST),
-        ("ws_nobranch", RUST),
-        ("ws_missing", RUST),
-        ("ws_nobase", RUST),
-        ("ws_tracking", RUST),
-        ("ws_merged_open", RUST),
-        ("ws_merged_fork", RUST),
-        ("ws_merged_nofork", RUST),
-        ("ws_unready", RUST),
-        ("ws_norepo", RUST),
-        ("ws_forge", forge_owner()),
-        ("ws_home", RUST),
-        ("ws_external", RUST),
-        ("ws_external_nobase", RUST),
+    let mut steps = Steps { check: Check::new(server, "git-diffs"), masks };
+    for id in [
+        "ws_feature",
+        "ws_nobranch",
+        "ws_missing",
+        "ws_nobase",
+        "ws_tracking",
+        "ws_merged_open",
+        "ws_merged_fork",
+        "ws_merged_nofork",
+        "ws_unready",
+        "ws_norepo",
+        "ws_forge",
+        "ws_home",
+        "ws_external",
+        "ws_external_nobase",
         // The first read rewrites the mirror's config; the second finds it current.
-        ("ws_stale_config", RUST),
-        ("ws_stale_config", RUST),
-        ("ws_source", RUST),
-        ("ws_absent", RUST),
-        ("ws_unknown", RUST),
-        ("ws_clone", RUST),
+        "ws_stale_config",
+        "ws_stale_config",
+        "ws_source",
+        "ws_absent",
+        "ws_unknown",
+        "ws_clone",
     ] {
-        steps.read(&format!("/api/workstreams/{id}/diff"), owner).await;
+        steps.read(&format!("/api/workstreams/{id}/diff")).await;
     }
     // Made after the clone, so the next read fetches the branch and its base from the remote.
     git(source, &["checkout", "-q", "-b", "later-base", "main"]);
@@ -279,17 +259,17 @@ async fn diffs(server: &Server, source: &Path, masks: Vec<(String, String)>) -> 
     git(source, &["checkout", "-q", "-b", "ws/late"]);
     commit(source, "late.txt", "late\n", "late work");
     git(source, &["checkout", "-q", "main"]);
-    steps.read("/api/workstreams/ws_late/diff", RUST).await;
-    for (id, owner) in [
-        ("run_ok", RUST),
-        ("run_nohead", RUST),
-        ("run_badbase", RUST),
-        ("run_nullbase", RUST),
-        ("run_norepo", RUST),
-        ("run_forge", forge_owner()),
-        ("run_unknown", RUST),
+    steps.read("/api/workstreams/ws_late/diff").await;
+    for id in [
+        "run_ok",
+        "run_nohead",
+        "run_badbase",
+        "run_nullbase",
+        "run_norepo",
+        "run_forge",
+        "run_unknown",
     ] {
-        steps.read(&format!("/api/runs/{id}/diff"), owner).await;
+        steps.read(&format!("/api/runs/{id}/diff")).await;
     }
     steps.finish()
 }
@@ -306,7 +286,6 @@ fn outcome_lines(stderr: &str) -> Vec<String> {
 
 struct Client<'a> {
     server: &'a Server,
-    side: Side,
     work: PathBuf,
 }
 
@@ -314,9 +293,6 @@ impl Client<'_> {
     /// One git command against the endpoint with a token (a Basic password, as credential helpers send it).
     fn run(&self, token: Option<&str>, args: &[&str]) -> Value {
         let mut command = git_command(&self.work, &["-c", "credential.helper=", "-c", "protocol.version=2"]);
-        if self.side == Side::TypeScript {
-            command.args(["-c", "http.extraHeader=x-autopilot-legacy: 1"]);
-        }
         let url = match token {
             Some(token) => self.server.base.replacen("http://", &format!("http://worker:{token}@"), 1),
             None => self.server.base.clone(),
@@ -328,8 +304,7 @@ impl Client<'_> {
 }
 
 async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Path, masks: Vec<(String, String)>) -> Vec<String> {
-    let mut steps = Steps { check: Check::new(server, "git-transport"), masks, served: Vec::new() };
-    let side = steps.check.side();
+    let mut steps = Steps { check: Check::new(server, "git-transport"), masks };
     for (id, run, repo, token, status, expires) in [
         ("lease_ok", "run_ok", "repo_m", "tok-valid", "active", "1 hour"),
         ("lease_exp", "run_exp", "repo_m", "tok-expired", "active", "-1 hour"),
@@ -352,24 +327,24 @@ async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Pat
         .await
         .unwrap();
     }
-    // The TypeScript hub may expire `lease_exp` at any moment; that is not the git endpoint's doing.
+    // The hub may expire `lease_exp` at any moment; that is not the git endpoint's doing.
     let lease_rows = "select id, status, epoch, expires_at, git from leases where id <> 'lease_exp' order by id";
     let leases_before = rows_json(db, lease_rows).await;
 
     let refs = |mirror: &Path| json!(git(mirror, &["for-each-ref", "--format=%(refname) %(objectname)"]).lines().collect::<Vec<_>>());
-    let work = root.join(if side == Side::Rust { "rust" } else { "typescript" });
+    let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let client = Client { server, side, work: work.clone() };
+    let client = Client { server, work: work.clone() };
     let repo = "<server>/api/git/repo_m.git";
     let outcome = |steps: &mut Steps, name: &str, value: Value| {
         let value = json!({ "git": value, "mirror": refs(&repos.mirror) });
-        steps.observe(name, (200, value), "", "");
+        steps.observe(name, (200, value));
     };
 
     outcome(&mut steps, "clone with the lease token", client.run(Some("tok-valid"), &["clone", "-q", repo, "clone"]));
     let clone = work.join("clone");
     outcome(&mut steps, "refs the lease sees", json!(git(&clone, &["for-each-ref", "--format=%(refname)"]).lines().collect::<Vec<_>>()));
-    let (in_clone, origin) = (Client { server, side, work: clone.clone() }, "origin");
+    let (in_clone, origin) = (Client { server, work: clone.clone() }, "origin");
     git(&clone, &["remote", "set-url", origin, &repo.replace("<server>", &server.base.replacen("http://", "http://worker:tok-valid@", 1))]);
     outcome(&mut steps, "fetch a hidden branch", in_clone.run(None, &["fetch", "-q", origin, "secret/other"]));
     outcome(&mut steps, "fetch a hidden commit by id", in_clone.run(None, &["fetch", "-q", origin, &git(&repos.mirror, &["rev-parse", "release"])]));
@@ -390,21 +365,21 @@ async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Pat
     outcome(&mut steps, "clone a repository with no mirror", client.run(Some("tok-absent"), &["clone", "-q", "<server>/api/git/repo_gone.git", "gone"]));
     git(&repos.mirror, &["update-ref", "-d", "refs/autopilot/push/run_ok"]);
 
-    for (path, token, owner) in [
-        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-valid"), RUST),
-        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-unknown"), RUST),
-        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", None, RUST),
-        ("/api/git/repo_m.git/HEAD", Some("tok-valid"), RUST),
-        ("/api/git/repo_m.git/info/refs", Some("tok-valid"), RUST),
-        ("/api/git/.hidden.git/info/refs?service=git-upload-pack", Some("tok-valid"), RUST),
-        ("/api/git/repo_gone.git/info/refs?service=git-upload-pack", Some("tok-absent"), RUST),
+    for (path, token) in [
+        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-valid")),
+        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", Some("tok-unknown")),
+        ("/api/git/repo_m.git/info/refs?service=git-upload-pack", None),
+        ("/api/git/repo_m.git/HEAD", Some("tok-valid")),
+        ("/api/git/repo_m.git/info/refs", Some("tok-valid")),
+        ("/api/git/.hidden.git/info/refs?service=git-upload-pack", Some("tok-valid")),
+        ("/api/git/repo_gone.git/info/refs?service=git-upload-pack", Some("tok-absent")),
     ] {
-        let (status, value, served) = get(server, side, path, token).await;
+        let (status, value) = get(server, path, token).await;
         let shown = match value {
             Value::String(text) if text.starts_with("001e# service=") => json!(text.lines().next()),
             other => other,
         };
-        steps.observe(&format!("GET {path} with {token:?}"), (status, shown), &served, owner);
+        steps.observe(&format!("GET {path} with {token:?}"), (status, shown));
     }
     let leases_after = rows_json(db, lease_rows).await;
     let mut failures = steps.finish();
@@ -416,32 +391,26 @@ async fn transport(server: &Server, db: &sqlx::PgPool, repos: &Repos, root: &Pat
 
 #[tokio::test(flavor = "multi_thread")]
 async fn git_routes_answer_as_recorded() {
-    let mut failures = Vec::new();
-    for hub in ["typescript", "rust"] {
-        let Some(database) = Database::open().await else { return };
-        let data_dir = database.data_dir();
-        let root = data_dir.parent().unwrap().join("git");
-        std::fs::create_dir_all(&root).unwrap();
-        let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
-        let db = database.pool().await;
-        let repos = build_repos(&root, &data_dir);
-        seed(&db, &data_dir, &root, &repos).await;
+    let Some(database) = Database::open().await else { return };
+    let data_dir = database.data_dir();
+    let root = data_dir.parent().unwrap().join("git");
+    std::fs::create_dir_all(&root).unwrap();
+    let server = start(&data_dir, &database.url).await;
+    let db = database.pool().await;
+    let repos = build_repos(&root, &data_dir);
+    seed(&db, &data_dir, &root, &repos).await;
 
-        let masks = vec![
-            (data_dir.to_string_lossy().into_owned(), "<data>".to_string()),
-            (root.to_string_lossy().into_owned(), "<root>".to_string()),
-            (server.base.clone(), "<server>".to_string()),
-        ];
-        let found = diffs(&server, &repos.source, masks.clone()).await;
-        failures.extend(found.into_iter().map(|failure| format!("[{hub} hub] {failure}")));
-        if hub == "typescript" {
-            failures.extend(transport(&server, &db, &repos, &root, masks).await);
-        }
+    let masks = vec![
+        (data_dir.to_string_lossy().into_owned(), "<data>".to_string()),
+        (root.to_string_lossy().into_owned(), "<root>".to_string()),
+        (server.base.clone(), "<server>".to_string()),
+    ];
+    let mut failures = diffs(&server, &repos.source, masks.clone()).await;
+    failures.extend(transport(&server, &db, &repos, &root, masks).await);
 
-        drop(server);
-        db.close().await;
-        database.close().await;
-    }
+    drop(server);
+    db.close().await;
+    database.close().await;
     assert!(failures.is_empty(), "{} difference(s):\n{}", failures.len(), failures.join("\n"));
 }
 
@@ -450,14 +419,14 @@ fn config_stale(mirror: &Path) -> bool {
     git_command(mirror, &["config", "--get", "gc.auto"]).output().unwrap().stdout.is_empty()
 }
 
-/// A lock held elsewhere holds back the mirror writes of both processes; once it is released, both make them.
+/// A lock held elsewhere holds back a mirror write; once it is released, the write is made.
 #[tokio::test(flavor = "multi_thread")]
 async fn mirror_writes_wait_for_the_advisory_lock() {
     let Some(database) = Database::open().await else { return };
     let data_dir = database.data_dir();
     let root = data_dir.parent().unwrap().join("git");
     std::fs::create_dir_all(&root).unwrap();
-    let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", "rust")]).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     let repos = build_repos(&root, &data_dir);
     seed(&db, &data_dir, &root, &repos).await;
@@ -478,29 +447,15 @@ async fn mirror_writes_wait_for_the_advisory_lock() {
         })
     };
     holding.await.unwrap();
-    let read = |side: Side| {
+    let read = {
         let (http, url) = (server.http.clone(), format!("{}/api/workstreams/ws_stale_config/diff", server.base));
-        tokio::spawn(async move {
-            let mut request = http.get(url).bearer_auth(TOKEN);
-            if side == Side::TypeScript {
-                request = request.header("x-autopilot-legacy", "1");
-            }
-            let response = request.send().await.unwrap();
-            let served = response.headers().get("x-autopilot-served-by").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-            (served, response.json::<Value>().await.unwrap())
-        })
+        tokio::spawn(async move { http.get(url).bearer_auth(TOKEN).send().await.unwrap().json::<Value>().await.unwrap() })
     };
-    // With no TypeScript API only this server's write is held back.
-    let (rust, typescript) = (read(Side::Rust), support::typescript_runs().then(|| read(Side::TypeScript)));
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-    let waited = !rust.is_finished() && typescript.as_ref().is_none_or(|read| !read.is_finished()) && config_stale(&mirror);
+    let waited = !read.is_finished() && config_stale(&mirror);
     release.send(()).unwrap();
     holder.await.unwrap();
-    let rust = rust.await.unwrap();
-    let typescript = match typescript {
-        Some(read) => read.await.unwrap(),
-        None => ("typescript".to_string(), rust.1.clone()),
-    };
+    let answer = read.await.unwrap();
     let written = !config_stale(&mirror);
 
     drop(server);
@@ -508,7 +463,5 @@ async fn mirror_writes_wait_for_the_advisory_lock() {
     database.close().await;
     assert!(waited, "a mirror write went ahead while another process held the mirror's lock");
     assert!(written, "the writes did not happen once the lock was released");
-    assert_eq!((rust.0.as_str(), typescript.0.as_str()), ("rust", "typescript"));
-    assert_eq!(rust.1, typescript.1);
-    assert_eq!(rust.1["state"], json!("changed"));
+    assert_eq!(answer["state"], json!("changed"), "{answer}");
 }

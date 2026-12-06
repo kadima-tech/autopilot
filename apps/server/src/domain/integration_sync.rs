@@ -1,12 +1,10 @@
 //! Tracker sync: one project's connections on request, and every enabled
 //! connection on a timer. Port of `apps/api/src/domain/integration-sync.ts`
-//! and the poll in `apps/api/src/server.ts`, with
-//! `AUTOPILOT_PLUGIN_HOST=rust`.
+//! and the poll in `apps/api/src/server.ts`.
 //!
 //! A pass is tracker code (`syncProject`, `syncAll`), called through the
 //! plugin host, which hands it the database and reports whether it asked for
-//! the board to be refreshed. The TypeScript copy stays for the `typescript`
-//! host and its in-process callers.
+//! the board to be refreshed.
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,20 +1,19 @@
 //! The agent's investigation tool (`POST /api/agent/tools/investigate/:op`)
-//! and the watching bar answer the same as the TypeScript `Investigations`
-//! they replace, whichever side holds the workers' sockets
-//! (`AUTOPILOT_WORKER_HUB`).
+//! and the watching bar answer as the TypeScript `Investigations` they
+//! replaced did.
 //!
 //! With no worker online, the `investigate-tools` group holds every operation
 //! to answers recorded from the TypeScript tool: requests of each kind and
 //! their refusals, proposals, the control plane's reads, the gate (rules,
-//! approvals asked, consumed and refused, deny rules, logins, a live
-//! system's write and its missing credential), watches, the repeat report's
-//! note, the user's computer, with the rows and events each leaves.
+//! approvals asked, consumed and refused, deny rules, logins, a live system's
+//! write and its missing credential), watches, the repeat report's note, the
+//! user's computer, with the rows and events each leaves.
 //!
-//! A scripted worker then answers `investigate.exec` under each hub value and
-//! the transcripts must match: reads and commands relayed with their output
-//! redacted, the project's hook deciding, and watches streaming lines that
-//! `output` pages, stopped by the user, by the agent and when their run
-//! ends, and one whose computer disconnects.
+//! A scripted worker then answers `investigate.exec` and the transcript must
+//! match `tests/fixtures/parity/live/investigations.json`: reads and commands
+//! relayed with their output redacted, the project's hook deciding, and
+//! watches streaming lines that `output` pages, stopped by the user, by the
+//! agent and when their run ends, and one whose computer disconnects.
 
 mod support;
 
@@ -25,9 +24,9 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use support::parity::{Check, compare_transcripts, normalize, rows_json, typescript_transcript};
+use support::parity::{Check, compare_transcript, normalize, rows_json};
 use support::worker::{admit, wait_for, Worker, KEY, RUNTIME, SETTLE};
-use support::{start_with, Database, Server, TOKEN};
+use support::{start, Database, Server, TOKEN};
 
 /// Ids this module generates, and a worker request's id (a UUID, or a watch's `req_…`).
 static GENERATED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(itg|iwt|call|req|irl|gnt)_[0-9a-f]{10}\b").unwrap());
@@ -94,7 +93,7 @@ async fn call(check: &mut Check<'_>, path: &str, body: Option<Value>, token: Opt
     let auth = token.map(|token| format!("Bearer {token}"));
     let headers: Vec<(&str, &str)> = auth.iter().map(|auth| ("authorization", auth.as_str())).collect();
     let method = if path.ends_with("/watches") { "GET" } else { "POST" };
-    let (status, answer) = check.server.call_with(check.side(), method, path, body.as_ref(), &headers).await;
+    let (status, answer) = check.server.call_with(method, path, body.as_ref(), &headers).await;
     check.observe(&format!("{method} {}", GENERATED.replace_all(path, "<$1>")), body.as_ref().map(scrub), (status, scrub(&answer)));
     answer
 }
@@ -422,14 +421,13 @@ async fn live_transcript(server: &Server, db: &PgPool, worker: &mut Worker, t: &
     t.step("what the run recorded", live_rows(db).await, worker);
 }
 
-async fn transcript(hub: &str) -> (Vec<String>, Vec<Value>) {
+async fn transcript() -> (Vec<String>, Vec<Value>) {
     let database = Database::open().await.expect("pnpm install first");
     let data_dir = database.data_dir();
-    let server = start_with(&data_dir, &database.url, &[("AUTOPILOT_WORKER_HUB", hub)]).await;
+    let server = start(&data_dir, &database.url).await;
     let db = database.pool().await;
     seed(&db).await;
-    // The recorded group needs this server to hold the sockets, so it runs under `rust`.
-    let failures = if hub == "rust" { tools_group(&server, &db).await } else { Vec::new() };
+    let failures = tools_group(&server, &db).await;
 
     let capabilities = json!({ "protocol": 2, "adapters": ["scripted"], "maxConcurrent": 2, "workspaces": ["shared"], "investigate": true, "investigateLive": true });
     let mut worker = Worker::connect_as(&server, RUNTIME, KEY, capabilities).await;
@@ -444,12 +442,11 @@ async fn transcript(hub: &str) -> (Vec<String>, Vec<Value>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_investigation_tool_answers_the_same_whichever_side_holds_the_sockets() {
+async fn the_investigation_tool_answers_as_the_typescript_hub_did() {
     if Database::open().await.is_none() {
         return;
     }
-    let typescript = typescript_transcript("investigations", || async { transcript("typescript").await.1 }).await;
-    let (failures, rust) = transcript("rust").await;
+    let (failures, steps) = transcript().await;
     assert!(failures.is_empty(), "{} step(s) differ from the recording:\n{}", failures.len(), failures.join("\n"));
-    compare_transcripts("investigations", &typescript, &[("rust", rust)]);
+    compare_transcript("investigations", &steps);
 }

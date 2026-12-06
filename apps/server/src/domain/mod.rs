@@ -75,6 +75,7 @@ pub mod note_routing;
 pub mod planning;
 pub mod planning_actions;
 pub mod planning_context;
+pub mod planning_projects;
 pub mod planning_refinement;
 pub mod planning_tools;
 pub mod planning_turns;

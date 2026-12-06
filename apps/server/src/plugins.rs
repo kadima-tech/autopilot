@@ -110,8 +110,7 @@ fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlug
 
 /// What the plugins in effect provide: their tool keys, trackers and forges.
 ///
-/// Whoever hosts the plugins (`plugin_host` with `AUTOPILOT_PLUGIN_HOST=rust`,
-/// else the TypeScript API) records what they provide in `plugin_runtime`
+/// The plugin host records what they provide in `plugin_runtime`
 /// after every reload; this reads that record. Before the first reload there
 /// is none, and no plugin provides anything.
 pub async fn plugins_in_effect(db: &PgPool) -> sqlx::Result<PluginsInEffect> {

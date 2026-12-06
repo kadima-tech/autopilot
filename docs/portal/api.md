@@ -128,9 +128,9 @@ type; the native app does.
 
 ## Adding or changing a route
 
-New routes go in the Rust server (`apps/server`). How to port a handler and
-hold it to the TypeScript one with the parity test is in
-[The Rust control plane](../server.md#moving-a-route). For the docs:
+Routes live in the Rust server (`apps/server`). How the parity recordings
+hold a route's answers, and how to re-record them after a deliberate change,
+is in [The Rust control plane](../server.md#changing-a-route). For the docs:
 
 1. Document the route in its area's file in `docs/api` (`docs/api/projects.yaml`
    for a project route): a summary, its parameters, its request body (a `$ref`

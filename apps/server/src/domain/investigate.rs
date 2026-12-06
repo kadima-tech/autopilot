@@ -1,18 +1,17 @@
-//! The agent's investigation tool with `AUTOPILOT_WORKER_HUB=rust`:
-//! `autopilot investigate targets|request|propose|run|read|watch|output|stop|note`,
-//! and the watches a run holds open. Port of the `Investigations` class in
+//! The agent's investigation tool: `autopilot investigate
+//! targets|request|propose|run|read|watch|output|stop|note`, and the watches
+//! a run holds open. Port of the `Investigations` class in
 //! `apps/api/src/domain/investigate.ts` and of `investigateTool` in
 //! `commands.ts`.
 //!
 //! A target is a computer, an app on one, a live system reached through an
 //! environment grant, one of the user's logins, or the control plane. Every
-//! call is decided by the contracts' `check_investigation`, and a command runs
-//! through this server's hub on that computer (`investigate.exec`), outside
-//! any checkout. A watch is this process's memory: the request it sent and
-//! the lines that arrived, kept on the hub (`WorkerHub::investigations`).
-//! Settings › Access, the run brief's section and deciding an approval are in
-//! `investigations.rs`. With `typescript` the TypeScript hub holds the
-//! sockets, so the routes are forwarded and the TypeScript module answers.
+//! call is decided by the contracts' `check_investigation`, and a command
+//! runs through this server's hub on that computer (`investigate.exec`),
+//! outside any checkout. A watch is this process's memory: the request it
+//! sent and the lines that arrived, kept on the hub
+//! (`WorkerHub::investigations`). Settings › Access, the run brief's section
+//! and deciding an approval are in `investigations.rs`.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
