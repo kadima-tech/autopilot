@@ -3189,10 +3189,6 @@
     "removed"
   ],
   "RUNTIME_CONTROL_ACTIONS": [
-    "approved",
-    "limit",
-    "disconnect",
-    "push-vault",
     "cancel-run",
     "release-workspaces"
   ],

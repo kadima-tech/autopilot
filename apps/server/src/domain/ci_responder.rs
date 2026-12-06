@@ -1,5 +1,5 @@
 //! The Engineering container's `ci.failed` handler (`handleBranchFailed` in
-//! `apps/api/src/domain/ci-responder.ts`) with the wording and the secret
+//! `apps/plugin-host/src/domain/ci-responder.ts`) with the wording and the secret
 //! redaction it sends (`branchFixMessage`, `redactSecrets`). The CI
 //! responder that watches the branches and decides to send it stays plugin
 //! code in the built-in host, which delivers `ci.failed` through this

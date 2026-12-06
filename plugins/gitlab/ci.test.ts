@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CiError } from "../../apps/api/src/domain/providers/ci";
+import { CiError } from "../../apps/plugin-host/src/domain/providers/ci";
 import { gitlabCheck, gitlabCheckStatus, gitlabCi } from "./ci";
 
 test("GitLab job statuses map to the shared statuses", () => {

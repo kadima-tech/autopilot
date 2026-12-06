@@ -3,7 +3,7 @@
 //! `design.design.pick` and `design.gate.decide`. Port of
 //! `startDesignTicket`, `startDesignReview`, `sendDesignMessage`,
 //! `pickDesignOption` and `runDesignPrototype` in
-//! `apps/api/src/domain/design-review.ts` and of their cases in
+//! `apps/plugin-host/src/domain/design-review.ts` and of their cases in
 //! `CommandService.execute`.
 
 use std::path::Path;

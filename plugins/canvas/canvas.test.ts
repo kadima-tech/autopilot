@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginStorage } from "@autopilot/plugin-api";
-import { memoryStorage } from "../../apps/api/src/plugins/testing";
+import { memoryStorage } from "../../apps/plugin-host/src/plugins/testing";
 import { AGENT_INSTRUCTIONS, canvasTools, readable, type ScreenRenderer } from "./agent";
 import { agentAppliesDirectly, applyOps, type CanvasFrame, CanvasError, CanvasOp, describeOps, emptyCanvas, FRAME_GAP, FRAME_HEIGHT, FRAME_WIDTH, frameSize, nextSlot, roomStamp } from "./canvas";
 import { designRoot } from "./design";
 import { CanvasStore, StaleChangeError } from "./store";
 import { APPROVED_CLOSED, canvasProject, handoffBlocked, proposalKey, proposalSpec, roundsOf, ticketCanvasKey, ticketView } from "./tickets";
-import { AGENT_INSTRUCTIONS_MAX } from "../../apps/api/src/domain/tools";
+import { AGENT_INSTRUCTIONS_MAX } from "../../apps/plugin-host/src/domain/tools";
 import Fastify from "fastify";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
 import { canvasTarget, registerCanvasRoutes } from "./routes";
 
 /** Storage that refuses what the host refuses: a value over 256 KB. */

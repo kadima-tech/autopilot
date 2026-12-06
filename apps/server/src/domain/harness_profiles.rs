@@ -1,7 +1,7 @@
 //! Harness profiles (accounts): their settings, and creating, importing
 //! (a snapshot of a config folder on this control plane's machine),
 //! editing and deleting one, and what a lease carries of one
-//! (`profilePayload`). Port of `apps/api/src/domain/harness-profiles.ts`.
+//! (`profilePayload`). Port of `apps/plugin-host/src/domain/harness-profiles.ts`.
 
 use std::collections::HashMap;
 use std::path::Path;

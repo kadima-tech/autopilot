@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolRole } from "@autopilot/contracts";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { resolveLeaseToolGrants } from "../../apps/api/src/domain/tools";
-import { memoryStorage, startBuiltinPlugins } from "../../apps/api/src/plugins/testing";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
+import { resolveLeaseToolGrants } from "../../apps/plugin-host/src/domain/tools";
+import { memoryStorage, startBuiltinPlugins } from "../../apps/plugin-host/src/plugins/testing";
 import { graphqlOperationTypes, linearAgentTools } from "./agent-tools";
 import type { FetchLike } from "./linear";
 

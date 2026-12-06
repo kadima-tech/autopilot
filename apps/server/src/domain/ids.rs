@@ -1,4 +1,4 @@
-//! Port of `apps/api/src/domain/ids.ts`.
+//! Port of `apps/plugin-host/src/domain/ids.ts`.
 
 /// Short, prefixed ids: the prefix and ten hex characters of a random UUID.
 /// The prefix is for humans reading logs, not semantics.

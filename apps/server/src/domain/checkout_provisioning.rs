@@ -1,7 +1,7 @@
 //! "Prepare a checkout of this workstream on this runtime": where a Verify
 //! step or a grounding capture runs, and what that runtime needs to have the
 //! workstream's checkout there. Port of
-//! `apps/api/src/domain/checkout-provisioning.ts`: the checkout leases
+//! `apps/plugin-host/src/domain/checkout-provisioning.ts`: the checkout leases
 //! (`checkout_leases`, whose tokens `/api/git` authorizes), the local
 //! provisioner, reading a workstream's checkout request, and the Verify
 //! activity (`verify_activity`, which `…/verify-status` answers from).

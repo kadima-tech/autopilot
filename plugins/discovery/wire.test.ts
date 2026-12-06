@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { builtinNodeContainers, containerFromContribution, routeWorkflowEvent } from "@autopilot/contracts";
 import { readFileSync } from "node:fs";
-import { approvedDesignReachesEngineering } from "../../apps/api/src/domain/design-handoff";
-import { prepareDiscoveryRun } from "../../apps/api/src/domain/discovery";
-import { deliverWorkflowEvent, discoveryGate, type WorkflowPublishResult } from "../../apps/api/src/domain/workflow-dispatch";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { startBuiltinPlugins } from "../../apps/api/src/plugins/testing";
-import "../../apps/api/src/domain/discovery-lead";
+import { approvedDesignReachesEngineering } from "../../apps/plugin-host/src/domain/design-handoff";
+import { prepareDiscoveryRun } from "../../apps/plugin-host/src/domain/discovery";
+import { deliverWorkflowEvent, discoveryGate, type WorkflowPublishResult } from "../../apps/plugin-host/src/domain/workflow-dispatch";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
+import { startBuiltinPlugins } from "../../apps/plugin-host/src/plugins/testing";
+import "../../apps/plugin-host/src/domain/discovery-lead";
 import { DISCOVERY_AGENT } from "./assess";
 import { handleTicketReady, onDiscoveryResult } from "./handle";
 

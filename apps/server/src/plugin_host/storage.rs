@@ -1,5 +1,5 @@
 //! One plugin's data: JSON values in named collections, in `plugin_storage`.
-//! Port of `apps/api/src/plugins/storage.ts`. Every statement is bound to the
+//! Port of `apps/plugin-host/src/plugins/storage.ts`. Every statement is bound to the
 //! plugin id the host supplies, never one the plugin names.
 
 use std::sync::OnceLock;

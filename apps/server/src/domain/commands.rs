@@ -1,6 +1,6 @@
 //! Commands: the writes clients send to `POST /api/commands`. Port of the
 //! matching cases of `CommandService.execute` in
-//! `apps/api/src/domain/commands.ts`; `board_start::run_command` decides
+//! `apps/plugin-host/src/domain/commands.ts`; `board_start::run_command` decides
 //! which module runs each type.
 //!
 //! Payloads are parsed by `autopilot_contracts::commands::parse_command`,
@@ -9,7 +9,7 @@
 use autopilot_contracts::chat::ChatSurface;
 use autopilot_contracts::commands::CommandInput;
 use autopilot_contracts::configuration::ConfigurationRequestView;
-use autopilot_contracts::stream::{cancel_run as stream_cancel_run, ticket_access, StreamHintKind};
+use autopilot_contracts::stream::{cancel_run as stream_cancel_run, StreamHintKind};
 use serde_json::{json, Map, Value};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
@@ -228,8 +228,6 @@ pub async fn execute(db: &PgPool, command: &CommandInput, actor_id: &str) -> any
             let saved = configuration::save_configuration_value(&mut tx, &input.request_id, &input.value, input.scope, SETTINGS_ACTOR).await?;
             if let Ok(request) = &saved {
                 publish_configuration_update(&mut tx, request).await?;
-                // A ticket discovery blocked on this value starts now.
-                stream::publish(&mut tx, &ticket_access(&request.project_id)).await?;
             }
             tx.commit().await?;
             answer(saved.map(|request| json!({ "request": request })))

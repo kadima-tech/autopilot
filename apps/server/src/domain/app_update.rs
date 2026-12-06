@@ -1,7 +1,7 @@
 //! The control plane's own build and its updates: `GET /api/version`,
 //! `GET /api/updates` (which doubles as the automatic-update tick) and the
 //! `app.update` command. Port of `AppUpdater`, `countActiveRuns` and
-//! `activeRunRefusal` in `apps/api/src/domain/app-update.ts`, the pure rules
+//! `activeRunRefusal` in `apps/plugin-host/src/domain/app-update.ts`, the pure rules
 //! of `update-compare.ts`, and `resolveUpdateAction` in `app-settings.ts`.
 //!
 //! The running commit is read once, when this process starts, from the

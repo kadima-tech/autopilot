@@ -1,4 +1,4 @@
-//! Port of `slugify` and `projectSlug` from `apps/api/src/domain/slug.ts`: project slugs and branch fragments.
+//! Port of `slugify` and `projectSlug` from `apps/plugin-host/src/domain/slug.ts`: project slugs and branch fragments.
 
 /// Lowercase ASCII words joined by `-`, at most 40 characters, `work` when nothing is left.
 pub fn slugify(input: &str) -> String {

@@ -1,7 +1,7 @@
 //! Starting work: `task.create` (a workstream, its task and first run) and
 //! `task.retry` (another run of a task). Port of `createTask`, `retryTask`,
 //! `chooseRouting`, `applyModelRouting` and `requestExecutionApproval` in
-//! `apps/api/src/domain/commands.ts`: a ticket's work link and images come
+//! `apps/plugin-host/src/domain/commands.ts`: a ticket's work link and images come
 //! from its tracker through the plugin host. The run is left `queued` (or
 //! `pending_approval`); the dispatcher leases it and the grant prepares its
 //! repository.

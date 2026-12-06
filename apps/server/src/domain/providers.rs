@@ -1,5 +1,5 @@
 //! The forge registry, read side. Port of `providerForRemote`
-//! (`apps/api/src/domain/providers/index.ts`) and `remoteHost`
+//! (`apps/plugin-host/src/domain/providers/index.ts`) and `remoteHost`
 //! (`providers/types.ts`). Forges are plugins that run in the TypeScript API;
 //! which ones are in effect is read from `plugin_runtime`
 //! (`plugins::plugins_in_effect`).

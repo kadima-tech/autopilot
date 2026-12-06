@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from "fastify";
 import { z } from "zod";
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import { projectWorkflow } from "@autopilot/contracts";
-import { approvedDesignReachesEngineering } from "../../apps/api/src/domain/design-handoff";
-import { approveDesignProposal } from "../../apps/api/src/domain/design-review";
-import { workflowContainers } from "../../apps/api/src/domain/workflow-dispatch";
+import { approvedDesignReachesEngineering } from "../../apps/plugin-host/src/domain/design-handoff";
+import { approveDesignProposal } from "../../apps/plugin-host/src/domain/design-review";
+import { workflowContainers } from "../../apps/plugin-host/src/domain/workflow-dispatch";
 import { AGENT_TITLE, PLUGIN_ID, type CanvasTarget, type CanvasTargetResolver } from "./agent";
 import { CanvasError, roomStamp, type CanvasDoc, type CanvasVersion } from "./canvas";
 import { DESIGN_TOKENS } from "./design";

@@ -1,6 +1,6 @@
 //! The chat engine's database half: port of `ChatEngine.view`,
 //! `selectHarness`, `updatePending` and `removePending`
-//! (`apps/api/src/domain/chat/engine.ts`), the pending-message store
+//! (`apps/plugin-host/src/domain/chat/engine.ts`), the pending-message store
 //! (`pending.ts`), the turn reads of `turn-store.ts` and every handler's
 //! `project` (the planning and supervisor ones in `planning.rs` and
 //! `supervisor.rs`).

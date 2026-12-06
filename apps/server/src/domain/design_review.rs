@@ -1,7 +1,7 @@
 //! Design reviews: what a project can run for one, the read model and the
 //! writes that need no run. Port of `loadDesignCapabilities`,
 //! `loadDesignReviewView`, `listDesignReviewSummaries`, `setDesignCount` and
-//! `decideDesignDirection` in `apps/api/src/domain/design-review.ts`. The
+//! `decideDesignDirection` in `apps/plugin-host/src/domain/design-review.ts`. The
 //! TypeScript API keeps its read model for the commands that start runs.
 
 use std::collections::{HashMap, HashSet};

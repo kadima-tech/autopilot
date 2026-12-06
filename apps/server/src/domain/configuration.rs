@@ -1,6 +1,6 @@
 //! Named configuration requested from a conversation: the request ledger and
 //! the write-only save and revoke path. Port of the parts of
-//! `apps/api/src/domain/configuration.ts` that `config.value.*` and
+//! `apps/plugin-host/src/domain/configuration.ts` that `config.value.*` and
 //! `project.mcp.*` use. A project value is an entry in the project credential
 //! store (`project_integrations`, provider `config`), an account value an
 //! install setting; a value never appears in a request row, a chat event, a

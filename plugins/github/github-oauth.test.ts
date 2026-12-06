@@ -14,9 +14,9 @@ import {
 import type { GithubFetchLike } from "./github";
 import { loadGithubAccount } from "./github-account";
 import { missingGithubOAuthScopes } from "./github-oauth-settings";
-import { listProjectIntegrationViews } from "../../apps/api/src/domain/project-integrations";
+import { listProjectIntegrationViews } from "../../apps/plugin-host/src/domain/project-integrations";
 import { githubIntegrationDriver } from "./github";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
 
 function response(status: number, payload: unknown) {
   return {

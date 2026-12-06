@@ -1,5 +1,5 @@
 //! Routing policies: authoring, validation, dry runs and the project's
-//! selection. Port of `apps/api/src/domain/routing.ts`. The graph engine
+//! selection. Port of `apps/plugin-host/src/domain/routing.ts`. The graph engine
 //! (validation, evaluation, node kinds) is `autopilot_contracts::routing`;
 //! this module reads and writes the rows around it, and applies the selected
 //! policy to new work (`resolvePolicyRoute`). The TypeScript copy of that stays

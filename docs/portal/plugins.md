@@ -138,7 +138,7 @@ It runs under Node's permission model with an empty environment: it can read
 only its own folder, cannot write files, start processes or worker threads,
 load native add-ons, or see environment variables, so it never holds the
 operator or worker token. It can make outbound network requests. These limits
-are tested in `apps/api/src/plugins/runtime.test.ts`.
+are tested in `apps/plugin-host/src/plugins/runtime.test.ts`.
 
 For editor types, write the plugin in TypeScript against
 `@autopilot/plugin-api` (`definePlugin`, `PluginHost`, `PluginTool`, …) and
@@ -185,7 +185,7 @@ changes, a new harness means a new built-in harness plugin in this repository.
 
 A plugin that ships with Autopilot lives in `plugins/<name>/`: `plugin.json`
 (its manifest, with `"source": { "kind": "builtin" }`), `server.ts` (its
-`setup`, which receives a `TrustedHost` from `apps/api/src/plugins/trusted.ts`
+`setup`, which receives a `TrustedHost` from `apps/plugin-host/src/plugins/trusted.ts`
 with core services an installed plugin is not given), and its code and tests.
 HTTP routes are a separate `routes` export, registered at start whether the
 plugin is on or not, answering 404 while it is off. A built-in plugin turned off

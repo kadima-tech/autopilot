@@ -10,9 +10,7 @@
 //! publishes.
 //!
 //! A `runtime-control` message is not for clients: `cancel-run` and
-//! `release-workspaces` tell the worker hub to reach the workers. The other
-//! actions, `ticket-access` and `plugins-changed` were for the TypeScript
-//! API, which listened on its own; they go with `apps/api`.
+//! `release-workspaces` tell the worker hub to reach the workers.
 
 use serde_json::{json, Map, Value};
 
@@ -81,17 +79,9 @@ pub fn chat_hint(surface: &str, id: &str) -> Value {
     json!({ "kind": "chat", "surface": surface, "id": id })
 }
 
-/// What the worker hub does about one runtime after this server decided about it.
+/// What the worker hub tells the workers after a change that committed.
 #[contract(rename_all = "kebab-case")]
 pub enum RuntimeControlAction {
-    /// Trust the open connection.
-    Approved,
-    /// Reread its agent limit.
-    Limit,
-    /// Close it.
-    Disconnect,
-    /// Send every approved connection a fresh copy of the vault (install-wide, no runtime).
-    PushVault,
     /// Tell the worker holding a cancelled run's lease to stop (names a run, no runtime).
     CancelRun,
     /// Remove finished workstreams' checkouts and kept desktops from the workers (names workstreams, no runtime).
@@ -99,16 +89,6 @@ pub enum RuntimeControlAction {
 }
 
 pub const RUNTIME_CONTROL_ACTIONS: &[&str] = RuntimeControlAction::WIRE;
-
-/// A runtime decision for the worker hub; `close` is the WebSocket close code and reason of a disconnect.
-pub fn runtime_control(runtime_id: &str, action: RuntimeControlAction, close: Option<(u16, &str)>) -> Value {
-    let mut message = json!({ "kind": "runtime-control", "runtimeId": runtime_id, "action": action.as_str() });
-    if let Some((code, reason)) = close {
-        message["code"] = json!(code);
-        message["reason"] = json!(reason);
-    }
-    message
-}
 
 /// A run was cancelled: the worker holding its lease is told to stop.
 pub fn cancel_run(run_id: &str) -> Value {
@@ -120,33 +100,11 @@ pub fn release_workspaces(workstream_ids: &[String]) -> Value {
     json!({ "kind": "runtime-control", "action": RuntimeControlAction::ReleaseWorkspaces.as_str(), "workstreamIds": workstream_ids })
 }
 
-/// The vault or a subscription account changed: every approved runtime gets a fresh vault copy.
-pub fn push_vault() -> Value {
-    json!({ "kind": "runtime-control", "action": RuntimeControlAction::PushVault.as_str() })
-}
-
-/// A value was granted to this project: the planning service, still in the
-/// TypeScript API, starts the tickets it unblocked (`ticketAccessChanged`).
-pub fn ticket_access(project_id: &str) -> Value {
-    json!({ "kind": "ticket-access", "projectId": project_id })
-}
-
-/// The Rust plugin host reloaded the plugins in effect
-/// (`AUTOPILOT_PLUGIN_HOST=rust`): the TypeScript API reloads its copy of
-/// their registries for the callers still in that process.
-pub fn plugins_changed() -> Value {
-    json!({ "kind": "plugins-changed" })
-}
-
 /// A notification's payload as the listener reads it (`readBridgedMessage`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgedMessage {
     /// For the worker hub, never for clients; the normalised message.
     RuntimeControl(Value),
-    /// For the planning service, never for clients.
-    TicketAccess { project_id: String },
-    /// For the TypeScript API's copy of the plugin registries, never for clients.
-    PluginsChanged,
     /// A stored chat row: read it back by `seq` and publish it.
     ChatRow(i64),
     /// A stored workstream row: read it back by `seq` and publish it as `kind: "event"`.
@@ -180,9 +138,6 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
     match message.get("kind").and_then(Value::as_str) {
         Some("runtime-control") => {
             let action = text(message, "action");
-            if action == Some(RuntimeControlAction::PushVault.as_str()) {
-                return Some(BridgedMessage::RuntimeControl(push_vault()));
-            }
             if action == Some(RuntimeControlAction::CancelRun.as_str()) {
                 return id(message, "runId").map(|run_id| BridgedMessage::RuntimeControl(cancel_run(&run_id)));
             }
@@ -190,19 +145,8 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
                 let ids: Vec<String> = message.get("workstreamIds")?.as_array()?.iter().filter_map(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string).collect();
                 return (!ids.is_empty()).then(|| BridgedMessage::RuntimeControl(release_workspaces(&ids)));
             }
-            let runtime_id = id(message, "runtimeId")?;
-            let action = action.filter(|action| RUNTIME_CONTROL_ACTIONS.contains(action))?;
-            let mut normalised = json!({ "kind": "runtime-control", "runtimeId": runtime_id, "action": action });
-            if let Some(code) = message.get("code").filter(|code| code.is_number()) {
-                normalised["code"] = code.clone();
-            }
-            if let Some(reason) = message.get("reason").filter(|reason| reason.is_string()) {
-                normalised["reason"] = reason.clone();
-            }
-            Some(BridgedMessage::RuntimeControl(normalised))
+            None
         }
-        Some("ticket-access") => id(message, "projectId").map(|project_id| BridgedMessage::TicketAccess { project_id }),
-        Some("plugins-changed") => Some(BridgedMessage::PluginsChanged),
         Some("event") => seq(message.get("seq")).map(BridgedMessage::EventRow),
         Some("workstream") => id(message, "workstreamId").map(BridgedMessage::WorkstreamView),
         Some("note-capture") => id(message, "captureId").map(BridgedMessage::NoteCaptureView),
@@ -222,7 +166,7 @@ pub fn read_bridged_message(payload: &str) -> Option<BridgedMessage> {
     }
 }
 
-/* What `/api/stream` sends a client (`StreamMessage` in `apps/api/src/domain/store.ts`). */
+/* What `/api/stream` sends a client (`StreamMessage` in `apps/plugin-host/src/domain/store.ts`). */
 
 /// A stored workstream row.
 pub fn event_message(event: &crate::events::StoredEvent) -> Value {
@@ -275,14 +219,7 @@ mod tests {
             json!({ "kind": "planning", "projectId": "p1", "conversationId": "c1" })
         );
         assert_eq!(StreamHintKind::NoteCaptures.as_str(), "note-captures");
-        assert_eq!(
-            runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "runtime rejected"))),
-            json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "disconnect", "code": 4003, "reason": "runtime rejected" })
-        );
-        assert_eq!(runtime_control("rt_1", RuntimeControlAction::Approved, None), json!({ "kind": "runtime-control", "runtimeId": "rt_1", "action": "approved" }));
-        assert_eq!(push_vault(), json!({ "kind": "runtime-control", "action": "push-vault" }));
         assert_eq!(cancel_run("run_1"), json!({ "kind": "runtime-control", "action": "cancel-run", "runId": "run_1" }));
-        assert_eq!(ticket_access("p1"), json!({ "kind": "ticket-access", "projectId": "p1" }));
         assert_eq!(note_capture_pointer("ncap_1"), json!({ "kind": "note-capture", "captureId": "ncap_1" }));
     }
 
@@ -300,18 +237,20 @@ mod tests {
             read_bridged_message(r#"{"kind":"planning","projectId":"p1","conversationId":"c1"}"#),
             Some(BridgedMessage::Publish(json!({ "kind": "planning", "projectId": "p1", "conversationId": "c1" })))
         );
-        assert_eq!(read_bridged_message(r#"{"kind":"ticket-access","projectId":"p1"}"#), Some(BridgedMessage::TicketAccess { project_id: "p1".into() }));
-        assert_eq!(read_bridged_message(&plugins_changed().to_string()), Some(BridgedMessage::PluginsChanged));
         assert_eq!(
             read_bridged_message(&release_workspaces(&["ws_1".into()]).to_string()),
             Some(BridgedMessage::RuntimeControl(json!({ "kind": "runtime-control", "action": "release-workspaces", "workstreamIds": ["ws_1"] })))
         );
         assert_eq!(read_bridged_message(r#"{"kind":"runtime-control","action":"release-workspaces","workstreamIds":[]}"#), None);
-        assert_eq!(
-            read_bridged_message(r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r","x":1}"#),
-            Some(BridgedMessage::RuntimeControl(runtime_control("rt_1", RuntimeControlAction::Disconnect, Some((4003, "r")))))
-        );
-        assert_eq!(read_bridged_message(r#"{"kind":"runtime-control","action":"push-vault"}"#), Some(BridgedMessage::RuntimeControl(push_vault())));
+        // The runtime decisions and the vault push the TypeScript API acted on are no longer sent.
+        for retired in [
+            r#"{"kind":"runtime-control","runtimeId":"rt_1","action":"disconnect","code":4003,"reason":"r"}"#,
+            r#"{"kind":"runtime-control","action":"push-vault"}"#,
+            r#"{"kind":"ticket-access","projectId":"p1"}"#,
+            r#"{"kind":"plugins-changed"}"#,
+        ] {
+            assert_eq!(read_bridged_message(retired), None, "{retired}");
+        }
         let workstream = json!({ "kind": "workstream", "workstream": { "id": "ws_1" } });
         assert_eq!(read_bridged_message(&whole_message(workstream.clone()).to_string()), Some(BridgedMessage::Publish(workstream)));
         for payload in [

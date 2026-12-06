@@ -1,4 +1,4 @@
-//! A plugin node's turns. Port of `apps/api/src/domain/chat/node-turns.ts`:
+//! A plugin node's turns. Port of `apps/plugin-host/src/domain/chat/node-turns.ts`:
 //! queueing one (`enqueueNodeTurn`, for installed plugins this server hosts,
 //! `turns.enqueue`) and, with the plugin host and the worker hub both Rust,
 //! what `NodeTurnSource` did with a leased turn: the slots it holds, its

@@ -2,7 +2,7 @@
 //! turn's artifact or questions, compiling a picked design's spec, the three
 //! gates and the handoff. Port of `runDesignStage`, `decideDesignGate`,
 //! `pinApprovedSpec` and `recordDesignQuestions` in
-//! `apps/api/src/domain/design-review.ts`, with `DesignAgentService.enqueue`
+//! `apps/plugin-host/src/domain/design-review.ts`, with `DesignAgentService.enqueue`
 //! (`design-agent.ts`). The commands over it are `design_commands.rs`.
 //!
 //! The context a queued turn's objective carries is the TypeScript

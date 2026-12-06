@@ -1,5 +1,5 @@
 //! Where a note belongs: the deterministic, lexical router of
-//! `apps/api/src/domain/note-capture.ts` (`parseNoteShorthands`,
+//! `apps/plugin-host/src/domain/note-capture.ts` (`parseNoteShorthands`,
 //! `matchProjectReference`, `routeNote`, `loadRouteProjects`). The PM's note
 //! tool (`pm_notes.rs`) and the capture tray (`note_capture.rs`) file through it.
 

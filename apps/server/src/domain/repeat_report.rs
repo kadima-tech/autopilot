@@ -2,7 +2,7 @@
 //! run is told about it when its lease is granted. Port of
 //! `investigationFromRow`, `repeatReportEarlier`, `investigationDue`,
 //! `prepareInvestigationRun`, `investigationHandsOff` and the agent's note
-//! (`recordInvestigationNote`) in `apps/api/src/domain/repeat-report.ts`.
+//! (`recordInvestigationNote`) in `apps/plugin-host/src/domain/repeat-report.ts`.
 
 use autopilot_contracts::js;
 use autopilot_contracts::repeat_report::{investigation_is_open, investigation_message, investigation_state_label, repeat_report_of};

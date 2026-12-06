@@ -1,7 +1,7 @@
 //! The built-in artifacts the stage engine compiles itself: the spec a
 //! picked design is turned into, and the handoff a pinned spec becomes. Port
 //! of `compileDesignArtifact` (its `spec` stage) and `compileDesignHandoff` in
-//! `apps/api/src/domain/design-artifacts.ts`. The built-in Brief, Critique and
+//! `apps/plugin-host/src/domain/design-artifacts.ts`. The built-in Brief, Critique and
 //! Directions compilers are not ported: every stage that reaches them runs on
 //! a harness through the design turn instead (`design_stage::run_design_stage`
 //! compiles only a spec without an agent).

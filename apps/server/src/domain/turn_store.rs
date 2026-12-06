@@ -1,6 +1,6 @@
 //! The turns of the chat surfaces whose turns are `chat_turns` rows (planning,
 //! breakout, canvas, design, supervisor), as this server leases them. Port of
-//! `apps/api/src/domain/chat/turn-store.ts`: each step is one statement on the
+//! `apps/plugin-host/src/domain/chat/turn-store.ts`: each step is one statement on the
 //! row, so the fence, renewal and expiry hold whichever process wrote last.
 //! The TypeScript copy stays for the sources still leased there.
 

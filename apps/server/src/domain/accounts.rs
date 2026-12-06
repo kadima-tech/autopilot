@@ -1,7 +1,7 @@
 //! Every account across harnesses (Settings › Accounts): each harness profile
 //! with the credential it runs with, plus subscriptions connected before
 //! accounts were profiles. The TypeScript API keeps its own reader
-//! (`apps/api/src/domain/accounts.ts`) for choosing an account for a run.
+//! (`apps/plugin-host/src/domain/accounts.ts`) for choosing an account for a run.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

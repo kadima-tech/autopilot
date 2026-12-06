@@ -1,6 +1,6 @@
 //! Installed plugins and the workspace layout. Port of `listPlugins`,
 //! `loadWorkspace`, `saveLayout` and `resetLayout` in
-//! `apps/api/src/domain/workspace.ts`, and of `installPlugin`,
+//! `apps/plugin-host/src/domain/workspace.ts`, and of `installPlugin`,
 //! `setPluginEnabled` and `uninstallPlugin` for the plugin host.
 
 use autopilot_contracts::stream::StreamHintKind;

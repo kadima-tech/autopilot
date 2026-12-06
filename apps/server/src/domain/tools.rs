@@ -1,6 +1,6 @@
 //! The shared tool library: definitions, their versions, grants and the
 //! secrets a definition may name. Port of the management half of
-//! `apps/api/src/domain/tools.ts`.
+//! `apps/plugin-host/src/domain/tools.ts`.
 //!
 //! Checking a run's access (`checkToolAccess`, `leaseHasPinnedTools`) is
 //! here too, for the agent tool routes, registering plugin tools, for the

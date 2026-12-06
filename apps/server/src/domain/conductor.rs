@@ -1,4 +1,4 @@
-//! Importing from Conductor. Port of `apps/api/src/domain/conductor.ts`:
+//! Importing from Conductor. Port of `apps/plugin-host/src/domain/conductor.ts`:
 //! reading Conductor's SQLite catalog (repositories, workspaces, sessions,
 //! chat and attachments, whose columns are discovered because the schema
 //! changed across releases), the status read (`GET /api/import/conductor`),

@@ -1,5 +1,5 @@
 //! What a change request says, and the planning ticket it delivers. Port of
-//! `apps/api/src/domain/change-request.ts`, `delivery.ts`,
+//! `apps/plugin-host/src/domain/change-request.ts`, `delivery.ts`,
 //! `withDesignReference` (`design-handoff.ts`) and `runSuppliedDesign`
 //! (`run-task-snapshot.ts`), for the change requests this server opens
 //! (`workstream_lifecycle.rs`). A ticket's identity is its tracker's

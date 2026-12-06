@@ -1,4 +1,4 @@
-//! Install-wide settings. Port of the read half of `apps/api/src/domain/app-settings.ts`.
+//! Install-wide settings. Port of the read half of `apps/plugin-host/src/domain/app-settings.ts`.
 
 use autopilot_contracts::harness_settings::{effective_project_configuration, parse_harness_defaults};
 use autopilot_contracts::views::AppSettings;

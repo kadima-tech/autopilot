@@ -18,7 +18,7 @@ function snap(over: Partial<DiscoverySnapshot> = {}): DiscoverySnapshot {
       requestedRepoName: null,
     },
     repositories: [repo()],
-    inspected: ["apps/api/src/domain/discovery.ts"],
+    inspected: ["apps/plugin-host/src/domain/discovery.ts"],
     couldNotInspect: [],
     summary: "The queue is local to the api repository.",
     risks: ["The queue has no retry yet."],

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { gitlab, gitlabDraft, stripGitLabDraftPrefix } from "./forge";
-import type { SentRequest } from "../../apps/api/src/plugins/testing";
+import type { SentRequest } from "../../apps/plugin-host/src/plugins/testing";
 
 test("GitLab draft state is read from the explicit flag or the title prefix", () => {
   assert.equal(gitlabDraft({ draft: true }), true);

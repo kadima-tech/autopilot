@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { PluginStorage } from "@autopilot/plugin-api";
-import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { defineTrustedPlugin } from "../../apps/plugin-host/src/plugins/trusted";
 import {
   CI_AGENT,
   CI_CAPABILITY,
@@ -25,11 +25,11 @@ import {
   watchedRepositories,
   type CiTarget,
   type HookNotice,
-} from "../../apps/api/src/domain/ci-responder";
-import type { Db } from "../../apps/api/src/db";
+} from "../../apps/plugin-host/src/domain/ci-responder";
+import type { Db } from "../../apps/plugin-host/src/db";
 import type { WorkflowDelivery } from "@autopilot/contracts";
-import { listPlugins } from "../../apps/api/src/domain/workspace";
-import { setBranchCiFailedListener } from "../../apps/api/src/domain/ci-observation";
+import { listPlugins } from "../../apps/plugin-host/src/domain/workspace";
+import { setBranchCiFailedListener } from "../../apps/plugin-host/src/domain/ci-observation";
 
 let timer: ReturnType<typeof setInterval> | null = null;
 

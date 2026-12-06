@@ -26,7 +26,7 @@ them when an update asks it to:
 
 | Process | What it is |
 | --- | --- |
-| `api` | `autopilot-server` (`apps/server`): owns the port and the database and runs the TypeScript API (`apps/api`) behind it for the routes not ported yet. |
+| `api` | `autopilot-server` (`apps/server`): owns the port and the database, answers every route and runs the plugins in its plugin host (`apps/plugin-host`). |
 | `worker` | `autopilot-worker` (`apps/worker`): enrolls this computer, leases work and runs harnesses. |
 
 Then start the client in another terminal:
@@ -89,7 +89,7 @@ Run the checks for what you touched; CI (`.github/workflows`) runs them too.
 | --- | --- |
 | TypeScript anywhere | `pnpm typecheck` |
 | The contracts | `pnpm --filter @autopilot/contracts test`, `pnpm contracts:test`; regenerate fixtures with `pnpm --filter @autopilot/contracts fixtures` |
-| The TypeScript API or a built-in plugin | `pnpm test` |
+| The plugin host or a built-in plugin | `pnpm test` |
 | The Rust server | `pnpm server:test`, `pnpm server:clippy` |
 | The worker or a harness crate | `pnpm worker:test`, `pnpm worker:clippy` |
 | The native app | `pnpm native:test`, `pnpm native:clippy`, `pnpm native:build` |

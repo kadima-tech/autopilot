@@ -1,5 +1,5 @@
 //! The harness session a workstream turn continues. Port of `resumeSessionId`
-//! in `apps/api/src/domain/chat/harness-session.ts`.
+//! in `apps/plugin-host/src/domain/chat/harness-session.ts`.
 
 use sqlx::PgPool;
 

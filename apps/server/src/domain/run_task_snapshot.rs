@@ -1,7 +1,7 @@
 //! The ticket and context a workstream's latest run started from, set against
 //! the ticket as it is now, and capturing it when a run is leased. Port of
 //! `workstreamTaskSnapshot`, `captureRunTaskSnapshot` and `ticketBriefPrompt`
-//! in `apps/api/src/domain/run-task-snapshot.ts`, which keeps its copies for
+//! in `apps/plugin-host/src/domain/run-task-snapshot.ts`, which keeps its copies for
 //! the TypeScript run start.
 
 use serde_json::{json, Value};

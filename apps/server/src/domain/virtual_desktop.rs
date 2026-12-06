@@ -1,6 +1,6 @@
 //! A run's virtual desktop: the agent's `autopilot desktop <op>` and the
 //! user's viewer of a workstream's kept desktop. Port of `desktopTool` and
-//! `workstreamDesktop` in `apps/api/src/domain/virtual-desktop.ts`.
+//! `workstreamDesktop` in `apps/plugin-host/src/domain/virtual-desktop.ts`.
 //!
 //! The control plane only relays: it checks the project's setting, then this
 //! server's hub sends `desktop.exec` to the worker the run is on, which owns

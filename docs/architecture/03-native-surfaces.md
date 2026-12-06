@@ -42,7 +42,7 @@ migration step.
  scripts/native.mjs starts the stack
         │ HTTP + SSE /api
         ▼
- Fastify API (apps/api)
+ autopilot-server (apps/server)
 ```
 
 - **Installed plugins.** `pnpm native` also builds in the installed plugins

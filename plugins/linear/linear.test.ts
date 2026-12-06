@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import {
   claimLinearTask,
   createLinearClient,
@@ -11,8 +11,8 @@ import {
   type FetchLike,
   linearImageRequest,
 } from "./linear";
-import { mergeIntegrationConfig, redactConfig } from "../../apps/api/src/domain/project-integrations";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
+import { mergeIntegrationConfig, redactConfig } from "../../apps/plugin-host/src/domain/project-integrations";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
 
 /* ------------------------------------------------------------------ */
 /* A tiny in-memory Linear                                                    */

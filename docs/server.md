@@ -2,7 +2,7 @@
 
 `autopilot-server` is the control plane: one binary that owns the port, the
 database, the workers' sockets, the stream and the plugin host. It replaced
-the TypeScript API (`apps/api`), which it ran as a child while routes moved
+the TypeScript API (since removed), which it ran as a child while routes moved
 one group at a time; every route it answers is held to the answers that API
 gave ("Parity recordings", below).
 
@@ -31,7 +31,7 @@ autopilot-server ── routes, commands, ────────────�
 
 The Docker image's API target runs `autopilot-server` from the checkout at
 `AUTOPILOT_REPO_ROOT=/app`, which the plugin host needs (the built-in host is
-`apps/api/src/plugins/host-process.ts`, "The plugin host"). Its base is
+`apps/plugin-host/src/plugins/host-process.ts`, "The plugin host"). Its base is
 Debian 13, since the embedded PGlite engine needs glibc 2.38 or later. The
 smoke test (`deploy/docker/smoke-test.sh`) checks the server started, health
 and a forge read through the plugin host, every built-in plugin loading,
@@ -61,7 +61,7 @@ which still has the step:
 - **An unmoved WebAssembly database.** The WebAssembly PGlite the TypeScript
   API used on its own wrote PostgreSQL 18 files to `DATA_DIR/pgdata`, which
   the native PostgreSQL 17 engine cannot open; that build copied them over
-  (`apps/api/src/maintenance.ts`, `export-to-postgres.ts`).
+  (its `maintenance.ts` and `export-to-postgres.ts`, since removed).
 - **An older build's chat tables** (`planning_events`, `planning_turns`,
   `design_executions`), which that build moved into the chat store
   (`migrateChatStore`, `migrateChatTurns`).
@@ -186,8 +186,7 @@ Postgres:
 (`StreamHub::listen`, before it accepts requests), so Postgres delivers them
 in commit order. One task reads each notification
 (`autopilot_contracts::stream::read_bridged_message`), skips the messages
-that are not for clients (`runtime-control`, `ticket-access`,
-`plugins-changed`), reads pointers back (`store::event_message_at`,
+that are not for clients (`runtime-control`), reads pointers back (`store::event_message_at`,
 `chat_message_at`, `views::load_workstream_view`, `note_capture::get`), and
 hands each message to every open stream in delivery order.
 
@@ -839,10 +838,10 @@ bound to the plugin's id; anything else is refused. Network access is
 unrestricted. Fetching a source (`git` without our environment, or a
 `path`) is `plugin_host::source`.
 
-**Built-in plugins** are trusted: they import `apps/api` modules (the
+**Built-in plugins** are trusted: they import `apps/plugin-host` modules (the
 database helpers, the tracker and forge types, `publishIntegrationViews`,
 workflow dispatch) and get `TrustedHost.core` (the database and the event
-store). They run in one Node process, `apps/api/src/plugins/host-process.ts`
+store). They run in one Node process, `apps/plugin-host/src/plugins/host-process.ts`
 started through tsx with this server's environment, the database's URL and
 `DATA_DIR`. It runs each plugin's `setup` (`setupTrustedPlugin`), and its
 event store announces what a plugin publishes on `autopilot_stream_api`, so
@@ -1131,22 +1130,13 @@ callback's code exchange) against a stub authorization server.
 
 ## What is left
 
-1. **Move the built-in host out of `apps/api`.** `host-process.ts`,
-   `plugin-process.mjs` and the `apps/api` modules the built-in plugins
-   import (`db`, the provider and tracker types, `project-integrations`,
-   `workflow-dispatch`, the event store) move into a package of their own,
-   or each import is replaced by a host request; then the rest of
-   `apps/api` is deleted, with the stream messages only it listened for
-   (`runtime-control` `approved`, `limit`, `disconnect` and `push-vault`,
-   `ticket-access`, `plugins-changed`) and the `installed` row of
-   `plugin_runtime`, which the server still writes.
-2. **Harnesses defined by an installed plugin** are passed to the built-in
+1. **Harnesses defined by an installed plugin** are passed to the built-in
    host, but the harness registry reads built-in plugins only
    (`plugins::harnesses_in_effect`).
-3. **The `runtimes` capability** (`CaptureRuntimes`) is absent in the
+2. **The `runtimes` capability** (`CaptureRuntimes`) is absent in the
    built-in host, so a canvas or discovery playbook command that runs on a
    worker has no way to reach one.
-4. `PUT /api/routing/selection` writes the project's *effective*
+3. `PUT /api/routing/selection` writes the project's *effective*
    configuration back, resolving the global harness defaults into the
    project's own, as the TypeScript route did. It should be fixed and
    re-recorded.

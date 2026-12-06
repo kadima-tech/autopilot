@@ -1,6 +1,6 @@
 //! A workstream's state as the platform recorded it, for `autopilot status`
 //! and the brief a run starts with. Port of
-//! `apps/api/src/domain/workstream-brief.ts`, which keeps its copy for the
+//! `apps/plugin-host/src/domain/workstream-brief.ts`, which keeps its copy for the
 //! TypeScript run start.
 
 use autopilot_contracts::change_request::change_request_readiness;

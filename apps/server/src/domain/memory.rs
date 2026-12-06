@@ -3,7 +3,7 @@
 //! rebuilds, a run's candidate proposals, and the selection a run starts
 //! with and its immutable injection (`selectForTask`,
 //! `getOrCreateInjection`). Port of `MemoryService` in
-//! `apps/api/src/domain/memory.ts`.
+//! `apps/plugin-host/src/domain/memory.ts`.
 //!
 //! Still in the TypeScript API: assessing (the PM's write), which uses the
 //! same content filter and search-vector SQL from

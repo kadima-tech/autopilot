@@ -1,5 +1,5 @@
 //! The live model catalogs runtimes report. Port of the catalog half of
-//! `apps/api/src/domain/model-selection.ts`.
+//! `apps/plugin-host/src/domain/model-selection.ts`.
 
 use autopilot_contracts::harness::{
     empty_harness_model_catalog, normalize_harness_model, HarnessModel, HarnessModelCatalog, HarnessModelStatus, HARNESS_DEFAULT_MODEL,

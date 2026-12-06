@@ -4,8 +4,8 @@
     {
       "id": "control-plane",
       "title": "Control plane",
-      "description": "The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers the routes ported so far; it supervises the TypeScript API and forwards everything else to it. See [The Rust control plane](../../server.md).",
-      "match": ["apps/server", "apps/api"]
+      "description": "The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers every route; plugin code runs in its plugin host (`apps/plugin-host`). See [The Rust control plane](../../server.md).",
+      "match": ["apps/server", "apps/plugin-host"]
     },
     {
       "id": "worker",

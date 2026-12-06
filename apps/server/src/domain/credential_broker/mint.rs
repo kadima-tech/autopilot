@@ -1,6 +1,6 @@
 //! `POST /api/broker/mint`: port of `mintBrokerToken` and the mint path it
 //! shares (`mintFor`, `refreshAndMint`, `exchangeRefreshToken`) in
-//! `apps/api/src/domain/credential-broker.ts`.
+//! `apps/plugin-host/src/domain/credential-broker.ts`.
 //!
 //! The capability is the only authority: it names the lease, the runtime and
 //! the account, and a revoked runtime, a stale lease, a revoked account or a

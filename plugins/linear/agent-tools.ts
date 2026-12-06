@@ -1,5 +1,5 @@
 import type { PluginTool } from "@autopilot/plugin-api";
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import { createLinearClient, linearConfigForProject, type FetchLike, type LinearClient } from "./linear";
 
 /*

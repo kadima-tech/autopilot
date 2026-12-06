@@ -1,6 +1,6 @@
 //! Read models. Port of `listHarnessViews`, `listProjectViews`,
 //! `loadProjectView`, `loadWorkstreamView`, `listWorkstreamViews` and
-//! `loadSnapshot` in `apps/api/src/domain/views.ts`, which keeps its own
+//! `loadSnapshot` in `apps/plugin-host/src/domain/views.ts`, which keeps its own
 //! copies for its in-process callers (commands answering with a project,
 //! planning, the MCP endpoint, the board and the stream, which opens with a
 //! snapshot).

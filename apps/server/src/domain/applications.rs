@@ -1,6 +1,6 @@
 //! Which application a ticket's work belongs to, and its repository. Port of
 //! `ticketApplication` and `resolvedApplication` in
-//! `apps/api/src/domain/applications.ts`, for the run start and the canvas agent.
+//! `apps/plugin-host/src/domain/applications.ts`, for the run start and the canvas agent.
 
 use autopilot_contracts::applications::{project_application, ProjectApplication};
 use serde_json::Value;

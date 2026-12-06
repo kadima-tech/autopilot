@@ -1,4 +1,4 @@
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import type { ProjectWorkflowNode } from "@autopilot/contracts";
 import { SCANNER_AGENT } from "./ids";
 import { SCANNER_INSTRUCTIONS } from "./prompts";

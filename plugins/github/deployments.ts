@@ -8,7 +8,7 @@ import {
   type RepoRelease,
   type RepoTag,
   type RepoWorkflowFile,
-} from "../../apps/api/src/domain/providers/deployments";
+} from "../../apps/plugin-host/src/domain/providers/deployments";
 import { GITHUB_REST_API as API } from "./github-account";
 
 /** Tags whose commit date is looked up; GitHub lists tags unordered by date. */

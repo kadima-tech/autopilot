@@ -7,7 +7,6 @@
  * error, never a silent omission, so the reference can not miss a route.
  */
 import ts from "typescript";
-import { isPublicRoute } from "../../../apps/api/src/domain/auth";
 import { isTestFile, read, walk } from "./repo";
 
 export const HTTP_METHODS = ["get", "post", "put", "patch", "delete"] as const;
@@ -150,6 +149,45 @@ function typescriptRegistrations(problems: RouteProblem[]): Registration[] {
   return found;
 }
 
+/** Where the server decides which routes need no operator token. */
+const AUTH_SOURCE = "apps/server/src/auth.rs";
+
+interface PublicRule {
+  path: string;
+  prefix: boolean;
+  method: string | null;
+}
+
+/**
+ * The routes `is_public_route` in the server's auth lets through without the
+ * operator token, read from its clauses (`pathname == "/api/health"`,
+ * `pathname.starts_with("/api/git/")`, either with `&& method == Method::POST`).
+ * Every path outside `/api` is public too.
+ */
+function publicRules(): PublicRule[] {
+  const text = read(AUTH_SOURCE);
+  const body = /fn is_public_route\b[^]*?\n}/.exec(text)?.[0];
+  if (!body) throw new Error(`${AUTH_SOURCE}: no is_public_route`);
+  const rules: PublicRule[] = [];
+  // `!pathname…` is the outside-`/api` guard, handled below, not a public route.
+  const clause = /(?<!!)pathname(?: == "([^"]+)"|\.starts_with\("([^"]+)"\))(?: && method == Method::([A-Z]+))?/g;
+  for (const match of body.matchAll(clause)) {
+    const exact = match[1];
+    rules.push({ path: exact ?? match[2]!, prefix: exact === undefined, method: match[3] ?? null });
+  }
+  if (!rules.length) throw new Error(`${AUTH_SOURCE}: is_public_route has no clauses this reader knows`);
+  return rules;
+}
+
+/** Whether the server answers `method path` without the operator token. */
+export function isPublicRoute(method: string, path: string, rules: PublicRule[] = publicRules()): boolean {
+  const pathname = path.split("?")[0] ?? "";
+  if (!pathname.startsWith("/api/") && pathname !== "/api") return true;
+  return rules.some(
+    (rule) => (rule.prefix ? pathname.startsWith(rule.path) : pathname === rule.path) && (rule.method === null || rule.method === method),
+  );
+}
+
 function rustRegistrations(): Registration[] {
   const found: Registration[] = [];
   for (const file of walk("apps/server/src", (name) => name.endsWith(".rs"))) {
@@ -185,6 +223,7 @@ export function readRoutes(): RouteTable {
   const problems: RouteProblem[] = [];
   const byShape = new Map<string, RouteFact>();
   const order = (method: string) => ["GET", "POST", "PUT", "PATCH", "DELETE"].indexOf(method);
+  const rules = publicRules();
   const add = (registration: Registration, side: "typescript" | "rust") => {
     const shape = routeKey(registration.method, routeShape(registration.path));
     const existing = byShape.get(shape);
@@ -199,7 +238,7 @@ export function readRoutes(): RouteTable {
       kind: registration.kind,
       typescript: side === "typescript" ? registration.file : null,
       rust: side === "rust" ? registration.file : null,
-      operator: !isPublicRoute(registration.method, registration.path),
+      operator: !isPublicRoute(registration.method, registration.path, rules),
     });
   };
   for (const registration of typescriptRegistrations(problems)) add(registration, "typescript");

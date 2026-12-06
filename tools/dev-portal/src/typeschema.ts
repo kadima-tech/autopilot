@@ -19,7 +19,7 @@ import { abs, walk } from "./repo";
 import { toJsonSchema, type JsonSchema } from "./schema";
 
 /** Where named types are looked up, in order: a name in an earlier source wins. */
-const TYPE_SOURCES = ["packages/contracts/src", "apps/api/src/domain", "plugins"];
+const TYPE_SOURCES = ["packages/contracts/src", "apps/plugin-host/src/domain", "plugins"];
 
 let program: ts.Program | null = null;
 let checker: ts.TypeChecker;

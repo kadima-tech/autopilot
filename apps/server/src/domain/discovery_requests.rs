@@ -1,5 +1,5 @@
 //! What discovery asks the user for before a ticket starts: port of
-//! `requestsOf` and `requestForTicket` (`apps/api/src/domain/discovery-requests.ts`)
+//! `requestsOf` and `requestForTicket` (`apps/plugin-host/src/domain/discovery-requests.ts`)
 //! with the planning service's `requestForTicket`. A repository the project
 //! lacks becomes an add-repository proposal in the PM conversation, a value
 //! it lacks a configuration request; both are linked to the ticket, which

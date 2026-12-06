@@ -1,9 +1,9 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { playbookScreenCapture, pngSizeError, type CaptureRuntimes } from "../../apps/api/src/domain/design-grounding";
-import type { Db } from "../../apps/api/src/db";
-import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { playbookScreenCapture, pngSizeError, type CaptureRuntimes } from "../../apps/plugin-host/src/domain/design-grounding";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { defineTrustedPlugin } from "../../apps/plugin-host/src/plugins/trusted";
 import { AGENT_INSTRUCTIONS, canvasTools, type ScreenRenderer } from "./agent";
 import { canvasTarget, registerCanvasRoutes } from "./routes";
 import { CanvasStore } from "./store";

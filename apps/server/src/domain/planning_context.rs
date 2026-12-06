@@ -1,5 +1,5 @@
 //! What a PM or breakout turn reads of its project: port of
-//! `PlanningService.readContext` (`apps/api/src/domain/planning.ts`), the turn
+//! `PlanningService.readContext` (`apps/plugin-host/src/domain/planning.ts`), the turn
 //! brief (`planning-brief.ts`), the workstreams as the PM reads them
 //! (`planning-workstreams.ts`) and the repository freshness they carry
 //! (`repositoryFreshness`, `projectRepositorySync`).

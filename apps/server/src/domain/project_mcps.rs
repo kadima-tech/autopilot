@@ -1,6 +1,6 @@
 //! A project's own MCP servers and which of its agents may use them: the MCPs
 //! tab's read model and the `project.mcp.save`, `remove`, `credential` and
-//! `oauth.disconnect` commands. Port of `apps/api/src/domain/project-mcps.ts`.
+//! `oauth.disconnect` commands. Port of `apps/plugin-host/src/domain/project-mcps.ts`.
 //! Credentials are never part of a server row: each is a configuration request
 //! in the project's PM conversation (`configuration.rs`), and this module only
 //! reports whether each one is stored. What a workstream run is leased

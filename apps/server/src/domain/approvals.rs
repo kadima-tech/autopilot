@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 
 use crate::domain::settings_audit::{self, AuditInput};
-use crate::stream;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Decision {
@@ -73,9 +72,8 @@ impl Subject {
     }
 }
 
-/// Record one decision, and publish `notice` (a stream bridge message) in the
-/// same transaction. `false` when there is no such runtime or device.
-pub async fn decide(db: &PgPool, subject: Subject, id: &str, decision: Decision, actor: &str, notice: Option<&Value>) -> sqlx::Result<bool> {
+/// Record one decision. `false` when there is no such runtime or device.
+pub async fn decide(db: &PgPool, subject: Subject, id: &str, decision: Decision, actor: &str) -> sqlx::Result<bool> {
     let Some(row) = sqlx::query(subject.lookup()).bind(id).fetch_optional(db).await? else {
         return Ok(false);
     };
@@ -121,9 +119,6 @@ pub async fn decide(db: &PgPool, subject: Subject, id: &str, decision: Decision,
         },
     )
     .await?;
-    if let Some(message) = notice {
-        stream::publish(&mut tx, message).await?;
-    }
     tx.commit().await?;
     Ok(true)
 }

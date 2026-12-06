@@ -1,4 +1,4 @@
-import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { defineTrustedPlugin } from "../../apps/plugin-host/src/plugins/trusted";
 import { MERGED_EVENT, POST_MERGE_AGENT, POST_MERGE_CAPABILITY, SCANNER_AGENT, SCANNER_CAPABILITY, SCAN_EVENT } from "./ids";
 import { onMerged } from "./post-merge";
 import { recordDebtTurn } from "./record";

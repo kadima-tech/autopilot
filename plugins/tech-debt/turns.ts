@@ -1,7 +1,7 @@
 import type { NodeTurnRequest, PluginHost, PluginStorage } from "@autopilot/plugin-api";
 import { projectWorkflow, type ProjectWorkflowNode } from "@autopilot/contracts";
-import type { Db } from "../../apps/api/src/db";
-import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { nodeTurnHarness } from "../../apps/plugin-host/src/domain/node-harness";
 import type { DebtSource } from "./model";
 import { rememberTurn } from "./store";
 

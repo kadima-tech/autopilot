@@ -1,5 +1,5 @@
 //! The output contract appended to a design turn's objective. Port of
-//! `apps/api/src/domain/design-artifact-contract.ts`.
+//! `apps/plugin-host/src/domain/design-artifact-contract.ts`.
 
 use autopilot_contracts::design_review::DesignStage;
 use autopilot_contracts::js;

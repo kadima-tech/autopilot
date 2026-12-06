@@ -1,9 +1,9 @@
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import {
   RepositoryCatalogError,
   type RepositoryCatalog,
   type RepositoryChoice,
-} from "../../apps/api/src/domain/providers/types";
+} from "../../apps/plugin-host/src/domain/providers/types";
 import {
   createGithubRepository,
   isGithubAuthError,

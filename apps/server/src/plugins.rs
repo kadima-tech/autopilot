@@ -1,6 +1,6 @@
 //! The built-in server plugins, and what the plugins in effect provide.
 //!
-//! Port of the parts of `apps/api/src/plugins` moved so far: the built-in
+//! Port of the parts of `apps/plugin-host/src/plugins` moved so far: the built-in
 //! plugin list (`builtins.ts`) and the harness definitions a reload puts in
 //! effect (`runtime.ts`). A built-in plugin's files are compiled in by
 //! `build.rs` from the repository's `plugins/` folder.

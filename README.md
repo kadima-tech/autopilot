@@ -31,7 +31,7 @@ does the typing:
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Control plane | `apps/server` (Rust); the built-in plugin host in `apps/api` (TypeScript) | Projects, tickets, workstreams, leases, approvals, the event log, the HTTP and MCP APIs |
+| Control plane | `apps/server` (Rust); the built-in plugin host in `apps/plugin-host` (TypeScript) | Projects, tickets, workstreams, leases, approvals, the event log, the HTTP and MCP APIs |
 | Worker | `apps/worker` (Rust) | Runs on each computer, takes leases and drives the harness CLIs |
 | Native app | `apps/native` (Rust, GPUI) | The client: planning, engineering, design, approvals, diffs |
 | Contracts | `packages/contracts`, `crates/contracts` | The shared contract, in TypeScript and Rust, held equal by generated fixtures |

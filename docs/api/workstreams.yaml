@@ -193,7 +193,7 @@ paths:
         "200":
           description: The stages.
           x-unverified: true
-          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          x-unverified-reason: No contract test calls this route yet.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkStages" }
@@ -212,7 +212,7 @@ paths:
         "404":
           description: No workstream has that id.
           x-unverified: true
-          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          x-unverified-reason: No contract test calls this route yet.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

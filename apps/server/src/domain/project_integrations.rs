@@ -1,5 +1,5 @@
 //! A project's tracker connections. Port of
-//! `apps/api/src/domain/project-integrations.ts`.
+//! `apps/plugin-host/src/domain/project-integrations.ts`.
 //!
 //! What a connection's tracker computes from its config and credentials (the
 //! public config, `configured`, the auth state) is plugin code. The plugin

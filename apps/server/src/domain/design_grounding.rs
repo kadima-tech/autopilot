@@ -4,7 +4,7 @@
 //! `ensureDesignGrounding`, `unavailableDesignGrounding`,
 //! `requestedGroundingScreens`, `attachGroundingToArtifact` and the collector
 //! (`createDesignGroundingCollector` with `playbookScreenCapture` for a pass
-//! with no workstream) in `apps/api/src/domain/design-grounding.ts`, which
+//! with no workstream) in `apps/plugin-host/src/domain/design-grounding.ts`, which
 //! keeps its copy for the TypeScript plugin host and the canvas plugin.
 
 use std::collections::{HashMap, HashSet};

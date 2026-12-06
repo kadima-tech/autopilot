@@ -1,5 +1,5 @@
 //! The planning reads: port of `PlanningService.detail`, `chatEntries` and
-//! the `reconcileDelegations` they run first (`apps/api/src/domain/planning.ts`).
+//! the `reconcileDelegations` they run first (`apps/plugin-host/src/domain/planning.ts`).
 //!
 //! The rest of the planning service is `planning_turns`, `planning_tools`,
 //! `planning_actions`, `planning_refinement` and `planning_projects`

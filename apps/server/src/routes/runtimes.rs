@@ -1,12 +1,11 @@
 //! The worker computers: the list, the operator's approve, reject and remove
 //! decisions, and how many agents each runs at once. Each answers with the
-//! list as it now stands. The worker hub is told in the decision's
-//! transaction (`runtime-control`) and directly after it commits: approving
-//! trusts the open connection, rejecting or removing closes it.
+//! list as it now stands. The worker hub is told directly after the decision
+//! commits: approving trusts the open connection, rejecting or removing
+//! closes it.
 
 use autopilot_contracts::computers::MAX_AGENTS_PER_COMPUTER;
 use autopilot_contracts::schema::js_to_number;
-use autopilot_contracts::stream::{runtime_control, RuntimeControlAction};
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::Router;
@@ -17,7 +16,6 @@ use crate::domain::runtimes;
 use crate::domain::settings_audit::SETTINGS_ACTOR;
 use crate::http::{ok, ApiError, ApiResult, JsonBody};
 use crate::state::AppState;
-use crate::stream;
 
 const UNKNOWN: &str = "Unknown runtime";
 
@@ -30,12 +28,7 @@ async fn list(State(state): State<AppState>) -> ApiResult {
 }
 
 async fn decide(state: &AppState, id: &str, decision: Decision) -> ApiResult {
-    let notice = match decision {
-        Decision::Approve => runtime_control(id, RuntimeControlAction::Approved, None),
-        Decision::Reject => runtime_control(id, RuntimeControlAction::Disconnect, Some((4003, "runtime rejected"))),
-        Decision::Remove => runtime_control(id, RuntimeControlAction::Disconnect, Some((4004, "runtime removed"))),
-    };
-    if !approvals::decide(&state.db, Subject::Runtime, id, decision, SETTINGS_ACTOR, Some(&notice)).await? {
+    if !approvals::decide(&state.db, Subject::Runtime, id, decision, SETTINGS_ACTOR).await? {
         return Err(ApiError::not_found(UNKNOWN));
     }
     state.hub.reconcile(Some(id)).await;
@@ -72,7 +65,6 @@ async fn limit(State(state): State<AppState>, Path(id): Path<String>, JsonBody(b
     if !runtimes::set_limit(&mut tx, &id, limit).await? {
         return Err(ApiError::not_found(UNKNOWN));
     }
-    stream::publish(&mut tx, &runtime_control(&id, RuntimeControlAction::Limit, None)).await?;
     tx.commit().await?;
     listed(&state).await
 }

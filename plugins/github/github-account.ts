@@ -1,5 +1,5 @@
-import type { Db } from "../../apps/api/src/db";
-import { parseJson, publishIntegrationViews } from "../../apps/api/src/domain/project-integrations";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { parseJson, publishIntegrationViews } from "../../apps/plugin-host/src/domain/project-integrations";
 
 type Row = Record<string, any>;
 
