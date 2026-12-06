@@ -805,7 +805,7 @@ The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
 tech debt and CI nodes are plugins. A built-in plugin's server half is either
 TypeScript the built-in Node host runs or native Rust compiled into this
 server (`"runtime": "native"`: the harness plugins, the CI responder, discovery,
-technical debt, review and the canvas so far, in `src/plugins`); an installed plugin's is JavaScript in
+technical debt, review, the canvas and the GitLab forge so far, in `src/plugins`); an installed plugin's is JavaScript in
 its own process. The host is this server (`src/plugin_host`): it starts the plugin
 processes, decides which plugins are in effect, calls them and publishes
 what they provide.
@@ -860,7 +860,15 @@ path rather than mirroring every method: `forge.call { forge, method, args }`
 the database as the first argument, as `syncProject` and `syncAll` take it;
 `notify: true` puts a callback on the last, options, argument and answers
 `{ result, notified }`), `tool { key, input, context }`, `workflow.event`,
-`turns.result`, `integrations.publish { id?, provider? }`, `routes`.
+`turns.result`, `integrations.publish { id?, provider? }`, `routes`. A
+native plugin's forge (`NativePlugin::forges`, a `NativeForge`) is called the
+same way without the round trip: `PluginHost::forge_call` answers a forge
+call in this server when the forge is native, and asks the built-in host
+otherwise. A method a forge lacks fails as `It has no <method>` either way,
+and a native forge's CI refusal carries `CiError` and its failure as a host
+forge's does. Shared forge rules live in `domain/providers.rs` (slugs,
+`unified_patch`, `ref_path`, `push_branch`) and `domain/forge_ci.rs` (CI
+statuses, limits, `merge_runs`).
 Installed plugins have their own narrower methods (`tool`, `tracker.list`,
 `workflow.event`, `turns.result`). The built-in host asks back
 `tracker.list { key, … }` for an installed plugin's tracker, which it holds

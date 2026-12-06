@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 use sqlx::PgPool;
 
 use crate::db::node_row;
+use crate::domain::forge_ci::{is_final, merge_runs, rollup_status, status_of};
 use crate::domain::providers::parse_repo_slug;
 use crate::domain::repository_freshness::record_repository_reading;
 use crate::domain::store::append_workstream;
@@ -109,58 +110,6 @@ fn store() -> std::sync::MutexGuard<'static, CiStore> {
 
 fn place_key(provider: &str, target: &str, id: &str) -> String {
     format!("{provider}\u{0}{target}\u{0}{id}")
-}
-
-fn status_of(run: &Value) -> &str {
-    run.get("status").and_then(Value::as_str).unwrap_or_default()
-}
-
-/// `isFinal`: a status that will not change.
-fn is_final(status: &str) -> bool {
-    status != "running" && status != "pending"
-}
-
-/// `rollupStatus`: any failure fails it, then running, then pending.
-fn rollup_status(checks: &[Value]) -> &'static str {
-    let has = |status: &str| checks.iter().any(|check| status_of(check) == status);
-    if has("failed") {
-        "failed"
-    } else if has("running") {
-        "running"
-    } else if has("pending") {
-        "pending"
-    } else if checks.is_empty() {
-        "skipped"
-    } else if has("passed") {
-        "passed"
-    } else if has("cancelled") {
-        "cancelled"
-    } else {
-        "skipped"
-    }
-}
-
-/// `mergeRuns`: each run once (the first list that has it wins), newest first.
-fn merge_runs(lists: Vec<Vec<Value>>) -> Vec<Value> {
-    let mut seen: Vec<Value> = Vec::new();
-    for run in lists.into_iter().flatten() {
-        let id = run.get("id").cloned();
-        if !seen.iter().any(|known| known.get("id") == id.as_ref()) {
-            seen.push(run);
-        }
-    }
-    let started = |run: &Value| run.get("startedAt").and_then(Value::as_str).and_then(js::parse_date_ms).unwrap_or(0.0);
-    let number = |run: &Value| js::to_string(run.get("id")).and_then(|id| js::trim(&id).parse::<f64>().ok());
-    seen.sort_by(|a, b| {
-        let by_start = started(b) - started(a);
-        let by_id = match (number(b), number(a)) {
-            (Some(b), Some(a)) => b - a,
-            _ => 0.0,
-        };
-        let order = if by_start != 0.0 { by_start } else { by_id };
-        order.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    seen
 }
 
 fn as_runs(value: Value) -> Vec<Value> {
@@ -367,7 +316,7 @@ impl<'a> RepositoryCi<'a> {
                     for runs in own {
                         lists.push(runs?);
                     }
-                    Ok(Value::Array(merge_runs(lists)))
+                    Ok(Value::Array(merge_runs(lists, None)))
                 }
             })
             .await;
@@ -530,30 +479,3 @@ async fn commit_runs(host: &PluginHost, forge: &str, target: &str, sha: &str) ->
     Ok(runs)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(id: &str, sha: &str, status: &str, started: Option<&str>) -> Value {
-        json!({ "id": id, "sha": sha, "status": status, "startedAt": started })
-    }
-
-    #[test]
-    fn runs_merge_once_each_newest_first() {
-        let merged = merge_runs(vec![
-            vec![run("2", "a", "passed", Some("2024-01-02T00:00:00Z")), run("1", "a", "failed", Some("2024-01-01T00:00:00Z"))],
-            vec![run("2", "a", "failed", None), run("3", "b", "passed", None), run("4", "b", "passed", None)],
-        ]);
-        let ids: Vec<&str> = merged.iter().map(|run| run["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["2", "1", "4", "3"]);
-        assert_eq!(merged[0]["status"], "passed", "the first list that has a run wins");
-    }
-
-    #[test]
-    fn a_rollup_names_the_worst_status() {
-        assert_eq!(rollup_status(&[]), "skipped");
-        assert_eq!(rollup_status(&[run("1", "a", "passed", None), run("2", "a", "running", None)]), "running");
-        assert_eq!(rollup_status(&[run("1", "a", "pending", None), run("2", "a", "failed", None)]), "failed");
-        assert_eq!(rollup_status(&[run("1", "a", "cancelled", None), run("2", "a", "skipped", None)]), "cancelled");
-    }
-}

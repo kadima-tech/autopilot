@@ -97,18 +97,19 @@ pub struct TaskTracker {
 }
 
 /// A forge as the built-in host describes it, without calling it.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forge {
     pub id: String,
     pub label: String,
     #[serde(default)]
     pub remote_hosts_containing: Vec<String>,
+    /// Its repository catalog lists the owners a repository can be created under.
     #[serde(default)]
-    owners: bool,
+    pub owners: bool,
     /// It has a repository catalog (`repositories`), so it can create a repository.
     #[serde(default)]
-    repositories: bool,
+    pub repositories: bool,
     /// Whether it reports CI (`RepoProvider.ci`), and under what name.
     #[serde(default)]
     pub ci: bool,
@@ -604,6 +605,7 @@ impl PluginHost {
                 checks_availability: declared.iter().filter(|tool| tool.checks_availability).map(|tool| crate::plugins::native::tool_key(&manifest.id, tool.id)).collect(),
                 agents,
                 tools,
+                forges: native.map(|plugin| plugin.forges().iter().map(|forge| forge.descriptor()).collect()).unwrap_or_default(),
                 ..Provided::default()
             });
         }
@@ -947,12 +949,32 @@ impl PluginHost {
 
     /// `method` (a dotted path: `ci.runs`) on a forge in effect.
     pub async fn forge_call(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
-        self.trusted_call("forge.call", json!({ "forge": forge, "method": method, "args": args })).await
+        self.dispatch_forge(forge, method, args, false).await
     }
 
-    /// [`Self::forge_call`] with the built-in host's database added to the first argument, an options object.
+    /// [`Self::forge_call`] with the built-in host's database added to the
+    /// first argument, an options object. A native forge reaches the database itself.
     pub async fn forge_call_with_db(&self, forge: &str, method: &str, args: Value) -> Result<Value, CallError> {
-        self.trusted_call("forge.call", json!({ "forge": forge, "method": method, "args": args, "db": true })).await
+        self.dispatch_forge(forge, method, args, true).await
+    }
+
+    /// Every forge call: a native forge in effect answers here, any other in the plugin host.
+    async fn dispatch_forge(&self, forge: &str, method: &str, args: Value, db: bool) -> Result<Value, CallError> {
+        if let Some(native) = crate::plugins::native::native_forge(forge) {
+            if !self.forges().iter().any(|entry| entry.id == forge) {
+                return Err(CallError::new(format!("No forge \"{forge}\" is in effect")));
+            }
+            let args = match args {
+                Value::Array(args) => args,
+                _ => Vec::new(),
+            };
+            return native.call(&self.reach(), method, args).await;
+        }
+        let mut params = json!({ "forge": forge, "method": method, "args": args });
+        if db {
+            params["db"] = Value::Bool(true);
+        }
+        self.trusted_call("forge.call", params).await
     }
 
     /// Tell the CI plugin a workstream's branch CI newly read as failed (`setBranchCiFailedListener`).
@@ -988,7 +1010,7 @@ impl PluginHost {
         }
         let forges = self.forges();
         let mut statuses: Vec<Value> = join_all(forges.iter().map(|forge| async move {
-            match self.trusted_call("forge.call", json!({ "forge": forge.id, "method": "detect", "args": [] })).await {
+            match self.forge_call(&forge.id, "detect", json!([])).await {
                 Ok(status) => status,
                 Err(error) => json!({
                     "id": forge.id,
@@ -1020,7 +1042,7 @@ impl PluginHost {
     pub async fn repository_owners(&self) -> Value {
         let forges: Vec<Forge> = self.forges().into_iter().filter(|forge| forge.owners).collect();
         let answers = join_all(forges.iter().map(|forge| async move {
-            match self.trusted_call("forge.call", json!({ "forge": forge.id, "method": "repositories.owners", "args": [] })).await {
+            match self.forge_call(&forge.id, "repositories.owners", json!([])).await {
                 Ok(owners) => json!({ "forge": forge.id, "label": forge.label, "owners": owners, "error": null }),
                 Err(error) => json!({ "forge": forge.id, "label": forge.label, "owners": [], "error": error.message }),
             }
@@ -1039,7 +1061,7 @@ impl PluginHost {
     /// [`PluginHost::forge_git_env`] with the forge's failure, as the hub link's `git-env` answered it.
     pub async fn try_forge_git_env(&self, remote_url: &str) -> Result<IndexMap<String, String>, CallError> {
         let Some((forge, _)) = self.forge_for_remote(remote_url) else { return Ok(IndexMap::new()) };
-        let env = match self.trusted_call("forge.call", json!({ "forge": forge, "method": "gitEnv", "args": [remote_url] })).await {
+        let env = match self.forge_call(&forge, "gitEnv", json!([remote_url])).await {
             Ok(env) => env,
             // `provider.gitEnv?.()`: a forge without `gitEnv` lends no credential (the host's `It has no gitEnv`).
             Err(err) if err.message == "It has no gitEnv" => return Ok(IndexMap::new()),

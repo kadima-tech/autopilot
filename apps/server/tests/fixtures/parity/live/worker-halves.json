@@ -811,7 +811,7 @@
                   "requires": [],
                   "server": {
                     "api": 1.0,
-                    "entry": "server.ts"
+                    "runtime": "native"
                   },
                   "source": {
                     "kind": "builtin"
@@ -2107,7 +2107,7 @@
                   "requires": [],
                   "server": {
                     "api": 1.0,
-                    "entry": "server.ts"
+                    "runtime": "native"
                   },
                   "source": {
                     "kind": "builtin"
@@ -3379,7 +3379,7 @@
                   "requires": [],
                   "server": {
                     "api": 1.0,
-                    "entry": "server.ts"
+                    "runtime": "native"
                   },
                   "source": {
                     "kind": "builtin"
