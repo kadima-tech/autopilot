@@ -158,7 +158,7 @@ default, is a module (`server.entry`) the plugin host loads. `native` is code
 compiled into the Rust server and has no entry; only a built-in plugin can be
 native (`manifest_problem` refuses one from any other source). The built-in
 plugins are moving to `native` one by one (the harness plugins, the CI
-responder, discovery and technical debt so far), and the Node host leaves a native one out (`builtins.ts`).
+responder, discovery, technical debt and review so far), and the Node host leaves a native one out (`builtins.ts`).
 A native plugin with handlers implements `NativePlugin`
 (`apps/server/src/plugins/native.rs`): the workflow events it subscribes to,
 the node containers whose finished turns it handles, its agent tools and what
