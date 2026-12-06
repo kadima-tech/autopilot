@@ -25,6 +25,7 @@ use crate::domain::workspace::list_plugins;
 pub mod ci_responder;
 pub mod discovery;
 pub mod discovery_assess;
+pub mod tech_debt;
 pub mod native;
 
 pub struct BuiltinSource {

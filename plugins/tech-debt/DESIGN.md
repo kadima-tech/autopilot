@@ -1,6 +1,7 @@
 # Technical debt plugin
 
-Finds, records and prioritises technical debt as workflow-graph nodes. Installing
+Finds, records and prioritises technical debt as workflow-graph nodes. Its
+server half is native: `apps/server/src/plugins/tech_debt.rs`. Installing
 the plugin adds nothing to a project: a project opts in by listing the nodes.
 A debt node never blocks a ticket or a merge.
 
@@ -10,7 +11,7 @@ A debt node never blocks a ticket or a merge.
   to `pr.merged`. Engineering emits it when a workstream's change request is
   merged (`CommandService.recordIntegrated`); link Engineering to this node
   with that trigger. The handler reads the merged workstream's transcript
-  (`workstreamTranscript`) and the change's diff (`readChangeDiff`) and queues
+  (`workstream_transcript`) and the change's diff (`read_change_diff`) and queues
   one agent turn that reports shortcuts the agent took and debt the change
   created or revealed.
 - `autopilot.tech-debt/scanner` (capability `debt.scan`) subscribes to
@@ -19,7 +20,7 @@ A debt node never blocks a ticket or a merge.
   turns have no checkout, so the agent clones each remote read-only itself; one
   it cannot read goes in `couldNotInspect`.
 
-Both write `debt.json` (`DebtOutputSchema`). `recordDebtTurn` turns it into items
+Both write `debt.json` (`parse_output`). `record_debt_turn` turns it into items
 (description, location, why it matters, priority, origin and a link to the ticket,
 workstream and pull request) and a check. A check that found nothing is recorded
 as `checked` with zero findings. An unreadable or failed turn is a `failed` check

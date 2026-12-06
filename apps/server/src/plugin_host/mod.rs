@@ -188,6 +188,8 @@ impl Provider {
 #[derive(Clone)]
 enum ToolOwner {
     Builtin,
+    /// A native built-in plugin's tool: the plugin and its own id for it.
+    Native { plugin_id: String, tool_id: String },
     Isolated { plugin_id: String, tool_id: String },
 }
 
@@ -388,6 +390,10 @@ impl PluginHost {
             ToolOwner::Isolated { plugin_id, tool_id } => {
                 self.isolated_request(&plugin_id, "tool", json!({ "id": tool_id, "input": input, "context": context })).await
             }
+            ToolOwner::Native { plugin_id, tool_id } => {
+                let native = crate::plugins::native::native_plugin(&plugin_id).ok_or("This tool's plugin is not running.")?;
+                native.call_tool(&self.reach(), &tool_id, input, caller).await.map_err(|error| error.to_string())
+            }
         }
     }
 
@@ -564,7 +570,37 @@ impl PluginHost {
                 .map(|plugin| plugin.workflow().into_iter().map(|binding| WorkflowBinding { agent: binding.agent, event: binding.event.to_string() }).collect())
                 .unwrap_or_default();
             let turns = native.map(|plugin| plugin.turns()).unwrap_or_default();
-            return Ok(Provided { harnesses, workflow, turns, ..Provided::default() });
+            let declared = native.map(|plugin| plugin.tools()).unwrap_or_default();
+            let tools: Vec<PluginToolEntry> = declared
+                .iter()
+                .map(|tool| PluginToolEntry {
+                    key: crate::plugins::native::tool_key(&manifest.id, tool.id),
+                    plugin_id: manifest.id.clone(),
+                    name: tool.name.to_string(),
+                    description: json!(tool.description),
+                    usage: json!(tool.usage),
+                    permission: json!(tool.permission),
+                    parameters: tool.parameters.clone(),
+                    roles: tool.roles.iter().map(|role| role.to_string()).collect(),
+                })
+                .collect();
+            let agents = native.map(|plugin| plugin.agents()).unwrap_or_default();
+            for (role, instructions) in &agents {
+                agent_extension(&json!({ "role": role, "instructions": instructions }))?;
+            }
+            return Ok(Provided {
+                harnesses,
+                workflow,
+                turns,
+                owners: declared
+                    .iter()
+                    .map(|tool| (crate::plugins::native::tool_key(&manifest.id, tool.id), ToolOwner::Native { plugin_id: manifest.id.clone(), tool_id: tool.id.to_string() }))
+                    .collect(),
+                checks_availability: declared.iter().filter(|tool| tool.checks_availability).map(|tool| crate::plugins::native::tool_key(&manifest.id, tool.id)).collect(),
+                agents,
+                tools,
+                ..Provided::default()
+            });
         }
         let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
         let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
@@ -852,16 +888,21 @@ impl PluginHost {
     /// (`pluginTools`, with each tool's `available` asked of its plugin; one
     /// that fails to answer is unavailable, as in `resolveLeaseToolGrants`).
     pub async fn lease_tools(&self, project_id: &str) -> HashMap<String, PluginLeaseTool> {
-        let (tools, checks) = {
+        let (tools, checks, owners) = {
             let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner());
-            (in_effect.lease_tools.clone(), in_effect.checks_availability.clone())
+            (in_effect.lease_tools.clone(), in_effect.checks_availability.clone(), in_effect.tools.clone())
         };
         let mut out = HashMap::new();
         for tool in tools {
-            let available = if checks.contains(&tool.key) {
-                self.trusted_call("tool.available", json!({ "key": tool.key, "projectId": project_id })).await.is_ok_and(|answer| answer == Value::Bool(true))
-            } else {
+            let available = if !checks.contains(&tool.key) {
                 true
+            } else if let Some(ToolOwner::Native { plugin_id, tool_id }) = owners.get(&tool.key) {
+                match crate::plugins::native::native_plugin(plugin_id) {
+                    Some(native) => native.tool_available(&self.reach(), tool_id, project_id).await,
+                    None => false,
+                }
+            } else {
+                self.trusted_call("tool.available", json!({ "key": tool.key, "projectId": project_id })).await.is_ok_and(|answer| answer == Value::Bool(true))
             };
             let usage = tool.usage.as_str().map(str::to_string);
             out.insert(tool.key.clone(), PluginLeaseTool { usage, available });

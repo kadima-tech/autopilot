@@ -315,15 +315,8 @@ pub async fn open_change_for(
 
 /// The paths a change request or branch changed, read from the forge; empty when unreadable.
 async fn changed_paths(host: &PluginHost, provider: &Provider, remote_url: &str, number: Option<i64>, base: &str, branch: &str) -> Vec<String> {
-    let Provider::Forge(forge) = provider else { return Vec::new() };
-    let compared = match number {
-        Some(number) => match host.forge_call(&forge.id, "changeRequestDiff", json!([remote_url, number])).await {
-            Err(error) if error.message == "It has no changeRequestDiff" => host.forge_call(&forge.id, "compare", json!([remote_url, base, branch])).await,
-            other => other,
-        },
-        None => host.forge_call(&forge.id, "compare", json!([remote_url, base, branch])).await,
-    };
-    compared
+    crate::domain::diffs::forge_change_diff(host, provider, remote_url, number, base, branch)
+        .await
         .ok()
         .and_then(|compared| compared.get("files").and_then(Value::as_array).cloned())
         .into_iter()

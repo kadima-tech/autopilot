@@ -11,6 +11,7 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 use crate::domain::hosted_commands::Reach;
+use crate::plugin_host::{storage, ToolCaller};
 
 /// One workflow event a native plugin handles on one container.
 pub struct NativeBinding {
@@ -26,6 +27,31 @@ pub struct WorkflowCall<'a> {
     pub payload: &'a Value,
     /// The delivery (`WorkflowDelivery`): the link, the nodes and their config.
     pub delivery: &'a Value,
+}
+
+/// One agent tool a native plugin provides; its library key is `<plugin id>.<id>`.
+pub struct NativeTool {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub usage: &'static str,
+    pub permission: &'static str,
+    /// The tool's parameters (`ToolParameter[]`).
+    pub parameters: Value,
+    /// The agent roles it is granted to the first time it is seen.
+    pub roles: &'static [&'static str],
+    /// Whether it says per project whether it can be used (`tool_available`).
+    pub checks_availability: bool,
+}
+
+/// A tool parameter (`ToolParameter`).
+pub fn param(name: &str, kind: &str, description: &str, required: bool) -> Value {
+    serde_json::json!({ "name": name, "type": kind, "description": description, "required": required })
+}
+
+/// `pluginToolKey`: a plugin tool's key in the tool library.
+pub fn tool_key(plugin_id: &str, tool_id: &str) -> String {
+    format!("{plugin_id}.{tool_id}")
 }
 
 pub trait NativePlugin: Sync {
@@ -49,9 +75,77 @@ pub trait NativePlugin: Sync {
     fn turn_result<'a>(&'a self, _reach: &'a Reach<'a>, _result: &'a Value) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async { Ok(Value::Null) })
     }
+
+    /// The agent tools it provides.
+    fn tools(&self) -> Vec<NativeTool> {
+        Vec::new()
+    }
+
+    /// Whether `project_id` can use the tool, for one that checks.
+    fn tool_available<'a>(&'a self, _reach: &'a Reach<'a>, _tool_id: &'a str, _project_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+
+    /// Call one of its tools for an agent the caller describes.
+    fn call_tool<'a>(&'a self, _reach: &'a Reach<'a>, tool_id: &'a str, _input: Value, _caller: &'a ToolCaller) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move { anyhow::bail!("This plugin has no tool \"{tool_id}\".") })
+    }
+
+    /// What it adds to agents' instructions: (role, instructions).
+    fn agents(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin];
+/// A line in the server log on behalf of a plugin.
+pub fn plugin_log(plugin_id: &str, message: &str) {
+    println!("[plugin {plugin_id}] {message}");
+}
+
+/// The project's workflow node for a plugin's container, or none when the project has not added it.
+pub async fn project_node(db: &sqlx::PgPool, project_id: &str, agent: &str) -> Result<Option<autopilot_contracts::project_workflow::ProjectWorkflowNode>> {
+    let configuration: Option<Option<Value>> = sqlx::query_scalar("select configuration from projects where id = $1").bind(project_id).fetch_optional(db).await?;
+    let view = autopilot_contracts::project_workflow::project_workflow(&configuration.flatten().map(|stored| crate::db::stored_json(&stored)).unwrap_or(Value::Null));
+    Ok(view.workflow.nodes.into_iter().find(|node| autopilot_contracts::workflow_events::node_agent_ref(node) == Some(agent)))
+}
+
+/// A native plugin's own storage (`PluginStorage`), the same rows a Node plugin's `host.storage` writes.
+pub struct NativeStorage<'a> {
+    pub db: &'a sqlx::PgPool,
+    pub plugin_id: &'a str,
+}
+
+impl NativeStorage<'_> {
+    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        storage::serve(self.db, self.plugin_id, method, &params).await.map_err(anyhow::Error::msg)
+    }
+
+    /// The stored value, or null.
+    pub async fn get(&self, collection: &str, key: &str) -> Result<Value> {
+        self.call("storage.get", serde_json::json!({ "collection": collection, "key": key })).await
+    }
+
+    pub async fn put(&self, collection: &str, key: &str, value: Value) -> Result<()> {
+        self.call("storage.put", serde_json::json!({ "collection": collection, "key": key, "value": value })).await.map(drop)
+    }
+
+    pub async fn delete(&self, collection: &str, key: &str) -> Result<()> {
+        self.call("storage.delete", serde_json::json!({ "collection": collection, "key": key })).await.map(drop)
+    }
+
+    /// Every `(key, value)` of a collection, by key.
+    pub async fn list(&self, collection: &str) -> Result<Vec<(String, Value)>> {
+        let rows = self.call("storage.list", serde_json::json!({ "collection": collection })).await?;
+        Ok(rows
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| (row["key"].as_str().unwrap_or_default().to_string(), row["value"].clone()))
+            .collect())
+    }
+}
+
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {

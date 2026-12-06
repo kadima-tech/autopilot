@@ -38,12 +38,12 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::Row;
 
-use super::native::{plugin_enabled, NativeBinding, NativePlugin, WorkflowCall};
+use super::native::{plugin_enabled, NativeBinding, NativePlugin, NativeStorage, WorkflowCall};
 use crate::domain::ci_responder::{clip, failure_sections, redact_secrets, BRANCH_ATTEMPTS, CI_FAILED_EVENT, LOG_CHARS, OBJECTIVE_CHARS};
 use crate::domain::hosted_commands::Reach;
 use crate::domain::providers::parse_repo_slug;
 use crate::domain::workflow_dispatch::{builtin_agent, deliver_workflow_event, open_engineering, WorkflowEvent};
-use crate::plugin_host::{storage, PluginHost};
+use crate::plugin_host::PluginHost;
 
 /// The plugin a project opts into. Installing it does not add the node.
 pub const CI_PLUGIN_ID: &str = "autopilot.ci-responder";
@@ -893,16 +893,20 @@ impl Live<'_> {
         Ok((created["ok"] == json!(true)).then(|| created["result"]["taskId"].as_str().map(str::to_string)).flatten().filter(|id| !id.is_empty()))
     }
 
+    fn storage(&self) -> NativeStorage<'_> {
+        NativeStorage { db: self.reach.db, plugin_id: CI_PLUGIN_ID }
+    }
+
     async fn storage_get(&self, collection: &str, key: &str) -> Result<Value> {
-        storage::serve(self.reach.db, CI_PLUGIN_ID, "storage.get", &json!({ "collection": collection, "key": key })).await.map_err(anyhow::Error::msg)
+        self.storage().get(collection, key).await
     }
 
     async fn storage_put(&self, collection: &str, key: &str, value: Value) -> Result<()> {
-        storage::serve(self.reach.db, CI_PLUGIN_ID, "storage.put", &json!({ "collection": collection, "key": key, "value": value })).await.map(drop).map_err(anyhow::Error::msg)
+        self.storage().put(collection, key, value).await
     }
 
     fn say(&self, message: &str) {
-        println!("[plugin {CI_PLUGIN_ID}] {message}");
+        super::native::plugin_log(CI_PLUGIN_ID, message);
     }
 }
 
