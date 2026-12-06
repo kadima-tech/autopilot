@@ -801,9 +801,12 @@ leaves for the questions waiting on it (`live/agent-threads`).
 
 ## The plugin host
 
-Plugin code is TypeScript or JavaScript; the GitHub, GitLab and Linear
-integrations, the canvas, review, discovery, tech debt and CI nodes are
-plugins. The host is this server (`src/plugin_host`): it starts the plugin
+The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
+tech debt and CI nodes are plugins. A built-in plugin's server half is either
+TypeScript the built-in Node host runs or native Rust compiled into this
+server (`"runtime": "native"`: the harness plugins, the CI responder and
+discovery so far, in `src/plugins`); an installed plugin's is JavaScript in
+its own process. The host is this server (`src/plugin_host`): it starts the plugin
 processes, decides which plugins are in effect, calls them and publishes
 what they provide.
 
@@ -1042,7 +1045,7 @@ then for each delivery
    installed plugin's in its own process. The host keeps each plugin's
    `(container, event)` bindings from its `setup`.
 
-A Node plugin handler that emits an event (discovery's verdict, review) asks this server (`workflow.deliver`, `setWorkflowDelivery` in
+A Node plugin handler that emits an event (review's verdict, say) asks this server (`workflow.deliver`, `setWorkflowDelivery` in
 `workflow-dispatch.ts`), so nested events reach the built-in handlers too.
 `discovery_gate` decides whether a ticket starts with discovery.
 
@@ -1135,7 +1138,7 @@ callback's code exchange) against a stub authorization server.
    host, but the harness registry reads built-in plugins only
    (`plugins::harnesses_in_effect`).
 2. **The `runtimes` capability** (`CaptureRuntimes`) is absent in the
-   built-in host, so a canvas or discovery playbook command that runs on a
+   built-in host, so a canvas playbook command that runs on a
    worker has no way to reach one.
 3. `PUT /api/routing/selection` writes the project's *effective*
    configuration back, resolving the global harness defaults into the

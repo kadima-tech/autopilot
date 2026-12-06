@@ -1,7 +1,4 @@
-//! What the board's start checks before a worker starts. Port of
-//! `apps/plugin-host/src/domain/project-task-start.ts`, which stays for the
-//! TypeScript callers that still start work in process (planning, the MCP
-//! endpoint, voice).
+//! What the board's start checks before a worker starts (`project-task-start.ts`).
 
 use autopilot_contracts::js;
 use autopilot_contracts::workstream_presentation::ACTIVE_WORKSTREAM_STATUSES;
@@ -17,6 +14,7 @@ pub fn design_skip_from_row(row: &Map<String, Value>) -> Value {
 
 /// The design ticket a feature still waits on (`ProjectTaskDesignBlock`).
 pub struct DesignBlock {
+    pub design_task_id: String,
     pub design_task_title: String,
     pub stage: Option<String>,
 }
@@ -79,7 +77,7 @@ pub async fn design_block(db: &mut PgConnection, task: &sqlx::postgres::PgRow) -
         }
         stage = review.try_get("stage")?;
     }
-    Ok(Some(DesignBlock { design_task_title: design.try_get::<Option<String>, _>("title")?.unwrap_or_default(), stage }))
+    Ok(Some(DesignBlock { design_task_id: design.try_get("id")?, design_task_title: design.try_get::<Option<String>, _>("title")?.unwrap_or_default(), stage }))
 }
 
 pub async fn blocked_by_design(db: &mut PgConnection, task: &sqlx::postgres::PgRow) -> sqlx::Result<bool> {
