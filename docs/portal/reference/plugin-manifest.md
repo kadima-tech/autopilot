@@ -51,7 +51,8 @@ Where the code comes from. A kind this build does not know is kept and ignored.
 
 | Field | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
-| `entry` | string | yes |  | The module inside the source the control plane loads. 1–400 characters. |
+| `entry` | string |  |  | The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server. 1–400 characters. |
+| `runtime` | "node" \| "native" |  |  | Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only. |
 | `api` | integer | yes |  | The server plugin API version it was written against. At least 1. |
 
 ## `worker`

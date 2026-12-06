@@ -356,16 +356,17 @@ export class PluginRuntime {
 
   private async setupIsolated(manifest: PluginManifest): Promise<Provided> {
     const dir = pluginDir(this.options.dataDir, manifest.id, manifest.source);
-    if (!dir || !manifest.server) throw new Error("Its source cannot be run by this Autopilot");
+    const entry = manifest.server?.entry;
+    if (!dir || !entry) throw new Error("Its source cannot be run by this Autopilot");
     let plugin = this.isolated.get(manifest.id);
-    if (!plugin || !plugin.matches(manifest.version, dir, manifest.server.entry)) {
+    if (!plugin || !plugin.matches(manifest.version, dir, entry)) {
       plugin?.stop();
       const hosted = this.options.hosted;
-      plugin = hosted ? new HostedPlugin(this.db, hosted, { id: manifest.id, version: manifest.version, dir, entry: manifest.server.entry }) : new IsolatedPlugin({
+      plugin = hosted ? new HostedPlugin(this.db, hosted, { id: manifest.id, version: manifest.version, dir, entry }) : new IsolatedPlugin({
         id: manifest.id,
         version: manifest.version,
         dir,
-        entry: manifest.server.entry,
+        entry,
         storage: pluginStorage(this.db, manifest.id),
         log: (message) => this.log(manifest.id, message),
         enqueueTurn: async (input) => {
@@ -454,8 +455,9 @@ export function toolEntry(manifest: PluginManifest, tool: ToolDescriptor): Plugi
 /** A built-in plugin's entry module; null when it has no server half. */
 export async function builtinModule(manifest: PluginManifest): Promise<TrustedPlugin | null> {
   const builtin = builtinServerPlugins().find((entry) => entry.manifest.id === manifest.id);
-  if (!builtin || !manifest.server) return null;
-  const module = (await import(pathToFileURL(path.join(builtin.dir, manifest.server.entry)).href)) as {
+  const entry = manifest.server?.entry;
+  if (!builtin || !entry) return null;
+  const module = (await import(pathToFileURL(path.join(builtin.dir, entry)).href)) as {
     default?: TrustedPlugin;
   };
   if (typeof module.default?.setup !== "function") {

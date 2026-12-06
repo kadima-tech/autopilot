@@ -117,11 +117,32 @@ pub struct PluginClient {
     pub rest: Map<String, Value>,
 }
 
-/// The control plane's half of a plugin.
+/// Where a plugin's server half runs. Absent means `node`.
 #[contract]
+pub enum PluginServerRuntime {
+    /// A module the Node plugin host loads (`entry`).
+    Node,
+    /// Code compiled into the server. Only a built-in plugin can be native.
+    Native,
+}
+
+fn entry_unless_native(value: &Value) -> Vec<Issue> {
+    let native = value.get("runtime").and_then(Value::as_str) == Some("native");
+    let entry = value.get("entry").is_some_and(|entry| !entry.is_null());
+    match (native, entry) {
+        (true, true) => vec![Issue::custom(vec![crate::schema::PathSegment::from("entry")], "A native server half has no entry: its code is compiled into the server")],
+        (false, false) => vec![Issue::custom(vec![crate::schema::PathSegment::from("entry")], "Name the module the plugin host loads")],
+        _ => Vec::new(),
+    }
+}
+
+/// The control plane's half of a plugin.
+#[contract(refine = entry_unless_native)]
 pub struct PluginServer {
+    /// The module inside the source the plugin host loads; none for a native one.
     #[contract(trim, min = 1, max = 400)]
-    pub entry: String,
+    pub entry: Option<String>,
+    pub runtime: Option<PluginServerRuntime>,
     #[contract(min = 1)]
     pub api: i64,
     #[contract(rest)]
@@ -222,6 +243,13 @@ pub struct PluginManifest {
     pub rest: Map<String, Value>,
 }
 
+impl PluginServer {
+    /// Whether its code is compiled into the server rather than loaded by the plugin host.
+    pub fn is_native(&self) -> bool {
+        self.runtime == Some(PluginServerRuntime::Native)
+    }
+}
+
 /// Why a manifest cannot be installed on this build, or `None` when it can.
 pub fn manifest_problem(manifest: &PluginManifest) -> Option<String> {
     let name = &manifest.name;
@@ -242,6 +270,9 @@ pub fn manifest_problem(manifest: &PluginManifest) -> Option<String> {
             "\"{name}\" needs worker plugin API {}; this Autopilot provides {WORKER_PLUGIN_API_VERSION}. Update Autopilot to install it.",
             worker.api
         ));
+    }
+    if manifest.server.as_ref().is_some_and(PluginServer::is_native) && manifest.source.kind != "builtin" {
+        return Some(format!("\"{name}\" has a native server half, which only a plugin built into Autopilot can have."));
     }
     if manifest.worker.is_some() && !manifest.permissions.iter().any(|permission| permission == PERMISSION_WORKER_EXECUTE) {
         return Some(format!(
@@ -571,5 +602,22 @@ mod tests {
         assert_eq!(manifest.source.rest.get("extra"), Some(&json!(1)));
         assert!(manifest_problem(&manifest).unwrap().contains("worker:execute"));
         assert_eq!(unapproved_permissions(&manifest, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_native_server_half_has_no_entry_and_is_built_in_only() {
+        let manifest = |source: Value, server: Value| {
+            crate::parse::<PluginManifest>(&json!({ "id": "acme.tool", "name": "Acme", "version": "1.0.0", "source": source, "server": server }))
+        };
+        let builtin = json!({ "kind": "builtin" });
+        let native = manifest(builtin.clone(), json!({ "runtime": "native", "api": 1 })).unwrap();
+        assert!(native.server.as_ref().unwrap().is_native());
+        assert_eq!(manifest_problem(&native), None);
+        assert!(manifest(builtin.clone(), json!({ "runtime": "native", "entry": "server.ts", "api": 1 })).is_err());
+        assert!(manifest(builtin.clone(), json!({ "api": 1 })).is_err());
+        let node = manifest(builtin, json!({ "entry": "server.ts", "api": 1 })).unwrap();
+        assert!(!node.server.as_ref().unwrap().is_native());
+        let installed = manifest(json!({ "kind": "path", "path": "/p" }), json!({ "runtime": "native", "api": 1 })).unwrap();
+        assert!(manifest_problem(&installed).unwrap().contains("native server half"));
     }
 }

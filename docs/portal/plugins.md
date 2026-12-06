@@ -12,7 +12,7 @@ A plugin is a manifest plus up to three pieces of code:
 
 | Half | Runs | Written against | Can provide |
 | --- | --- | --- | --- |
-| Server | On the control plane: in its own locked-down Node process for an installed plugin, in the API process for a built-in one | `@autopilot/plugin-api` ([reference](reference/plugin-host-api.md)) | Agent tools, trackers, harness definitions, agent instructions, workflow event handlers |
+| Server | On the control plane: in its own locked-down Node process for an installed plugin; a built-in one in the plugin host's Node process, or compiled into the server when its manifest says `"runtime": "native"` | `@autopilot/plugin-api` ([reference](reference/plugin-host-api.md)) | Agent tools, trackers, harness definitions, agent instructions, workflow event handlers |
 | Client | Inside the native app, on each computer that approves it | The `autopilot-plugin` crate (`apps/native/plugin`) | Views, tabs, palette commands, chat widgets, panels |
 | Worker | Inside the worker process (approved by name at install) | `examples/plugins/echo-harness/worker.mjs` shows the shape | A harness's adapter |
 
@@ -171,9 +171,10 @@ that builds the app with it, and starts that build; Settings → Plugins offers
 
 A harness has two halves: its definition (data: name, how to detect it, its
 settings and sign-in methods) and the adapter that drives one run. For the
-built-in harnesses the definition is `plugins/harness-*/definition.json` and
-the adapter is a Rust crate under `apps/worker/plugins`, implementing
-`WorkerHarness` from `autopilot-worker-kit`.
+built-in harnesses the definition is `plugins/harness-*/definition.json`,
+which the server compiles in (their server half is native), and the adapter
+is a Rust crate under `apps/worker/plugins`, implementing `WorkerHarness`
+from `autopilot-worker-kit`.
 
 An installed plugin's harness is accepted and packaged by the control plane
 (its manifest needs a `worker` half and an approved `worker:execute`), but the
