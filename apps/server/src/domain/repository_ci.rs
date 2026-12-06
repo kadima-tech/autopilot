@@ -3,9 +3,6 @@
 //! store (`ci-store.ts`) and the recording of each reading
 //! (`ciObserver`, `ci-observation.ts`). Nothing here names a provider, and
 //! nothing here re-runs, cancels or merges.
-//!
-//! The TypeScript API keeps its copy for the CI watch (`CiWatch`, the
-//! selector's summaries), which reads through its own copy of the forges.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};

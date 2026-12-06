@@ -1276,7 +1276,7 @@
           "verifiedAt",
           "message"
         ],
-        "description": "A workstream's CI: the runs of the branch it builds against and of its change request. Never the default branch's.",
+        "description": "A workstream's CI (`GET /api/workstreams/:id/ci`, served by the Rust server's `repository_ci.rs`): the runs of the branch it builds against and of its change request. Never the default branch's.",
         "x-generated": "typescript"
       },
       "BreakoutOpen": {
@@ -4339,7 +4339,7 @@
         "required": [
           "ok"
         ],
-        "description": "What a command the Rust server ran answered (`POST /api/commands`).",
+        "description": "What a command answered (`POST /api/commands`).",
         "x-generated": "typescript"
       },
       "ComposerSpec": {
@@ -5041,7 +5041,7 @@
           "verifiedAt",
           "message"
         ],
-        "description": "One repository's default-branch CI, for the project that owns it.",
+        "description": "One repository's default-branch CI, for the project that owns it (`GET /api/projects/:id/ci`).",
         "x-generated": "typescript"
       },
       "DesignAnnotation": {
@@ -32807,8 +32807,8 @@
         "tags": [
           "Git transport and webhooks"
         ],
-        "x-served-by": "plugins",
-        "x-source": "plugins/ci-responder/server.ts"
+        "x-served-by": "rust",
+        "x-source": "apps/server/src/routes/ci_hook.rs"
       }
     },
     "/api/import/conductor": {

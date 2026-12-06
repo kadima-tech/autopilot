@@ -1,12 +1,9 @@
 //! The Engineering container's `ci.failed` handler (`handleBranchFailed` in
 //! `apps/plugin-host/src/domain/ci-responder.ts`) with the wording and the secret
 //! redaction it sends (`branchFixMessage`, `redactSecrets`). The CI
-//! responder that watches the branches and decides to send it stays plugin
-//! code in the built-in host, which delivers `ci.failed` through this
-//! server's `workflow.deliver`.
-//!
-//! Telling the engineer is a message to its workstream, which is the chat
-//! engine's and still asked of the TypeScript API.
+//! responder that watches the branches and decides to send it is the native
+//! CI plugin (`crate::plugins::ci_responder`), which delivers `ci.failed`
+//! through the workflow.
 
 use std::sync::OnceLock;
 
@@ -18,9 +15,10 @@ use serde_json::{json, Value};
 use crate::domain::hosted_commands::Reach;
 
 pub const CI_FAILED_EVENT: &str = "ci.failed";
-const BRANCH_ATTEMPTS: f64 = 2.0;
-const LOG_CHARS: usize = 4_000;
-const OBJECTIVE_CHARS: usize = 16_000;
+/// How often a ticket's failing CI is sent on when the node does not say.
+pub const BRANCH_ATTEMPTS: f64 = 2.0;
+pub(crate) const LOG_CHARS: usize = 4_000;
+pub(crate) const OBJECTIVE_CHARS: usize = 16_000;
 
 fn secret_patterns() -> &'static [Regex] {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
@@ -57,7 +55,7 @@ pub fn redact_secrets(value: &str) -> String {
 }
 
 /// `clip`: at most `max` UTF-16 units, marked when cut.
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     if js::length(text) <= max {
         return text.to_string();
     }
@@ -65,7 +63,7 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 /// `failureSections`: the failing runs as a list, and the first three runs' logs, redacted and shortened.
-fn failure_sections(failing: &[Value]) -> (String, String) {
+pub(crate) fn failure_sections(failing: &[Value]) -> (String, String) {
     let field = |run: &Value, key: &str| run.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_string);
     let name = |run: &Value| js::to_string(run.get("name")).unwrap_or_else(|| "undefined".into());
     let runs = failing

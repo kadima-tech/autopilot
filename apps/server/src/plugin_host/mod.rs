@@ -325,6 +325,12 @@ impl PluginHost {
         let _ = self.hub.set(hub);
     }
 
+    /// What a native plugin's handler reaches: this server's database, data
+    /// folder, plugin host and worker hub, as a route handler does.
+    pub fn reach(&self) -> crate::domain::hosted_commands::Reach<'_> {
+        crate::domain::hosted_commands::Reach { db: &self.db, data_dir: &self.data_dir, host: self, hub: self.hub.get().map(Arc::as_ref) }
+    }
+
     fn core(self: &Arc<Self>) -> crate::domain::hosted_commands::Core {
         crate::domain::hosted_commands::Core {
             db: self.db.clone(),
@@ -343,19 +349,6 @@ impl PluginHost {
                 let core = self.core();
                 let delivered = crate::domain::workflow_dispatch::deliver_workflow_event(&core.reach(), None, &event).await.map_err(|err| format!("{err:#}"))?;
                 Ok(delivered.to_value())
-            }
-            // The CI responder's engineering dispatch, which starts and runs work as the board does.
-            "commands.execute" => {
-                let core = self.core();
-                let kind = params.get("type").and_then(Value::as_str).unwrap_or_default();
-                let actor = params.get("actorId").and_then(Value::as_str).unwrap_or("local-user");
-                crate::domain::board_start::execute_command(&core.reach(), kind, params.get("payload").cloned().unwrap_or(json!({})), actor)
-                    .await
-                    .map_err(|err| format!("{err:#}"))
-            }
-            "tasks.start" => {
-                let core = self.core();
-                crate::domain::board_start::start_from_host(&core.reach(), params).await.map_err(|err| format!("{err:#}"))
             }
             "tracker.list" => {
                 let key = params.get("key").and_then(Value::as_str).unwrap_or_default();
@@ -566,7 +559,10 @@ impl PluginHost {
             .map(|plugin| plugin.harnesses.clone())
             .unwrap_or_default();
         if manifest.server.as_ref().is_some_and(PluginServer::is_native) {
-            return Ok(Provided { harnesses, ..Provided::default() });
+            let workflow = crate::plugins::native::native_plugin(&manifest.id)
+                .map(|plugin| plugin.workflow().into_iter().map(|binding| WorkflowBinding { agent: binding.agent, event: binding.event.to_string() }).collect())
+                .unwrap_or_default();
+            return Ok(Provided { harnesses, workflow, ..Provided::default() });
         }
         let answer = self.trusted.request("setup", json!({ "pluginId": manifest.id }), HOST_START_TIMEOUT).await.map_err(message_of)?;
         let setup: Setup = serde_json::from_value(answer).map_err(message_of)?;
@@ -801,6 +797,12 @@ impl PluginHost {
         let params = json!({ "agent": agent, "event": event, "projectId": project_id, "payload": payload, "delivery": delivery });
         let mut results = Vec::new();
         for (plugin_id, builtin) in plugins {
+            if let Some(native) = crate::plugins::native::native_plugin(&plugin_id).filter(|_| builtin) {
+                let reach = self.reach();
+                let call = crate::plugins::native::WorkflowCall { agent, event, project_id, payload, delivery };
+                results.push(native.workflow_event(&reach, call).await.map_err(|err| CallError::new(format!("{err:#}")))?);
+                continue;
+            }
             if builtin {
                 let mut params = params.clone();
                 params["pluginId"] = json!(plugin_id);
@@ -904,7 +906,7 @@ impl PluginHost {
 
     /// Tell the CI plugin a workstream's branch CI newly read as failed (`setBranchCiFailedListener`).
     pub async fn branch_ci_failed(&self, workstream_id: &str) -> Result<(), CallError> {
-        self.trusted_call("ci.branchFailed", json!({ "workstreamId": workstream_id })).await.map(|_| ())
+        crate::plugins::ci_responder::on_branch_ci_failed(&self.reach(), workstream_id).await.map_err(|err| CallError::new(format!("{err:#}")))
     }
 
     /// Whether `forge` is in effect and offers a repository catalog (`getProvider(id)?.repositories`).

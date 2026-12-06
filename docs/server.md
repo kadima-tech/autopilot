@@ -862,13 +862,13 @@ Installed plugins have their own narrower methods (`tool`, `tracker.list`,
 `workflow.event`, `turns.result`). The built-in host asks back
 `tracker.list { key, … }` for an installed plugin's tracker, which it holds
 as a `pluginTrackerDriver` proxy, so code there that reads the tracker
-registry sees every tracker, and `commands.execute`, `tasks.start` and
-`workflow.deliver` for the commands, starts and nested workflow events its
-handlers raise.
+registry sees every tracker, and `workflow.deliver` for the nested workflow
+events its handlers raise.
 
 **Reloads.** `PluginHost::reload` lists the installed plugins, takes those
 in effect (`active_plugins`), runs `setup` for each with a server half
-(native built-in: its definitions from this server, no host call; other
+(native built-in: its definitions and its `NativePlugin` workflow bindings
+from this server, no host call; other
 built-in: `setup` on the built-in host; installed: its own process, reused
 while version, folder and entry match), refuses a plugin as a whole when its
 harness clashes or its registrations need a permission its manifest does not
@@ -953,7 +953,7 @@ events and readings each read leaves).
 appended as `change.observed` and a changed CI reading as `ci.observed`
 through `store::append_workstream`; every attempt is recorded in
 `repository_readings`; a reading newly red is passed to the CI plugin
-(`ci.branchFailed` on the built-in host, `setBranchCiFailedListener`). The
+(`plugins::ci_responder::on_branch_ci_failed`, while it is enabled). The
 CI store (what is held of commits, runs and change-request heads) is this
 process's memory. The recording is awaited before the answer.
 
@@ -1037,12 +1037,12 @@ then for each delivery
    through the planning service);
 2. every plugin handler subscribed to that container and event, through
    `PluginHost::workflow_event`: a built-in plugin's on the built-in host
-   (`workflow.event` with the plugin's id, answering once per handler), an
+   (`workflow.event` with the plugin's id, answering once per handler), a
+   native built-in's in this process (`plugins::native`), an
    installed plugin's in its own process. The host keeps each plugin's
    `(container, event)` bindings from its `setup`.
 
-A plugin handler that emits an event (discovery's verdict, review, the CI
-responder) asks this server (`workflow.deliver`, `setWorkflowDelivery` in
+A Node plugin handler that emits an event (discovery's verdict, review) asks this server (`workflow.deliver`, `setWorkflowDelivery` in
 `workflow-dispatch.ts`), so nested events reach the built-in handlers too.
 `discovery_gate` decides whether a ticket starts with discovery.
 
@@ -1170,7 +1170,7 @@ Where an answer deliberately differs from what the TypeScript API gave:
 | `AUTOPILOT_MAX_CONCURRENT_RUNS` | The deployment's default agents per computer. |
 | `AUTOPILOT_CHANGE_SYNC_MS`, `AUTOPILOT_CHANGE_SETTLE_MS` | The change-request poll (30 s, 0 off) and how long an integration waits for the forge to settle. |
 | `AUTOPILOT_TRACKER_SYNC_MS` (`AUTOPILOT_LINEAR_SYNC_MS`) | The tracker poll (15 s, 0 off). |
-| `CI_RESPONDER_POLL_MS` | The built-in CI responder's poll, read in the built-in host (0 off). |
+| `CI_RESPONDER_POLL_MS` | The built-in CI responder's backup poll of watched default branches, in milliseconds (15 minutes by default, 0 off). |
 
 `AUTOPILOT_WORKER_HUB`, `AUTOPILOT_STREAM`, `AUTOPILOT_PLUGIN_HOST`,
 `AUTOPILOT_LEGACY`, `AUTOPILOT_LEGACY_API_URL` and

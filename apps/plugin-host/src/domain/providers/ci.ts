@@ -81,6 +81,61 @@ export interface CiRunDetail {
   jobs: CiJob[];
 }
 
+/** A provider a repository's CI can be assigned to. */
+export interface CiProviderChoice {
+  id: string;
+  label: string;
+  /** What the target is called there and a starting value (the repository's own slug). */
+  defaultTarget: string;
+}
+
+/** Why there are no results, or `ok`. Results are never carried alongside a failure. */
+export type CiState = "ok" | "unconfigured" | "connection_required" | "denied" | "error";
+
+interface CiSourceView {
+  provider: string;
+  label: string;
+  target: string;
+  assigned: boolean;
+}
+
+interface CiBase {
+  state: CiState;
+  repository: string;
+  /** Where the code is hosted, independent of where CI runs. */
+  host: string | null;
+  source: CiSourceView | null;
+  /** When the provider last answered; null when it did not. */
+  verifiedAt: string | null;
+  message: string | null;
+}
+
+/**
+ * A workstream's CI (`GET /api/workstreams/:id/ci`, served by the Rust
+ * server's `repository_ci.rs`): the runs of the branch it builds against and
+ * of its change request. Never the default branch's.
+ */
+export interface BranchCiView extends CiBase {
+  providers: CiProviderChoice[];
+  branch: string;
+  /** The change request the runs include, when the workstream has one. */
+  change: number | null;
+  /**
+   * The commits whose runs were looked up by commit, not taken from the
+   * branch's history: the head the workstream pushed and its change
+   * request's head. Every run of these is in `runs`.
+   */
+  commits: string[];
+  runs: CiRun[];
+}
+
+/** One repository's default-branch CI, for the project that owns it (`GET /api/projects/:id/ci`). */
+export interface DefaultBranchCiView extends CiBase {
+  repositoryId: string;
+  branch: string;
+  scope: CiScope | null;
+}
+
 /** Why a provider could not answer, so a client says so instead of showing stale or empty results. */
 export type CiFailure = "no_connection" | "denied" | "refused";
 
