@@ -3,7 +3,7 @@
 //! Port of `PlanningService.message`, `queueTurn`, `turnHarness`, `lease`,
 //! `canvasLease`, `handle`, `finish`, `cancel`, `recover`, `expireTurns`,
 //! `continueAfterApproval` and `continueWithReplies`, and of
-//! `planning-session.ts` (`apps/api/src/domain`).
+//! `planning-session.ts` (`apps/plugin-host/src/domain`).
 //!
 //! The PM's tools, applying actions, breakouts and refinement sessions are
 //! `planning_tools`, `planning_actions` and `planning_refinement`. See "The

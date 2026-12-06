@@ -2,7 +2,7 @@
 //! of `harnessAvailability`, `resolveHarness` for a fresh workstream turn and
 //! for the planning and design surfaces, `resolveHarnessAccount`,
 //! `checkHarnessAccess` and `openShellAvailable`, with each surface's
-//! messages, from `apps/api/src/domain/chat/harness-resolver.ts` and
+//! messages, from `apps/plugin-host/src/domain/chat/harness-resolver.ts` and
 //! `chat/specs.ts`. Inherited follow-ups stay there with the workstream
 //! turns that use them.
 

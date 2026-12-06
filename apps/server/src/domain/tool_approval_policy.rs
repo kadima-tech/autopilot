@@ -1,5 +1,5 @@
 //! What a project's runs may do without asking. Port of `toolApprovalPolicy`
-//! and `playbookApprovalRules` in `apps/api/src/domain/tool-approval-policy.ts`,
+//! and `playbookApprovalRules` in `apps/plugin-host/src/domain/tool-approval-policy.ts`,
 //! for deciding a tool call and for the run context snapshot.
 //!
 //! A run's declared capability is the default rules, the commands the operator

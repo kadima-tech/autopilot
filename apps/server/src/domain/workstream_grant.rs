@@ -1,6 +1,6 @@
 //! Building a workstream run's lease. Port of
 //! `WorkstreamTurnSource.claimRun`, `claimCandidate` and `grant`
-//! (`apps/api/src/domain/chat/sources/workstream.ts`): the waits a candidate
+//! (`apps/plugin-host/src/domain/chat/sources/workstream.ts`): the waits a candidate
 //! can be refused for, the workspace mode, the checkout, the briefs and
 //! snapshots, the tool grants, the project's MCPs and vault files, the
 //! account's credential and broker capability, the harness session to resume

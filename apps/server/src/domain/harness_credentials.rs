@@ -3,7 +3,7 @@
 //! `vaultEnvelopeForRuntime`, `runtimeVaultAccess`, `credentialProbesForRuntime` and the vault
 //! writes (`saveVault`, `rewrapVault`, `saveCredential`, `rotateVault`,
 //! `vaultAcceptsSecrets`) and the credential a workstream lease carries
-//! (`leaseCredentialFor`) in `apps/api/src/domain/harness-credentials.ts`,
+//! (`leaseCredentialFor`) in `apps/plugin-host/src/domain/harness-credentials.ts`,
 //! which keeps its writers and its lease path for its in-process callers.
 
 use std::collections::{HashMap, HashSet};
@@ -14,7 +14,6 @@ use autopilot_contracts::harness_credentials::{
     VaultRecipientKind, VaultView,
 };
 use autopilot_contracts::js;
-use autopilot_contracts::stream::push_vault;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde_json::{json, Value};
@@ -26,7 +25,6 @@ use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::{self, INSTALL_VAULT_ID};
 use crate::domain::credential_broker;
 use crate::plugins::refresh_harness_registry;
-use crate::stream;
 
 /// The key a profile's allowance and run serialisation are counted under.
 pub fn credential_key_for_profile(profile_id: &str) -> Option<String> {
@@ -258,7 +256,6 @@ pub async fn save_vault(db: &PgPool, input: &HarnessVaultSave) -> anyhow::Result
     let mut tx = db.begin().await?;
     store_recovery_wrap(&mut tx, &input.recovery_wrap).await?;
     replace_recipients(&mut tx, &recipients).await?;
-    stream::publish(&mut tx, &push_vault()).await?;
     tx.commit().await?;
     Ok(read_back(db, "saving").await?)
 }
@@ -275,7 +272,6 @@ pub async fn rewrap_vault(db: &PgPool, recipients: &[VaultRecipient]) -> anyhow:
     let mut tx = db.begin().await?;
     replace_recipients(&mut tx, &recipients).await?;
     sqlx::query("update credential_vaults set updated_at = now() where id = $1").bind(INSTALL_VAULT_ID).execute(&mut *tx).await?;
-    stream::publish(&mut tx, &push_vault()).await?;
     tx.commit().await?;
     Ok(read_back(db, "rewrapping").await?)
 }
@@ -363,7 +359,6 @@ pub async fn save_credential(db: &PgPool, input: &HarnessCredentialSave) -> anyh
         },
     )
     .await?;
-    stream::publish(&mut tx, &push_vault()).await?;
     tx.commit().await?;
     let created_at: Option<DateTime<Utc>> = sqlx::query_scalar("select created_at from harness_credentials where profile_id = $1 and kind = $2")
         .bind(&profile_id)
@@ -485,7 +480,6 @@ pub async fn rotate_vault(db: &PgPool, input: &HarnessVaultRotate) -> anyhow::Re
         },
     )
     .await?;
-    stream::publish(&mut tx, &push_vault()).await?;
     tx.commit().await?;
     Ok(read_back(db, "rotating").await?)
 }

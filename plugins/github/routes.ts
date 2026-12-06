@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { Db } from "../../apps/api/src/db";
-import type { EventStore } from "../../apps/api/src/domain/store";
+import type { Db } from "../../apps/plugin-host/src/db";
+import type { EventStore } from "../../apps/plugin-host/src/domain/store";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./github-oauth";
 
 /** The GitHub connection's own routes: OAuth device flow and the repository picker. */

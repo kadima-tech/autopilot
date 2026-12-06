@@ -1,6 +1,6 @@
 //! How fresh what Autopilot knows about a workstream's repository is: every
 //! read of its forge state, answered or not. Port of `recordRepositoryReading`
-//! (`apps/api/src/domain/repository-freshness.ts`); the readers stay
+//! (`apps/plugin-host/src/domain/repository-freshness.ts`); the readers stay
 //! TypeScript with the PM context and the views that show it.
 
 use autopilot_contracts::js;

@@ -1,7 +1,7 @@
 //! `workstream.forkTranscript` (and the PM's `fork_workstream`): a new
 //! workstream that starts from an old one's transcript, on its branch and
 //! with its change request, and the old one archived. Port of
-//! `forkTranscript` in `apps/api/src/domain/commands.ts`; runs here when this
+//! `forkTranscript` in `apps/plugin-host/src/domain/commands.ts`; runs here when this
 //! server owns the run lifecycle, since it starts a task and archives.
 
 use autopilot_contracts::commands::{ImageAttachmentInput, TaskCreate, WorkstreamForkTranscript};

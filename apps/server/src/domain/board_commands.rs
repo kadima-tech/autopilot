@@ -3,7 +3,7 @@
 //! `projectNote.refineCreate` and `refineUpdate`; and the two that may start
 //! a ticket through the board's start (`board_start`): `projectTask.update`
 //! and `projectTask.reorder`. Port of those cases of `CommandService` in
-//! `apps/api/src/domain/commands.ts`.
+//! `apps/plugin-host/src/domain/commands.ts`.
 
 use anyhow::Result;
 use autopilot_contracts::applications::project_application;

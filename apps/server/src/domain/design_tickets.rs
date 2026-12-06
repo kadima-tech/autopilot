@@ -3,7 +3,7 @@
 //! and moving legacy reviews into tickets; also the built-in Design and
 //! Canvas containers' `design.requested` handler (`ensureDesignTicket`),
 //! asking the workflow for a design ticket and turning the gate back on. Port
-//! of `apps/api/src/domain/design-tickets.ts`.
+//! of `apps/plugin-host/src/domain/design-tickets.ts`.
 
 use autopilot_contracts::commands::ProjectTaskSkipDesign;
 use autopilot_contracts::design_review::design_mode_definitions;

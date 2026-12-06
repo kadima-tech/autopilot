@@ -3,7 +3,7 @@
 //! harness and model, advertised tool grants, the commands it could run
 //! without asking, credential presence (never a value) and repository reach.
 //! Port of `captureRunContextSnapshot` in
-//! `apps/api/src/domain/run-context-snapshot.ts`.
+//! `apps/plugin-host/src/domain/run-context-snapshot.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

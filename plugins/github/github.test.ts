@@ -1,4 +1,4 @@
-import { startBuiltinPlugins } from "../../apps/api/src/plugins/testing";
+import { startBuiltinPlugins } from "../../apps/plugin-host/src/plugins/testing";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -9,8 +9,8 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { projectTaskDelivery } from "@autopilot/contracts";
-import type { Db } from "../../apps/api/src/db";
-import { CommandService } from "../../apps/api/src/domain/commands";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { CommandService } from "../../apps/plugin-host/src/domain/commands";
 import {
   claimGithubTask,
   githubImageRequest,
@@ -27,11 +27,11 @@ import {
   withGithubIssueClosingReference,
   type GithubFetchLike,
 } from "./github";
-import { syncProjectIntegrations } from "../../apps/api/src/domain/integration-sync";
-import { RepoManager } from "../../apps/api/src/domain/repo-manager";
-import { EventStore } from "../../apps/api/src/domain/store";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { configureAttachmentStore, readAttachment } from "../../apps/api/src/domain/attachments";
+import { syncProjectIntegrations } from "../../apps/plugin-host/src/domain/integration-sync";
+import { RepoManager } from "../../apps/plugin-host/src/domain/repo-manager";
+import { EventStore } from "../../apps/plugin-host/src/domain/store";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
+import { configureAttachmentStore, readAttachment } from "../../apps/plugin-host/src/domain/attachments";
 
 const run = promisify(execFile);
 

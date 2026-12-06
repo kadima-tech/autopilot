@@ -1,7 +1,7 @@
 //! A PM's proposals and applying them: the `action` tool's proposal,
 //! worker-start proposals (a PM's and an external MCP client's),
 //! `applyAction` with every action kind and `dismiss`. Port of those parts of
-//! `PlanningService` (`apps/api/src/domain/planning.ts`).
+//! `PlanningService` (`apps/plugin-host/src/domain/planning.ts`).
 //!
 //! Applying runs each action's command (`board_start::execute_command`).
 //! Applications serialize, so two turns cannot both pass the agent-slot

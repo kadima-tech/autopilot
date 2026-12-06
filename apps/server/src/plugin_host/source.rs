@@ -1,5 +1,5 @@
 //! Where an installed plugin's code lives, fetching it, and packaging its
-//! worker half for workers. Port of `apps/api/src/plugins/source.ts`.
+//! worker half for workers. Port of `apps/plugin-host/src/plugins/source.ts`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

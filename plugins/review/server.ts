@@ -1,10 +1,10 @@
 import { projectWorkflow } from "@autopilot/contracts";
-import { parseRepoSlug } from "../../apps/api/src/domain/providers/types";
-import { providerForRemote } from "../../apps/api/src/domain/providers/index";
-import { readChangeDiff } from "../../apps/api/src/domain/change-diff";
-import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
-import { deliverWorkflowEvent } from "../../apps/api/src/domain/workflow-dispatch";
-import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { parseRepoSlug } from "../../apps/plugin-host/src/domain/providers/types";
+import { providerForRemote } from "../../apps/plugin-host/src/domain/providers/index";
+import { readChangeDiff } from "../../apps/plugin-host/src/domain/change-diff";
+import { nodeTurnHarness } from "../../apps/plugin-host/src/domain/node-harness";
+import { deliverWorkflowEvent } from "../../apps/plugin-host/src/domain/workflow-dispatch";
+import { defineTrustedPlugin } from "../../apps/plugin-host/src/plugins/trusted";
 import type { ChangeForge, ChangeRef } from "./act";
 import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_SUBSCRIBES, completeReviewTurn, rememberReviewTurn, reviewWorkflowEvent } from "./events";
 

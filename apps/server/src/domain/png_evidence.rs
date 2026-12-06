@@ -1,5 +1,5 @@
 //! Whether a published PNG shows a real surface. Port of `blankPngReason` in
-//! `apps/api/src/domain/png-evidence.ts`, which keeps its copy for the
+//! `apps/plugin-host/src/domain/png-evidence.ts`, which keeps its copy for the
 //! captures the TypeScript API still takes. Only 8-bit, non-interlaced
 //! RGB/RGBA images are decoded; any other image is left to the normal checks.
 

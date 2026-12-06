@@ -3,7 +3,7 @@
 //! call (`resolvePinnedDesign`, the unpinned gate, the chosen option's mock,
 //! materialising the artifact under `.autopilot/design` in the worktree, and
 //! the workflow check that an approved design reaches engineering) in
-//! `apps/api/src/domain/design-handoff.ts`, which keeps its copy and the
+//! `apps/plugin-host/src/domain/design-handoff.ts`, which keeps its copy and the
 //! change-request stamping (`withDesignReference`) for the TypeScript callers.
 
 use std::path::{Path, PathBuf};

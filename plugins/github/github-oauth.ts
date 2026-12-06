@@ -1,4 +1,4 @@
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import {
   githubIntegrationDriver,
   isGithubAuthError,
@@ -20,13 +20,13 @@ import {
   parseGithubOAuthSettings,
   type GithubOAuthSettings,
 } from "./github-oauth-settings";
-import { newId } from "../../apps/api/src/domain/ids";
+import { newId } from "../../apps/plugin-host/src/domain/ids";
 import {
   loadProjectIntegrationView,
   mergeIntegrationConfig,
   parseJson,
   publishIntegrationViews,
-} from "../../apps/api/src/domain/project-integrations";
+} from "../../apps/plugin-host/src/domain/project-integrations";
 
 export { githubOAuthBaseUrl, parseGithubOAuthSettings } from "./github-oauth-settings";
 export type { GithubOAuthSettings } from "./github-oauth-settings";

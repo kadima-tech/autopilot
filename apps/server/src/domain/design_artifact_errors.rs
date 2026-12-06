@@ -1,7 +1,7 @@
 //! A design turn's output as the stage engine reads it: the questions it
 //! stopped on, or its artifact repaired of the shape slips models make and
 //! validated, with a readable account of what did not match. Port of
-//! `apps/api/src/domain/design-artifact-errors.ts`.
+//! `apps/plugin-host/src/domain/design-artifact-errors.ts`.
 
 use autopilot_contracts::design_review::{DesignArtifact, DesignQuestionsOutput};
 use autopilot_contracts::js;

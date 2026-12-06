@@ -1,5 +1,5 @@
 //! One plugin process and the protocol it speaks: the one
-//! `apps/api/src/plugins/isolated.ts` speaks to `plugin-process.mjs`.
+//! `apps/plugin-host/src/plugins/isolated.ts` speaks to `plugin-process.mjs`.
 //!
 //! The process is Node, started with an IPC channel on fd 3
 //! (`NODE_CHANNEL_FD`), which is how `child_process.fork` connects a child:

@@ -14,7 +14,7 @@ import {
   type MergeChangeRequestResult,
   type ProviderStatus,
   type RepoProvider,
-} from "../../apps/api/src/domain/providers/types";
+} from "../../apps/plugin-host/src/domain/providers/types";
 import { gitlabCi } from "./ci";
 
 /**

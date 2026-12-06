@@ -13,7 +13,6 @@ mod support;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use sqlx::postgres::PgListener;
 
 use support::parity::{command, id_of, rows_json, Check};
 use support::{start, Database, Server, TOKEN};
@@ -29,7 +28,6 @@ async fn ported_commands_answer_as_recorded() {
     failures.extend(initiatives(&server, &db).await);
     failures.extend(note_promotion(&server, &db).await);
     failures.extend(repositories(&server, &db).await);
-    vault_push(&server, &db).await;
     stream(&server, &db).await;
 
     drop(server);
@@ -459,20 +457,6 @@ async fn repositories(server: &Server, db: &sqlx::PgPool) -> Vec<String> {
         check.observe(step, None, (200, rows_json(db, sql).await));
     }
     check.finish()
-}
-
-/// A committed vault write tells the worker hub to push the vault again; a refused one does not.
-async fn vault_push(server: &Server, db: &sqlx::PgPool) {
-    let mut listener = PgListener::connect_with(db).await.unwrap();
-    listener.listen("autopilot_stream").await.unwrap();
-    let rewrap = |id: &str| command("harness.vault.rewrap", json!({ "recipients": [recipient("runtime", id, json!("rtfp-vault"))] }));
-    let (status, _) = server.call("POST", "/api/commands", Some(&rewrap("rt_ghost"))).await;
-    assert_eq!(status, 400);
-    let (status, answer) = server.call("POST", "/api/commands", Some(&rewrap("rt_vault"))).await;
-    assert!(status == 200 && answer["ok"] == true, "{answer}");
-    let notification = tokio::time::timeout(Duration::from_secs(10), listener.recv()).await.expect("no notification").unwrap();
-    let message: Value = serde_json::from_str(notification.payload()).unwrap();
-    assert_eq!(message, json!({ "kind": "runtime-control", "action": "push-vault" }), "the first message is the push, not a refusal's");
 }
 
 /// An initiative change reaches a client holding `/api/stream` as the

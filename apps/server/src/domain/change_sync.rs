@@ -1,6 +1,6 @@
 //! A workstream's linked change request, read live from its forge through the
 //! plugin host. Port of `ChangeRequestSync.read`
-//! (`apps/api/src/domain/change-sync.ts`): a changed reading is appended as
+//! (`apps/plugin-host/src/domain/change-sync.ts`): a changed reading is appended as
 //! `change.observed` (which projects onto the workstream and reaches every
 //! client) and every attempt is recorded in `repository_readings`.
 //!

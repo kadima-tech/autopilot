@@ -9,8 +9,8 @@
  */
 
 import { ticketIsBug, type ReproductionHow } from "@autopilot/contracts/discovery";
-import type { Db } from "../../apps/api/src/db";
-import { projectTaskDesignBlock, designSkipFromRow } from "../../apps/api/src/domain/project-task-start";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { projectTaskDesignBlock, designSkipFromRow } from "../../apps/plugin-host/src/domain/project-task-start";
 import { ACTIVE_WORKSTREAM_STATUSES } from "@autopilot/contracts";
 import type { DiscoveryCi, DiscoveryContracts, DiscoverySnapshot } from "./assess";
 

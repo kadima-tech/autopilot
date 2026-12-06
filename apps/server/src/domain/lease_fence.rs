@@ -1,7 +1,7 @@
 //! The workstream lease table, as the worker hub keeps it: the fence and
 //! renewal of every lease message a worker sends, heartbeats, expiry,
 //! adoption after a reconnect and the rebuild at boot. Port of
-//! `apps/api/src/domain/lease-fence.ts` and the lease lifecycle of
+//! `apps/plugin-host/src/domain/lease-fence.ts` and the lease lifecycle of
 //! `WorkstreamTurnSource` (`chat/sources/workstream.ts`).
 //!
 //! A lease is its `leases` row and nothing else: each step is one statement,

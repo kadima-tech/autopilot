@@ -1,6 +1,6 @@
-import { clip, workstreamTranscript } from "../../apps/api/src/domain/workstream-transcript";
-import { readChangeDiff } from "../../apps/api/src/domain/change-diff";
-import type { Db } from "../../apps/api/src/db";
+import { clip, workstreamTranscript } from "../../apps/plugin-host/src/domain/workstream-transcript";
+import { readChangeDiff } from "../../apps/plugin-host/src/domain/change-diff";
+import type { Db } from "../../apps/plugin-host/src/db";
 import type { ProjectWorkflowNode } from "@autopilot/contracts";
 import { POST_MERGE_AGENT } from "./ids";
 import { POST_MERGE_INSTRUCTIONS } from "./prompts";

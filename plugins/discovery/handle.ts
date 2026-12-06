@@ -15,9 +15,9 @@
 import { nodeAgentRef, projectWorkflow, type NodeTurnResult, type ProjectWorkflowNode } from "@autopilot/contracts";
 import { recordedReproduction, userConstraints, type DiscoveryStatus, type ProjectTaskDiscovery } from "@autopilot/contracts/discovery";
 import type { NodeTurnRequest } from "@autopilot/plugin-api";
-import type { Db } from "../../apps/api/src/db";
-import { nodeTurnHarness } from "../../apps/api/src/domain/node-harness";
-import { deliverWorkflowEvent, workflowContainers, type WorkflowPublishResult } from "../../apps/api/src/domain/workflow-dispatch";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { nodeTurnHarness } from "../../apps/plugin-host/src/domain/node-harness";
+import { deliverWorkflowEvent, workflowContainers, type WorkflowPublishResult } from "../../apps/plugin-host/src/domain/workflow-dispatch";
 import { DISCOVERY_AGENT, DISCOVERY_INSTRUCTIONS, assessDiscovery, type DiscoveryOutcome, type DiscoverySnapshot, type DiscoveryVerdict } from "./assess";
 import { observeInput, observePackage, type ObserveInput } from "./observe";
 

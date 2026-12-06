@@ -1,5 +1,5 @@
 import type { PluginTool } from "@autopilot/plugin-api";
-import type { Db } from "../../apps/api/src/db";
+import type { Db } from "../../apps/plugin-host/src/db";
 import { DebtPriority, PRIORITY_RANK, type DebtItem } from "./model";
 import { POST_MERGE_AGENT, SCANNER_AGENT } from "./ids";
 import { getItem, listChecks, listItems, putItem } from "./store";

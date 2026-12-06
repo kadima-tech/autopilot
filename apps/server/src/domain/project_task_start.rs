@@ -1,5 +1,5 @@
 //! What the board's start checks before a worker starts. Port of
-//! `apps/api/src/domain/project-task-start.ts`, which stays for the
+//! `apps/plugin-host/src/domain/project-task-start.ts`, which stays for the
 //! TypeScript callers that still start work in process (planning, the MCP
 //! endpoint, voice).
 

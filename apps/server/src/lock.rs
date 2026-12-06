@@ -1,5 +1,5 @@
 //! One server per data directory. Port of `acquireDataDirLock` in
-//! `apps/api/src/db/index.ts`, over the same `autopilot.lock` file, so a
+//! `apps/plugin-host/src/db/index.ts`, over the same `autopilot.lock` file, so a
 //! TypeScript API and this server refuse each other too.
 
 use std::fs::OpenOptions;

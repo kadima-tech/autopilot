@@ -1,7 +1,7 @@
 //! A workstream's projected state: status, stats, attention items and run
 //! statuses folded from its event log. Port of `project`, `lockWorkstream`
 //! and the projection write of `refreshWorkstream` in
-//! `apps/api/src/domain/projector.ts`. Both languages append to one
+//! `apps/plugin-host/src/domain/projector.ts`. Both languages append to one
 //! workstream under the same advisory lock and write the same rows.
 //! `rebuildAllWorkstreams` and the view a refresh answers with stay in
 //! TypeScript: the TypeScript API rebuilds at boot, and the stream bridge

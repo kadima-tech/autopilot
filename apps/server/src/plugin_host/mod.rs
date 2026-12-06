@@ -1,12 +1,12 @@
 //! The plugin host: this server starts the plugins' server halves as
 //! processes, decides which are in effect, publishes what they provide and
-//! calls them. Port of `PluginRuntime` (`apps/api/src/plugins/runtime.ts`);
+//! calls them. Port of `PluginRuntime` (`apps/plugin-host/src/plugins/runtime.ts`);
 //! "The plugin host" in docs/server.md is the design.
 //!
 //! Two kinds of process, one protocol (`process`):
 //!
 //! - **The built-in host**: one Node process running
-//!   `apps/api/src/plugins/host-process.ts`, where every built-in (trusted)
+//!   `apps/plugin-host/src/plugins/host-process.ts`, where every built-in (trusted)
 //!   plugin's `setup` runs with the trusted host, as it did in the API.
 //! - **One process per installed plugin**: `plugin-process.mjs` under Node's
 //!   permission model with an empty environment, exactly as
@@ -29,7 +29,7 @@ use autopilot_contracts::git_access::{seal_forge_git_access, split_git_config_en
 use autopilot_contracts::harnesses::{harness_definitions_problem, HarnessDefinition};
 use autopilot_contracts::views::ForgeInEffect;
 use indexmap::IndexMap;
-use autopilot_contracts::stream::{plugins_changed, StreamHintKind};
+use autopilot_contracts::stream::StreamHintKind;
 use autopilot_contracts::tools::ToolRole;
 use autopilot_contracts::workspace::{
     active_plugins, manifest_problem, unapproved_permissions, InstalledPlugin, PluginManifest, PERMISSION_AGENTS_EXTEND,
@@ -60,12 +60,12 @@ const PERMISSION_TASKS_WRITE: &str = "tasks:write";
 
 /// The `plugin_runtime` row holding what each installed plugin in effect
 /// registered, which the TypeScript API's copy reads instead of starting the
-/// plugin a second time (`HostedPlugin`, `apps/api/src/plugins/hosted.ts`).
+/// plugin a second time (`HostedPlugin`, `apps/plugin-host/src/plugins/hosted.ts`).
 const INSTALLED_ROW: &str = "installed";
 
 /// The built-in plugin host and an installed plugin's process, under the checkout.
-pub const HOST_ENTRY: &str = "apps/api/src/plugins/host-process.ts";
-pub const PROCESS_ENTRY: &str = "apps/api/src/plugins/plugin-process.mjs";
+pub const HOST_ENTRY: &str = "apps/plugin-host/src/plugins/host-process.ts";
+pub const PROCESS_ENTRY: &str = "apps/plugin-host/src/plugins/plugin-process.mjs";
 
 /// The commands the plugin host runs.
 pub const COMMANDS: &[&str] = &[
@@ -772,8 +772,6 @@ impl PluginHost {
         if let Some(hub) = self.hub.get() {
             hub.set_worker_plugins(Value::Array(packages));
         }
-        let mut conn = self.db.acquire().await?;
-        crate::stream::publish(&mut conn, &plugins_changed()).await?;
         Ok(())
     }
 

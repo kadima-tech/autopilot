@@ -1,5 +1,5 @@
 //! One ticket's worker harness/account/model choice as the board shows it.
-//! Port of `apps/api/src/domain/task-worker.ts`: the board's view and what a
+//! Port of `apps/plugin-host/src/domain/task-worker.ts`: the board's view and what a
 //! run start routes to (`storedTaskWorker`, `taskWorkerRequest`).
 
 use autopilot_contracts::harnesses::harness_definition;

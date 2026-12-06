@@ -532,7 +532,7 @@ mod tests {
     fn compound_commands_comments_and_assignments_are_read_as_what_they_run() {
         assert!(allowed_by_default("for f in a b; do cat $f; done"));
         assert!(allowed_by_default("until grep -q ready log.txt; do sleep 5; done"));
-        assert!(allowed_by_default("# check first\ngit status\n(cd apps/api && pnpm test)"));
+        assert!(allowed_by_default("# check first\ngit status\n(cd apps/plugin-host && pnpm test)"));
         assert!(allowed_by_default("CI=1 pnpm test 2>&1 | tail -5"));
         assert_eq!(bash("PORT=3055 DATA_DIR=.data-preview/x pnpm dev").rule.as_deref(), Some("bash:pnpm dev"));
         assert!(!allowed_by_default("for f in a b; do rm $f; done"));

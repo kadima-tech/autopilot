@@ -9,9 +9,10 @@ control-plane data adds it there and consumes it from native. The worker is
 Rust (`apps/worker`, the `autopilot-worker` binary). The control plane is
 `apps/server` (`autopilot-server`): every route, the database, the workers'
 sockets, the stream and the plugin host (`docs/server.md`). The TypeScript
-API it replaced no longer runs; what is left of `apps/api` is the built-in
-plugin host (`apps/api/src/plugins/host-process.ts`) and the modules the
-built-in plugins import, until they move to a package of their own. New
+API it replaced is gone. `apps/plugin-host` is the Node side of the plugin
+host: the built-in plugins' process (`src/plugins/host-process.ts`), each
+installed plugin's process (`src/plugins/plugin-process.mjs`) and the
+TypeScript modules the plugins import. New
 routes go in `apps/server`.
 
 ## Code structure: one implementation, reused
@@ -30,11 +31,11 @@ routes go in `apps/server`.
   plugin's client half (`apps/native/plugins/linear`, `.../github`),
   contributed into the Projects view's `integrations` slot; the Projects
   crate names no tracker. What connection panels share is in
-  `autopilot_kit::tracker_panel`. `apps/api` never imports from
+  `autopilot_kit::tracker_panel`. `apps/plugin-host` never imports from
   `plugins/`: it reaches a tracker or forge through its registry
-  (`apps/api/src/domain/trackers.ts`, `apps/api/src/domain/providers`), and
+  (`apps/plugin-host/src/domain/trackers.ts`, `apps/plugin-host/src/domain/providers`), and
   never branch on a tracker's or forge's name. A plugin may import from
-  `apps/api`. Tests that need a tracker or forge in effect call
+  `apps/plugin-host`. Tests that need a tracker or forge in effect call
   `startBuiltinPlugins`.
 - Harnesses are plugins, in two halves. `plugins/harness-*` holds the
   harness's declaration as data (`definition.json`, typed by `definition.ts`)

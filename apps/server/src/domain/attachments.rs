@@ -2,7 +2,7 @@
 //! run publishes, reading one back, and the ones a lease hands its worker.
 //! Port of `prepareAttachments`, `insertAttachments`, `readAttachment`,
 //! `attachmentMetadata`, `runInputAttachmentIds` and `attachmentPayloads` in
-//! `apps/api/src/domain/attachments.ts`, and `withTicketImages` from
+//! `apps/plugin-host/src/domain/attachments.ts`, and `withTicketImages` from
 //! `ticket-images.ts`. The bytes live in a content-addressed store under
 //! `DATA_DIR/attachments`. The TypeScript API keeps its copies for the
 //! commands that attach images there (messages, a reviewer's capture, its

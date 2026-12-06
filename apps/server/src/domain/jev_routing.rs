@@ -1,6 +1,6 @@
 //! The Jev routing key, a project's routing settings, choosing a task's
 //! model with Jev and choosing a voice command's action. Port of
-//! `apps/api/src/domain/jev-routing.ts`.
+//! `apps/plugin-host/src/domain/jev-routing.ts`.
 
 use autopilot_contracts::commands::ProjectRoutingSave;
 use autopilot_contracts::harness::HarnessModel;

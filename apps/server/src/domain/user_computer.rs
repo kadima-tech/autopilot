@@ -1,5 +1,5 @@
 //! The computer the user acts from. Port of
-//! `apps/api/src/domain/user-computer.ts`: "my computer" in an investigation
+//! `apps/plugin-host/src/domain/user-computer.ts`: "my computer" in an investigation
 //! means the machine the app named with the user's last action, not the
 //! computer the agent runs on. Both processes record it, under one setting.
 

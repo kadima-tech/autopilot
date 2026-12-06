@@ -20,7 +20,6 @@ use autopilot_contracts::credential_broker::{
 };
 use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, sealed_box_public_key_for, CredentialCiphertext};
 use autopilot_contracts::js;
-use autopilot_contracts::stream::push_vault;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
@@ -32,7 +31,6 @@ use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::INSTALL_VAULT_ID;
 use crate::plugins::refresh_harness_registry;
-use crate::stream;
 
 mod mint;
 pub use mint::{mint_broker_token, mint_usage_token, MintRefusal, Minted};
@@ -271,7 +269,6 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
         },
     )
     .await?;
-    stream::publish(&mut tx, &push_vault()).await?;
     tx.commit().await?;
     match account_row(db, &id).await? {
         Some(row) => Ok(Ok(account_view(&row)?)),
@@ -335,9 +332,6 @@ async fn change_account(db: &PgPool, id: &str, update: &str, action: &str, annou
         },
     )
     .await?;
-    if announce {
-        stream::publish(&mut tx, &push_vault()).await?;
-    }
     tx.commit().await?;
     Ok(account_row(db, id).await?.map(|row| account_view(&row)).transpose()?)
 }

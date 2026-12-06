@@ -160,7 +160,7 @@ everything a disabled plugin provided is gone. The interface is
 `packages/plugin-api`; the host is the Rust server
 (`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`), which
 runs the built-in plugins in one Node process
-(`apps/api/src/plugins/host-process.ts`) and each installed plugin in one of
+(`apps/plugin-host/src/plugins/host-process.ts`) and each installed plugin in one of
 its own.
 
 **Two trust levels, one interface.**
@@ -173,7 +173,7 @@ its own.
 
 **What an installed plugin's process cannot do** (enforced by Node's
 permission model and how it is started, and tested in
-`apps/api/src/plugins/runtime.test.ts`): read a file outside its folder,
+`apps/plugin-host/src/plugins/runtime.test.ts`): read a file outside its folder,
 write any file, start a process or a worker thread, load a native add-on, or
 see an environment variable. It is started with an empty environment, so it
 never holds the operator or worker token. **What is not restricted:** Node
@@ -200,7 +200,7 @@ no dependencies outside its folder; `@autopilot/plugin-api` is types only.
 
 **Built-in plugins.** Each folder under `plugins/` is one: `plugin.json`
 (the manifest), `server.ts` (its `setup`) and its code. Their `setup`
-receives a `TrustedHost` (`apps/api/src/plugins/trusted.ts`): the plain host
+receives a `TrustedHost` (`apps/plugin-host/src/plugins/trusted.ts`): the plain host
 plus the extension points and core services only trusted code is given
 (the database, the event bus). The control plane's own code does
 not import a plugin; it reaches what a plugin provides through a registry,
@@ -234,7 +234,7 @@ has its routes.
   service. Everything the control plane does with one (validating a
   connection, syncing, claiming a ticket before work starts, wording a pull
   request's closing line, naming a branch after a ticket) goes through
-  `TrackerDriver` (`apps/api/src/domain/trackers.ts`), never a tracker's
+  `TrackerDriver` (`apps/plugin-host/src/domain/trackers.ts`), never a tracker's
   name.
   - A built-in plugin registers a full `TrackerDriver`, which reads and
     writes the board itself.
@@ -301,7 +301,7 @@ served separately as `HarnessView.found`: candidates to set up, never run on.
 loads every built-in harness plugin it has and reports what it finds. The
 control plane cuts every report down to the harnesses its plugins in effect
 define wherever it reads one (`offeredCapabilities`,
-`apps/api/src/domain/runtime-capabilities.ts`), so turning a harness plugin
+`apps/plugin-host/src/domain/runtime-capabilities.ts`), so turning a harness plugin
 off removes it from the catalog, from routing and from lease dispatch without
 the worker restarting, and turning it on again needs no new report.
 
@@ -333,7 +333,7 @@ of a run). That is what running a harness requires, and it is why the
 approval is separate and explicit. The plugin's server half stays isolated.
 
 Rules that tests enforce (`packages/contracts/src/harnesses.test.ts`): shared
-code (`packages/contracts`, `packages/plugin-api`, `apps/api`, the worker's
+code (`packages/contracts`, `packages/plugin-api`, `apps/plugin-host`, the worker's
 `src` and `kit`, the native app) names no harness, a harness plugin (either
 half) names no other harness, and no other plugin names one.
 

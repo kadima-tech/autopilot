@@ -1,5 +1,5 @@
 //! Smart-HTTP access to the control plane's bare mirrors for `git` transport
-//! workers, through `git http-backend`: a port of `apps/api/src/domain/git-http.ts`
+//! workers, through `git http-backend`: a port of `apps/plugin-host/src/domain/git-http.ts`
 //! for workstream lease tokens, which are `leases` rows, and a Verify step's
 //! checkout lease tokens (`checkout_leases`, read-only; `domain/checkout_provisioning.rs`).
 //! Any other token is refused (`routes/git.rs`).

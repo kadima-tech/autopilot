@@ -1,6 +1,6 @@
 //! The board read model: every ticket a board shows, and one ticket with
 //! everything its page reads. Port of `listProjectTaskViews` and
-//! `getProjectTaskView` in `apps/api/src/domain/project-tasks.ts`, which keeps
+//! `getProjectTaskView` in `apps/plugin-host/src/domain/project-tasks.ts`, which keeps
 //! its copies for the commands that answer with a ticket, planning, the MCP
 //! endpoint, voice and the run start. The ticket commands that only write the
 //! row (`projectTask.ignore`, `worker`, `assign`, `delete`) are here too; those

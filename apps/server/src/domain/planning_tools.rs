@@ -1,7 +1,7 @@
 //! `POST /api/planning/tools`: a running PM, breakout or canvas turn's tools
 //! (context, focus, action, plan, refine, note, memory, config, initiative,
 //! ask). Port of `PlanningService.tool` and the tools it dispatches to
-//! (`apps/api/src/domain/planning.ts`). The role rules are the server's, not
+//! (`apps/plugin-host/src/domain/planning.ts`). The role rules are the server's, not
 //! the prompt's: a breakout proposes tickets and works its own sessions, an
 //! agent-to-agent thread reads, asks and takes self-applying actions.
 

@@ -9,9 +9,9 @@ import {
   containersInEffect,
   routeWorkflowEvent,
 } from "@autopilot/contracts";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
-import { deliverWorkflowEvent } from "../../apps/api/src/domain/workflow-dispatch";
-import { startBuiltinPlugins } from "../../apps/api/src/plugins/testing";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
+import { deliverWorkflowEvent } from "../../apps/plugin-host/src/domain/workflow-dispatch";
+import { startBuiltinPlugins } from "../../apps/plugin-host/src/plugins/testing";
 import { REVIEW_AGENT, REVIEW_CAPABILITY, REVIEW_EMITS, REVIEW_SUBSCRIBES } from "./events";
 
 const manifest = PluginManifest.parse(JSON.parse(readFileSync(new URL("./plugin.json", import.meta.url), "utf8")));

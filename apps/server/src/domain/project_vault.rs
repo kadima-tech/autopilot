@@ -3,7 +3,7 @@
 //! saving and removing a file (`project.vault.file.save`, `remove`) and
 //! recording a checkout (`project.repository.linkCheckout`), and what a
 //! workstream lease carries (`leaseProjectFiles`, `localSeedFor`). Port of
-//! `apps/api/src/domain/project-vault.ts`, which keeps its copies for the
+//! `apps/plugin-host/src/domain/project-vault.ts`, which keeps its copies for the
 //! TypeScript grant and its own `localSourcesByRepo` for its in-process
 //! project views.
 

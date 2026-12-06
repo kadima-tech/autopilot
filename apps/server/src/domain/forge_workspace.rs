@@ -1,5 +1,5 @@
 //! A workstream whose branch lives on the forge. Port of
-//! `apps/api/src/domain/forge-workspace.ts`: the claim decisions a grant
+//! `apps/plugin-host/src/domain/forge-workspace.ts`: the claim decisions a grant
 //! makes, unpushed work, renewing a run's forge credential
 //! (`forgeAccessForRun`), and the wording this server answers with. The forge
 //! comparison (`comparisonDiff`), `forgeReport` and the retry/discard wording

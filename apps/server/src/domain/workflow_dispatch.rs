@@ -1,6 +1,6 @@
 //! Delivering one workflow event along a project's links. Port of
 //! `deliverWorkflowEvent` and `discoveryGate` in
-//! `apps/api/src/domain/workflow-dispatch.ts`.
+//! `apps/plugin-host/src/domain/workflow-dispatch.ts`.
 //!
 //! The routing is the contracts' (`route_workflow_event`). Each delivery runs
 //! the built-in Design and Canvas containers' `design.requested` handler here

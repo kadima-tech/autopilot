@@ -3,7 +3,7 @@
 //! agent's conversation and saving the planning settings. Port of
 //! `PlanningService.list`, `create`, `openCanvas`, `ticketCanvasConversation`,
 //! `singleConversation`, `settings` and `saveSettings`
-//! (`apps/api/src/domain/planning.ts`), behind
+//! (`apps/plugin-host/src/domain/planning.ts`), behind
 //! `GET`/`POST /api/projects/:id/planning`, `POST …/planning/canvas` and
 //! `PUT …/planning/settings`.
 

@@ -1,6 +1,6 @@
 //! A message to a workstream's agent: port of `messageWorkstream`,
 //! `stopForSteering` and `interruptWorkstreamRun` in
-//! `apps/api/src/domain/commands.ts`, which the workstream chat handler
+//! `apps/plugin-host/src/domain/commands.ts`, which the workstream chat handler
 //! (`handlers/workstream.ts`) and an agent thread's question call. The chat
 //! engine's side of the workstream chat is `chat_engine.rs`.
 

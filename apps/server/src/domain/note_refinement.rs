@@ -1,4 +1,4 @@
-//! Refinement sessions: port of `apps/api/src/domain/note-refinement.ts`. The
+//! Refinement sessions: port of `apps/plugin-host/src/domain/note-refinement.ts`. The
 //! sessions' breakouts are `planning_refinement.rs`.
 
 use std::collections::{HashMap, HashSet};

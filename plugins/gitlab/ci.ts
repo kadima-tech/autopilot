@@ -14,7 +14,7 @@ import {
   type CiJob,
   type CiRun,
   type CiSource,
-} from "../../apps/api/src/domain/providers/ci";
+} from "../../apps/plugin-host/src/domain/providers/ci";
 
 interface Job {
   id?: number;

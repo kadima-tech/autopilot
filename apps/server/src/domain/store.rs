@@ -1,6 +1,6 @@
 //! The event log. Port of `EventStore.append` (with its projection),
 //! `appendChat`, `forWorkstreamPage`, `readChat` and the stream's readers in
-//! `apps/api/src/domain/store.ts`.
+//! `apps/plugin-host/src/domain/store.ts`.
 //! Every row is announced through the stream bridge in the transaction that
 //! stored it; the TypeScript API reads it back and publishes what its own bus
 //! would have.

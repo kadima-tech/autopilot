@@ -2,7 +2,7 @@
 //! the background to a project's notes, resolving (`note.capture.resolve`),
 //! retrying (`note.capture.retry`) and acknowledging (`note.capture.ack`)
 //! one, and the reads. Port of `NoteCaptureService` in
-//! `apps/api/src/domain/note-capture.ts`. A capture's state is its row, so
+//! `apps/plugin-host/src/domain/note-capture.ts`. A capture's state is its row, so
 //! the routing a stopped control plane left pending resumes at boot.
 
 use std::collections::HashSet;

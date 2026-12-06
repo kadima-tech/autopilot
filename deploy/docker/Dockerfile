@@ -25,7 +25,7 @@ RUN for f in packages/*/package.json plugins/*/package.json; do \
 
 FROM base AS deps
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY apps/api/package.json apps/api/
+COPY apps/plugin-host/package.json apps/plugin-host/
 COPY --from=manifests /manifests ./
 RUN --mount=type=cache,id=autopilot-pnpm,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm install --frozen-lockfile
@@ -33,7 +33,7 @@ COPY tsconfig.base.json ./
 COPY packages packages
 COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
-COPY apps/api apps/api
+COPY apps/plugin-host apps/plugin-host
 COPY skills skills
 
 # The Rust binaries: the worker (apps/worker) and the control plane's server

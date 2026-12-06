@@ -71,7 +71,7 @@ A canvas the user and the design agent edit together, with one toolset.
   engineering node (the default workflow links Canvas → Engineering), and
   nothing is written, so the user can fix it and approve again. Otherwise
   the proposal becomes the design ticket's approved spec (`approveDesignProposal`
-  in `apps/api/src/domain/design-review.ts`, the same pin as the studio's
+  in `apps/plugin-host/src/domain/design-review.ts`, the same pin as the studio's
   G3): the feature ticket gets the pinned design, the design ticket is done,
   and the ticket's canvas is closed to further choices and resets.
 - **Storage.** A plugin value is at most 256 KB; the document is kept in

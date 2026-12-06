@@ -1,7 +1,6 @@
 //! The worker computers (runtimes) the operator manages in Settings: the list,
-//! and how many agents each runs at once. The live connections are the
-//! TypeScript worker hub's; this server tells it about a decision through the
-//! stream bridge (`autopilot_contracts::stream::runtime_control`).
+//! and how many agents each runs at once. The live connections are the worker
+//! hub's (`domain/worker_hub.rs`), which a decision reaches directly.
 
 use autopilot_contracts::computers::agents_per_computer;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;

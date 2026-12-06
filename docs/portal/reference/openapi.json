@@ -31562,7 +31562,7 @@
     "/api/commands": {
       "post": {
         "summary": "Run a command",
-        "description": "Runs one command, `{ type, payload }`: the path most writes take.\nEach type's payload, what it does and its result are in the\n[command reference](../portal/reference/commands.md). The Rust server\nruns the types it has ported itself and forwards the rest, unchanged,\nto the TypeScript API.\n\nWith an `x-idempotency-key` header, a command that succeeded is\nrecorded under the key, and a later request with the same key gets\nthat stored answer back without running anything, whatever its body.\nA refusal is not recorded, so it can be retried under the same key.\n",
+        "description": "Runs one command, `{ type, payload }`: the path most writes take.\nEach type's payload, what it does and its result are in the\n[command reference](../portal/reference/commands.md).\n\nWith an `x-idempotency-key` header, a command that succeeded is\nrecorded under the key, and a later request with the same key gets\nthat stored answer back without running anything, whatever its body.\nA refusal is not recorded, so it can be retried under the same key.\n",
         "parameters": [
           {
             "name": "x-idempotency-key",
@@ -44239,7 +44239,7 @@
           "200": {
             "description": "The stages.",
             "x-unverified": true,
-            "x-unverified-reason": "Served by the Rust server only; the contract tests run the TypeScript API.",
+            "x-unverified-reason": "No contract test calls this route yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -44276,7 +44276,7 @@
           "404": {
             "description": "No workstream has that id.",
             "x-unverified": true,
-            "x-unverified-reason": "Served by the Rust server only; the contract tests run the TypeScript API.",
+            "x-unverified-reason": "No contract test calls this route yet.",
             "content": {
               "application/json": {
                 "schema": {

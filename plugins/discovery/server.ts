@@ -1,4 +1,4 @@
-import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { defineTrustedPlugin } from "../../apps/plugin-host/src/plugins/trusted";
 import { DISCOVERY_AGENT, DISCOVERY_CAPABILITY } from "./assess";
 import { handleTicketReady, onDiscoveryResult } from "./handle";
 

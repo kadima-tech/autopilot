@@ -1,18 +1,18 @@
-import { unchangedLocalGuard, type TrackerDriver } from "../../apps/api/src/domain/trackers";
+import { unchangedLocalGuard, type TrackerDriver } from "../../apps/plugin-host/src/domain/trackers";
 import type { ProjectTaskStatus } from "@autopilot/contracts";
-import type { Db } from "../../apps/api/src/db";
-import { newId } from "../../apps/api/src/domain/ids";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { newId } from "../../apps/plugin-host/src/domain/ids";
 import {
   downloadTicketImages,
   ticketImageReferences,
   type TicketImage,
   type TicketImageFetch,
-} from "../../apps/api/src/domain/ticket-images";
+} from "../../apps/plugin-host/src/domain/ticket-images";
 import {
   parseJson,
   publishIntegrationViews,
   type ProjectIntegrationDriver,
-} from "../../apps/api/src/domain/project-integrations";
+} from "../../apps/plugin-host/src/domain/project-integrations";
 
 type Row = Record<string, any>;
 

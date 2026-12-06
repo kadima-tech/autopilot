@@ -1,4 +1,4 @@
-//! Port of the mirror half of `apps/api/src/domain/repo-manager.ts`: where
+//! Port of the mirror half of `apps/plugin-host/src/domain/repo-manager.ts`: where
 //! the mirrors and checkouts are, the git reads the diff routes make, and the
 //! mirror writes (cloning, configuring, fetching, fast-forwarding), run with
 //! the same arguments, environment, timeouts and error text as there.

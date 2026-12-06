@@ -1,6 +1,6 @@
 //! Signing in to a project's MCP server with OAuth: standard MCP
 //! authorization, for any server that offers it. Port of the sign-in half of
-//! `apps/api/src/domain/mcp-oauth.ts` (`project.mcp.oauth.start` and the
+//! `apps/plugin-host/src/domain/mcp-oauth.ts` (`project.mcp.oauth.start` and the
 //! callback); renewing tokens for a run start and the renewal poll stay there
 //! with their callers.
 //!

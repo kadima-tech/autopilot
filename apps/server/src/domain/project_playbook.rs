@@ -1,7 +1,7 @@
 //! A project's playbook: reading it (`projectPlaybook`), reading it into a
 //! run's brief (`playbookRecords`, `playbookPrompt`, `playbookRecordPrompt`)
 //! and an agent's entry (`autopilot playbook set`, `recordPlaybookEntry`).
-//! Port of those in `apps/api/src/domain/project-playbook.ts`, which keeps
+//! Port of those in `apps/plugin-host/src/domain/project-playbook.ts`, which keeps
 //! the rest (keeping the agent marks on an operator's save, the reviewer's
 //! Verify command) and its own copies for the TypeScript run start.
 
