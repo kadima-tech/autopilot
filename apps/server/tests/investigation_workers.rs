@@ -6,7 +6,7 @@ mod support;
 
 use serde_json::{json, Value};
 use sqlx::Row;
-use support::worker::wait_for;
+use support::worker::{admit, wait_for, Worker, RUNTIME};
 use support::{start, Database, Server};
 
 const PM_TOKEN: &str = "pm-turn-token-0123456789";
@@ -118,6 +118,116 @@ async fn an_investigation_waits_for_approval_below_delegate_autonomy() {
     assert_eq!(answer["result"]["status"], "pending", "{answer}");
     let started: i64 = sqlx::query_scalar("select count(*) from workstreams where project_id = 'proj_inv'").fetch_one(&db).await.unwrap();
     assert_eq!(started, 0, "a worker start waits for the user under board autonomy");
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+async fn seed_pm(db: &sqlx::PgPool) {
+    for statement in [
+        r#"insert into projects (id, name, slug, configuration) values ('proj_inv', 'Render', 'render', '{"planning":{"autonomy":"delegate","adapter":"scripted"}}'::jsonb)"#,
+        "insert into planning_conversations (id, project_id, title, kind) values ('pconv_inv', 'proj_inv', 'Project manager', 'pm')",
+        "insert into chat_turns (id, surface, chat_id, conversation_id, request_key, status, adapter, model, token, expires_at, started_at)
+           values ('pturn_inv', 'planning', 'pconv_inv', 'pconv_inv', 'seed-pm', 'running', 'claude', 'sonnet', 'pm-turn-token-0123456789', now() + interval '1 day', now())",
+        "insert into runtimes (id, name, host, machine_id, status, token, last_seen, capabilities)
+           values ('rt_prod', 'Prod bastion', 'prod-host', 'machine-prod', 'offline', 'tok-prod', now(), '{}'::jsonb)",
+    ] {
+        sqlx::query(statement).execute(db).await.unwrap_or_else(|err| panic!("{err}: {statement}"));
+    }
+}
+
+fn investigate(computer: Option<&str>) -> Value {
+    let mut action = json!({ "kind": "start_investigation", "question": "Is the prod database healthy?" });
+    if let Some(computer) = computer {
+        action["computer"] = json!(computer);
+    }
+    json!({ "requestKey": "inv-pin", "reason": "Needs the cloud login only that computer has", "action": action })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_computer_pins_the_investigation_to_its_id() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+
+    // A name is matched case-insensitively and becomes the one id the runs are limited to.
+    let answer = tool(&server, "action", investigate(Some("prod BASTION"))).await;
+    assert_eq!(answer["result"]["status"], "applied", "{answer}");
+    let pinned: Option<String> = sqlx::query_scalar("select required_runtime_id from workstreams where project_id = 'proj_inv'").fetch_one(&db).await.unwrap();
+    assert_eq!(pinned.as_deref(), Some("rt_prod"));
+    let recorded: Value = sqlx::query_scalar("select action from planning_actions where request_key = 'inv-pin'").fetch_one(&db).await.unwrap();
+    assert_eq!(recorded["computer"], "Prod bastion", "the card names the computer: {recorded}");
+    assert_eq!(recorded["runtimeId"], "rt_prod");
+
+    // A caller cannot name an id of its own: only the control plane's lookup fills it.
+    let forged = tool(
+        &server,
+        "action",
+        json!({ "requestKey": "inv-forged", "reason": "x", "action": { "kind": "start_investigation", "question": "Q?", "runtimeId": "rt_prod" } }),
+    )
+    .await;
+    assert_eq!(forged["result"]["status"], "applied", "{forged}");
+    let unpinned: Option<String> = sqlx::query_scalar("select required_runtime_id from workstreams where title = 'Q?'").fetch_one(&db).await.unwrap();
+    assert_eq!(unpinned, None);
+
+    // No computer named: any computer may run it.
+    let any = tool(&server, "action", json!({ "requestKey": "inv-any", "reason": "x", "action": { "kind": "start_investigation", "question": "Anywhere?" } })).await;
+    assert_eq!(any["result"]["status"], "applied", "{any}");
+    let any_pin: Option<String> = sqlx::query_scalar("select required_runtime_id from workstreams where title = 'Anywhere?'").fetch_one(&db).await.unwrap();
+    assert_eq!(any_pin, None);
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_computer_is_refused_and_names_the_ones_there_are() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+
+    let refused = tool(&server, "action", investigate(Some("Nowhere box"))).await;
+    let text = refused.to_string();
+    assert!(text.contains("No computer is called") && text.contains("Prod bastion"), "{text}");
+    let started: i64 = sqlx::query_scalar("select count(*) from workstreams where project_id = 'proj_inv'").fetch_one(&db).await.unwrap();
+    assert_eq!(started, 0, "nothing starts for a computer that does not exist");
+
+    drop(server);
+    db.close().await;
+    database.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_run_waits_for_its_computer_and_only_that_one_takes_it() {
+    let Some(database) = Database::open().await else { return };
+    let server = start(&database.data_dir(), &database.url).await;
+    let db = database.pool().await;
+    seed_pm(&db).await;
+    let mut worker = Worker::connect(&server).await;
+    admit(&server, &mut worker).await;
+
+    // Pinned to a computer that is not this worker: the run queues and says why, and no lease is sent.
+    let answer = tool(&server, "action", investigate(Some("Prod bastion"))).await;
+    assert_eq!(answer["result"]["status"], "applied", "{answer}");
+    wait_for(&db, "select exists (select 1 from runs where status = 'queued' and waiting like '%Prod bastion%')").await;
+    worker.listen(std::time::Duration::from_secs(2)).await;
+    assert!(worker.received.iter().all(|frame| frame["type"] != "lease"), "another computer must not take it: {:?}", worker.received);
+
+    // Pinned to the connected worker (by its name): it takes the lease, in a scratch workspace.
+    let name: String = sqlx::query_scalar("select name from runtimes where id = $1").bind(RUNTIME).fetch_one(&db).await.unwrap();
+    let mut mine = investigate(Some(&name));
+    mine["requestKey"] = json!("inv-mine");
+    mine["action"]["question"] = json!("Is the render queue healthy?");
+    let answer = tool(&server, "action", mine).await;
+    assert_eq!(answer["result"]["status"], "applied", "{answer}");
+    let lease = worker.until(Some("lease")).await;
+    let leased: String = sqlx::query_scalar("select id from workstreams where title = 'Is the render queue healthy?'").fetch_one(&db).await.unwrap();
+    assert_eq!(lease["workstreamId"], leased.as_str(), "the lease is for the run pinned to this computer");
+    assert_eq!(lease["chat"]["workspace"], "scratch", "an investigation never gets a repository checkout: {lease}");
+
     drop(server);
     db.close().await;
     database.close().await;
