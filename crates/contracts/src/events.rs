@@ -140,6 +140,34 @@ pub struct DiscoveryDecided {
     pub message: String,
 }
 
+/// What the workflow did on its own after a review: the reason, shown in the
+/// timeline so the user can see why it happened.
+#[contract]
+pub enum ReviewAutomationAction {
+    /// A changes-requested review started another engineering round.
+    Retrigger,
+    /// The round limit was reached; a person decides what happens next.
+    RoundLimit,
+    /// An approved change was merged.
+    Merge,
+    /// An approved change was not merged, and why.
+    MergeBlocked,
+}
+
+/// The workflow acted on a review's result without a person.
+#[contract]
+pub struct ReviewAutomated {
+    pub action: ReviewAutomationAction,
+    #[contract(default)]
+    pub message: String,
+    /// The automatic round this started, from 1.
+    #[contract(min = 0)]
+    pub round: Option<i64>,
+    /// The most automatic rounds the review node allows.
+    #[contract(min = 0)]
+    pub max_rounds: Option<i64>,
+}
+
 #[contract]
 pub enum RoutingMode {
     Explicit,
@@ -755,6 +783,7 @@ payloads! {
         "project_task.started" => ProjectTaskStarted(ProjectTaskStarted),
         "discovery.recorded" => DiscoveryRecorded(DiscoveryRecorded),
         "discovery.decided" => DiscoveryDecided(DiscoveryDecided),
+        "review.automated" => ReviewAutomated(ReviewAutomated),
         "routing.decided" => RoutingDecided(RoutingDecided),
         "approval.requested" => ApprovalRequested(ApprovalRequested),
         "approval.resolved" => ApprovalResolved(ApprovalResolved),
@@ -848,6 +877,7 @@ pub const EVENT_TEXT_LIMITS: &[(&str, &[(&str, usize)])] = &[
     ("project_task.started", &[("message", 2_000)]),
     ("discovery.recorded", &[("message", 16_000)]),
     ("discovery.decided", &[("message", 8_000)]),
+    ("review.automated", &[("message", 8_000)]),
     ("workstream.created", &[("goal", 1_000_000)]),
     ("user.message", &[("text", 1_000_000)]),
     ("agent.message", &[("text", 256_000)]),
