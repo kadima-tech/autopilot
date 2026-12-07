@@ -1,3 +1,12 @@
+-- Stable user identity, separate from harness account profiles.
+create table if not exists profiles (
+  id text primary key,
+  name text not null,
+  status text not null default 'active' check (status in ('active', 'disabled')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- The database both processes share, applied at every boot before anything
 -- reads it (`autopilot_contracts::database`, `@autopilot/contracts/database`).
 --
@@ -664,6 +673,12 @@ create table if not exists workstreams (
   branch_base_sha text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
+  -- 'work' ends in a change request; 'investigation' only reads and reports
+  -- its findings to the PM that started it (no branch, checkout or change request).
+  kind         text not null default 'work',
+  -- When set, this workstream's runs go only to that computer (an investigation
+  -- that needs a tool or login only that computer has).
+  required_runtime_id text,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );
@@ -686,8 +701,9 @@ create table if not exists runs (
   workstream_id  text not null references workstreams(id) on delete cascade,
   attempt        integer not null default 1,
   status         text not null default 'queued',
-  -- 'work' for normal turns and 'conflict_fix' for a run asked to merge the
-  -- latest base. The worker uses it to grant the narrow git exception.
+  -- 'work' for normal turns, 'conflict_fix' for a run asked to merge the
+  -- latest base (the worker uses it to grant the narrow git exception), and
+  -- 'question' for a question answered from the conversation with no checkout.
   mode           text not null default 'work',
   adapter        text not null,
   model          text,

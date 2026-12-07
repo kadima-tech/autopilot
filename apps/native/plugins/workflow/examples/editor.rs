@@ -5,6 +5,7 @@
 //!   … --node design      the inspector for a node, with its options
 //!   … --link planning    the inspector for the first line out of a node
 //!   … --drop design      the Add menu after a line from a node is dropped on empty canvas
+//!   … --tall               a 1280x1400 window, for an inspector with many options
 //!   … --steps --fleet-harness <id> --node review
 //!                               a workflow with the Review and Discovery plugin steps,
 //!                               on a project whose worker default is that harness · opus;
@@ -148,11 +149,13 @@ fn main() {
     let mut state = PreviewState::Plain;
     let mut steps = false;
     let mut ci = false;
+    let mut tall = false;
     let mut fleet_harness = "fixture".to_owned();
     let mut discovery_harness = "unavailable".to_owned();
     let capture = harness::fixture_flags(|arg, value| match arg {
         "--steps" => steps = true,
         "--ci" => ci = true,
+        "--tall" => tall = true,
         "--fleet-harness" => fleet_harness = value().unwrap_or_default(),
         "--discovery-harness" => discovery_harness = value().unwrap_or_default(),
         "--menu" => state = PreviewState::Menu,
@@ -179,7 +182,7 @@ fn main() {
             view_labels(&workflow, &fixture.plugins)
         };
         let active = views.iter().position(|title| title == "Workflow").unwrap_or(0);
-        let bounds = Bounds::centered(None, size(px(1280.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(1280.), px(if tall { 1400. } else { 760. })), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {

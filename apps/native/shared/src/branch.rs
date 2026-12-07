@@ -13,6 +13,9 @@ use autopilot_contracts::workstream_presentation::{workstream_presentation, Pres
 /// The state the control plane decided (`workstreamPresentation`); the app adds only its glyph and buttons.
 pub use autopilot_contracts::workstream_presentation::WorkstreamState as BranchState;
 
+/// What marks an investigation wherever a workstream is listed or shown: it reports findings to the PM and has no branch or change request.
+pub const INVESTIGATION_BADGE: &str = "Investigation · no PR";
+
 /// The glyph for merge conflicts: two lines that do not meet.
 pub const CONFLICT_GLYPH: &str = "≠";
 
@@ -30,6 +33,7 @@ pub fn presentation(ws: &Workstream) -> WorkstreamPresentation {
             ci: ws.ci.clone(),
             attention_count: ws.attentions.len() as i64,
             latest_run_status: ws.latest_run.as_ref().map(|run| run.status.clone()),
+            investigation: ws.is_investigation(),
         })
     })
 }
@@ -84,7 +88,7 @@ impl BranchMarks for BranchState {
             Self::Conflict => CONFLICT_GLYPH,
             Self::ReadyToMerge => glyph::DONE,
             Self::InReview => glyph::REVIEW,
-            Self::Merged => "✓",
+            Self::Merged | Self::Reported => "✓",
         };
         StateMark::new(glyph, self.label(), tone_of(self.tone()))
     }
@@ -139,6 +143,16 @@ mod tests {
 
     fn ws(status: &str) -> Workstream {
         Workstream { id: "ws1".into(), status: status.into(), branch: "agent/x".into(), pr_number: Some(4), ..Default::default() }
+    }
+
+    #[test]
+    fn a_finished_investigation_reports_instead_of_merging() {
+        let investigation = Workstream { id: "ws2".into(), status: "done".into(), kind: Some("investigation".into()), ..Default::default() };
+        assert!(investigation.is_investigation());
+        assert_eq!(branch_state(&investigation), BranchState::Reported);
+        assert_eq!(branch_state(&investigation).label(), "Findings reported");
+        let queued = Workstream { status: "queued".into(), ..investigation };
+        assert_eq!(branch_state(&queued), BranchState::Queued, "an investigation has no branch to wait for");
     }
 
     #[test]

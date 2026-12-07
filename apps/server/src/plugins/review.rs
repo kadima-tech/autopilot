@@ -29,17 +29,55 @@ pub const REVIEW_PLUGIN_ID: &str = "autopilot.review";
 pub const REVIEW_AGENT: &str = "autopilot.review/agent";
 const REVIEW_SUBSCRIBES: [&str; 3] = ["pr.opened", "pr.updated", "ci.status_changed"];
 
+/// The review node's options (`plugins/review/plugin.json`). All start off, so a project
+/// that has not opted in keeps merging and re-running engineering as a person's step.
+pub const AUTO_MERGE_OPTION: &str = "auto-merge";
+pub const RETRIGGER_OPTION: &str = "retrigger";
+pub const MAX_ROUNDS_OPTION: &str = "max-rounds";
+/// Automatic rounds a changes-requested review may start when the node does not say.
+pub const DEFAULT_MAX_ROUNDS: i64 = 3;
+
 const POLICY: &str = "policies";
+/// Automatic engineering rounds a workstream has used, by `<project>:<package>`.
+const ROUNDS: &str = "rounds";
 const LOG: &str = "log";
 const PENDING: &str = "pending";
 const LOG_LIMIT: usize = 100;
 const DIFF_CHARS: usize = 12_000;
 
 /// What the worker must write to `verdict.json`.
-const REVIEW_VERDICT_INSTRUCTIONS: [&str; 2] = [
+const REVIEW_VERDICT_INSTRUCTIONS: [&str; 3] = [
+    "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout, run the tests, and check the pull request's CI with the forge's command line when it is installed. The objective's diff may be truncated; your checkout has all of it.",
     r#"Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}."#,
     "appRunPassed is true only if you ran the application and it passed. Approve only when that is true and the change is ready.",
 ];
+
+/// What the project's review node asks the workflow to do on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewSettings {
+    /// Merge an approved change when CI is green and it is mergeable.
+    pub auto_merge: bool,
+    /// Start another engineering run when a review requests changes.
+    pub retrigger: bool,
+    /// The most automatic engineering rounds before a person is asked.
+    pub max_rounds: i64,
+}
+
+impl Default for ReviewSettings {
+    fn default() -> Self {
+        ReviewSettings { auto_merge: false, retrigger: false, max_rounds: DEFAULT_MAX_ROUNDS }
+    }
+}
+
+impl ReviewSettings {
+    /// The node's saved options; anything missing or out of range is the default.
+    pub fn from_config(config: Option<&indexmap::IndexMap<String, Value>>) -> ReviewSettings {
+        let default = ReviewSettings::default();
+        let flag = |id: &str, fallback: bool| config.and_then(|config| config.get(id)).and_then(Value::as_bool).unwrap_or(fallback);
+        let max_rounds = config.and_then(|config| config.get(MAX_ROUNDS_OPTION)).and_then(Value::as_f64).filter(|rounds| *rounds >= 1.0).map_or(default.max_rounds, |rounds| rounds.floor() as i64);
+        ReviewSettings { auto_merge: flag(AUTO_MERGE_OPTION, default.auto_merge), retrigger: flag(RETRIGGER_OPTION, default.retrigger), max_rounds }
+    }
+}
 
 /// The change request a review reads, comments on and merges.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,7 +126,30 @@ pub trait ReviewPorts: Sync {
     /// Queue the worker turn on the node's harness; the answer is its id.
     fn enqueue<'a>(&'a self, project_id: &'a str, turn: PreparedTurn) -> BoxFuture<'a, Result<String, String>>;
     fn emit<'a>(&'a self, project_id: &'a str, emission: Emission) -> BoxFuture<'a, Result<()>>;
+    /// What the ticket behind the change asks for: the board ticket's title and objective, else the workstream's.
+    fn ticket<'a>(&'a self, project_id: &'a str, payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>>;
+    /// The review node's options.
+    fn settings<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<ReviewSettings>>;
+    /// The change's CI as the forge reads it now, when it can be read.
+    fn ci<'a>(&'a self, payload: &'a Value) -> BoxFuture<'a, Option<PackageCi>>;
+    /// Merge the workstream's change the way its Merge button does: only when it is mergeable
+    /// and nothing the project asked for is still waiting. The answer is the merged commit.
+    fn integrate<'a>(&'a self, workstream_id: &'a str) -> BoxFuture<'a, Result<Option<String>, String>>;
+    /// Continue the workstream's engineering with this text.
+    fn retrigger<'a>(&'a self, workstream_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>>;
+    /// Record an automatic action in the workstream's timeline (a `review.automated` event payload).
+    fn note<'a>(&'a self, workstream_id: &'a str, event: Value) -> BoxFuture<'a, Result<()>>;
     fn log(&self, message: &str);
+}
+
+/// The `review.automated` payload.
+fn automated(action: &str, message: String, round: Option<(i64, i64)>) -> Value {
+    let mut event = json!({ "action": action, "message": message });
+    if let Some((round, max)) = round {
+        event["round"] = json!(round);
+        event["maxRounds"] = json!(max);
+    }
+    event
 }
 
 fn text(payload: &Value, name: &str) -> Option<String> {
@@ -143,8 +204,8 @@ pub fn verdict_from_output(output: &Value) -> Result<WorkerVerdict, String> {
     Ok(WorkerVerdict { outcome, summary, comments, verified })
 }
 
-fn ticket_text(payload: &Value) -> String {
-    let mut parts: Vec<String> = [text(payload, "title"), text(payload, "objective")].into_iter().flatten().collect();
+fn ticket_text(payload: &Value, linked: Option<String>) -> String {
+    let mut parts: Vec<String> = [text(payload, "title"), text(payload, "objective"), linked].into_iter().flatten().collect();
     match payload.get("ticket") {
         Some(Value::String(ticket)) if !js::trim(ticket).is_empty() => parts.push(js::trim(ticket).to_string()),
         Some(ticket @ Value::Object(_)) => {
@@ -156,6 +217,16 @@ fn ticket_text(payload: &Value) -> String {
         }
         _ => {}
     }
+    let mut seen = Vec::new();
+    for part in std::mem::take(&mut parts) {
+        // The ticket repeats the title the event carried.
+        if seen.iter().any(|earlier: &String| earlier.contains(&part)) {
+            continue;
+        }
+        seen.retain(|earlier| !part.contains(earlier.as_str()));
+        seen.push(part);
+    }
+    parts = seen;
     if parts.is_empty() {
         "No linked ticket was on the event.".into()
     } else {
@@ -166,11 +237,12 @@ fn ticket_text(payload: &Value) -> String {
 /// Read the diff and build the turn the worker runs; this does not wait for a verdict.
 async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, project_id: &str, payload: &Value) -> Result<PreparedTurn, String> {
     let (diff, _) = ports.read(project_id, payload).await?;
+    let linked = ports.ticket(project_id, payload).await.map_err(|error| error.to_string())?;
     let diff = if diff.encode_utf16().count() > DIFF_CHARS { format!("{}\n…(diff truncated)", js::truncate(&diff, DIFF_CHARS)) } else { diff };
     let diff = if diff.is_empty() { "(empty diff)".to_string() } else { diff };
     Ok(PreparedTurn {
         title: format!("Review {}", record.package_id),
-        objective: ["Linked ticket:".to_string(), ticket_text(payload), String::new(), "Diff:".into(), diff].join("\n"),
+        objective: ["Linked ticket:".to_string(), ticket_text(payload, linked), String::new(), "Diff:".into(), diff].join("\n"),
         workstream_id: text(payload, "workstreamId").or_else(|| text(payload, "workstream_id")),
     })
 }
@@ -188,17 +260,69 @@ fn person_has_it(record: ReviewDecisionRecord, error: &str) -> ReviewDecisionRec
     }
 }
 
+/// A changes-requested review under the node's retrigger setting: another engineering round on the
+/// same workstream seeded with the review's comments, or a stop at the round limit.
+async fn retrigger_round(ports: &impl ReviewPorts, workstream: Option<&str>, key: &str, settings: &ReviewSettings, record: &mut ReviewDecisionRecord, body: &str) -> Result<(), String> {
+    let Some(workstream) = workstream else { return Err("The review names no workstream, so engineering cannot be re-run automatically.".into()) };
+    let used = number_of(Some(&ports.get(ROUNDS, key).await.map_err(|error| error.to_string())?)).unwrap_or(0);
+    let max = settings.max_rounds;
+    if used >= max {
+        let message = format!("The review requested changes again after {used} automatic engineering round{} (limit {max}). Engineering is not re-run; it is waiting for you.", if used == 1 { "" } else { "s" });
+        ports.note(workstream, automated("round_limit", message.clone(), Some((used, max)))).await.map_err(|error| error.to_string())?;
+        record.state = ReviewState::HumanReview;
+        record.action = ReviewAction::RouteHuman;
+        record.summary = clip_summary(&format!("{} {message}", record.summary));
+        return Ok(());
+    }
+    let round = used + 1;
+    let seed = crate::domain::ci_responder::clip(
+        &format!(
+            "Automatic review round {round} of {max}: the reviewer requested changes on this branch's pull request.\n\n{body}\n\nAddress every comment, push to the same branch so the pull request updates, and do not merge."
+        ),
+        crate::domain::ci_responder::OBJECTIVE_CHARS,
+    );
+    ports.retrigger(workstream, &seed).await?;
+    ports.put(ROUNDS, key, json!(round)).await.map_err(|error| error.to_string())?;
+    let message = format!("The review requested changes, so engineering runs again on this workstream with the review's comments (automatic round {round} of {max}).");
+    ports.note(workstream, automated("retrigger", message, Some((round, max)))).await.map_err(|error| error.to_string())
+}
+
+/// Merge the approved change: through the workstream's own merge when the event names one, else the forge.
+async fn merge_change(ports: &impl ReviewPorts, project_id: &str, payload: &Value, workstream: Option<&str>) -> Result<Option<String>, String> {
+    match workstream {
+        Some(workstream) => ports.integrate(workstream).await,
+        None => {
+            let (_, change) = ports.read(project_id, payload).await?;
+            ports.merge(&change).await
+        }
+    }
+}
+
 /// Feed a verdict through the router, post a request for changes, and merge
 /// when the router says so. Any forge error leaves the package with a person.
-async fn settle(ports: &impl ReviewPorts, record: ReviewDecisionRecord, project_id: &str, payload: &Value, policy: &ReviewPolicy, now: &str, verdict: Option<&WorkerVerdict>) -> (ReviewDecisionRecord, Vec<Emission>) {
+async fn settle(
+    ports: &impl ReviewPorts,
+    record: ReviewDecisionRecord,
+    project_id: &str,
+    payload: &Value,
+    (policy, settings): (&ReviewPolicy, &ReviewSettings),
+    now: &str,
+    verdict: Option<&WorkerVerdict>,
+) -> (ReviewDecisionRecord, Vec<Emission>) {
     let mut record = record;
     let mut extra = Vec::new();
+    let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"));
+    let key = format!("{project_id}:{}", record.package_id);
     let outcome: Result<(), String> = async {
         if let Some(verdict) = verdict {
-            let signal = ReviewSignal::Verdict {
-                package: package_of(&record.package_id, payload),
-                verdict: ReviewVerdict { outcome: verdict.outcome, summary: verdict.summary.clone(), verified: verdict.verified },
-            };
+            let mut package = package_of(&record.package_id, payload);
+            if verdict.outcome == VerdictOutcome::Approve && policy.auto_merge {
+                // The event carries no CI; the merge waits on what the forge says now.
+                if let Some(ci) = ports.ci(payload).await {
+                    package.ci = Some(ci);
+                }
+            }
+            let signal = ReviewSignal::Verdict { package, verdict: ReviewVerdict { outcome: verdict.outcome, summary: verdict.summary.clone(), verified: verdict.verified } };
             record = route_review(project_id, policy, &signal, Some(&record), now, &format!("{}:verdict", record.package_id));
             if record.state == ReviewState::ChangesRequested {
                 let (_, change) = ports.read(project_id, payload).await?;
@@ -209,13 +333,36 @@ async fn settle(ports: &impl ReviewPorts, record: ReviewDecisionRecord, project_
                     source_node_id: None,
                     payload: json!({ "id": record.package_id, "paths": paths_of(payload), "title": format!("Address review on {}", record.package_id), "objective": body, "reason": "request_changes" }),
                 });
+                if settings.retrigger {
+                    retrigger_round(ports, workstream.as_deref(), &key, settings, &mut record, &body).await?;
+                }
+            } else if verdict.outcome == VerdictOutcome::Approve {
+                ports.delete(ROUNDS, &key).await.map_err(|error| error.to_string())?;
+                if settings.auto_merge && !record.merge {
+                    if let Some(workstream) = &workstream {
+                        ports.note(workstream, automated("merge_blocked", format!("The review approved the change, but it was not merged automatically. {}", record.summary), None)).await.map_err(|error| error.to_string())?;
+                    }
+                }
             }
         }
         if record.merge {
-            let (_, change) = ports.read(project_id, payload).await?;
-            let sha = ports.merge(&change).await?;
-            let merged = sha.map(|sha| format!(" as {sha}")).unwrap_or_default();
-            record.summary = clip_summary(&format!("{} Merged{merged}.", record.summary));
+            match merge_change(ports, project_id, payload, workstream.as_deref()).await {
+                Ok(sha) => {
+                    let merged = sha.map(|sha| format!(" as {sha}")).unwrap_or_default();
+                    record.summary = clip_summary(&format!("{} Merged{merged}.", record.summary));
+                    if let Some(workstream) = &workstream {
+                        let message = format!("The review approved the change, CI passed and it had no conflicts, so it was merged automatically{merged}.");
+                        ports.note(workstream, automated("merge", message, None)).await.map_err(|error| error.to_string())?;
+                    }
+                }
+                Err(error) => {
+                    if let Some(workstream) = &workstream {
+                        let message = format!("The review approved the change, but it was not merged: {error}");
+                        ports.note(workstream, automated("merge_blocked", message, None)).await.map_err(|error| error.to_string())?;
+                    }
+                    return Err(error);
+                }
+            }
         }
         Ok(())
     }
@@ -226,8 +373,12 @@ async fn settle(ports: &impl ReviewPorts, record: ReviewDecisionRecord, project_
     }
 }
 
-async fn read_policy(ports: &impl ReviewPorts, project_id: &str) -> Result<ReviewPolicy> {
-    parse_review_policy(&ports.get(POLICY, project_id).await?).map_err(anyhow::Error::msg)
+/// The project's review policy and its node's settings. A project merges on its own only when
+/// both allow it: the node's `auto-merge` is off until someone turns it on.
+async fn read_policy(ports: &impl ReviewPorts, project_id: &str) -> Result<(ReviewPolicy, ReviewSettings)> {
+    let policy = parse_review_policy(&ports.get(POLICY, project_id).await?).map_err(anyhow::Error::msg)?;
+    let settings = ports.settings(project_id).await?;
+    Ok((ReviewPolicy { auto_merge: policy.auto_merge && settings.auto_merge, ..policy }, settings))
 }
 
 async fn read_log(ports: &impl ReviewPorts, key: &str) -> Result<Vec<ReviewDecisionRecord>> {
@@ -257,7 +408,7 @@ pub async fn review_workflow_event(ports: &impl ReviewPorts, event: &str, projec
         Ok(signal) => signal,
         Err(error) => return Ok(json!({ "ok": false, "error": error })),
     };
-    let policy = read_policy(ports, project_id).await?;
+    let (policy, settings) = read_policy(ports, project_id).await?;
     let package_id = match &signal {
         ReviewSignal::PackageReady { package } | ReviewSignal::Ci { package, .. } | ReviewSignal::Verdict { package, .. } | ReviewSignal::Human { package, .. } => package.id.clone(),
     };
@@ -277,7 +428,7 @@ pub async fn review_workflow_event(ports: &impl ReviewPorts, event: &str, projec
             record = person_has_it(record, &error);
         }
     } else if record.merge {
-        (record, extra) = settle(ports, record, project_id, payload, &policy, now, None).await;
+        (record, extra) = settle(ports, record, project_id, payload, (&policy, &settings), now, None).await;
     }
     record.event = Some(event.to_string());
     let name = |value: Value| value.as_str().unwrap_or_default().to_string();
@@ -297,7 +448,7 @@ pub async fn complete_review_turn(ports: &impl ReviewPorts, result: &Value, now:
     let Some(package_id) = text(&pending, "packageId") else { return Ok(no_package()) };
     let payload = pending.get("payload").filter(|payload| payload.is_object()).cloned().unwrap_or_else(|| json!({}));
     let source_node_id = text(&pending, "sourceNodeId");
-    let policy = read_policy(ports, &project_id).await?;
+    let (policy, settings) = read_policy(ports, &project_id).await?;
     let key = format!("{project_id}:{package_id}");
     let log = read_log(ports, &key).await?;
     let Some(prior) = log.last().cloned() else { return Ok(json!({ "ok": false, "error": "This review turn has no decision to continue." })) };
@@ -307,7 +458,7 @@ pub async fn complete_review_turn(ports: &impl ReviewPorts, result: &Value, now:
         Err(text(result, "error").unwrap_or_else(|| "The review did not finish.".into()))
     };
     let (mut record, extra) = match verdict {
-        Ok(verdict) => settle(ports, prior, &project_id, &payload, &policy, now, Some(&verdict)).await,
+        Ok(verdict) => settle(ports, prior, &project_id, &payload, (&policy, &settings), now, Some(&verdict)).await,
         Err(error) => (person_has_it(prior, &error), Vec::new()),
     };
     record.event = Some("review.completed".into());
@@ -434,6 +585,76 @@ impl ReviewPorts for Live<'_> {
         .boxed()
     }
 
+    fn ticket<'a>(&'a self, project_id: &'a str, payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>> {
+        async move {
+            let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"));
+            let task = text(payload, "taskId");
+            let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+                "select t.title, t.objective, w.title, w.objective
+                   from (select 1) one
+                   left join workstreams w on w.id = $2 and w.project_id = $1
+                   left join project_tasks t on t.id = coalesce($3, w.project_task_id) and t.project_id = $1",
+            )
+            .bind(project_id)
+            .bind(workstream)
+            .bind(task)
+            .fetch_optional(self.reach.db)
+            .await?;
+            let Some((task_title, task_objective, ws_title, ws_objective)) = row else { return Ok(None) };
+            let (title, objective) = if task_title.is_some() { (task_title, task_objective) } else { (ws_title, ws_objective) };
+            let parts: Vec<String> = [title, objective].into_iter().flatten().map(|part| js::trim(&part).to_string()).filter(|part| !part.is_empty()).collect();
+            Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
+        }
+        .boxed()
+    }
+
+    fn settings<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<ReviewSettings>> {
+        async move {
+            let node = project_node(self.reach.db, project_id, REVIEW_AGENT).await?;
+            Ok(ReviewSettings::from_config(node.as_ref().and_then(|node| node.config.as_ref())))
+        }
+        .boxed()
+    }
+
+    fn ci<'a>(&'a self, payload: &'a Value) -> BoxFuture<'a, Option<PackageCi>> {
+        async move {
+            let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"))?;
+            let status = crate::domain::repository_ci::RepositoryCi::new(self.reach.db, self.reach.host).latest_status(&workstream).await.ok().flatten()?;
+            match status {
+                "passed" => Some(PackageCi::Green),
+                "failed" => Some(PackageCi::Red),
+                "running" | "pending" => Some(PackageCi::Pending),
+                _ => None,
+            }
+        }
+        .boxed()
+    }
+
+    fn integrate<'a>(&'a self, workstream_id: &'a str) -> BoxFuture<'a, Result<Option<String>, String>> {
+        async move {
+            // A choice the project still waits on (a design or pull request checkpoint) is not the review's to skip.
+            let waiting: i64 = sqlx::query_scalar("select count(*) from approvals where workstream_id = $1 and status = 'pending'")
+                .bind(workstream_id)
+                .fetch_one(self.reach.db)
+                .await
+                .map_err(|error| error.to_string())?;
+            if waiting > 0 {
+                return Err(format!("{waiting} approval{} on this workstream {} still waiting for a person.", if waiting == 1 { "" } else { "s" }, if waiting == 1 { "is" } else { "are" }));
+            }
+            let merged = crate::domain::integration::integrate(self.reach, workstream_id, "review").await.map_err(|error| format!("{error:#}"))??;
+            Ok(merged.get("mergedSha").and_then(Value::as_str).map(str::to_string))
+        }
+        .boxed()
+    }
+
+    fn retrigger<'a>(&'a self, workstream_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+        async move { crate::domain::discovery_decisions::message_workstream(self.reach, workstream_id, text, "review").await.map_err(|error| format!("{error:#}"))? }.boxed()
+    }
+
+    fn note<'a>(&'a self, workstream_id: &'a str, event: Value) -> BoxFuture<'a, Result<()>> {
+        async move { crate::domain::discovery_decisions::append(self.reach, workstream_id, &[("review.automated", event)], "review").await }.boxed()
+    }
+
     fn log(&self, message: &str) {
         plugin_log(REVIEW_PLUGIN_ID, message);
     }
@@ -482,11 +703,18 @@ mod tests {
     struct State {
         data: HashMap<(String, String), Value>,
         diff: Option<String>,
+        ticket: Option<String>,
         merge_error: Option<String>,
         comments: Vec<String>,
         merges: Vec<ChangeRef>,
         queued: Vec<PreparedTurn>,
         emitted: Vec<Emission>,
+        settings: Option<ReviewSettings>,
+        ci: Option<PackageCi>,
+        integrate_error: Option<String>,
+        integrated: Vec<String>,
+        retriggered: Vec<(String, String)>,
+        notes: Vec<Value>,
     }
 
     #[derive(Default)]
@@ -545,6 +773,38 @@ mod tests {
             self.state().emitted.push(emission);
             async { Ok(()) }.boxed()
         }
+        fn ticket<'a>(&'a self, _project_id: &'a str, _payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>> {
+            let ticket = self.state().ticket.clone();
+            async move { Ok(ticket) }.boxed()
+        }
+        fn settings<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, Result<ReviewSettings>> {
+            // The settings these tests are about are the node's; the older ones assume a node with merging on.
+            let settings = self.state().settings.unwrap_or(ReviewSettings { auto_merge: true, ..ReviewSettings::default() });
+            async move { Ok(settings) }.boxed()
+        }
+        fn ci<'a>(&'a self, _payload: &'a Value) -> BoxFuture<'a, Option<PackageCi>> {
+            let ci = self.state().ci;
+            async move { ci }.boxed()
+        }
+        fn integrate<'a>(&'a self, workstream_id: &'a str) -> BoxFuture<'a, Result<Option<String>, String>> {
+            let mut state = self.state();
+            let answer = match state.integrate_error.clone() {
+                Some(error) => Err(error),
+                None => {
+                    state.integrated.push(workstream_id.to_string());
+                    Ok(Some("mergedsha".into()))
+                }
+            };
+            async move { answer }.boxed()
+        }
+        fn retrigger<'a>(&'a self, workstream_id: &'a str, text: &'a str) -> BoxFuture<'a, Result<(), String>> {
+            self.state().retriggered.push((workstream_id.to_string(), text.to_string()));
+            async { Ok(()) }.boxed()
+        }
+        fn note<'a>(&'a self, _workstream_id: &'a str, event: Value) -> BoxFuture<'a, Result<()>> {
+            self.state().notes.push(event);
+            async { Ok(()) }.boxed()
+        }
         fn log(&self, _message: &str) {}
     }
 
@@ -584,6 +844,16 @@ mod tests {
         assert!(state.queued[0].objective.contains("FIXME") && state.queued[0].objective.contains("Say hello"));
         assert_eq!(state.queued[0].workstream_id.as_deref(), Some("ws_1"));
         assert!(state.comments.is_empty() && state.merges.is_empty(), "queuing does not wait for the verdict");
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_told_what_the_ticket_asks_for_even_when_the_event_carries_only_a_title() {
+        let fake = Fake::default();
+        fake.state().ticket = Some("Reviews fail\n\nRun the review in the engineer's checkout.".into());
+        run(&fake, "pr.opened", json!({ "id": "pr_1", "paths": ["src/app.ts"], "title": "Reviews fail", "ci": "green", "number": 7, "workstreamId": "ws_1" })).await;
+        let objective = fake.state().queued[0].objective.clone();
+        assert!(objective.contains("Run the review in the engineer's checkout."), "{objective}");
+        assert_eq!(objective.matches("Reviews fail").count(), 1, "a title the ticket repeats is not said twice: {objective}");
     }
 
     #[tokio::test]
@@ -681,6 +951,127 @@ mod tests {
         let finished = finish(&fake, json!({ "outcome": "approve", "summary": "Ran the app.", "comments": [], "appRunPassed": true }), "completed").await;
         assert_eq!(finished["merge"], false);
         assert!(fake.state().merges.is_empty());
+    }
+
+    /// A review of a pull request that belongs to workstream `ws_1`, finished with `output`.
+    async fn finish_on_workstream(fake: &Fake, package: &str, output: Value) -> Value {
+        let payload = json!({ "id": package, "paths": ["README.md"], "number": 7, "workstreamId": "ws_1" });
+        assert_eq!(run(fake, "pr.updated", payload).await["state"], "agent_review");
+        let turn_id = format!("nturn_{}", fake.state().queued.len());
+        let result = json!({ "turnId": turn_id, "projectId": "prj_1", "agent": REVIEW_AGENT, "status": "completed", "output": output });
+        complete_review_turn(fake, &result, "2026-11-24T00:01:00.000Z").await.unwrap()
+    }
+
+    fn changes() -> Value {
+        json!({ "outcome": "request_changes", "summary": "Remove the FIXME.", "comments": ["It is still in the diff."], "appRunPassed": false })
+    }
+
+    fn approval() -> Value {
+        json!({ "outcome": "approve", "summary": "Ran the app.", "comments": [], "appRunPassed": true })
+    }
+
+    fn node(auto_merge: bool, retrigger: bool, max_rounds: i64) -> Option<ReviewSettings> {
+        Some(ReviewSettings { auto_merge, retrigger, max_rounds })
+    }
+
+    #[test]
+    fn the_node_options_default_to_off_with_three_rounds() {
+        assert_eq!(ReviewSettings::from_config(None), ReviewSettings { auto_merge: false, retrigger: false, max_rounds: 3 });
+        let config: indexmap::IndexMap<String, Value> = [("auto-merge".to_string(), json!(true)), ("max-rounds".to_string(), json!(5)), ("retrigger".to_string(), json!("yes"))].into_iter().collect();
+        assert_eq!(ReviewSettings::from_config(Some(&config)), ReviewSettings { auto_merge: true, retrigger: false, max_rounds: 5 });
+        let bad: indexmap::IndexMap<String, Value> = [("max-rounds".to_string(), json!(0))].into_iter().collect();
+        assert_eq!(ReviewSettings::from_config(Some(&bad)).max_rounds, 3);
+    }
+
+    #[tokio::test]
+    async fn with_the_node_options_off_a_changes_requested_review_and_an_approval_change_nothing_on_their_own() {
+        let fake = Fake::default();
+        fake.state().settings = Some(ReviewSettings::default());
+        assert_eq!(finish_on_workstream(&fake, "ws_1", changes()).await["state"], "changes_requested");
+        let approved = finish_on_workstream(&fake, "ws_1", approval()).await;
+        assert_eq!((approved["state"].as_str(), approved["merge"].as_bool()), (Some("approved"), Some(false)));
+        let state = fake.state();
+        assert!(state.retriggered.is_empty() && state.integrated.is_empty() && state.merges.is_empty());
+        assert!(state.notes.is_empty(), "nothing automatic happened, so nothing is shown: {:?}", state.notes);
+    }
+
+    #[tokio::test]
+    async fn a_changes_requested_review_reruns_engineering_with_its_comments_until_the_round_limit() {
+        let fake = Fake::default();
+        fake.state().settings = node(false, true, 2);
+        for round in 1..=2 {
+            let result = finish_on_workstream(&fake, "ws_1", changes()).await;
+            assert_eq!(result["state"], "changes_requested");
+            let state = fake.state();
+            let (workstream, seed) = state.retriggered.last().unwrap();
+            assert_eq!(workstream, "ws_1");
+            assert!(seed.contains("It is still in the diff.") && seed.contains(&format!("round {round} of 2")), "{seed}");
+            assert_eq!((&state.notes.last().unwrap()["action"], &state.notes.last().unwrap()["round"], &state.notes.last().unwrap()["maxRounds"]), (&json!("retrigger"), &json!(round), &json!(2)));
+        }
+        let stopped = finish_on_workstream(&fake, "ws_1", changes()).await;
+        assert_eq!(stopped["state"], "human_review");
+        let state = fake.state();
+        assert_eq!(state.retriggered.len(), 2, "the limit stops the third round");
+        let note = state.notes.last().unwrap();
+        assert_eq!((&note["action"], &note["round"], &note["maxRounds"]), (&json!("round_limit"), &json!(2), &json!(2)));
+        assert!(note["message"].as_str().unwrap().contains("waiting for you"));
+    }
+
+    #[tokio::test]
+    async fn an_approval_clears_the_rounds_a_workstream_used() {
+        let fake = Fake::default();
+        fake.state().settings = node(false, true, 1);
+        finish_on_workstream(&fake, "ws_1", changes()).await;
+        finish_on_workstream(&fake, "ws_1", approval()).await;
+        finish_on_workstream(&fake, "ws_1", changes()).await;
+        assert_eq!(fake.state().retriggered.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_approval_merges_the_workstream_only_when_the_forge_reads_ci_green() {
+        let fake = Fake::default();
+        fake.state().settings = node(true, false, 3);
+        fake.state().ci = Some(PackageCi::Green);
+        let merged = finish_on_workstream(&fake, "ws_1", approval()).await;
+        assert_eq!((merged["state"].as_str(), merged["merge"].as_bool()), (Some("merged"), Some(true)));
+        {
+            let state = fake.state();
+            assert_eq!(state.integrated, ["ws_1"]);
+            assert!(state.merges.is_empty(), "the workstream's own merge is the one that runs");
+            assert_eq!(state.notes.last().unwrap()["action"], "merge");
+        }
+        fake.state().ci = Some(PackageCi::Pending);
+        let waiting = finish_on_workstream(&fake, "ws_2", approval()).await;
+        assert_eq!((waiting["state"].as_str(), waiting["merge"].as_bool()), (Some("approved"), Some(false)));
+        let state = fake.state();
+        assert_eq!(state.integrated.len(), 1);
+        let note = state.notes.last().unwrap();
+        assert_eq!(note["action"], "merge_blocked");
+        assert!(note["message"].as_str().unwrap().contains("CI is green"), "{note}");
+    }
+
+    #[tokio::test]
+    async fn a_conflict_or_refusal_reports_why_the_approved_change_was_not_merged() {
+        let fake = Fake::default();
+        fake.state().settings = node(true, false, 3);
+        fake.state().ci = Some(PackageCi::Green);
+        fake.state().integrate_error = Some("The change request is conflicting on the provider; resolve the conflict before merging.".into());
+        let result = finish_on_workstream(&fake, "ws_1", approval()).await;
+        assert_eq!((result["state"].as_str(), result["merge"].as_bool()), (Some("human_review"), Some(false)));
+        assert!(result["summary"].as_str().unwrap().contains("conflicting"));
+        let state = fake.state();
+        assert_eq!(state.notes.last().unwrap()["action"], "merge_blocked");
+        assert!(state.notes.last().unwrap()["message"].as_str().unwrap().contains("conflicting"));
+    }
+
+    #[tokio::test]
+    async fn red_ci_read_from_the_forge_holds_an_approval() {
+        let fake = Fake::default();
+        fake.state().settings = node(true, false, 3);
+        fake.state().ci = Some(PackageCi::Red);
+        let result = finish_on_workstream(&fake, "ws_1", approval()).await;
+        assert_eq!((result["state"].as_str(), result["merge"].as_bool()), (Some("waiting_on_ci"), Some(false)));
+        assert!(fake.state().integrated.is_empty());
     }
 
     #[test]

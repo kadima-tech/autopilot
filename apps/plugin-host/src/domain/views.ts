@@ -312,6 +312,7 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
     status: row.status,
     branch: row.branch,
     baseBranch: row.base_branch,
+    ...(row.kind === "investigation" ? { kind: "investigation" as const } : {}),
     repoId: row.repo_id ?? null,
     repoName: row.repo_name ?? null,
     repoUrl: row.repo_remote_url ?? null,
@@ -350,6 +351,7 @@ function mapWorkstreamView(row: Row, attentions: Row[]): WorkstreamView {
       ci,
       attentionCount: attentions.length,
       latestRunStatus: latestRun?.status ?? null,
+      investigation: row.kind === "investigation",
     }),
   };
 }

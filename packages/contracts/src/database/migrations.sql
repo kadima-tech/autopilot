@@ -1566,3 +1566,54 @@ create table if not exists verify_activity (
  detail text,
  since timestamptz not null default now()
 );
+
+-- migration
+-- What a workstream is for: 'work' changes a repository on a branch and ends in
+-- a change request; 'investigation' only reads and reports its findings to the
+-- PM that started it. It has no branch, no checkout and no change request.
+alter table workstreams add column if not exists kind text not null default 'work'
+
+-- migration
+-- The computer this workstream's runs are limited to, when it needs something
+-- only that computer has (an investigation using a cloud CLI login, say).
+alter table workstreams add column if not exists required_runtime_id text
+
+-- migration
+-- Existing installs and legacy writers belong to the default profile.
+insert into profiles (id, name) values ('profile_default', 'Default') on conflict (id) do nothing;
+
+-- migration
+alter table projects add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table project_tasks add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table project_notes add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table memories add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table workstreams add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table tasks add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table runs add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table worktrees add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table harness_profiles add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table harness_credentials add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table broker_accounts add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);
+
+-- migration
+alter table credential_vaults add column if not exists owner_profile_id text not null default 'profile_default' references profiles(id);

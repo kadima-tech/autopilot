@@ -158,7 +158,18 @@ cannot carry URLs, scripts, arbitrary routes, or a different project ID.
 A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
 `create_task` (title, objective, backlog/planned status), `update_task` (taskId and
 optional title/objective/status), and `delegate` (taskId, objective, optional repoId
-and risk). `create_task`, `update_task` and refinement proposals also carry a
+and risk), and `start_investigation` (question, optional scope and title). An
+investigation is a read-only engineer for evidence the PM cannot get itself: it
+runs as a workstream of kind `investigation` with no repository, branch or change
+request (so it cannot commit, push or open a pull request). It may read: it is
+told the project's repositories and may clone them shallow into its scratch
+directory, use git history commands and read-only `gh` queries, and read through the
+project's approved investigation targets; it must not write anywhere. It follows worker-start rules (only
+`delegate` autonomy applies it without the user; the worker limit applies). Its
+logs show in the engineering panel marked "Investigation · no PR", its final
+message is the findings report and returns to the PM as an `agent.reply` that
+starts a turn, and a finished one is archived like any workstream.
+`create_task`, `update_task` and refinement proposals also carry a
 `designDecision` (`required` or `not_required`) and a `designReason`; the decision
 is recorded on the ticket objective and shown before approval. A required decision
 reuses the shipped `Needs design` path to create or link exactly one design ticket,

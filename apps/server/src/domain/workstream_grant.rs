@@ -19,8 +19,8 @@ use autopilot_contracts::project_mcps::project_mcp_agent;
 use autopilot_contracts::stream::chat_hint;
 use autopilot_contracts::views::project_harness_policy;
 use autopilot_contracts::virtual_desktop::project_virtual_desktop;
-use autopilot_contracts::worker_protocol::{lease_chat, LeaseChatOptions, LeaseToolUrls};
-use autopilot_contracts::chat::ChatSurface;
+use autopilot_contracts::worker_protocol::{lease_chat, LeaseChat, LeaseChatOptions, LeaseToolUrls};
+use autopilot_contracts::chat::{ChatSession, ChatSurface, ChatWorkspace};
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row as _};
 
@@ -53,7 +53,9 @@ use crate::domain::run_checkpoint::{read_run_checkpoint, record_run_recovery, sa
 use crate::domain::run_context_snapshot::{capture_run_context_snapshot, RunContextInput, RunContextRepository};
 use crate::domain::run_task_snapshot::{capture_run_task_snapshot, ticket_brief_prompt};
 use crate::domain::store::append_workstream;
-use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, TOOL_APPROVAL_PATH};
+use crate::domain::agent_threads::QUESTION_RUN_MODE;
+use crate::domain::tools::{pin_lease_tools, resolve_lease_tool_grants, LeaseToolInput, ResolvedLeaseTools, TOOL_APPROVAL_PATH};
+use crate::domain::workstream_transcript::{workstream_transcript, TRANSCRIPT_CHARS};
 use crate::domain::virtual_desktop::desktop_prompt;
 use crate::domain::worker_hub::{RunContext, WorkerHub};
 use crate::domain::workstream_brief::run_kickoff_brief;
@@ -61,7 +63,7 @@ use crate::stream::publish;
 
 /// Queued workstream runs with what a claim reads; `dispatch.rs` selects from the same rows.
 const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
+        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
         t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
    from runs r
@@ -172,6 +174,15 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         }
     }
     let outcome = async {
+        // A question reads the conversation only: it needs no checkout, so
+        // nothing about the branch, the vault or the workspace can hold it back.
+        if text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE) {
+            let resolved = lease_credential_for(db, options.runtime_id, id(run, "profile_id").as_deref()).await?;
+            if !resolved.ok {
+                return Ok(None);
+            }
+            return grant(hub, context, options, run, resolved.credential.clone(), "scratch").await.map(Some);
+        }
         let holder = id(run, "unpushed_runtime_id");
         if !decide_unpushed_claim(holder.as_deref(), options.runtime_id) {
             let computer = sqlx::query("select name, status from runtimes where id = $1").bind(&holder).fetch_optional(db).await?;
@@ -183,6 +194,12 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         if let (Some(holder), Some(refused)) = (&holder, id(run, "unpushed_refused")) {
             let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(holder).fetch_optional(db).await?;
             note_waiting(db, run, Some(&unpushed_refused_wait_reason(&name.flatten().unwrap_or_else(|| holder.clone()), &refused))).await?;
+            return Ok(None);
+        }
+        // A run limited to one computer (it needs a login or tool only that computer has) waits for it.
+        if let Some(required) = id(run, "required_runtime_id").filter(|required| required != options.runtime_id) {
+            let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(&required).fetch_optional(db).await?;
+            note_waiting(db, run, Some(&format!("Waiting for {}: this workstream needs something only that computer has", name.flatten().unwrap_or(required)))).await?;
             return Ok(None);
         }
         let profile_id = id(run, "profile_id");
@@ -385,6 +402,21 @@ async fn assert_still_runnable(db: &PgPool, run: &Row) -> Result<(), GrantError>
     Ok(())
 }
 
+/// A question's chat: a scratch directory, no tools and no prompt parts (a worktree's rules do not apply), and no resumed session.
+fn question_chat(chat: LeaseChat) -> LeaseChat {
+    LeaseChat { prompt_parts: Vec::new(), tool_grants: Vec::new(), instructions: None, workspace: ChatWorkspace::Scratch, session: Some(ChatSession::None), context_file: None, output: None, ..chat }
+}
+
+/// What a question is answered from: the workstream's conversation, which outlives its branch.
+async fn question_transcript(db: &PgPool, workstream_id: &str) -> sqlx::Result<String> {
+    let transcript = workstream_transcript(db, workstream_id, TRANSCRIPT_CHARS).await?;
+    Ok(if transcript.is_empty() {
+        "\n\n## This workstream's conversation\n\nNothing was said in it yet.".to_string()
+    } else {
+        format!("\n\n## This workstream's conversation (oldest first)\n\n{transcript}")
+    })
+}
+
 /// `err.message.split("\n").slice(-3).join(" ")`.
 fn last_lines(message: &str) -> String {
     let lines: Vec<&str> = message.split('\n').collect();
@@ -499,7 +531,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let ws_id = text_or(run, "workstream_id", "");
     let adapter = text_or(run, "adapter", "");
     let conflict_fix = text(run, "mode").as_deref() == Some("conflict_fix");
-    let branch = text_or(run, "ws_branch", "");
+    let question = text(run, "mode").as_deref() == Some(QUESTION_RUN_MODE);
+    // A question has no branch: the run is not on one, and the forge's copy may be gone.
+    let branch = if question { String::new() } else { text_or(run, "ws_branch", "") };
     let base_branch = text_or(run, "ws_base", "main");
     let checkpoint = read_run_checkpoint(&mut *db.acquire().await?, &run_id).await?;
     let recovered = checkpoint.as_ref().is_some_and(|checkpoint| checkpoint.interrupted_since_resumed());
@@ -511,7 +545,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     let mut repo_row: Option<Row> = None;
     let mut keep: Option<String> = None;
     let project = row_of(db, "select * from workstreams where id = $1", &ws_id).await?.unwrap_or_default();
-    if let Some(repo_id) = id(&project, "repo_id") {
+    if let Some(repo_id) = id(&project, "repo_id").filter(|_| !question) {
         if let Some(repo) = row_of(db, "select * from repos where id = $1", &repo_id).await? {
             let interrupted = interrupted_attempt(db, &ws_id, &run_id).await?;
             keep = if recovered {
@@ -618,7 +652,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         Some(project_id) => project_repos(db, project_id).await?,
         None => Vec::new(),
     };
-    let switchable = !conflict_fix && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
+    // An investigation reports findings in its final message: it records no discovery, opens no change request and switches no repository.
+    let investigating = text(&project, "kind").as_deref() == Some("investigation");
+    let switchable = !conflict_fix && !investigating && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
     let plugin_tools = context.plugin_host.lease_tools(project_id.as_deref().unwrap_or_default()).await;
     let resolved_tools = resolve_lease_tool_grants(
         db,
@@ -630,8 +666,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 ("pr.open", open_change_url.clone()),
                 ("image.add", Some(image_url.clone())),
                 ("memory.propose", Some(memory_url.clone())),
-                ("discovery.record", Some(format!("{base}/api/agent/tools/discovery"))),
-                ("playbook.record", Some(format!("{base}/api/agent/tools/playbook"))),
+                ("discovery.record", (!investigating).then(|| format!("{base}/api/agent/tools/discovery"))),
+                ("playbook.record", (!investigating).then(|| format!("{base}/api/agent/tools/playbook"))),
                 ("repo.switch", switchable.then(|| format!("{base}/api/agent/tools/repo-switch"))),
                 ("investigate", Some(format!("{base}/api/agent/tools/investigate"))),
                 ("workstream.status", Some(format!("{base}/api/agent/tools/status"))),
@@ -642,6 +678,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         },
     )
     .await?;
+    // A question is answered, not worked: it holds no tool.
+    let resolved_tools = if question { ResolvedLeaseTools { grants: Vec::new(), instructions: Vec::new(), ..resolved_tools } } else { resolved_tools };
     let granted: HashSet<String> = resolved_tools.grants.iter().map(|grant| grant.id.clone()).collect();
     let has = |id: &str| granted.contains(id);
     let mut agent_tools = json!({
@@ -654,7 +692,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         agent_tools["memoryUrl"] = json!(memory_url);
     }
 
-    let resume = resume_session_id(db, &ws_id, &adapter, runtime_id).await?;
+    // The harness's own session lives in a checkout this run does not have, so a question reads the transcript instead.
+    let resume = if question { None } else { resume_session_id(db, &ws_id, &adapter, runtime_id).await? };
     let profile = match id(run, "profile_id") {
         Some(profile_id) => profile_payload(db, &profile_id).await?,
         None => None,
@@ -720,7 +759,7 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         })
         .collect();
 
-    let project_task_id = id(run, "ws_project_task_id");
+    let project_task_id = id(run, "ws_project_task_id").filter(|_| !question);
     let ticket = capture_run_task_snapshot(db, &run_id, project_task_id.as_deref(), &attachment_snapshot).await?;
     let mut task_input = Map::new();
     task_input.insert("title".into(), run.get("task_title").cloned().unwrap_or(Value::Null));
@@ -733,6 +772,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     };
     let mut objective = autopilot_contracts::js::to_string(task.get("objective")).unwrap_or_default();
     objective += &ticket_brief_prompt(ticket.as_ref(), &objective);
+    if question {
+        objective += &question_transcript(db, &ws_id).await?;
+    }
     let playbook = project_playbook(&configuration);
     let setup_command = playbook.get("setup").cloned();
     objective += &playbook_prompt(&playbook, &playbook_records(&configuration));
@@ -803,6 +845,12 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
             voice: false,
         },
     );
+    let chat = if question { question_chat(chat) } else { chat };
+    let mut chat = chat;
+    if investigating {
+        // No checkout: the run works in a scratch directory, so there is nothing of a repository to change.
+        chat.workspace = autopilot_contracts::chat::ChatWorkspace::Scratch;
+    }
     let chat = serde_json::to_value(&chat).map_err(|err| fail(err.to_string()))?;
 
     let epoch: i32 = sqlx::query_scalar("select coalesce(max(epoch),0)::int from leases where run_id = $1").bind(&run_id).fetch_one(db).await?;
@@ -973,7 +1021,13 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     if let Some(mcp) = mcp {
         lease["mcp"] = mcp;
     }
-    let mut workspace = json!({ "path": worktree_path.clone().unwrap_or_default() });
+    let scratch = (investigating && !options.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
+    let mut workspace = json!({ "path": worktree_path.clone().or(scratch).unwrap_or_default() });
+    if question {
+        // A computer without the git transport needs a directory from here; one with it makes its own scratch directory.
+        workspace["path"] = json!(context.data_dir.join("scratch").join("question").join(&ws_id).display().to_string());
+        lease["readOnly"] = json!(true);
+    }
     if options.git {
         workspace["transport"] = json!("git");
     }
@@ -989,4 +1043,19 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     });
     lease["workspace"] = workspace;
     Ok(lease)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_runs_in_scratch_with_no_tools_rules_or_resumed_session() {
+        let chat = lease_chat(ChatSurface::Workstream, &LeaseChatOptions::default());
+        assert_eq!(chat.workspace, ChatWorkspace::GitWorktree);
+        let question = question_chat(chat);
+        assert_eq!(question.workspace, ChatWorkspace::Scratch);
+        assert_eq!(question.session, Some(ChatSession::None));
+        assert!(question.prompt_parts.is_empty() && question.tool_grants.is_empty());
+    }
 }

@@ -311,6 +311,28 @@ pub struct MessageWorkstreamAction {
     pub text: String,
 }
 
+/// Start a read-only investigation engineer for evidence the PM cannot get
+/// itself. It runs as a workstream with no branch, checkout or change request;
+/// its findings return to the PM's conversation as a message that starts a turn.
+#[contract]
+pub struct StartInvestigationAction {
+    #[contract(trim, min = 1, max = 20000)]
+    pub question: String,
+    /// Where to look and what is out of bounds.
+    #[contract(trim, min = 1, max = 10000)]
+    pub scope: Option<String>,
+    /// A short name for the workstream; derived from the question when omitted.
+    #[contract(trim, min = 1, max = 300)]
+    pub title: Option<String>,
+    /// The computer (name or id) to run on, when the evidence needs a tool or
+    /// login only that computer has (a cloud CLI, say). Default: any computer.
+    #[contract(trim, min = 1, max = 200)]
+    pub computer: Option<String>,
+    /// Filled by the control plane from `computer`.
+    #[contract(min = 1, max = 120)]
+    pub runtime_id: Option<String>,
+}
+
 /// Resolve an open discovery: split the ticket (as suggested or adjusted) or
 /// accept the risk and continue. `task_title` is filled by the control plane
 /// when it is proposed, so the approval card names the ticket.
@@ -355,6 +377,8 @@ pub enum PlanningActionInput {
     FixWorkstreamConflicts(WorkstreamTargetAction),
     #[contract(rename = "message_workstream")]
     MessageWorkstream(MessageWorkstreamAction),
+    #[contract(rename = "start_investigation")]
+    StartInvestigation(StartInvestigationAction),
     #[contract(rename = "decide_discovery")]
     DecideDiscovery(DecideDiscoveryAction),
     #[contract(rename = "refine_note")]

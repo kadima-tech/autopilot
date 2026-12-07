@@ -211,9 +211,9 @@ fn forge_renewal(lease: &Lease, forge: Option<&LeaseGitForge>, control_base: &st
     Some(ForgeAccessRenewal { url, token, secret_key: secret_key.to_owned() })
 }
 
-/// A canvas turn works in a checkout to see the product; it never commits or pushes.
+/// A canvas turn works in a checkout to see the product, and a review in the one it reviews; neither commits or pushes.
 fn read_only_checkout(lease: &Lease) -> bool {
-    matches!(lease.purpose, Some(autopilot_contracts::worker_protocol::LeasePurpose::Canvas))
+    lease.read_only == Some(true) || matches!(lease.purpose, Some(autopilot_contracts::worker_protocol::LeasePurpose::Canvas))
 }
 
 /// Push what the turn left, when it has a git checkout.

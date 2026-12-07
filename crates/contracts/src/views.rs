@@ -254,6 +254,15 @@ pub enum ImportSource {
     Conductor,
 }
 
+/// What a workstream is for: `work` ends in a change request; an
+/// `investigation` only reads and reports its findings to the PM that started it.
+#[crate::contract(derive(Default))]
+pub enum WorkstreamKind {
+    #[default]
+    Work,
+    Investigation,
+}
+
 #[view]
 pub struct WorkstreamView {
     pub id: String,
@@ -265,6 +274,8 @@ pub struct WorkstreamView {
     pub status: WorkstreamStatus,
     pub branch: String,
     pub base_branch: String,
+    #[contract(default)]
+    pub kind: WorkstreamKind,
     pub repo_id: Option<String>,
     #[contract(optional)]
     pub repo_name: Option<Option<String>>,
