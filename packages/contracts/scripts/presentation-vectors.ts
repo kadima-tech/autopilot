@@ -68,6 +68,9 @@ export function renderPresentationVectors(): string {
     c("a stalled run shows the stopped banner", { status: "needs_action", latestRunStatus: "stalled" }),
     c("an archived stopped run shows no banner", { archived: true, latestRunStatus: "failed" }),
     c("done is not active", { status: "done" }),
+    c("a finished investigation reported its findings", { status: "done", branch: "", prNumber: null, prUrl: null, investigation: true }),
+    c("a queued investigation has no branch to wait for", { status: "queued", branch: "", prNumber: null, prUrl: null, investigation: true, latestRunStatus: "queued" }),
+    c("a running investigation is working", { status: "running", branch: "", prNumber: null, prUrl: null, investigation: true, latestRunStatus: "running" }),
   ];
   return `${JSON.stringify({ cases }, null, 2)}\n`;
 }

@@ -432,6 +432,7 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
     let archived = row.try_get::<Option<bool>, _>("archived")?.unwrap_or(false);
     let status = text("status")?.unwrap_or_default();
     let branch = text("branch")?.unwrap_or_default();
+    let investigation = text("kind")?.as_deref() == Some("investigation");
     let presentation = workstream_presentation(&PresentationInput {
         status: status.clone(),
         archived,
@@ -442,9 +443,10 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
         ci: ci.clone(),
         attention_count: attentions.len() as i64,
         latest_run_status: latest_run.get("status").and_then(Value::as_str).map(str::to_string),
+        investigation,
     });
     let now = chrono::Utc::now;
-    Ok(json!({
+    let mut view = json!({
         "id": id,
         "projectId": text("project_id")?,
         "projectTaskId": text("project_task_id")?,
@@ -482,7 +484,12 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
             "stepsTotal": stat("stepsTotal"),
         },
         "presentation": to_value(&presentation),
-    }))
+    });
+    // Only an investigation says so; absent means `work`.
+    if investigation {
+        view["kind"] = json!("investigation");
+    }
+    Ok(view)
 }
 
 async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Value>> {

@@ -61,7 +61,7 @@ use crate::stream::publish;
 
 /// Queued workstream runs with what a claim reads; `dispatch.rs` selects from the same rows.
 const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
+        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
         t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
    from runs r
@@ -183,6 +183,12 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         if let (Some(holder), Some(refused)) = (&holder, id(run, "unpushed_refused")) {
             let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(holder).fetch_optional(db).await?;
             note_waiting(db, run, Some(&unpushed_refused_wait_reason(&name.flatten().unwrap_or_else(|| holder.clone()), &refused))).await?;
+            return Ok(None);
+        }
+        // A run limited to one computer (it needs a login or tool only that computer has) waits for it.
+        if let Some(required) = id(run, "required_runtime_id").filter(|required| required != options.runtime_id) {
+            let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(&required).fetch_optional(db).await?;
+            note_waiting(db, run, Some(&format!("Waiting for {}: this workstream needs something only that computer has", name.flatten().unwrap_or(required)))).await?;
             return Ok(None);
         }
         let profile_id = id(run, "profile_id");
@@ -618,7 +624,9 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
         Some(project_id) => project_repos(db, project_id).await?,
         None => Vec::new(),
     };
-    let switchable = !conflict_fix && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
+    // An investigation reports findings in its final message: it records no discovery, opens no change request and switches no repository.
+    let investigating = text(&project, "kind").as_deref() == Some("investigation");
+    let switchable = !conflict_fix && !investigating && id(&project, "pr_url").is_none() && repo_switch_offered(&project_repo_list, id(&project, "repo_id").as_deref());
     let plugin_tools = context.plugin_host.lease_tools(project_id.as_deref().unwrap_or_default()).await;
     let resolved_tools = resolve_lease_tool_grants(
         db,
@@ -630,8 +638,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
                 ("pr.open", open_change_url.clone()),
                 ("image.add", Some(image_url.clone())),
                 ("memory.propose", Some(memory_url.clone())),
-                ("discovery.record", Some(format!("{base}/api/agent/tools/discovery"))),
-                ("playbook.record", Some(format!("{base}/api/agent/tools/playbook"))),
+                ("discovery.record", (!investigating).then(|| format!("{base}/api/agent/tools/discovery"))),
+                ("playbook.record", (!investigating).then(|| format!("{base}/api/agent/tools/playbook"))),
                 ("repo.switch", switchable.then(|| format!("{base}/api/agent/tools/repo-switch"))),
                 ("investigate", Some(format!("{base}/api/agent/tools/investigate"))),
                 ("workstream.status", Some(format!("{base}/api/agent/tools/status"))),
@@ -803,6 +811,11 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
             voice: false,
         },
     );
+    let mut chat = chat;
+    if investigating {
+        // No checkout: the run works in a scratch directory, so there is nothing of a repository to change.
+        chat.workspace = autopilot_contracts::chat::ChatWorkspace::Scratch;
+    }
     let chat = serde_json::to_value(&chat).map_err(|err| fail(err.to_string()))?;
 
     let epoch: i32 = sqlx::query_scalar("select coalesce(max(epoch),0)::int from leases where run_id = $1").bind(&run_id).fetch_one(db).await?;
@@ -973,7 +986,8 @@ async fn grant(hub: &WorkerHub, context: &RunContext, options: &ClaimOptions<'_>
     if let Some(mcp) = mcp {
         lease["mcp"] = mcp;
     }
-    let mut workspace = json!({ "path": worktree_path.clone().unwrap_or_default() });
+    let scratch = (investigating && !options.git).then(|| home_path(&context.data_dir, &ws_id).display().to_string());
+    let mut workspace = json!({ "path": worktree_path.clone().or(scratch).unwrap_or_default() });
     if options.git {
         workspace["transport"] = json!("git");
     }

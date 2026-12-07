@@ -210,6 +210,10 @@ fn pm_workstream(workstream: &Value, reply: Option<&String>, freshness: Option<&
     put(&mut out, "projectTaskId", workstream.get("projectTaskId"));
     put(&mut out, "title", workstream.get("title"));
     put(&mut out, "status", workstream.get("status"));
+    // Only an investigation says so: a read-only workstream with no branch or change request, finished once it reported.
+    if workstream.get("kind").and_then(Value::as_str) == Some("investigation") {
+        out.insert("kind".into(), json!("investigation"));
+    }
     put(&mut out, "attentions", workstream.get("attentions"));
     out.insert("repository".into(), pm_repository(workstream, freshness));
     let latest = match workstream.get("latestRun").filter(|run| js::truthy(Some(run))) {

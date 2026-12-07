@@ -1566,3 +1566,14 @@ create table if not exists verify_activity (
  detail text,
  since timestamptz not null default now()
 );
+
+-- migration
+-- What a workstream is for: 'work' changes a repository on a branch and ends in
+-- a change request; 'investigation' only reads and reports its findings to the
+-- PM that started it. It has no branch, no checkout and no change request.
+alter table workstreams add column if not exists kind text not null default 'work'
+
+-- migration
+-- The computer this workstream's runs are limited to, when it needs something
+-- only that computer has (an investigation using a cloud CLI login, say).
+alter table workstreams add column if not exists required_runtime_id text

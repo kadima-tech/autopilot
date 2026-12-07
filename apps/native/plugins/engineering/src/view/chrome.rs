@@ -7,7 +7,7 @@ use autopilot_kit::sidebar::Sidebar;
 use autopilot_kit::sidebar::{Group, Row};
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
-use autopilot_shared::branch::{branch_state, BranchMarks};
+use autopilot_shared::branch::{branch_state, BranchMarks, INVESTIGATION_BADGE};
 use autopilot_shared::present::{
     self, project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup, SidebarRow,
     StateMark, Tone,
@@ -183,6 +183,7 @@ impl EngineeringScreen {
             GroupKey::NeedsAction => ws.title.clone(),
             _ => project(&ws.project_id),
         };
+        let short = if ws.is_investigation() { format!("{INVESTIGATION_BADGE} · {short}") } else { short };
         // The CI's own words, with the read's age when it is old, so a stale result never reads as live.
         let detail = format!(
             "{} · CI: {} · {}",

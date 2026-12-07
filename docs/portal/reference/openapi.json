@@ -5372,8 +5372,8 @@
           "message",
           "brief",
           "handoff",
-          "stage",
           "question",
+          "stage",
           "gate"
         ],
         "x-generated": "typescript"
@@ -5799,11 +5799,11 @@
             "enum": [
               "runtime",
               "commit",
+              "scope",
               "screen",
               "component",
               "token",
-              "convention",
-              "scope"
+              "convention"
             ]
           },
           "detail": {
@@ -13224,6 +13224,38 @@
                 "properties": {
                   "kind": {
                     "type": "string",
+                    "const": "start_investigation"
+                  },
+                  "question": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "description": "Where to look and what is out of bounds; optional."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "A short name for the workstream; derived from the question when omitted."
+                  },
+                  "computer": {
+                    "type": "string",
+                    "description": "The computer (name or id) to run on, when the evidence needs a tool or login only that computer has (a cloud CLI, say). Default: any computer."
+                  },
+                  "runtimeId": {
+                    "type": "string",
+                    "description": "Filled by the control plane from `computer`."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "question"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
                     "const": "decide_discovery"
                   },
                   "taskId": {
@@ -15670,6 +15702,17 @@
           "id": {
             "type": "string"
           },
+          "investigation": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectTaskInvestigation"
+              }
+            ],
+            "description": "A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket."
+          },
           "worker": {
             "allOf": [
               {
@@ -15773,17 +15816,6 @@
               }
             ],
             "description": "What the engineering agent found before it started implementing, and what the user decided about it. Null on tickets that have had no discovery, including every non-engineering ticket."
-          },
-          "investigation": {
-            "anyOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ProjectTaskInvestigation"
-              }
-            ],
-            "description": "A repeat report's investigation: why the earlier fixes didn't hold. Null on any other ticket."
           },
           "ignored": {
             "type": "boolean",
@@ -15986,6 +16018,7 @@
           "createdAt",
           "design",
           "id",
+          "investigation",
           "worker",
           "status",
           "title",
@@ -16000,7 +16033,6 @@
           "designBlock",
           "designSkip",
           "discovery",
-          "investigation",
           "ignored",
           "externalSource",
           "externalId",
@@ -23279,7 +23311,8 @@
               "draft",
               "blocked",
               "in_review",
-              "merged"
+              "merged",
+              "reported"
             ]
           },
           "label": {
@@ -23917,6 +23950,14 @@
           },
           "baseBranch": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "work",
+              "investigation"
+            ],
+            "description": "`investigation` reads and reports findings to the PM that started it: no branch, checkout or change request. Absent from an older control plane means `work`."
           },
           "repoId": {
             "type": [

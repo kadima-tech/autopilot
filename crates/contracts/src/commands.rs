@@ -119,6 +119,14 @@ pub struct TaskCreate {
     /// Spawn this execution from a planning task.
     #[contract(id)]
     pub project_task_id: Option<String>,
+    /// A read-only investigation: no repository, branch or change request. The
+    /// run reports its findings in its final message. Started for a PM's
+    /// question, so it takes no planning task.
+    #[contract(default)]
+    pub investigation: bool,
+    /// Limit the workstream's runs to this computer.
+    #[contract(id)]
+    pub runtime_id: Option<String>,
 }
 
 #[contract]

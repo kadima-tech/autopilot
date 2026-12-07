@@ -28,7 +28,7 @@ use crate::domain::planning::{self, ALREADY_STARTED, SUPERSEDED_BY_NEWER};
 use crate::domain::planning_turns::{self, Conversation};
 use crate::domain::task_worker::{planning_settings_from, stored_task_worker};
 use crate::domain::worker_hub::WorkerHub;
-use crate::domain::{applications, board_start, discovery, note_refinement, project_mcps, project_tasks};
+use crate::domain::{agent_threads, applications, board_start, discovery, note_refinement, project_mcps, project_tasks};
 
 pub const PENDING_APPROVAL_MESSAGE: &str = "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.";
 pub const TASK_NOT_IN_PROJECT: &str = "Task does not belong to this project. Use the ticket's id or tracker identifier from the planning context.";
@@ -115,7 +115,7 @@ fn is_workstream_action(kind: &str) -> bool {
 }
 
 fn starts_worker(kind: &str) -> bool {
-    matches!(kind, "retry_workstream" | "fork_workstream" | "fix_workstream_conflicts")
+    matches!(kind, "retry_workstream" | "fork_workstream" | "fix_workstream_conflicts" | "start_investigation")
 }
 
 fn is_repository_action(kind: &str) -> bool {
@@ -452,6 +452,29 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             None => action.remove("repoId"),
         };
     }
+    if kind == "start_investigation" {
+        let title = match action.get("title").and_then(Value::as_str).filter(|title| !title.is_empty()) {
+            Some(title) => title.to_string(),
+            None => js::truncate(js::trim(&text(&action, "question")), 80),
+        };
+        action.insert("title".into(), json!(title));
+        // A named computer becomes the one id the runs are limited to; the card names it.
+        action.remove("runtimeId");
+        if let Some(computer) = action.get("computer").and_then(Value::as_str).map(str::trim).filter(|computer| !computer.is_empty()).map(str::to_string) {
+            let found: Vec<(String, String)> = sqlx::query_as("select id, name from runtimes where id = $1 or lower(name) = lower($1) order by (id = $1) desc")
+                .bind(&computer)
+                .fetch_all(db)
+                .await?;
+            let Some((id, name)) = found.into_iter().next() else {
+                let known: Vec<String> = sqlx::query_scalar("select name from runtimes order by name").fetch_all(db).await?;
+                return Err(thrown(format!("No computer is called \"{computer}\". Choose one of: {}.", known.join(", "))));
+            };
+            action.insert("computer".into(), json!(name));
+            action.insert("runtimeId".into(), json!(id));
+        } else {
+            action.remove("computer");
+        }
+    }
     if kind == "save_application" {
         resolve_application_proposal(db, &t.project_id, &mut action).await?;
     }
@@ -774,6 +797,16 @@ fn present(map: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
     }
 }
 
+/// The project's worker default (harness and model) as a `task.create` choice, when it has one.
+fn insert_project_worker(payload: &mut Map<String, Value>, settings: &PlanningSettings) {
+    if let Some(adapter) = settings.worker_adapter.as_deref().filter(|adapter| !adapter.is_empty()) {
+        payload.insert("adapter".into(), json!(adapter));
+        if let Some(model) = settings.worker_model.as_deref().filter(|model| !model.is_empty()) {
+            payload.insert("model".into(), json!(model));
+        }
+    }
+}
+
 /// The command an approved action runs, or `None` for creating a repository.
 async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action: &Map<String, Value>, task: Option<&Map<String, Value>>, target: Option<&(Map<String, Value>, String)>) -> Result<Option<(&'static str, Value)>> {
     let project_id = text(a, "project_id");
@@ -803,6 +836,19 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             let message = text(action, "text");
             let message = if finished { format!("{FINISHED_WORKSTREAM_NOTE}\n\n{message}") } else { message };
             ("workstream.message", json!({ "workstreamId": text(action, "workstreamId"), "text": message }))
+        }
+        "start_investigation" => {
+            let mut payload = Map::new();
+            insert_project_worker(&mut payload, &settings(p.db(), &project_id).await?);
+            payload.insert("projectId".into(), json!(project_id));
+            payload.insert("title".into(), json!(text(action, "title")));
+            let repositories: Vec<_> = crate::domain::repo_switch::project_repos(p.db(), &project_id).await?.into_iter().map(|repo| (repo.name, repo.remote_url)).collect();
+            payload.insert("objective".into(), json!(agent_threads::investigation_objective(&text(action, "question"), action.get("scope").and_then(Value::as_str), &repositories)));
+            payload.insert("investigation".into(), json!(true));
+            if let Some(runtime_id) = action.get("runtimeId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+                payload.insert("runtimeId".into(), json!(runtime_id));
+            }
+            ("task.create", Value::Object(payload))
         }
         "decide_discovery" => (
             "projectTask.decideDiscovery",
@@ -926,11 +972,8 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
                 if let Some(profile) = stored.profile_id {
                     payload.insert("profileId".into(), json!(profile));
                 }
-            } else if let Some(adapter) = settings.worker_adapter.as_deref().filter(|adapter| !adapter.is_empty()) {
-                payload.insert("adapter".into(), json!(adapter));
-                if let Some(model) = settings.worker_model.as_deref().filter(|model| !model.is_empty()) {
-                    payload.insert("model".into(), json!(model));
-                }
+            } else {
+                insert_project_worker(&mut payload, &settings);
             }
             payload.insert("projectId".into(), json!(project_id));
             payload.insert("projectTaskId".into(), json!(text(action, "taskId")));
@@ -1099,6 +1142,9 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
     }
     let turn_id = a.get("turn_id").and_then(Value::as_str).map(str::to_string);
     event(db, &c, turn_id.as_deref(), "action.result", Value::Object(payload)).await?;
+    if kind == "start_investigation" && ok {
+        open_investigation(p, &c, turn_id.as_deref(), &project_id, &action, &result).await?;
+    }
     if kind == "delegate" && ok {
         supersede_task_delegates(db, &text(&action, "taskId"), ALREADY_STARTED, None).await?;
     }
@@ -1119,6 +1165,17 @@ async fn apply_now(p: &Planning<'_>, id: &str) -> Result<Value> {
         let _ = planning_turns::continue_after_approval(p.hub, &c.id).await;
     }
     Ok(result)
+}
+
+/// The started investigation's first run is the PM's open question: its final message comes back as the reply.
+async fn open_investigation(p: &Planning<'_>, c: &Conversation, turn_id: Option<&str>, project_id: &str, action: &Map<String, Value>, result: &Value) -> Result<()> {
+    let created = result.get("result").unwrap_or(result);
+    let (Some(workstream_id), Some(run_id)) = (created.get("workstreamId").and_then(Value::as_str), created.get("runId").and_then(Value::as_str)) else {
+        return Ok(());
+    };
+    let project_name: Option<String> = sqlx::query_scalar("select name from projects where id=$1").bind(project_id).fetch_optional(p.db()).await?;
+    let asker = agent_threads::Asker { kind: "pm", surface: c.surface(), chat_id: c.id.clone(), name: agent_threads::pm_name(project_name.as_deref().unwrap_or("Project")) };
+    agent_threads::open_investigation(p.hub, project_id, &asker, workstream_id, &text(action, "title"), &text(action, "question"), run_id, turn_id).await
 }
 
 /// After a PM's MCP server is saved, ask for each credential it lacks through
