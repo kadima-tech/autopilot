@@ -36,7 +36,8 @@ const LOG_LIMIT: usize = 100;
 const DIFF_CHARS: usize = 12_000;
 
 /// What the worker must write to `verdict.json`.
-const REVIEW_VERDICT_INSTRUCTIONS: [&str; 2] = [
+const REVIEW_VERDICT_INSTRUCTIONS: [&str; 3] = [
+    "Judge the change against what the linked ticket asks for, not only against the diff: read the code in your checkout, run the tests, and check the pull request's CI with the forge's command line when it is installed. The objective's diff may be truncated; your checkout has all of it.",
     r#"Write verdict.json and no other file. Its JSON is {"outcome":"approve"|"request_changes","summary":"one paragraph","comments":["..."],"appRunPassed":true|false}."#,
     "appRunPassed is true only if you ran the application and it passed. Approve only when that is true and the change is ready.",
 ];
@@ -88,6 +89,8 @@ pub trait ReviewPorts: Sync {
     /// Queue the worker turn on the node's harness; the answer is its id.
     fn enqueue<'a>(&'a self, project_id: &'a str, turn: PreparedTurn) -> BoxFuture<'a, Result<String, String>>;
     fn emit<'a>(&'a self, project_id: &'a str, emission: Emission) -> BoxFuture<'a, Result<()>>;
+    /// What the ticket behind the change asks for: the board ticket's title and objective, else the workstream's.
+    fn ticket<'a>(&'a self, project_id: &'a str, payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>>;
     fn log(&self, message: &str);
 }
 
@@ -143,8 +146,8 @@ pub fn verdict_from_output(output: &Value) -> Result<WorkerVerdict, String> {
     Ok(WorkerVerdict { outcome, summary, comments, verified })
 }
 
-fn ticket_text(payload: &Value) -> String {
-    let mut parts: Vec<String> = [text(payload, "title"), text(payload, "objective")].into_iter().flatten().collect();
+fn ticket_text(payload: &Value, linked: Option<String>) -> String {
+    let mut parts: Vec<String> = [text(payload, "title"), text(payload, "objective"), linked].into_iter().flatten().collect();
     match payload.get("ticket") {
         Some(Value::String(ticket)) if !js::trim(ticket).is_empty() => parts.push(js::trim(ticket).to_string()),
         Some(ticket @ Value::Object(_)) => {
@@ -156,6 +159,16 @@ fn ticket_text(payload: &Value) -> String {
         }
         _ => {}
     }
+    let mut seen = Vec::new();
+    for part in std::mem::take(&mut parts) {
+        // The ticket repeats the title the event carried.
+        if seen.iter().any(|earlier: &String| earlier.contains(&part)) {
+            continue;
+        }
+        seen.retain(|earlier| !part.contains(earlier.as_str()));
+        seen.push(part);
+    }
+    parts = seen;
     if parts.is_empty() {
         "No linked ticket was on the event.".into()
     } else {
@@ -166,11 +179,12 @@ fn ticket_text(payload: &Value) -> String {
 /// Read the diff and build the turn the worker runs; this does not wait for a verdict.
 async fn prepare_turn(ports: &impl ReviewPorts, record: &ReviewDecisionRecord, project_id: &str, payload: &Value) -> Result<PreparedTurn, String> {
     let (diff, _) = ports.read(project_id, payload).await?;
+    let linked = ports.ticket(project_id, payload).await.map_err(|error| error.to_string())?;
     let diff = if diff.encode_utf16().count() > DIFF_CHARS { format!("{}\n…(diff truncated)", js::truncate(&diff, DIFF_CHARS)) } else { diff };
     let diff = if diff.is_empty() { "(empty diff)".to_string() } else { diff };
     Ok(PreparedTurn {
         title: format!("Review {}", record.package_id),
-        objective: ["Linked ticket:".to_string(), ticket_text(payload), String::new(), "Diff:".into(), diff].join("\n"),
+        objective: ["Linked ticket:".to_string(), ticket_text(payload, linked), String::new(), "Diff:".into(), diff].join("\n"),
         workstream_id: text(payload, "workstreamId").or_else(|| text(payload, "workstream_id")),
     })
 }
@@ -434,6 +448,29 @@ impl ReviewPorts for Live<'_> {
         .boxed()
     }
 
+    fn ticket<'a>(&'a self, project_id: &'a str, payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>> {
+        async move {
+            let workstream = text(payload, "workstreamId").or_else(|| text(payload, "workstream_id"));
+            let task = text(payload, "taskId");
+            let row: Option<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+                "select t.title, t.objective, w.title, w.objective
+                   from (select 1) one
+                   left join workstreams w on w.id = $2 and w.project_id = $1
+                   left join project_tasks t on t.id = coalesce($3, w.project_task_id) and t.project_id = $1",
+            )
+            .bind(project_id)
+            .bind(workstream)
+            .bind(task)
+            .fetch_optional(self.reach.db)
+            .await?;
+            let Some((task_title, task_objective, ws_title, ws_objective)) = row else { return Ok(None) };
+            let (title, objective) = if task_title.is_some() { (task_title, task_objective) } else { (ws_title, ws_objective) };
+            let parts: Vec<String> = [title, objective].into_iter().flatten().map(|part| js::trim(&part).to_string()).filter(|part| !part.is_empty()).collect();
+            Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
+        }
+        .boxed()
+    }
+
     fn log(&self, message: &str) {
         plugin_log(REVIEW_PLUGIN_ID, message);
     }
@@ -482,6 +519,7 @@ mod tests {
     struct State {
         data: HashMap<(String, String), Value>,
         diff: Option<String>,
+        ticket: Option<String>,
         merge_error: Option<String>,
         comments: Vec<String>,
         merges: Vec<ChangeRef>,
@@ -545,6 +583,10 @@ mod tests {
             self.state().emitted.push(emission);
             async { Ok(()) }.boxed()
         }
+        fn ticket<'a>(&'a self, _project_id: &'a str, _payload: &'a Value) -> BoxFuture<'a, Result<Option<String>>> {
+            let ticket = self.state().ticket.clone();
+            async move { Ok(ticket) }.boxed()
+        }
         fn log(&self, _message: &str) {}
     }
 
@@ -584,6 +626,16 @@ mod tests {
         assert!(state.queued[0].objective.contains("FIXME") && state.queued[0].objective.contains("Say hello"));
         assert_eq!(state.queued[0].workstream_id.as_deref(), Some("ws_1"));
         assert!(state.comments.is_empty() && state.merges.is_empty(), "queuing does not wait for the verdict");
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_told_what_the_ticket_asks_for_even_when_the_event_carries_only_a_title() {
+        let fake = Fake::default();
+        fake.state().ticket = Some("Reviews fail\n\nRun the review in the engineer's checkout.".into());
+        run(&fake, "pr.opened", json!({ "id": "pr_1", "paths": ["src/app.ts"], "title": "Reviews fail", "ci": "green", "number": 7, "workstreamId": "ws_1" })).await;
+        let objective = fake.state().queued[0].objective.clone();
+        assert!(objective.contains("Run the review in the engineer's checkout."), "{objective}");
+        assert_eq!(objective.matches("Reviews fail").count(), 1, "a title the ticket repeats is not said twice: {objective}");
     }
 
     #[tokio::test]
