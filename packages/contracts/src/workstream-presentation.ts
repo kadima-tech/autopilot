@@ -26,6 +26,7 @@ export const WORKSTREAM_STATES = [
   "ready_to_merge",
   "in_review",
   "merged",
+  "reported",
 ] as const;
 export type WorkstreamState = (typeof WORKSTREAM_STATES)[number];
 
@@ -51,6 +52,7 @@ export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; t
   ready_to_merge: { label: "Ready to merge", tone: "green" },
   in_review: { label: "In review", tone: "accent" },
   merged: { label: "Merged", tone: "green" },
+  reported: { label: "Findings reported", tone: "green" },
 };
 
 /** The workstream statuses that are still in play: not finished, not backlog. `in_progress` is the retired name of `running`. */
@@ -77,6 +79,8 @@ export interface PresentationInput {
   ci?: CiObservation | null;
   attentionCount: number;
   latestRunStatus: string | null;
+  /** An investigation: it has no branch or change request, and finishes by reporting its findings. */
+  investigation?: boolean;
 }
 
 export interface WorkstreamPresentation {
@@ -122,6 +126,10 @@ function sidebarGroup(input: PresentationInput): SidebarGroup {
 
 function workstreamState(input: PresentationInput): WorkstreamState {
   if (input.archived) return "archived";
+  if (input.investigation) {
+    if (input.status === "done") return "reported";
+    if (input.status === "queued") return "queued";
+  }
   switch (input.status) {
     case "done":
       return "merged";

@@ -664,6 +664,9 @@ create table if not exists workstreams (
   branch_base_sha text,
   stats        jsonb not null default '{}'::jsonb,
   archived     boolean not null default false,
+  -- 'work' ends in a change request; 'investigation' only reads and reports
+  -- its findings to the PM that started it (no branch, checkout or change request).
+  kind         text not null default 'work',
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );

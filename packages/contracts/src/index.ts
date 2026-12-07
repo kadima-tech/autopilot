@@ -578,7 +578,8 @@ export const EventPayloads = {
     goal: z.string().default(""),
     branch: z.string(),
     baseBranch: z.string(),
-    repoId: Id,
+    /** Absent for an investigation, which has no repository. */
+    repoId: Id.optional(),
   }),
   // Recorded when an existing external workspace becomes an Autopilot
   // workstream. It is the workstream's history: the source state at adoption
@@ -1222,6 +1223,12 @@ export const CommandPayloads = {
      * rename of the workstream.
      */
     projectTaskId: Id.optional(),
+    /**
+     * A read-only investigation: no repository, branch or change request. The
+     * run reports its findings in its final message. Started for a PM's
+     * question, so it takes no planning task.
+     */
+    investigation: z.boolean().default(false),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),
@@ -2425,6 +2432,12 @@ export interface WorkstreamView {
   status: WorkstreamStatus;
   branch: string;
   baseBranch: string;
+  /**
+   * `investigation` reads and reports findings to the PM that started it: no
+   * branch, checkout or change request. Absent from an older control plane
+   * means `work`.
+   */
+  kind?: "work" | "investigation";
   repoId: string | null;
   /** Repository name inside the project, when the workstream is linked. */
   repoName?: string | null;

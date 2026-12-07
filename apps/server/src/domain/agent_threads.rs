@@ -375,7 +375,8 @@ pub async fn workstream_threads(db: &PgPool, workstream_id: &str) -> sqlx::Resul
     let rows = sqlx::query(
         "select e.answer_turn_id, r.task_id from agent_exchanges e join agent_threads t on t.id = e.thread_id
           left join runs r on r.id = e.answer_turn_id
-          where t.answerer_kind = 'workstream' and t.answerer_chat_id = $1 and e.answer_turn_id is not null",
+          where t.answerer_kind = 'workstream' and t.answerer_chat_id = $1 and e.answer_turn_id is not null
+            and not exists (select 1 from workstreams w where w.id = t.answerer_chat_id and w.kind = 'investigation')",
     )
     .bind(workstream_id)
     .fetch_all(db)
@@ -418,6 +419,10 @@ pub fn pm_name(project_name: &str) -> String {
 
 pub fn worker_name(title: &str) -> String {
     format!("Worker: {title}")
+}
+
+pub fn investigation_name(title: &str) -> String {
+    format!("Investigation: {title}")
 }
 
 fn conflict(message: String) -> anyhow::Error {
@@ -544,6 +549,41 @@ pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &An
     deliver(hub, &exchange_id).await?;
     let status: String = sqlx::query_scalar("select status from agent_exchanges where id=$1").bind(&exchange_id).fetch_one(db).await?;
     Ok(json!({ "threadId": thread_id, "exchangeId": exchange_id, "status": status, "duplicate": false }))
+}
+
+/// What an investigation engineer is told, ahead of the PM's question.
+pub const INVESTIGATION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: you have no repository checkout, no branch and no change request, and you must not change, deploy, commit or push anything, or write to any system. Gather the evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); ask for access with `autopilot investigate request` when something is out of reach. Do not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to the project manager: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
+
+/// The brief an investigation run starts from: the standing note, the question and its scope.
+pub fn investigation_objective(question: &str, scope: Option<&str>) -> String {
+    let mut brief = format!("{INVESTIGATION_NOTE}\n\n## Question\n{}", question.trim());
+    if let Some(scope) = scope.map(str::trim).filter(|scope| !scope.is_empty()) {
+        brief.push_str(&format!("\n\n## Scope\n{scope}"));
+    }
+    brief
+}
+
+/// A PM started an investigation engineer: its first run is the open question,
+/// and the run's final message returns to the PM as the reply and starts its
+/// next turn (`run_ended`). The PM's conversation gets the exchange's line.
+pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker, workstream_id: &str, title: &str, question: &str, run_id: &str, turn_id: Option<&str>) -> anyhow::Result<()> {
+    let db = hub.db();
+    let answerer = Answerer { kind: "workstream", id: workstream_id.to_string(), name: investigation_name(title) };
+    let thread = thread(hub, project_id, asker, &answerer).await?;
+    let thread_id: String = thread.try_get("id")?;
+    let exchange_id = new_id("aex");
+    sqlx::query("insert into agent_exchanges(id,thread_id,request_key,asked_turn_id,question,status,answer_turn_id) values($1,$2,$3,$4,$5,'asked',$6)")
+        .bind(&exchange_id)
+        .bind(&thread_id)
+        .bind(format!("investigation:{workstream_id}"))
+        .bind(turn_id)
+        .bind(question)
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    line(db, asker.surface.as_str(), &asker.chat_id, &thread_id, &exchange_id, project_id).await?;
+    hint(db, asker.surface.as_str(), &asker.chat_id).await?;
+    Ok(())
 }
 
 /// Hand a waiting question to its answerer; a failure is its answer (`deliver`).

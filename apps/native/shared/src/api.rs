@@ -512,6 +512,9 @@ pub struct Workstream {
     pub branch: String,
     #[serde(deserialize_with = "de::string")]
     pub base_branch: String,
+    /// `investigation` for a read-only workstream that reports findings (no branch, no change request); absent means `work`.
+    #[serde(deserialize_with = "de::opt_string")]
+    pub kind: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
     pub repo_name: Option<String>,
     #[serde(deserialize_with = "de::opt_string")]
@@ -569,6 +572,11 @@ impl Workstream {
                     .and_then(|session| session.model.clone())
             })?;
         Some(model.split('/').next().unwrap_or(&model).to_owned())
+    }
+
+    /// A read-only investigation: it has no branch or change request and ends by reporting findings.
+    pub fn is_investigation(&self) -> bool {
+        self.kind.as_deref() == Some("investigation")
     }
 
     pub fn run_active(&self) -> bool {

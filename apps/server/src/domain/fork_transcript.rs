@@ -139,6 +139,7 @@ pub async fn fork_transcript(reach: &Reach<'_>, payload: &WorkstreamForkTranscri
         requires_approval: None,
         attachments,
         project_task_id: optional(&ws, "project_task_id"),
+        investigation: false,
     };
     let continuing = archive_source.then(|| continuation_of(&ws));
     let created = match create_task_continuing(reach, &create, actor_id, continuing.as_ref()).await? {
