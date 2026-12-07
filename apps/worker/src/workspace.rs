@@ -25,7 +25,7 @@ use autopilot_contracts::tools::LeaseToolGrant;
 use autopilot_contracts::worker::AgentToolAccess;
 use autopilot_contracts::worker_protocol::{LeaseGit, LeaseGitForge, LeaseGitForgeWorkspace, LeaseGitMirror, WorkspaceDiffStat, MAX_REPORTED_CHANGED_PATHS};
 use autopilot_worker_kit::command::CommandError;
-use autopilot_worker_kit::git::{commit_worktree_changes, exclude_from_commits, git, git_with_env, normalize, resolve, AUTOPILOT_SCRATCH_PATTERN};
+use autopilot_worker_kit::git::{commit_worktree_changes, commit_worktree_changes_with, exclude_from_commits, git, git_with_env, normalize, resolve, AUTOPILOT_SCRATCH_PATTERN};
 use autopilot_worker_kit::homes::remove_path;
 
 #[derive(Clone)]
@@ -841,12 +841,15 @@ pub fn lease_forge(lease: &LeaseGit) -> Option<&LeaseGitForge> {
 }
 
 /// Fetch the workstream and put its worktree on the branch, at the commit the
-/// lease starts from, clean.
+/// lease starts from, clean. `commit_limit_override` is the lease's approval
+/// to commit past the file limit, which the kept leftovers may need.
+#[allow(clippy::too_many_arguments)]
 pub async fn prepare_git_worktree(
     config: &GitTransport,
     workstream_id: &str,
     lease: &LeaseGit,
     base_branch: &str,
+    commit_limit_override: Option<&str>,
     credential: &ForgeCredential,
     on_forge_fallback: &(dyn Fn(&str) + Sync),
     on_progress: &(dyn Fn(&str) + Sync),
@@ -914,7 +917,7 @@ pub async fn prepare_git_worktree(
     let worktree_str = worktree.display().to_string();
     let checked_out = is_repository(&worktree).await;
     if let (true, Some(keep)) = (checked_out, lease_keep(lease)) {
-        if let Some(kept) = kept_head(&worktree, branch, &start, remote_has_branch, keep).await {
+        if let Some(kept) = kept_head(&worktree, branch, &start, remote_has_branch, keep, commit_limit_override, on_progress).await {
             start = kept;
         }
     }
@@ -1006,7 +1009,15 @@ pub async fn release_git_worktrees(config: &GitTransport, workstream_ids: &[Stri
 /// Where a retry starts after an interrupted attempt: the worktree's own
 /// HEAD, after committing its leftovers under `keep`, when that builds on
 /// what the remote has on the lease's branch. `None` (start from `start`) otherwise.
-async fn kept_head(worktree: &Path, branch: &str, start: &str, remote_has_branch: bool, keep: &str) -> Option<String> {
+async fn kept_head(
+    worktree: &Path,
+    branch: &str,
+    start: &str,
+    remote_has_branch: bool,
+    keep: &str,
+    commit_limit_override: Option<&str>,
+    on_progress: &(dyn Fn(&str) + Sync),
+) -> Option<String> {
     if git(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).await.ok()? != branch {
         return None;
     }
@@ -1020,7 +1031,18 @@ async fn kept_head(worktree: &Path, branch: &str, start: &str, remote_has_branch
     if !git(worktree, &["ls-files", "--unmerged"]).await.ok()?.is_empty() {
         return None;
     }
-    commit_worktree_changes(worktree, keep).await.ok()?;
+    match commit_worktree_changes_with(worktree, keep, commit_limit_override).await {
+        Ok(committed) => {
+            if let Some(note) = committed.and_then(|committed| committed.override_note) {
+                on_progress(&note);
+            }
+        }
+        Err(err) => {
+            // Said, not swallowed: the reset after this drops the leftovers.
+            on_progress(&format!("{err:#}"));
+            return None;
+        }
+    }
     git(worktree, &["rev-parse", "HEAD"]).await.ok()
 }
 
@@ -1329,14 +1351,14 @@ mod tests {
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
         let lease = forge_lease(&url, None);
 
-        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert_eq!(git(&empty, &["log", "--format=%s", "main"]).await.unwrap(), "Initial commit");
         commit(&first.path, "one.txt", "1\n").await;
         let report = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap();
         assert_eq!(report.head_sha, forge_head(&empty).await);
         assert!(report.head_sha.is_some());
 
-        let second = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let second = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert_eq!(git(&empty, &["rev-list", "--count", "main"]).await.unwrap(), "1", "the second run does not create another initial commit");
         assert!(second.path.exists());
     }
@@ -1349,12 +1371,12 @@ mod tests {
         let quiet = |_: &str| {};
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
         let lease = forge_lease(&url, None);
-        let done = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let done = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         commit(&done.path, "done.txt", "1\n").await;
         let head = git(&done.path, &["rev-parse", "HEAD"]).await.unwrap();
         tokio::fs::write(done.path.join("scratch.txt"), "uncommitted\n").await.unwrap();
         let other = forge_lease_on(&url, "ws/other", None);
-        let running = prepare_git_worktree(&config, "ws_2", &other, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let running = prepare_git_worktree(&config, "ws_2", &other, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
 
         let ids = vec!["ws_1".to_owned(), "ws_2".to_owned(), "ws_never".to_owned()];
         let busy = HashSet::from(["ws_2".to_owned()]);
@@ -1368,7 +1390,7 @@ mod tests {
 
         // Releasing again is harmless, and a later run checks the branch out again.
         assert!(release_git_worktrees(&config, &ids, &busy).await.is_empty());
-        let again = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let again = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert!(again.path.exists());
     }
 
@@ -1380,7 +1402,7 @@ mod tests {
         let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
         let quiet = |_: &str| {};
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
-        let err = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap();
+        let err = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", None, &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap();
         let text = format!("{err:#}");
         assert!(text.contains("forge") && text.contains("no branch main") && text.contains("base branch"), "{text}");
         assert!(!config.data_dir.join("worktrees").exists() || !text.contains("couldn't find remote ref"));
@@ -1395,7 +1417,7 @@ mod tests {
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
 
         let lease = forge_lease(&url, None);
-        let idle = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let idle = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert_eq!(idle.base_sha, git(&forge, &["rev-parse", "main"]).await.unwrap());
         assert!(idle.fetched_refs.unwrap_or(0) >= 1, "git ls-remote listed the forge's refs");
         assert!(
@@ -1407,7 +1429,7 @@ mod tests {
         assert_eq!(report.diff_stat, Some(WorkspaceDiffStat { files: 0, additions: 0, deletions: 0 }));
         assert_eq!(forge_head(&forge).await, None, "a branch with nothing on it is not created");
 
-        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         commit(&prepared.path, "one.txt", "1\n2\n").await;
         let report = push_git_worktree(&prepared, &lease, None, &ForgeCredential::leased(None), false).await.unwrap();
         assert_eq!(report.head_sha, forge_head(&forge).await);
@@ -1419,7 +1441,7 @@ mod tests {
         // The next run continues from the expected head.
         let head = report.head_sha.unwrap();
         let next = forge_lease(&url, Some(&head));
-        let again = prepare_git_worktree(&config, "ws_1", &next, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let again = prepare_git_worktree(&config, "ws_1", &next, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         assert_eq!(git(&again.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
     }
 
@@ -1431,13 +1453,13 @@ mod tests {
         let quiet = |_: &str| {};
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
         let lease = forge_lease(&url, None);
-        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         commit(&prepared.path, "one.txt", "1\n").await;
         let head = push_git_worktree(&prepared, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
 
         // Someone pushes on top while a run works: its push is refused.
         let next = forge_lease(&url, Some(&head));
-        let running = prepare_git_worktree(&config, "ws_1", &next, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         let elsewhere = root.path().join("elsewhere");
         git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
         git(&elsewhere, &["checkout", "-q", "-B", "side", &head]).await.unwrap();
@@ -1454,11 +1476,11 @@ mod tests {
         git(&elsewhere, &["checkout", "-q", "-B", "rewrite", &main]).await.unwrap();
         commit(&elsewhere, "rewrite.txt", "r\n").await;
         git(&elsewhere, &["push", "-q", "--force", "origin", "HEAD:refs/heads/ws/feature"]).await.unwrap();
-        let refused = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&moved)), "main", &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap().to_string();
+        let refused = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&moved)), "main", None, &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap().to_string();
         assert!(refused.contains("which does not contain"), "{refused}");
 
         git(&forge, &["update-ref", "-d", "refs/heads/ws/feature"]).await.unwrap();
-        let gone = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&moved)), "main", &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap().to_string();
+        let gone = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, Some(&moved)), "main", None, &ForgeCredential::leased(None), quiet, quiet).await.err().unwrap().to_string();
         assert!(gone.contains("has no branch ws/feature"), "{gone}");
     }
 
@@ -1470,7 +1492,7 @@ mod tests {
         let quiet = |_: &str| {};
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
         let lease = forge_lease(&url, None);
-        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         commit(&prepared.path, "README.md", "ours\n").await;
         let head = push_git_worktree(&prepared, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
         // The base changes the same line.
@@ -1480,7 +1502,7 @@ mod tests {
         git(&elsewhere, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await.unwrap();
 
         let fix = forge_lease(&url, Some(&head));
-        let running = prepare_git_worktree(&config, "ws_1", &fix, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let running = prepare_git_worktree(&config, "ws_1", &fix, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         commit(&running.path, "notes.txt", "tried\n").await;
         let report = push_git_worktree(&running, &fix, None, &ForgeCredential::leased(None), true).await.unwrap();
         assert_eq!(report.merges_cleanly, Some(Some(false)));
@@ -1501,7 +1523,7 @@ mod tests {
         let said = std::sync::Mutex::new(Vec::new());
         let record = |message: &str| said.lock().unwrap().push(message.to_owned());
         let quiet = |_: &str| {};
-        let prepared = prepare_git_worktree(&config, "ws_1", lease, "main", &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
+        let prepared = prepare_git_worktree(&config, "ws_1", lease, "main", None, &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
         (prepared, said.into_inner().unwrap())
     }
 
@@ -1551,7 +1573,7 @@ mod tests {
             let said = std::sync::Mutex::new(Vec::new());
             let record = |message: &str| said.lock().unwrap().push(message.to_owned());
             let quiet = |_: &str| {};
-            prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
+            prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
             assert!(!said.into_inner().unwrap().iter().any(|line| line.starts_with("Copying")));
             git(&forge, &["update-ref", "-d", "refs/heads/ws/feature"]).await.unwrap();
         }
@@ -1589,7 +1611,7 @@ mod tests {
         let files = [lease_file(&key, ".env", body, 0o600)];
 
         let lease = forge_lease(&url, None);
-        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let prepared = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         restore(&prepared.path, &files, &key).await.unwrap();
         assert_eq!(tokio::fs::read(prepared.path.join(".env")).await.unwrap(), body);
         tokio::fs::write(prepared.path.join("feature.txt"), "work\n").await.unwrap();
@@ -1600,7 +1622,7 @@ mod tests {
         // The next run still has the file (the clean leaves ignored files), and an
         // agent's own commit of it fails the push and leaves the forge where it was.
         let next = forge_lease(&url, Some(&head));
-        let running = prepare_git_worktree(&config, "ws_1", &next, "main", &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let running = prepare_git_worktree(&config, "ws_1", &next, "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
         restore(&running.path, &files, &key).await.unwrap();
         git(&running.path, &["add", "-f", ".env"]).await.unwrap();
         git(&running.path, &["commit", "-q", "-m", "commit the env"]).await.unwrap();
@@ -1611,12 +1633,62 @@ mod tests {
         assert_eq!(forge_head(&forge).await.unwrap(), head);
     }
 
+    /// A run's leftovers over the file limit: refused and dropped as before
+    /// without approval, committed under the approved override (with the
+    /// generated directory left out) when the next lease carries one.
+    #[tokio::test]
+    async fn leftovers_over_the_file_limit_are_kept_only_under_an_approved_override() {
+        use autopilot_contracts::commit_limit::DEFAULT_MAX_COMMIT_FILES;
+        let root = tempfile::tempdir().unwrap();
+        let (_forge, url) = forge(root.path()).await;
+        let config = GitTransport { data_dir: root.path().join("data"), control_base: "http://127.0.0.1:1".into() };
+        let quiet = |_: &str| {};
+        let quiet = &quiet as &(dyn Fn(&str) + Sync);
+        let leave_work = |path: &Path| {
+            for (dir, count) in [("merged", DEFAULT_MAX_COMMIT_FILES + 1), ("target/debug", 2)] {
+                std::fs::create_dir_all(path.join(dir)).unwrap();
+                for n in 0..count {
+                    std::fs::write(path.join(dir).join(format!("f{n}.txt")), "x\n").unwrap();
+                }
+            }
+        };
+        let keeping: serde_json::Value = serde_json::json!({
+            "mode": "forge", "repoId": "repo_1", "branch": "ws/feature", "baseBranch": "main", "expectedHead": null,
+            "forge": { "url": url, "access": null }, "keep": "Bring main in"
+        });
+        let first = prepare_git_worktree(&config, "ws_1", &forge_lease(&url, None), "main", None, &ForgeCredential::leased(None), quiet, quiet).await.unwrap();
+        let start = git(&first.path, &["rev-parse", "HEAD"]).await.unwrap();
+        let keep: LeaseGit = serde_json::from_value(keeping).unwrap();
+        let prepare = |approval: Option<&'static str>| {
+            let (config, keep) = (&config, &keep);
+            async move {
+                let said = std::sync::Mutex::new(Vec::new());
+                let record = |message: &str| said.lock().unwrap().push(message.to_owned());
+                let prepared = prepare_git_worktree(config, "ws_1", keep, "main", approval, &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
+                (prepared, said.into_inner().unwrap())
+            }
+        };
+
+        leave_work(&first.path);
+        let (refused, said) = prepare(None).await;
+        assert_eq!(git(&refused.path, &["rev-parse", "HEAD"]).await.unwrap(), start, "nothing was kept");
+        assert!(said.iter().any(|line| line.contains("Not committed: this run changed 1003 files")), "{said:?}");
+
+        leave_work(&refused.path);
+        let (kept, said) = prepare(Some("apv_1")).await;
+        assert_eq!(git(&kept.path, &["log", "-1", "--format=%s"]).await.unwrap(), "Bring main in");
+        let tracked = git(&kept.path, &["ls-files"]).await.unwrap();
+        assert_eq!(tracked.lines().filter(|path| path.starts_with("merged/")).count(), DEFAULT_MAX_COMMIT_FILES + 1);
+        assert!(!tracked.contains("target/"), "a generated directory never enters the commit");
+        assert!(said.iter().any(|line| line.contains("(apv_1). Generated directories left out: target/ (2).")), "{said:?}");
+    }
+
     /// Prepare `lease` in `config` and return what was reported.
     async fn prepare_saying(config: &GitTransport, lease: &LeaseGit) -> (PreparedGitWorktree, Vec<String>) {
         let said = std::sync::Mutex::new(Vec::new());
         let record = |message: &str| said.lock().unwrap().push(message.to_owned());
         let quiet = |_: &str| {};
-        let prepared = prepare_git_worktree(config, "ws_1", lease, "main", &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
+        let prepared = prepare_git_worktree(config, "ws_1", lease, "main", None, &ForgeCredential::leased(None), &quiet, &record).await.unwrap();
         (prepared, said.into_inner().unwrap())
     }
 
@@ -1765,7 +1837,7 @@ mod tests {
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
         let log = root.path().join("trace.json");
         let lease = forge_lease(&url, None);
-        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", &counting(&log, None), quiet, quiet).await.unwrap();
+        let first = prepare_git_worktree(&config, "ws_1", &lease, "main", None, &counting(&log, None), quiet, quiet).await.unwrap();
         assert_eq!(forge_commands(&log).await, ["ls-remote", "fetch"], "a new workstream lists the forge's heads and fetches its base");
         commit(&first.path, "one.txt", "1\n").await;
         let head = push_git_worktree(&first, &lease, None, &ForgeCredential::leased(None), false).await.unwrap().head_sha.unwrap();
@@ -1773,7 +1845,7 @@ mod tests {
 
         // The next turn on the same workstream: nothing moved, so nothing is fetched.
         let next = forge_lease(&url, Some(&head));
-        let resumed = prepare_git_worktree(&config, "ws_1", &next, "main", &counting(&log, None), quiet, quiet).await.unwrap();
+        let resumed = prepare_git_worktree(&config, "ws_1", &next, "main", None, &counting(&log, None), quiet, quiet).await.unwrap();
         assert_eq!(forge_commands(&log).await, ["ls-remote"]);
         assert_eq!(git(&resumed.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
         assert_eq!(resumed.forge_head.as_deref(), Some(head.as_str()));
@@ -1784,7 +1856,7 @@ mod tests {
         git(root.path(), &["clone", "-q", &url, &elsewhere.display().to_string()]).await.unwrap();
         commit(&elsewhere, "main-moved.txt", "m\n").await;
         git(&elsewhere, &["push", "-q", "origin", "HEAD:refs/heads/main"]).await.unwrap();
-        let moved = prepare_git_worktree(&config, "ws_1", &next, "main", &counting(&log, None), quiet, quiet).await.unwrap();
+        let moved = prepare_git_worktree(&config, "ws_1", &next, "main", None, &counting(&log, None), quiet, quiet).await.unwrap();
         assert_eq!(forge_commands(&log).await, ["ls-remote", "fetch"]);
         assert_eq!(moved.base_sha, git(&forge, &["rev-parse", "main"]).await.unwrap());
         assert_eq!(git(&moved.path, &["rev-parse", "HEAD"]).await.unwrap(), head);
@@ -1813,10 +1885,10 @@ mod tests {
         .unwrap();
         let quiet = |_: &str| {};
         let quiet = &quiet as &(dyn Fn(&str) + Sync);
-        prepare_git_worktree(&config, "ws_1", &lease, "main", &counting(&log, Some(auth.clone())), quiet, quiet).await.unwrap();
+        prepare_git_worktree(&config, "ws_1", &lease, "main", None, &counting(&log, Some(auth.clone())), quiet, quiet).await.unwrap();
         println!("first turn: {:?}", forge_commands(&log).await);
         let started = std::time::Instant::now();
-        prepare_git_worktree(&config, "ws_1", &lease, "main", &counting(&log, Some(auth)), quiet, quiet).await.unwrap();
+        prepare_git_worktree(&config, "ws_1", &lease, "main", None, &counting(&log, Some(auth)), quiet, quiet).await.unwrap();
         println!("resumed turn: {:?} in {:.1}s", forge_commands(&log).await, started.elapsed().as_secs_f64());
     }
 }

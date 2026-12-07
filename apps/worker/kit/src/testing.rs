@@ -60,6 +60,7 @@ pub fn context_with(worktree: &Path, sink: Arc<dyn RunSink>) -> AdapterContext {
         branch: "autopilot/test".into(),
         base_branch: Some("main".into()),
         workstream_branch: None,
+        commit_limit_override: None,
         model: String::new(),
         task: Task { title: "Test task".into(), objective: "Do the thing".into(), risk: "low".into(), attachments: Vec::new(), design: None },
         sink,
