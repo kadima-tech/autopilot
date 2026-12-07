@@ -14,7 +14,7 @@ import { z } from "zod";
  * brief.
  */
 
-/** The heading a bug report puts above the earlier reports of its symptom (`plugins/github/bug-report.ts`). */
+/** The heading a bug report puts above the earlier reports of its symptom (`apps/server/src/plugins/github/bug_report.rs`). */
 export const BUG_REPORT_EARLIER_HEADING = "### Earlier attempts";
 /** The prefix of a bug report's symptom key (`sym_` and 12 hex digits). */
 export const BUG_REPORT_SYMPTOM_PREFIX = "sym_";

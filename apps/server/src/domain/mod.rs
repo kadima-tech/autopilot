@@ -121,6 +121,7 @@ pub mod supervisor_turns;
 pub mod task_worker;
 pub mod tasks;
 pub mod ticket_images;
+pub mod tracker_sync;
 pub mod terminals;
 pub mod tool_approval_policy;
 pub mod tool_input;

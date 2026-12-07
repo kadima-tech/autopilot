@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import Fastify from "fastify";
-import { PluginManifest, type PluginsInEffect, type PublishedIntegration } from "@autopilot/contracts";
-import { EventStore } from "../domain/store";
+import { PluginManifest, type PluginsInEffect } from "@autopilot/contracts";
 import type { Db } from "../db";
 import { openMemoryDb } from "../db/testing";
-import { saveProjectIntegration } from "../domain/project-integrations";
 import { pluginTool, resolveLeaseToolGrants } from "../domain/tools";
 import { trackerDriver } from "../domain/trackers";
 import { installPlugin, setPluginEnabled, uninstallPlugin } from "../domain/workspace";
@@ -143,28 +141,6 @@ test("a plugin that cannot start is reported as failed and does not stop the oth
   await db.close();
 });
 
-test("a built-in plugin turned on after the server started answers on its routes", async () => {
-  const db = await openMemoryDb();
-  const app = Fastify();
-  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {}, store: new EventStore(db), app });
-  assert.ok((await setPluginEnabled(db, "autopilot.github", false)).ok);
-  await runtime.reload();
-  await app.ready();
-  const read = () => app.inject({ method: "GET", url: "/api/integrations/github/oauth/status" });
-  const off = await read();
-  assert.equal(off.statusCode, 404);
-  assert.equal(off.json().error, "The plugin that serves this is turned off.");
-
-  assert.ok((await setPluginEnabled(db, "autopilot.github", true)).ok);
-  await runtime.reload();
-  const on = await read();
-  assert.equal(on.statusCode, 200);
-  assert.equal(typeof on.json().available, "boolean", "the plugin's own route answers, not the server's bare Not Found");
-  runtime.stop();
-  await app.close();
-  await db.close();
-});
-
 test("a manifest for a newer server plugin API is refused before anything is stored", async () => {
   const db = await openMemoryDb();
   const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {} });
@@ -228,39 +204,6 @@ test("an installed plugin keeps running across reloads that restart its process"
     assert.deepEqual(runtime.serverStatus("example.hello"), { state: "running" }, `reload ${round + 1}`);
   }
   assert.deepEqual(await runtime.callTool("example.hello.recall", {}, caller), { notes: [] });
-  runtime.stop();
-  await db.close();
-});
-
-test("the record names the trackers and forges in effect, and each connection's view is published on its row", async () => {
-  const db = await openMemoryDb();
-  await db.rows(`insert into projects (id, name, slug) values ('proj_pub', 'Pub', 'pub')`);
-  const runtime = new PluginRuntime(db, { dataDir: "/nonexistent", log: () => {} });
-  await runtime.reload();
-  const { provides } = (await db.one<{ provides: PluginsInEffect }>(`select provides from plugin_runtime where id = 'current'`))!;
-  assert.deepEqual(
-    provides.trackers.find((tracker) => tracker.provider === "github"),
-    { provider: "github", label: "GitHub Issues" },
-  );
-  assert.deepEqual(
-    provides.forges.find((forge) => forge.id === "github"),
-    { id: "github", label: "GitHub", remoteHostsContaining: ["github"] },
-  );
-
-  const expiresAt = new Date(Date.now() + 120_000).toISOString();
-  const saved = await saveProjectIntegration(db, {
-    projectId: "proj_pub",
-    provider: "github",
-    enabled: true,
-    config: { token: "ghp_secret_value", repository: "acme/web", oauthConnectedAt: "2026-01-01T00:00:00.000Z", oauthExpiresAt: expiresAt },
-  });
-  assert.ok(saved.ok);
-  const row = await db.one<{ published: PublishedIntegration }>(`select published from project_integrations where id = $1`, [saved.integration.id]);
-  assert.ok(!JSON.stringify(row!.published).includes("ghp_secret_value"), "never a secret");
-  assert.equal(row!.published.configured, true);
-  assert.equal(row!.published.auth.state, "connected");
-  assert.equal(row!.published.authFrom?.at, new Date(Date.parse(expiresAt) - 60_000).toISOString(), "the token stops working a minute early");
-  assert.equal(row!.published.authFrom?.auth.state, "needs_reauth");
   runtime.stop();
   await db.close();
 });

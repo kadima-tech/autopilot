@@ -18,14 +18,19 @@ tokens, whose refresh tokens rotate on use.
 
 The implementation is the same provider-neutral pipeline as Linear:
 
-- `plugins/github/github.ts` owns the config, REST client, sync, claim and
-  branch/PR pairing helpers.
-- `plugins/github/github-oauth.ts` owns the device-flow handshake and
-  stores the resulting access token as the install's GitHub account.
-- `plugins/github/github-account.ts` owns that shared account: loading,
-  saving and renewing it, and the precedence rules below.
-- `plugins/github/server.ts` registers `github` as a tracker alongside
-  `linear`; save, read and sync paths dispatch through the tracker registry.
+The plugin is native in the server (`apps/server/src/plugins/github.rs`):
+
+- `github/tracker.rs` owns the tracker: the public view and auth, the
+  issue a card carries, its branch and change-request ticket, and its images;
+  `github/sync.rs` owns the REST client for issues, the sync and the claim,
+  on the rules every tracker shares in `domain/tracker_sync.rs`.
+- `github/oauth.rs` owns the device-flow handshake and stores the resulting
+  access token as the install's GitHub account.
+- `github/account.rs` owns that shared account: loading, saving and
+  renewing it, and the precedence rules below.
+- `GitHubPlugin` registers `github` as a tracker alongside `linear`; save,
+  read and sync paths dispatch through the tracker registry, and its routes
+  are `src/routes/github.rs`.
 - `apps/server/src/domain/integration_sync.rs` runs a project's connections for
   **Sync now** and for the background poll.
 
@@ -267,7 +272,7 @@ connection. The forge/change-request providers are separate from issue trackers.
 
 The **Report bug** button in the native status bar files an issue on
 `kadima-tech/autopilot` from any screen. The API (`POST /api/bug-reports`,
-`plugins/github/bug-report.ts`) creates the issue server-side with the
+`apps/server/src/plugins/github/bug_report.rs`) creates the issue server-side with the
 install's own GitHub credential — `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`,
 the same one used to open pull requests — so no token reaches the client.
 
