@@ -394,7 +394,10 @@ pub async fn workstream_threads(db: &PgPool, workstream_id: &str) -> sqlx::Resul
 
 /* Asking (the PM's `ask` tool) */
 
-pub const WORKER_QUESTION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done. Do not change files, commit or open a change request for it. Your final message is sent back to the project manager as your answer.";
+/// The run mode of a question to a worker: it reads the workstream's conversation, never its branch or repository (`workstream_grant`).
+pub const QUESTION_RUN_MODE: &str = "question";
+
+pub const WORKER_QUESTION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done, using the conversation of this workstream below. This run has no checkout of the repository and its branch may no longer exist, so do not look for code and do not change anything, commit or open a change request. If the question can only be answered by reading the code, say so in your answer and say what you would need to look at: that is a complete answer. Your final message is sent back to the project manager as your answer.";
 pub const WORKSTREAM_NOT_IN_PROJECT: &str =
     "Workstream does not belong to this project. Use a workstream id from context.workstreams or context.archivedWorkstreams.";
 
@@ -676,7 +679,7 @@ async fn ask_worker(hub: &WorkerHub, thread: &sqlx::postgres::PgRow, exchange: &
     let text = format!("{WORKER_QUESTION_NOTE}\n\n{question}");
     let actor = format!("planning:{}", thread.try_get::<String, _>("asker_chat_id")?);
     let annotation = annotation.as_object().cloned().unwrap_or_default();
-    let result = match crate::domain::workstream_messages::message_workstream(hub, &workstream, &text, &[], &actor, false, "work", &annotation).await? {
+    let result = match crate::domain::workstream_messages::message_workstream(hub, &workstream, &text, &[], &actor, false, QUESTION_RUN_MODE, &annotation).await? {
         Ok(result) => result,
         Err(error) => anyhow::bail!(if error.is_empty() { "The question could not be sent to the worker.".to_string() } else { error }),
     };
