@@ -4,7 +4,6 @@ import Fastify from "fastify";
 import type { BugReportContext } from "@autopilot/contracts";
 import { registerBugReportRoutes } from "./bug-report-routes";
 import {
-  BUG_REPORT_ASSET_BRANCH,
   BUG_REPORT_MARKER,
   bugReportOptionsFromEnv,
   buildBugReportBody,
@@ -12,6 +11,7 @@ import {
   type BugReportDeps,
 } from "./bug-report";
 import type { GithubFetchLike } from "./github";
+import { BUG_REPORT_STORE_PATH, bugReportStoreFromEnv, bugReportStoreImageRequest, type BugReportStore } from "./bug-report-store";
 
 const PNG = "data:image/png;base64," + Buffer.from("\x89PNG fake image bytes").toString("base64");
 
@@ -54,15 +54,19 @@ interface Call {
   body: any;
 }
 
-/** A fake GitHub keyed by "METHOD /path"; unknown routes 404 like the real API. */
+/**
+ * A fake GitHub keyed by "METHOD /path"; unknown routes 404 like the real API.
+ * A request to another host is keyed by "METHOD https://host/path".
+ */
 function fakeGithub(routes: Record<string, (body: any) => { status?: number; json: unknown }>) {
   const calls: Call[] = [];
   const fetch: GithubFetchLike = async (input, init) => {
     const url = new URL(input);
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(init.body) : undefined;
-    calls.push({ method, path: url.pathname, body });
-    const handler = routes[`${method} ${url.pathname}`];
+    const path = url.host === "api.github.com" ? url.pathname : `${url.origin}${url.pathname}`;
+    calls.push({ method, path, body });
+    const handler = routes[`${method} ${path}`];
     const result = handler ? handler(body) : { status: 404, json: { message: "Not Found" } };
     const status = result.status ?? 200;
     return { ok: status < 400, status, json: async () => result.json, text: async () => JSON.stringify(result.json) };
@@ -78,6 +82,9 @@ async function server(deps: BugReportDeps) {
 }
 
 const REPO = "/repos/kadima-tech/autopilot";
+const STORE: BugReportStore = { url: "https://autopilot.example/store", readKey: null };
+const STORE_POST = `POST ${STORE.url}${BUG_REPORT_STORE_PATH}`;
+const STORED_URL = `${STORE.url}${BUG_REPORT_STORE_PATH}/shot_1`;
 const created = { json: { number: 42, html_url: "https://github.com/kadima-tech/autopilot/issues/42" } };
 
 test("the body carries the marker, the description and the screen context", () => {
@@ -124,23 +131,31 @@ test("the body stays under GitHub's limit when the context is huge", () => {
 });
 
 test("env options default to the Autopilot repository and no dry run", () => {
-  assert.deepEqual(bugReportOptionsFromEnv({}), { repository: "kadima-tech/autopilot", dryRun: false });
-  assert.deepEqual(bugReportOptionsFromEnv({ AUTOPILOT_BUG_REPORT_REPO: "acme/app", AUTOPILOT_BUG_REPORT_DRY_RUN: "1" }), {
-    repository: "acme/app",
-    dryRun: true,
-  });
+  assert.deepEqual(bugReportOptionsFromEnv({}), { repository: "kadima-tech/autopilot", dryRun: false, store: { url: null, readKey: null } });
+  assert.deepEqual(
+    bugReportOptionsFromEnv({
+      AUTOPILOT_BUG_REPORT_REPO: "acme/app",
+      AUTOPILOT_BUG_REPORT_DRY_RUN: "1",
+      AUTOPILOT_BUG_REPORT_STORE_URL: " https://autopilot.example/store/ ",
+      AUTOPILOT_BUG_REPORT_READ_KEY: "k",
+    }),
+    { repository: "acme/app", dryRun: true, store: { url: "https://autopilot.example/store", readKey: "k" } },
+  );
 });
 
-test("POST /api/bug-reports files a labelled issue with the screenshot on an orphan branch", async () => {
+test("a store URL that is not https (other than loopback) is ignored", () => {
+  assert.equal(bugReportStoreFromEnv({ AUTOPILOT_BUG_REPORT_STORE_URL: "http://autopilot.example" }).url, null);
+  assert.equal(bugReportStoreFromEnv({ AUTOPILOT_BUG_REPORT_STORE_URL: "not a url" }).url, null);
+  assert.equal(bugReportStoreFromEnv({ AUTOPILOT_BUG_REPORT_STORE_URL: "http://127.0.0.1:8787" }).url, "http://127.0.0.1:8787");
+});
+
+test("POST /api/bug-reports stores the screenshot privately and links it from a labelled issue", async () => {
   const github = fakeGithub({
     [`GET ${REPO}/labels/bug`]: () => ({ json: { name: "bug" } }),
-    [`POST ${REPO}/git/blobs`]: () => ({ json: { sha: "blob1" } }),
-    [`POST ${REPO}/git/trees`]: () => ({ json: { sha: "tree1" } }),
-    [`POST ${REPO}/git/commits`]: () => ({ json: { sha: "commit1" } }),
-    [`POST ${REPO}/git/refs`]: () => ({ json: {} }),
+    [STORE_POST]: () => ({ status: 201, json: { id: "shot_1", url: STORED_URL } }),
     [`POST ${REPO}/issues`]: () => created,
   });
-  const app = await server({ fetch: github.fetch, resolveToken: async () => "ghp_test", now: () => new Date("2026-11-11T10:00:00Z") });
+  const app = await server({ fetch: github.fetch, resolveToken: async () => "ghp_test", store: STORE });
 
   const res = await app.inject({
     method: "POST",
@@ -152,41 +167,47 @@ test("POST /api/bug-reports files a labelled issue with the screenshot on an orp
   const json = res.json();
   assert.deepEqual(json.issue, { number: 42, url: "https://github.com/kadima-tech/autopilot/issues/42" });
   assert.deepEqual(json.warnings, []);
-  assert.match(json.screenshotUrl, /^https:\/\/github\.com\/kadima-tech\/autopilot\/blob\/commit1\/screenshots\/2026-11-11\/.+\.png\?raw=true$/);
+  assert.equal(json.screenshotUrl, STORED_URL);
 
-  const tree = github.calls.find((c) => c.path.endsWith("/git/trees"))!;
-  assert.equal(tree.body.base_tree, undefined, "the first screenshot starts an orphan history");
-  const commit = github.calls.find((c) => c.path.endsWith("/git/commits"))!;
-  assert.deepEqual(commit.body.parents, []);
-  const ref = github.calls.find((c) => c.path.endsWith("/git/refs"))!;
-  assert.equal(ref.body.ref, `refs/heads/${BUG_REPORT_ASSET_BRANCH}`);
+  const submitted = github.calls.find((c) => c.path === `${STORE.url}${BUG_REPORT_STORE_PATH}`)!;
+  assert.deepEqual(submitted.body, {
+    repository: "kadima-tech/autopilot",
+    title: "Run button is dead",
+    reportedAt: "2026-11-11T10:00:00.000Z",
+    image: PNG,
+  });
+  assert.equal(
+    github.calls.some((c) => c.path.includes("/git/")),
+    false,
+    "nothing is written to the public repository",
+  );
 
   const issue = github.calls.find((c) => c.method === "POST" && c.path === `${REPO}/issues`)!;
   assert.equal(issue.body.title, "Run button is dead");
   assert.deepEqual(issue.body.labels, ["bug"]);
   assert.ok(issue.body.body.includes(BUG_REPORT_MARKER));
-  assert.ok(issue.body.body.includes(json.screenshotUrl));
+  assert.ok(issue.body.body.includes(`![Screenshot of the reported screen](${STORED_URL})`));
+  assert.match(issue.body.body, /Stored privately/);
+  assert.doesNotMatch(issue.body.body, /data:image/);
   await app.close();
 });
 
-test("a later screenshot is committed on top of the existing asset branch", async () => {
+test("without a configured store the issue is filed without the screenshot and says why", async () => {
   const github = fakeGithub({
     [`GET ${REPO}/labels/bug`]: () => ({ json: { name: "bug" } }),
-    [`POST ${REPO}/git/blobs`]: () => ({ json: { sha: "blob2" } }),
-    [`GET ${REPO}/git/ref/heads/${BUG_REPORT_ASSET_BRANCH}`]: () => ({ json: { object: { sha: "head1" } } }),
-    [`GET ${REPO}/git/commits/head1`]: () => ({ json: { tree: { sha: "basetree" } } }),
-    [`POST ${REPO}/git/trees`]: () => ({ json: { sha: "tree2" } }),
-    [`POST ${REPO}/git/commits`]: () => ({ json: { sha: "commit2" } }),
-    [`PATCH ${REPO}/git/refs/heads/${BUG_REPORT_ASSET_BRANCH}`]: () => ({ json: {} }),
     [`POST ${REPO}/issues`]: () => created,
   });
-  const app = await server({ fetch: github.fetch, resolveToken: async () => "ghp_test" });
+  const app = await server({ fetch: github.fetch, resolveToken: async () => "t" });
   const res = await app.inject({ method: "POST", url: "/api/bug-reports", payload: { title: "t", context: context(), screenshot: PNG } });
 
   assert.equal(res.statusCode, 200, res.body);
-  assert.equal(github.calls.find((c) => c.path.endsWith("/git/trees"))!.body.base_tree, "basetree");
-  assert.deepEqual(github.calls.find((c) => c.path.endsWith("/git/commits"))!.body.parents, ["head1"]);
-  assert.deepEqual(github.calls.find((c) => c.method === "PATCH")!.body, { sha: "commit2", force: false });
+  assert.equal(res.json().screenshotUrl, null);
+  assert.match(res.json().warnings[0], /could not be stored privately.*AUTOPILOT_BUG_REPORT_STORE_URL/);
+  assert.deepEqual(
+    github.calls.map((c) => `${c.method} ${c.path}`),
+    [`GET ${REPO}/labels/bug`, `POST ${REPO}/issues`],
+    "the screenshot goes nowhere else",
+  );
   await app.close();
 });
 
@@ -214,20 +235,37 @@ test("a missing bug label is created; if that fails the issue is filed without i
   await app.close();
 });
 
-test("a failed screenshot upload still files the issue and says so", async () => {
-  const github = fakeGithub({
-    [`GET ${REPO}/labels/bug`]: () => ({ json: { name: "bug" } }),
-    [`POST ${REPO}/git/blobs`]: () => ({ status: 403, json: { message: "Resource not accessible by integration" } }),
-    [`POST ${REPO}/issues`]: () => created,
-  });
-  const app = await server({ fetch: github.fetch, resolveToken: async () => "t" });
-  const res = await app.inject({ method: "POST", url: "/api/bug-reports", payload: { title: "t", context: context(), screenshot: PNG } });
+test("a failed or untrustworthy store answer still files the issue, without the screenshot", async () => {
+  for (const answer of [
+    { status: 503, json: { error: "bucket unavailable" } },
+    { status: 201, json: { id: "shot_1", url: "https://elsewhere.example/v1/bug-reports/screenshots/shot_1" } },
+    { status: 201, json: { url: STORED_URL } },
+  ]) {
+    const github = fakeGithub({
+      [`GET ${REPO}/labels/bug`]: () => ({ json: { name: "bug" } }),
+      [STORE_POST]: () => answer,
+      [`POST ${REPO}/issues`]: () => created,
+    });
+    const app = await server({ fetch: github.fetch, resolveToken: async () => "t", store: STORE });
+    const res = await app.inject({ method: "POST", url: "/api/bug-reports", payload: { title: "t", context: context(), screenshot: PNG } });
 
-  assert.equal(res.statusCode, 200, res.body);
-  assert.equal(res.json().screenshotUrl, null);
-  assert.match(res.json().warnings[0], /screenshot could not be uploaded/);
-  assert.doesNotMatch(github.calls.find((c) => c.path === `${REPO}/issues`)!.body.body, /### Screenshot/);
-  await app.close();
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().screenshotUrl, null);
+    assert.match(res.json().warnings[0], /screenshot could not be stored privately/);
+    assert.doesNotMatch(github.calls.find((c) => c.path === `${REPO}/issues`)!.body.body, /### Screenshot/);
+    await app.close();
+  }
+});
+
+test("a stored screenshot is downloaded with the read key, which no other host receives", () => {
+  const store = { ...STORE, readKey: "read-key" };
+  assert.deepEqual(bugReportStoreImageRequest(STORED_URL, store), {
+    url: STORED_URL,
+    headers: { authorization: "Bearer read-key", accept: "image/*" },
+  });
+  assert.equal(bugReportStoreImageRequest("https://elsewhere.example/store/v1/bug-reports/screenshots/x", store), null);
+  assert.equal(bugReportStoreImageRequest(`${STORE.url}/v1/other/x`, store), null);
+  assert.equal(bugReportStoreImageRequest(STORED_URL, STORE), null, "without a key nothing is fetched");
 });
 
 test("invalid input is a 400 and never reaches GitHub", async () => {
