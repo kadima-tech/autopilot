@@ -298,6 +298,7 @@ pub struct AgentMessage {
     pub text: String,
     #[contract(default)]
     pub r#final: bool,
+    pub partial: Option<bool>,
 }
 
 /// A screenshot the agent published while it worked: a reference only.

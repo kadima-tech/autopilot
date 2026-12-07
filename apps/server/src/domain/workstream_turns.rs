@@ -18,7 +18,7 @@ use anyhow::Result;
 use autopilot_contracts::stream::StreamHintKind;
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Row};
 
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{note_resumed, Lease};
@@ -66,6 +66,15 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
         }
     }
     let mut tx = db.begin().await?;
+    if kind == "agent.message" {
+        if let Some(seq) = open_message_seq(&mut tx, &lease.workstream_id, &lease.run_id, &payload).await? {
+            crate::domain::store::revise_workstream_event(&mut tx, seq, &kind, &payload).await?;
+            tx.commit().await?;
+            let mut conn = db.acquire().await?;
+            observe_checkpoint_event(&mut conn, &lease.run_id, &kind, &payload, Some(seq)).await?;
+            return Ok(());
+        }
+    }
     let seqs = append_workstream(&mut tx, &lease.workstream_id, &[(kind.as_str(), payload.clone())], "worker").await?;
     tx.commit().await?;
     let mut conn = db.acquire().await?;
@@ -88,6 +97,35 @@ pub async fn on_event(db: &PgPool, lease: &Lease, message: &Value) -> Result<()>
             .await?;
     }
     Ok(())
+}
+
+pub(crate) fn extends_open_message(previous: &Value, next_text: &str) -> bool {
+    let Some(previous) = previous.as_object() else { return false };
+    if previous.get("partial") != Some(&Value::Bool(true)) {
+        return false;
+    }
+    let Some(old) = previous.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) else {
+        return false;
+    };
+    next_text.starts_with(old)
+}
+
+async fn open_message_seq(tx: &mut PgConnection, workstream_id: &str, run_id: &str, next: &Value) -> Result<Option<i64>> {
+    let next_text = next.get("text").and_then(Value::as_str).unwrap_or("");
+    let Some(row) = sqlx::query(
+        "select seq, payload from events
+          where workstream_id = $1 and run_id = $2 and type = 'agent.message'
+          order by seq desc limit 1",
+    )
+    .bind(workstream_id)
+    .bind(run_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let payload: Value = row.try_get("payload")?;
+    if extends_open_message(&payload, next_text) { Ok(Some(row.try_get("seq")?)) } else { Ok(None) }
 }
 
 /// `integratePushed`: move the workstream branch to what a git transport
@@ -120,4 +158,20 @@ pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_
 
 fn short(sha: &str) -> String {
     sha.chars().take(12).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_growing_partial_extends_one_message_and_a_closed_one_does_not() {
+        let open = json!({ "text": "Hello ", "partial": true });
+        assert!(extends_open_message(&open, "Hello world"));
+        assert!(extends_open_message(&open, "Hello "));
+        assert!(!extends_open_message(&open, "Goodbye"));
+        assert!(!extends_open_message(&json!({ "text": "Hello ", "partial": false }), "Hello world"));
+        assert!(!extends_open_message(&json!({ "text": "Hello " }), "Hello world"));
+        assert!(!extends_open_message(&json!({ "text": "", "partial": true }), "Hello"));
+    }
 }

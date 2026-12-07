@@ -753,6 +753,7 @@ export const EventPayloads = {
     runId: Id.optional(),
     text: z.string(),
     final: z.boolean().default(false),
+    partial: z.boolean().optional(),
   }),
   // A screenshot the agent published while it worked. The bytes live in the
   // attachments table; this event only carries the reference, so replaying the
