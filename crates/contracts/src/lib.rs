@@ -32,6 +32,7 @@ pub mod canvas_design;
 pub mod change_request;
 pub mod chat;
 pub mod command_line;
+pub mod commit_limit;
 pub mod commands;
 pub mod computers;
 pub mod configuration;

@@ -24,6 +24,8 @@
 //! run waits, and `discovery-answer` shows the composer answering it.
 //! `discovery-choice` pins discovery's choice of approach: the options it
 //! found, each with what it leaves by hand, while the run waits for the user.
+//! `commit-limit` is a failed run refused for committing more files than the
+//! per-run limit, pinning the approval to commit it anyway.
 //! `agent-thread` is the Head of Product's conversation after it asked two
 //! PMs a question: one line per exchange, the answered one opened on its
 //! agent-to-agent thread, and the Head of Product's instruction as a PM's
@@ -460,6 +462,41 @@ fn investigation_approval(variant: &str) -> ChatEntry {
     }
 }
 
+/// The approval a run refused for committing more files than the per-run
+/// limit opens, worded by the contract the control plane uses (PR #835's merge).
+fn commit_limit_approval() -> ChatEntry {
+    use autopilot_contracts::commit_limit::{CommitLimitRefusal, COMMIT_LIMIT_ACTION};
+    let refusal = CommitLimitRefusal {
+        files: 1060,
+        limit: 1000,
+        largest: vec![
+            ("apps/native/".into(), 412),
+            ("apps/server/".into(), 268),
+            ("crates/contracts/".into(), 171),
+            ("packages/contracts/".into(), 96),
+            ("docs/portal/".into(), 58),
+        ],
+    };
+    ChatEntry {
+        key: "apv_commit_limit".into(),
+        turn_id: Some(TURN.into()),
+        created_at: ago(1),
+        role: ChatRole::System,
+        kind: ChatEntryKind::Widget,
+        widget: Some(ChatWidgetData {
+            kind: WidgetKind::Approval,
+            data: json!({
+                "approvalId": "apv_commit_limit",
+                "action": COMMIT_LIMIT_ACTION,
+                "title": refusal.approval_title(),
+                "detail": refusal.approval_detail(),
+                "scope": { "files": refusal.files, "limit": refusal.limit, "approveLabel": "Commit anyway", "declineLabel": "Keep refused" }
+            }),
+        }),
+        ..Default::default()
+    }
+}
+
 /// The access request a blocked discovery opens while its run waits: give the
 /// access and continue, answer in the composer, or decline.
 fn discovery_access() -> ChatEntry {
@@ -615,7 +652,7 @@ fn model(state: &str) -> ChatViewModel {
         "discovery-access" | "discovery-answer" | "discovery-choice" => ("running", 12),
         "waiting" | "access" | "github" | "investigate" | "investigate-crowded" | "investigate-target" | "investigate-login" | "investigate-write" => ("pending_approval", 12),
         "completed" => ("completed", 0),
-        "failed" => ("failed", 0),
+        "failed" | "commit-limit" => ("failed", 0),
         "interrupted" => ("cancelled", 0),
         "recovering" => ("recovering", 0),
         "resumed" => ("leased", 0),
@@ -691,6 +728,8 @@ fn model(state: &str) -> ChatViewModel {
         }
         let pinned = autopilot_shared::chat::fill_pinned_scopes(&[pinned], &[requested]);
         (pinned, ["apv_choice".to_owned()].into_iter().collect())
+    } else if state == "commit-limit" {
+        (vec![commit_limit_approval()], ["apv_commit_limit".to_owned()].into_iter().collect())
     } else if state.starts_with("discovery") {
         (vec![discovery_access()], ["apv_access".to_owned()].into_iter().collect())
     } else if state.starts_with("investigate") {

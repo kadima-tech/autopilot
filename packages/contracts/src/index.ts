@@ -4656,6 +4656,12 @@ export type ControlToWorker =
        */
       conflictFix?: boolean;
       /**
+       * The approval (`commit_limit`) that lets this one run commit more files
+       * than the per-run limit. Generated directories new to the branch are
+       * still left out. Absent: the limit applies as usual.
+       */
+      commitLimitOverride?: string;
+      /**
        * Tools the harness may call while it works. Null when the repository has
        * no review remote, so the prompt never advertises an impossible action.
        */

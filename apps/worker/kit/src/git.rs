@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::command::{self, CommandError, CommandOptions};
 use crate::context::{AdapterContext, AdapterResult};
+use autopilot_contracts::commit_limit::{generated_directory, CommitLimitRefusal, DEFAULT_MAX_COMMIT_FILES};
 
 const IDENTITY: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "Autopilot"),
@@ -188,39 +189,71 @@ pub fn max_commit_files() -> usize {
         .map(|value| value.floor())
         .filter(|value| *value > 0.0)
         .map(|value| value as usize)
-        .unwrap_or(1000)
+        .unwrap_or(DEFAULT_MAX_COMMIT_FILES)
+}
+
+async fn staged_paths(worktree: &Path, filter: Option<&str>) -> Result<Vec<String>, CommandError> {
+    let mut args = vec!["diff", "--cached", "--name-only", "--no-renames", "-z"];
+    if let Some(filter) = filter {
+        args.push(filter);
+    }
+    Ok(git(worktree, &args).await?.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
 }
 
 /// Refuse a staged change larger than one run should ever commit. The index
 /// is reset so the worktree is left as the agent wrote it, for inspection.
 pub async fn assert_commit_size(worktree: &Path, limit: usize) -> anyhow::Result<()> {
-    let staged_raw = git(worktree, &["diff", "--cached", "--name-only", "--no-renames"]).await?;
-    let staged: Vec<&str> = staged_raw.split('\n').filter(|line| !line.is_empty()).collect();
+    let staged = staged_paths(worktree, None).await?;
     if staged.len() <= limit {
         return Ok(());
     }
-    let mut by_dir: Vec<(String, usize)> = Vec::new();
-    for file in &staged {
-        let parts: Vec<&str> = file.split('/').collect();
-        let dir = match parts.len() {
-            n if n > 2 => format!("{}/{}/", parts[0], parts[1]),
-            2 => format!("{}/", parts[0]),
-            _ => "(root)".to_owned(),
-        };
-        match by_dir.iter_mut().find(|(name, _)| *name == dir) {
-            Some((_, count)) => *count += 1,
-            None => by_dir.push((dir, 1)),
+    let _ = git(worktree, &["reset", "-q"]).await;
+    bail!(CommitLimitRefusal::for_paths(&staged, limit).message())
+}
+
+/// A generated directory left out of a commit, and how many new files it held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    pub directory: String,
+    pub files: usize,
+}
+
+/// Unstage every generated directory (`target/`, `.venv/`, …) the branch
+/// does not track yet. A directory the repository deliberately tracks keeps
+/// its changes. Answers what was left out, largest first.
+pub async fn unstage_new_generated_directories(worktree: &Path) -> Result<Vec<LeftOut>, CommandError> {
+    let mut found: Vec<LeftOut> = Vec::new();
+    for path in staged_paths(worktree, Some("--diff-filter=A")).await? {
+        let Some(directory) = generated_directory(&path) else { continue };
+        match found.iter_mut().find(|entry| entry.directory == directory) {
+            Some(entry) => entry.files += 1,
+            None => found.push(LeftOut { directory, files: 1 }),
         }
     }
-    by_dir.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-    let largest = by_dir.iter().take(5).map(|(dir, count)| format!("{dir} ({count})")).collect::<Vec<_>>().join(", ");
-    let _ = git(worktree, &["reset", "-q"]).await;
-    bail!(
-        "Not committed: this run changed {} files, more than the {limit} one run may commit. Largest directories: {largest}. \
-         Remove generated, cache or data directories from the worktree or add them to .gitignore, then retry; raise \
-         AUTOPILOT_MAX_COMMIT_FILES on the runtime for a genuinely large change.",
-        staged.len()
-    )
+    let mut left_out = Vec::new();
+    for entry in found {
+        let tracked = git(worktree, &["ls-tree", "-r", "--name-only", "HEAD", "--", &entry.directory]).await.unwrap_or_default();
+        if tracked.is_empty() {
+            left_out.push(entry);
+        }
+    }
+    if !left_out.is_empty() {
+        let mut args: Vec<String> = ["reset", "-q", "--"].map(str::to_owned).to_vec();
+        args.extend(left_out.iter().map(|entry| format!(":(literal){}", entry.directory)));
+        git(worktree, &args).await?;
+    }
+    left_out.sort_by_key(|entry| std::cmp::Reverse(entry.files));
+    Ok(left_out)
+}
+
+/// The run-history line for an override: what it let through and what it still left out.
+fn override_note_text(approval_id: &str, files: usize, left_out: &[LeftOut]) -> String {
+    let lead = format!("Committing {files} files: the user approved going over the per-run file limit for this run ({approval_id}).");
+    if left_out.is_empty() {
+        return lead;
+    }
+    let dirs = left_out.iter().map(|entry| format!("{} ({})", entry.directory, entry.files)).collect::<Vec<_>>().join(", ");
+    format!("{lead} Generated directories left out: {dirs}.")
 }
 
 /// The Git directories a harness must be able to write for ordinary git work:
@@ -332,6 +365,8 @@ pub struct CommittedChange {
     pub subject: String,
     pub files: Vec<FileChange>,
     pub parents: Vec<String>,
+    /// For a commit an override let past the file limit, the run-history line saying so.
+    pub override_note: Option<String>,
 }
 
 fn parse_numstat(numstat: &str) -> Vec<FileChange> {
@@ -383,6 +418,14 @@ async fn merge_head(worktree: &Path) -> String {
 /// first and the error names every path plus the two sides. `message` is the
 /// whole commit message: a subject line, optionally a body and trailers.
 pub async fn commit_worktree_changes(worktree: &Path, message: &str) -> anyhow::Result<Option<CommittedChange>> {
+    commit_worktree_changes_with(worktree, message, None).await
+}
+
+/// [`commit_worktree_changes`], past the per-run file limit when the user
+/// approved it (`limit_override`, the approval's id). Generated directories
+/// the branch does not track yet are still left out, and the commit carries
+/// the note that records the override.
+pub async fn commit_worktree_changes_with(worktree: &Path, message: &str, limit_override: Option<&str>) -> anyhow::Result<Option<CommittedChange>> {
     let merging = merge_head(worktree).await;
     let conflicts = unmerged_paths(worktree).await;
     if !conflicts.is_empty() {
@@ -416,8 +459,19 @@ pub async fn commit_worktree_changes(worktree: &Path, message: &str) -> anyhow::
     stage_worktree(worktree).await?;
     // A merge legitimately brings in everything the base gained; only the
     // agent's own commit is bounded.
+    let mut override_note = None;
     if merging.is_empty() {
-        assert_commit_size(worktree, max_commit_files()).await?;
+        let limit = max_commit_files();
+        match limit_override {
+            None => assert_commit_size(worktree, limit).await?,
+            Some(approval_id) => {
+                let left_out = unstage_new_generated_directories(worktree).await?;
+                let files = staged_paths(worktree, None).await?.len();
+                if files > limit || !left_out.is_empty() {
+                    override_note = Some(override_note_text(approval_id, files, &left_out));
+                }
+            }
+        }
     }
     let status = git(worktree, &["diff", "--cached", "--name-only"]).await?;
     if status.is_empty() && merging.is_empty() {
@@ -431,7 +485,7 @@ pub async fn commit_worktree_changes(worktree: &Path, message: &str) -> anyhow::
     let parents = head_parents(worktree).await?;
     let committed_subject = git(worktree, &["log", "-1", "--format=%s"]).await?;
     let files = head_changes(worktree, &parents).await?;
-    Ok(Some(CommittedChange { sha, subject: committed_subject, files, parents }))
+    Ok(Some(CommittedChange { sha, subject: committed_subject, files, parents, override_note }))
 }
 
 /// `text.slice(0, max)` in UTF-16 units, as the TypeScript subjects were cut.
@@ -503,11 +557,14 @@ pub async fn finalize_run(ctx: &AdapterContext, last_text: &str, tool_calls: usi
         }
     });
 
-    let Some(committed) = commit_worktree_changes(&ctx.worktree, &message).await? else {
+    let Some(committed) = commit_worktree_changes_with(&ctx.worktree, &message, ctx.commit_limit_override.as_deref()).await? else {
         let summary = cut(last_text, 400);
         return Ok(AdapterResult { summary: if summary.is_empty() { fallback_summary.to_owned() } else { summary }, reply: None });
     };
 
+    if let Some(note) = &committed.override_note {
+        ctx.progress(note.clone());
+    }
     emit_file_changes(ctx, &committed.files);
     ctx.emit(
         "git.commit",
@@ -708,6 +765,62 @@ mod tests {
         write(dir.path(), autopilot_contracts::prompt_parts::COMMIT_MESSAGE_FILE, "Old change\n");
         clear_commit_message(dir.path()).await;
         assert_eq!(take_commit_message(dir.path()).await, None);
+    }
+
+    /// `count` new files under `dir`, one more than the default limit allows when `count` is 1001.
+    fn many(at: &Path, dir: &str, count: usize) {
+        std::fs::create_dir_all(at.join(dir)).unwrap();
+        for n in 0..count {
+            write(at, &format!("{dir}/f{n}.txt"), "x\n");
+        }
+    }
+
+    #[tokio::test]
+    async fn without_approval_a_change_over_the_limit_is_refused_as_before() {
+        let dir = repo().await;
+        let at = dir.path();
+        many(at, "vendor/merged", DEFAULT_MAX_COMMIT_FILES + 1);
+        let error = commit_worktree_changes(at, "Too big").await.unwrap_err().to_string();
+        let refusal = CommitLimitRefusal::parse(&error).expect("the refusal reads back");
+        assert_eq!((refusal.files, refusal.limit), (DEFAULT_MAX_COMMIT_FILES + 1, DEFAULT_MAX_COMMIT_FILES));
+        assert_eq!(refusal.largest, vec![("vendor/merged/".to_owned(), DEFAULT_MAX_COMMIT_FILES + 1)]);
+        assert_eq!(git(at, &["log", "--format=%s"]).await.unwrap(), "base", "nothing was committed");
+        assert_eq!(git(at, &["diff", "--cached", "--name-only"]).await.unwrap(), "", "the index is reset");
+        assert!(at.join("vendor/merged/f0.txt").exists(), "the work stays in the worktree");
+    }
+
+    #[tokio::test]
+    async fn an_approved_override_commits_past_the_limit_but_leaves_generated_directories_out() {
+        let dir = repo().await;
+        let at = dir.path();
+        many(at, "vendor/merged", DEFAULT_MAX_COMMIT_FILES + 1);
+        many(at, "crates/app/target/debug", 3);
+        many(at, "web/node_modules/pkg", 2);
+        let committed = commit_worktree_changes_with(at, "Merge main", Some("apv_1")).await.unwrap().unwrap();
+        assert_eq!(committed.files.len(), DEFAULT_MAX_COMMIT_FILES + 1);
+        let note = committed.override_note.expect("the override is recorded");
+        assert_eq!(
+            note,
+            format!(
+                "Committing {} files: the user approved going over the per-run file limit for this run (apv_1). Generated directories left out: crates/app/target/ (3).",
+                DEFAULT_MAX_COMMIT_FILES + 1
+            )
+        );
+        let tracked = git(at, &["ls-files"]).await.unwrap();
+        assert!(!tracked.contains("target/") && !tracked.contains("node_modules/"), "generated directories never enter the commit");
+        assert!(at.join("crates/app/target/debug/f0.txt").exists(), "what was left out stays on disk");
+    }
+
+    #[tokio::test]
+    async fn an_override_keeps_a_generated_named_directory_the_branch_already_tracks() {
+        let dir = repo().await;
+        let at = dir.path();
+        many(at, "docs/target", 1);
+        commit(at, "Track docs/target").await;
+        many(at, "docs/target", 2);
+        let committed = commit_worktree_changes_with(at, "More", Some("apv_1")).await.unwrap().unwrap();
+        assert_eq!(committed.files, vec![change("docs/target/f1.txt", 1, 0)]);
+        assert_eq!(committed.override_note, None, "a commit under the limit with nothing left out needs no note");
     }
 
     #[test]
