@@ -375,7 +375,8 @@ pub async fn workstream_threads(db: &PgPool, workstream_id: &str) -> sqlx::Resul
     let rows = sqlx::query(
         "select e.answer_turn_id, r.task_id from agent_exchanges e join agent_threads t on t.id = e.thread_id
           left join runs r on r.id = e.answer_turn_id
-          where t.answerer_kind = 'workstream' and t.answerer_chat_id = $1 and e.answer_turn_id is not null",
+          where t.answerer_kind = 'workstream' and t.answerer_chat_id = $1 and e.answer_turn_id is not null
+            and not exists (select 1 from workstreams w where w.id = t.answerer_chat_id and w.kind = 'investigation')",
     )
     .bind(workstream_id)
     .fetch_all(db)
@@ -421,6 +422,10 @@ pub fn pm_name(project_name: &str) -> String {
 
 pub fn worker_name(title: &str) -> String {
     format!("Worker: {title}")
+}
+
+pub fn investigation_name(title: &str) -> String {
+    format!("Investigation: {title}")
 }
 
 fn conflict(message: String) -> anyhow::Error {
@@ -547,6 +552,50 @@ pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &An
     deliver(hub, &exchange_id).await?;
     let status: String = sqlx::query_scalar("select status from agent_exchanges where id=$1").bind(&exchange_id).fetch_one(db).await?;
     Ok(json!({ "threadId": thread_id, "exchangeId": exchange_id, "status": status, "duplicate": false }))
+}
+
+/// What an investigation engineer is told, ahead of the PM's question. It may
+/// read everything it can reach; it may not change anything.
+pub const INVESTIGATION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: look at anything you need, but never write. You have no branch and no change request, and your working directory is a scratch area.\n\nYou may read: clone the project's repositories (listed below) shallow into your working directory and read them (`git clone --depth 1`, `git fetch`, `git log`, `git show`, `git diff`, `git blame`, `git ls-remote`); read forge state with `gh` (`gh pr view|list`, `gh issue view|list`, `gh run view|list`, `gh api` with GET); gather evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); and use any other read-only tool you have. Ask for access with `autopilot investigate request` when something is out of reach.\n\nYou must not write: no `git push`, no commit to a project repository, no pull request, issue, comment, review or label, no deploy, restart, migration or other change to a running system, no non-GET request, and no write query. If answering needs one of those, say so in your report instead.\n\nDo not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to the project manager: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
+
+/// The brief an investigation run starts from: the standing note, the project's
+/// repositories, the question and its scope.
+pub fn investigation_objective(question: &str, scope: Option<&str>, repositories: &[(String, Option<String>)]) -> String {
+    let mut brief = INVESTIGATION_NOTE.to_string();
+    if !repositories.is_empty() {
+        brief.push_str("\n\n## Repositories");
+        for (name, url) in repositories {
+            brief.push_str(&format!("\n- {name}{}", url.as_deref().map(|url| format!(": {url}")).unwrap_or_default()));
+        }
+    }
+    brief.push_str(&format!("\n\n## Question\n{}", question.trim()));
+    if let Some(scope) = scope.map(str::trim).filter(|scope| !scope.is_empty()) {
+        brief.push_str(&format!("\n\n## Scope\n{scope}"));
+    }
+    brief
+}
+
+/// A PM started an investigation engineer: its first run is the open question,
+/// and the run's final message returns to the PM as the reply and starts its
+/// next turn (`run_ended`). The PM's conversation gets the exchange's line.
+pub async fn open_investigation(hub: &WorkerHub, project_id: &str, asker: &Asker, workstream_id: &str, title: &str, question: &str, run_id: &str, turn_id: Option<&str>) -> anyhow::Result<()> {
+    let db = hub.db();
+    let answerer = Answerer { kind: "workstream", id: workstream_id.to_string(), name: investigation_name(title) };
+    let thread = thread(hub, project_id, asker, &answerer).await?;
+    let thread_id: String = thread.try_get("id")?;
+    let exchange_id = new_id("aex");
+    sqlx::query("insert into agent_exchanges(id,thread_id,request_key,asked_turn_id,question,status,answer_turn_id) values($1,$2,$3,$4,$5,'asked',$6)")
+        .bind(&exchange_id)
+        .bind(&thread_id)
+        .bind(format!("investigation:{workstream_id}"))
+        .bind(turn_id)
+        .bind(question)
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    line(db, asker.surface.as_str(), &asker.chat_id, &thread_id, &exchange_id, project_id).await?;
+    hint(db, asker.surface.as_str(), &asker.chat_id).await?;
+    Ok(())
 }
 
 /// Hand a waiting question to its answerer; a failure is its answer (`deliver`).

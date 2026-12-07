@@ -279,6 +279,10 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     let mut title = payload.title.clone();
     let mut objective = payload.objective.clone();
     let project_task_id = payload.project_task_id.clone().filter(|id| !id.is_empty());
+    let investigation = payload.investigation;
+    if investigation && (project_task_id.is_some() || continuing.is_some()) {
+        return Ok(Err("An investigation answers a question; it is not tied to a ticket or another workstream's branch.".into()));
+    }
 
     let mut linked: Option<Map<String, Value>> = None;
     if let Some(task_id) = &project_task_id {
@@ -372,11 +376,16 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
         (None, Some(ticket)) => applications::ticket_application_repo(db, &text(ticket, "id")).await?,
         _ => None,
     };
-    let repo = match repo_for(db, &project_id, payload.repo_id.as_deref().or(application_repo.as_deref())).await? {
-        Ok(repo) => repo,
-        Err(error) => return Ok(Err(error)),
+    // An investigation reads and reports: it has no repository, so nothing it does can reach one.
+    let repo = if investigation {
+        Map::new()
+    } else {
+        match repo_for(db, &project_id, payload.repo_id.as_deref().or(application_repo.as_deref())).await? {
+            Ok(repo) => repo,
+            Err(error) => return Ok(Err(error)),
+        }
     };
-    let repo_id = text(&repo, "id");
+    let repo_id = Some(text(&repo, "id")).filter(|id| !id.is_empty());
     let workstream_id = new_id("ws");
     let task_id = new_id("task");
     let run_id = new_id("run");
@@ -384,10 +393,14 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
         Some(ticket) => work_link(reach, ticket, &title, &workstream_id).await,
         None => None,
     };
-    let branch = continuing.map(|continuing| continuing.branch.clone()).or_else(|| link.as_ref().map(|(branch, _, _)| branch.clone())).unwrap_or_else(|| {
-        let tail: String = workstream_id.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect();
-        format!("agent/{}-{tail}", slugify(&title))
-    });
+    let branch = if investigation {
+        String::new()
+    } else {
+        continuing.map(|continuing| continuing.branch.clone()).or_else(|| link.as_ref().map(|(branch, _, _)| branch.clone())).unwrap_or_else(|| {
+            let tail: String = workstream_id.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect();
+            format!("agent/{}-{tail}", slugify(&title))
+        })
+    };
     let base_branch = repo.get("default_branch").and_then(Value::as_str).unwrap_or("main").to_string();
 
     let routing = match &policy_route {
@@ -489,8 +502,8 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     };
     sqlx::query(
         "insert into workstreams
-           (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch, external_source, external_id, repo_ready)
-         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,false)",
+           (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch, external_source, external_id, repo_ready, kind, required_runtime_id)
+         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(&workstream_id)
     .bind(&project_id)
@@ -502,6 +515,9 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     .bind(&base_branch)
     .bind(&provider)
     .bind(&external_id)
+    .bind(investigation)
+    .bind(if investigation { "investigation" } else { "work" })
+    .bind(payload.runtime_id.as_deref().filter(|id| !id.is_empty()))
     .execute(&mut *tx)
     .await?;
     if let (Some(ticket), Some(adapter), false) = (&linked, &requested_adapter, requested_is_project_default) {
@@ -565,7 +581,11 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
         routed["policyVersion"] = json!(route.policy_version);
         routed["nodePath"] = json!(route.node_path);
     }
-    let mut events: Vec<(&str, Value)> = vec![("workstream.created", json!({ "projectId": project_id, "title": title, "goal": objective, "branch": branch, "baseBranch": base_branch, "repoId": repo_id }))];
+    let mut created_payload = json!({ "projectId": project_id, "title": title, "goal": objective, "branch": branch, "baseBranch": base_branch });
+    if let Some(repo_id) = &repo_id {
+        created_payload["repoId"] = json!(repo_id);
+    }
+    let mut events: Vec<(&str, Value)> = vec![("workstream.created", created_payload)];
     if let Some(change) = continuing.and_then(|continuing| continuing.change.clone()) {
         events.push(("change.opened", change));
     }
