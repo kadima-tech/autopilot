@@ -61,6 +61,7 @@ async fn a_pm_starts_an_investigation_and_hears_how_it_ended() {
     assert_eq!(workstream.get::<String, _>("title"), "Are there render errors in production since Monday?");
     let objective: String = workstream.get("objective");
     assert!(objective.contains("read-only") && objective.contains("## Question") && objective.contains("## Scope"), "{objective}");
+    assert!(objective.contains("- render: https://example.test/render.git") && objective.contains("git clone --depth 1") && objective.contains("no `git push`"), "it may read the repository but not write: {objective}");
 
     let exchange = sqlx::query(
         "select t.asker_kind, t.answerer_kind, t.answerer_chat_id, t.answerer_name, e.status, e.question

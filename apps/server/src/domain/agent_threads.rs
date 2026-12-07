@@ -551,12 +551,21 @@ pub async fn ask(hub: &WorkerHub, project_id: &str, asker: &Asker, answerer: &An
     Ok(json!({ "threadId": thread_id, "exchangeId": exchange_id, "status": status, "duplicate": false }))
 }
 
-/// What an investigation engineer is told, ahead of the PM's question.
-pub const INVESTIGATION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: you have no repository checkout, no branch and no change request, and you must not change, deploy, commit or push anything, or write to any system. Gather the evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); ask for access with `autopilot investigate request` when something is out of reach. Do not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to the project manager: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
+/// What an investigation engineer is told, ahead of the PM's question. It may
+/// read everything it can reach; it may not change anything.
+pub const INVESTIGATION_NOTE: &str = "Autopilot: the project manager (an agent, not the user) needs evidence it cannot get itself and asks you to investigate. You are read-only: look at anything you need, but never write. You have no branch and no change request, and your working directory is a scratch area.\n\nYou may read: clone the project's repositories (listed below) shallow into your working directory and read them (`git clone --depth 1`, `git fetch`, `git log`, `git show`, `git diff`, `git blame`, `git ls-remote`); read forge state with `gh` (`gh pr view|list`, `gh issue view|list`, `gh run view|list`, `gh api` with GET); gather evidence with `autopilot investigate` (read logs and files, read-only queries, GET requests on approved targets); and use any other read-only tool you have. Ask for access with `autopilot investigate request` when something is out of reach.\n\nYou must not write: no `git push`, no commit to a project repository, no pull request, issue, comment, review or label, no deploy, restart, migration or other change to a running system, no non-GET request, and no write query. If answering needs one of those, say so in your report instead.\n\nDo not guess or substitute other data for what was asked. Your final message is the findings report and is sent back to the project manager: lead with the answer, then the evidence (what you looked at, with the output that supports it), then what you could not check.";
 
-/// The brief an investigation run starts from: the standing note, the question and its scope.
-pub fn investigation_objective(question: &str, scope: Option<&str>) -> String {
-    let mut brief = format!("{INVESTIGATION_NOTE}\n\n## Question\n{}", question.trim());
+/// The brief an investigation run starts from: the standing note, the project's
+/// repositories, the question and its scope.
+pub fn investigation_objective(question: &str, scope: Option<&str>, repositories: &[(String, Option<String>)]) -> String {
+    let mut brief = INVESTIGATION_NOTE.to_string();
+    if !repositories.is_empty() {
+        brief.push_str("\n\n## Repositories");
+        for (name, url) in repositories {
+            brief.push_str(&format!("\n- {name}{}", url.as_deref().map(|url| format!(": {url}")).unwrap_or_default()));
+        }
+    }
+    brief.push_str(&format!("\n\n## Question\n{}", question.trim()));
     if let Some(scope) = scope.map(str::trim).filter(|scope| !scope.is_empty()) {
         brief.push_str(&format!("\n\n## Scope\n{scope}"));
     }

@@ -826,7 +826,8 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             insert_project_worker(&mut payload, &settings(p.db(), &project_id).await?);
             payload.insert("projectId".into(), json!(project_id));
             payload.insert("title".into(), json!(text(action, "title")));
-            payload.insert("objective".into(), json!(agent_threads::investigation_objective(&text(action, "question"), action.get("scope").and_then(Value::as_str))));
+            let repositories: Vec<_> = crate::domain::repo_switch::project_repos(p.db(), &project_id).await?.into_iter().map(|repo| (repo.name, repo.remote_url)).collect();
+            payload.insert("objective".into(), json!(agent_threads::investigation_objective(&text(action, "question"), action.get("scope").and_then(Value::as_str), &repositories)));
             payload.insert("investigation".into(), json!(true));
             ("task.create", Value::Object(payload))
         }
