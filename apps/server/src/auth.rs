@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
+
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
@@ -235,6 +237,21 @@ pub fn authorize(method: &Method, uri: &str, headers: &HeaderMap, config: &AuthC
     AuthDecision::Denied
 }
 
+/// The stable owner identity resolved by operator authentication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActingProfile(pub String);
+
+/// Legacy operator credentials and locally open access belong to the default
+/// profile. Scoped public endpoints retain their own authorization checks.
+pub fn acting_profile(decision: AuthDecision) -> Option<ActingProfile> {
+    match decision {
+        AuthDecision::Denied | AuthDecision::Forbidden => None,
+        AuthDecision::Public | AuthDecision::Bearer | AuthDecision::Session => {
+            Some(ActingProfile(DEFAULT_PROFILE_ID.to_owned()))
+        }
+    }
+}
+
 fn is_https(headers: &HeaderMap) -> bool {
     header_str(headers, "x-forwarded-proto")
         .and_then(|value| value.split(',').next())
@@ -271,7 +288,11 @@ pub fn encode_uri_component(value: &str) -> String {
 /// The answer to a request the operator check refuses, or `None` when it may go on.
 pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Response> {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
-    match authorize(request.method(), &uri, request.headers(), config) {
+    refusal(authorize(request.method(), &uri, request.headers(), config))
+}
+
+fn refusal(decision: AuthDecision) -> Option<Response> {
+    match decision {
         AuthDecision::Denied => {
             let mut response =
                 json_response(StatusCode::UNAUTHORIZED, &json!({ "ok": false, "error": "authentication required" }));
@@ -288,17 +309,34 @@ pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Respon
 }
 
 /// The check every route this server owns runs before its handler.
-pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    match operator_refusal(&request, &state.config.auth) {
-        Some(refusal) => refusal,
-        None => next.run(request).await,
+pub async fn require_operator(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let decision = authorize(
+        request.method(),
+        request.uri().path(),
+        request.headers(),
+        &state.config.auth,
+    );
+    if let Some(response) = refusal(decision) {
+        return response;
     }
+    if let Some(profile) = acting_profile(decision) {
+        request.extensions_mut().insert(profile);
+    }
+    next.run(request).await
 }
 
 async fn session(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let config = &state.config.auth;
-    let authenticated = authorize(&Method::GET, "/api/snapshot", &headers, config) != AuthDecision::Denied;
-    json_response(StatusCode::OK, &json!({ "required": config.api_token.is_some(), "authenticated": authenticated }))
+    let profile = acting_profile(authorize(&Method::GET, "/api/snapshot", &headers, config));
+    let authenticated = profile.is_some();
+    json_response(
+        StatusCode::OK,
+        &json!({ "required": config.api_token.is_some(), "authenticated": authenticated, "profileId": profile.map(|p| p.0) }),
+    )
 }
 
 async fn login(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {

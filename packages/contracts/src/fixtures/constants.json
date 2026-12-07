@@ -781,6 +781,8 @@
       "project.import": "projects"
     }
   },
+  "DEFAULT_PROFILE_ID": "profile_default",
+  "DEFAULT_PROFILE_NAME": "Default",
   "DEFAULT_PROJECT_WORKFLOW": {
     "version": 1,
     "name": "Default",
@@ -1206,6 +1208,9 @@
       "message": 16000
     },
     "discovery.decided": {
+      "message": 8000
+    },
+    "review.automated": {
       "message": 8000
     },
     "workstream.created": {

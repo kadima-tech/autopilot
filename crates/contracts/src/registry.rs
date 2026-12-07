@@ -209,6 +209,8 @@ macro_rules! constants {
 use crate::*;
 
 constants! {
+    "DEFAULT_PROFILE_ID" => profiles::DEFAULT_PROFILE_ID,
+    "DEFAULT_PROFILE_NAME" => profiles::DEFAULT_PROFILE_NAME,
     "AGENT_REPLY_EVENT" => agent_threads::AGENT_REPLY_EVENT,
     "AGENT_THREAD_EVENT" => agent_threads::AGENT_THREAD_EVENT,
     "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,

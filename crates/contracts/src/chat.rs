@@ -981,7 +981,7 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "investigate.watch.started" => crate::investigate::investigation_watch_label(&s(get("stream")), &s(get("computer"))),
         "investigate.watch.stopped" => crate::investigate::investigation_watch_stopped_label(&s(get("stream")), &s(get("reason"))),
         // Discovery's own account of itself: one text, shared with the ticket.
-        "discovery.recorded" | "discovery.decided" => {
+        "discovery.recorded" | "discovery.decided" | "review.automated" => {
             let message = s(get("message"));
             if message.is_empty() { row.kind.clone() } else { message }
         }
