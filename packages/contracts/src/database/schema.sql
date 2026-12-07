@@ -667,6 +667,9 @@ create table if not exists workstreams (
   -- 'work' ends in a change request; 'investigation' only reads and reports
   -- its findings to the PM that started it (no branch, checkout or change request).
   kind         text not null default 'work',
+  -- When set, this workstream's runs go only to that computer (an investigation
+  -- that needs a tool or login only that computer has).
+  required_runtime_id text,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );

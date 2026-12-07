@@ -61,7 +61,7 @@ use crate::stream::publish;
 
 /// Queued workstream runs with what a claim reads; `dispatch.rs` selects from the same rows.
 const CLAIM_CANDIDATES: &str = "select r.*, w.branch as ws_branch, w.base_branch as ws_base, w.id as ws_id,
-        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused,
+        w.repo_id as ws_repo_id, w.repo_ready, w.workspace_mode, w.unpushed_runtime_id, w.unpushed_refused, w.required_runtime_id,
         w.project_task_id as ws_project_task_id, t.title as task_title,
         t.objective as task_objective, t.risk as task_risk, t.routing as task_routing
    from runs r
@@ -183,6 +183,12 @@ async fn claim_candidate(hub: &WorkerHub, context: &RunContext, options: &ClaimO
         if let (Some(holder), Some(refused)) = (&holder, id(run, "unpushed_refused")) {
             let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(holder).fetch_optional(db).await?;
             note_waiting(db, run, Some(&unpushed_refused_wait_reason(&name.flatten().unwrap_or_else(|| holder.clone()), &refused))).await?;
+            return Ok(None);
+        }
+        // A run limited to one computer (it needs a login or tool only that computer has) waits for it.
+        if let Some(required) = id(run, "required_runtime_id").filter(|required| required != options.runtime_id) {
+            let name: Option<Option<String>> = sqlx::query_scalar("select name from runtimes where id = $1").bind(&required).fetch_optional(db).await?;
+            note_waiting(db, run, Some(&format!("Waiting for {}: this workstream needs something only that computer has", name.flatten().unwrap_or(required)))).await?;
             return Ok(None);
         }
         let profile_id = id(run, "profile_id");

@@ -124,6 +124,9 @@ pub struct TaskCreate {
     /// question, so it takes no planning task.
     #[contract(default)]
     pub investigation: bool,
+    /// Limit the workstream's runs to this computer.
+    #[contract(id)]
+    pub runtime_id: Option<String>,
 }
 
 #[contract]

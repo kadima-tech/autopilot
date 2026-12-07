@@ -458,6 +458,22 @@ pub async fn propose(p: &Planning<'_>, t: &Turn, c: &Conversation, request_key: 
             None => js::truncate(js::trim(&text(&action, "question")), 80),
         };
         action.insert("title".into(), json!(title));
+        // A named computer becomes the one id the runs are limited to; the card names it.
+        action.remove("runtimeId");
+        if let Some(computer) = action.get("computer").and_then(Value::as_str).map(str::trim).filter(|computer| !computer.is_empty()).map(str::to_string) {
+            let found: Vec<(String, String)> = sqlx::query_as("select id, name from runtimes where id = $1 or lower(name) = lower($1) order by (id = $1) desc")
+                .bind(&computer)
+                .fetch_all(db)
+                .await?;
+            let Some((id, name)) = found.into_iter().next() else {
+                let known: Vec<String> = sqlx::query_scalar("select name from runtimes order by name").fetch_all(db).await?;
+                return Err(thrown(format!("No computer is called \"{computer}\". Choose one of: {}.", known.join(", "))));
+            };
+            action.insert("computer".into(), json!(name));
+            action.insert("runtimeId".into(), json!(id));
+        } else {
+            action.remove("computer");
+        }
     }
     if kind == "save_application" {
         resolve_application_proposal(db, &t.project_id, &mut action).await?;
@@ -829,6 +845,9 @@ async fn command_for(p: &Planning<'_>, id: &str, a: &Map<String, Value>, action:
             let repositories: Vec<_> = crate::domain::repo_switch::project_repos(p.db(), &project_id).await?.into_iter().map(|repo| (repo.name, repo.remote_url)).collect();
             payload.insert("objective".into(), json!(agent_threads::investigation_objective(&text(action, "question"), action.get("scope").and_then(Value::as_str), &repositories)));
             payload.insert("investigation".into(), json!(true));
+            if let Some(runtime_id) = action.get("runtimeId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+                payload.insert("runtimeId".into(), json!(runtime_id));
+            }
             ("task.create", Value::Object(payload))
         }
         "decide_discovery" => (

@@ -502,8 +502,8 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     };
     sqlx::query(
         "insert into workstreams
-           (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch, external_source, external_id, repo_ready, kind)
-         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,$11,$12)",
+           (id, project_id, project_task_id, repo_id, title, objective, status, branch, base_branch, external_source, external_id, repo_ready, kind, required_runtime_id)
+         values ($1,$2,$3,$4,$5,$6,'queued',$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(&workstream_id)
     .bind(&project_id)
@@ -517,6 +517,7 @@ pub async fn create_task_continuing(reach: &Reach<'_>, payload: &TaskCreate, act
     .bind(&external_id)
     .bind(investigation)
     .bind(if investigation { "investigation" } else { "work" })
+    .bind(payload.runtime_id.as_deref().filter(|id| !id.is_empty()))
     .execute(&mut *tx)
     .await?;
     if let (Some(ticket), Some(adapter), false) = (&linked, &requested_adapter, requested_is_project_default) {

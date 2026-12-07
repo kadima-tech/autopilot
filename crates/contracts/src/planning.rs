@@ -324,6 +324,13 @@ pub struct StartInvestigationAction {
     /// A short name for the workstream; derived from the question when omitted.
     #[contract(trim, min = 1, max = 300)]
     pub title: Option<String>,
+    /// The computer (name or id) to run on, when the evidence needs a tool or
+    /// login only that computer has (a cloud CLI, say). Default: any computer.
+    #[contract(trim, min = 1, max = 200)]
+    pub computer: Option<String>,
+    /// Filled by the control plane from `computer`.
+    #[contract(id)]
+    pub runtime_id: Option<String>,
 }
 
 /// Resolve an open discovery: split the ticket (as suggested or adjusted) or

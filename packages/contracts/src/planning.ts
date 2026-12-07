@@ -190,6 +190,13 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
     scope: z.string().trim().min(1).max(10000).optional(),
     /** A short name for the workstream; derived from the question when omitted. */
     title: z.string().trim().min(1).max(300).optional(),
+    /**
+     * The computer (name or id) to run on, when the evidence needs a tool or
+     * login only that computer has (a cloud CLI, say). Default: any computer.
+     */
+    computer: z.string().trim().min(1).max(200).optional(),
+    /** Filled by the control plane from `computer`. */
+    runtimeId: z.string().min(1).max(120).optional(),
   }),
   /**
    * Resolve an open discovery on one of the project's tickets: split it into

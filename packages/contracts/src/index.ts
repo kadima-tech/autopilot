@@ -1229,6 +1229,8 @@ export const CommandPayloads = {
      * question, so it takes no planning task.
      */
     investigation: z.boolean().default(false),
+    /** Limit the workstream's runs to this computer. */
+    runtimeId: Id.optional(),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),
