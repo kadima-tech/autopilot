@@ -22,7 +22,7 @@ check that the running API answers exactly as documented.
 
 On a laptop the API binds to `127.0.0.1` and asks for nothing. It requires a
 token only when `AUTOPILOT_API_TOKEN` is set, and refuses to bind to any other
-address without one (`assertSafeBind` in `apps/api/src/domain/auth.ts`).
+address without one (`assert_safe_bind` in `apps/server/src/auth.rs`).
 
 | Caller | Credential | Where it is checked |
 | --- | --- | --- |
@@ -32,9 +32,8 @@ address without one (`assertSafeBind` in `apps/api/src/domain/auth.ts`).
 | A worker | In its `hello`: the enrollment secret (`AUTOPILOT_WORKER_TOKEN`) when auth is on, else the runtime token it was given | The `/api/worker` WebSocket |
 | A forge webhook | A signature over the body | `POST /api/hooks/ci` |
 
-Which routes skip the operator token is one function, `isPublicRoute`, written
-once in TypeScript (`apps/api/src/domain/auth.ts`) and once in Rust
-(`apps/server/src/auth.rs`). The API reference reads it, so the credential it
+Which routes skip the operator token is one function, `is_public_route` in
+`apps/server/src/auth.rs`. The API reference reads it, so the credential it
 shows for each route is always the code's answer. A refused request is
 `401 {"ok":false,"error":"authentication required"}`.
 
@@ -78,6 +77,7 @@ message is a hint that tells the client which view to re-read:
 | `projects` | — |  |
 | `runtime` | — |  |
 | `workspace` | — |  |
+| `canvas` | `projectId` |  |
 | `ready` | — |  |
 <!-- /generated:stream-messages -->
 
@@ -104,10 +104,8 @@ curl -s -X POST http://127.0.0.1:3001/api/commands \
 - A command that changes what clients show also publishes the matching hint
   on the stream; you do not need to poll.
 
-The Rust server owns `POST /api/commands`. The types it has ported run there
-and every other type is forwarded to the TypeScript API unchanged; both share
-`command_log`, so a key recorded by one replays on the other. Each command's
-reference entry says which side serves it.
+The Rust server runs every command type; idempotency keys are kept in
+`command_log`.
 
 ## Contracts
 
@@ -127,9 +125,9 @@ type; the native app does.
 
 ## Adding or changing a route
 
-New routes go in the Rust server (`apps/server`). How to port a handler and
-hold it to the TypeScript one with the parity test is in
-[The Rust control plane](../server.md#moving-a-route). For the docs:
+Routes live in the Rust server (`apps/server`). How the parity recordings
+hold a route's answers, and how to re-record them after a deliberate change,
+is in [The Rust control plane](../server.md#changing-a-route). For the docs:
 
 1. Document the route in its area's file in `docs/api` (`docs/api/projects.yaml`
    for a project route): a summary, its parameters, its request body (a `$ref`

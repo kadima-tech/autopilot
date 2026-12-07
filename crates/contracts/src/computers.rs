@@ -74,6 +74,15 @@ pub fn process_platform(os: &str) -> String {
     platform_aliases().get(value).cloned().unwrap_or_else(|| value.to_owned())
 }
 
+/// `process.arch` for this build: Node's name for `std::env::consts::ARCH`.
+pub fn process_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
 /// What Settings calls each `process.platform` a computer reports.
 pub fn os_labels() -> &'static BTreeMap<String, String> {
     crate::constant_table!("OS_LABELS", BTreeMap<String, String>)

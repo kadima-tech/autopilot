@@ -1,0 +1,3333 @@
+[
+  {
+    "step": "leased on its repository",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.pr",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "pr.open",
+              "url": "<server>/api/agent/tools/open-change",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "",
+        "profile": null,
+        "resumeSessionId": null,
+        "runId": "run_full",
+        "task": {
+          "attachments": [],
+          "objective": "Write the full file\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Make it full"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": "<server>/api/agent/tools/open-change",
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "feature/full",
+          "branch": "feature/full",
+          "forge": {
+            "access": null,
+            "refreshUrl": "/api/agent/tools/forge-access",
+            "url": "https://gitlab.example.test/acme/app.git"
+          },
+          "path": "<data>/worktrees/ws_full/home",
+          "repoPath": "<data>/repos/repo_full.git"
+        },
+        "workstreamId": "ws_full"
+      }
+    ],
+    "rows": {
+      "checkpoints": [
+        {
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "head_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "resume_session_id": null,
+          "safe_point": "",
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "mode": "mirror"
+          },
+          "type": "workstream.workspace.chosen"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "feature/full",
+            "epoch": 1.0,
+            "runId": "run_full",
+            "runtimeId": "rt_parity",
+            "worktree": "<data>/worktrees/ws_full/home"
+          },
+          "type": "run.leased"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "runtime_id": "rt_parity",
+          "shared": true,
+          "status": "active"
+        }
+      ],
+      "runs": [
+        {
+          "attempt": 1.0,
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "billing_label": "Harness sign-in",
+          "billing_mode": "credits",
+          "billing_source": "default",
+          "branch": "feature/full",
+          "error": null,
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null,
+          "waiting": null,
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        }
+      ],
+      "sessions": [],
+      "snapshots": [
+        {
+          "context_snapshot": {
+            "attachments": [],
+            "capturedAt": "<generated>",
+            "credentials": {
+              "access": [],
+              "billing": {
+                "label": "Harness sign-in",
+                "mode": "credits",
+                "source": "default"
+              },
+              "broker": null,
+              "harness": null
+            },
+            "design": null,
+            "harness": {
+              "adapter": "scripted",
+              "conflictFix": false,
+              "model": null,
+              "profileId": null,
+              "profileName": null,
+              "resumeSession": false,
+              "runtimeId": "rt_parity",
+              "runtimeName": "Parity worker"
+            },
+            "projectInstructions": {
+              "entries": [],
+              "missing": [
+                "Run the application",
+                "Run the tests",
+                "Take a screenshot"
+              ],
+              "recordOffered": true
+            },
+            "prompt": {
+              "objective": "Write the full file\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+              "parts": [
+                "rules.worktree",
+                "design.handoff",
+                "tool.pr",
+                "tool.image",
+                "ui.a2ui"
+              ],
+              "pluginInstructions": [],
+              "pluginTools": [],
+              "risk": "low",
+              "title": "Make it full"
+            },
+            "repository": {
+              "baseBranch": "main",
+              "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+              "branch": "feature/full",
+              "forgeCredential": false,
+              "id": "repo_full",
+              "mode": "shared",
+              "name": "full",
+              "openChangeRequest": true,
+              "provider": "gitlab",
+              "providerLabel": "GitLab",
+              "push": false,
+              "pushBranch": "feature/full",
+              "read": true,
+              "remote": "https://gitlab.example.test/acme/app.git"
+            },
+            "tools": {
+              "approvals": {
+                "autoApprove": false,
+                "rules": [
+                  {
+                    "rule": "bash:ls",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pwd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:head",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tail",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:wc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:which",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:echo",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:true",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:stat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git status",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git log",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git blame",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-parse",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-files",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm i",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm ci",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsx --test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fmt",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go vet",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:python -m pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:ruff check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:autopilot",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:sleep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:gh",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-remote",
+                    "source": "default"
+                  }
+                ]
+              },
+              "granted": [
+                {
+                  "id": "discovery.record",
+                  "name": "Record discovery",
+                  "permission": "ticket:discover",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "image.add",
+                  "name": "Publish image",
+                  "permission": "run:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "investigate",
+                  "name": "Investigate a computer or an app on it",
+                  "permission": "computer:investigate",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "memory.propose",
+                  "name": "Propose project learning",
+                  "permission": "memory:propose",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "playbook.record",
+                  "name": "Record a playbook entry",
+                  "permission": "project:playbook",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "pr.open",
+                  "name": "Open pull request",
+                  "permission": "change_request:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "workstream.status",
+                  "name": "Read this work's state",
+                  "permission": "workstream:read",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                }
+              ],
+              "withheld": [
+                {
+                  "id": "autopilot.linear.comment",
+                  "name": "Comment on a Linear issue",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "autopilot.linear.read",
+                  "name": "Read Linear",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "desktop",
+                  "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "repo.switch",
+                  "name": "Switch repository",
+                  "reason": "This run has no endpoint for this tool."
+                }
+              ]
+            }
+          },
+          "task_snapshot": null
+        }
+      ],
+      "workstream": [
+        {
+          "head_sha": null,
+          "pr_number": null,
+          "pr_provider": null,
+          "pr_url": null,
+          "status": "running",
+          "workspace_mode": "mirror"
+        }
+      ],
+      "worktrees": [
+        {
+          "base_ref": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "path": "<data>/worktrees/ws_full/home",
+          "status": "active"
+        }
+      ]
+    }
+  },
+  {
+    "step": "completed, fast-forwarded, its merge request opened, and the queued message leased",
+    "received": [
+      {
+        "adapter": "scripted",
+        "billing": {
+          "accountId": null,
+          "label": "Harness sign-in",
+          "mode": "credits",
+          "source": "default"
+        },
+        "chat": {
+          "activity": "full",
+          "promptParts": [
+            "rules.worktree",
+            "design.handoff",
+            "tool.pr",
+            "tool.image",
+            "ui.a2ui"
+          ],
+          "session": "harness-resume",
+          "surface": "workstream",
+          "toolGrants": [
+            {
+              "id": "discovery.record",
+              "url": "<server>/api/agent/tools/discovery",
+              "version": 1.0
+            },
+            {
+              "id": "image.add",
+              "url": "<server>/api/agent/tools/attach-image",
+              "version": 1.0
+            },
+            {
+              "id": "investigate",
+              "url": "<server>/api/agent/tools/investigate",
+              "version": 1.0
+            },
+            {
+              "id": "memory.propose",
+              "url": "<server>/api/agent/tools/memory-candidate",
+              "version": 1.0
+            },
+            {
+              "id": "playbook.record",
+              "url": "<server>/api/agent/tools/playbook",
+              "version": 1.0
+            },
+            {
+              "id": "pr.open",
+              "url": "<server>/api/agent/tools/open-change",
+              "version": 1.0
+            },
+            {
+              "id": "workstream.status",
+              "url": "<server>/api/agent/tools/status",
+              "version": 1.0
+            }
+          ],
+          "workspace": "git-worktree"
+        },
+        "conflictFix": false,
+        "credential": null,
+        "epoch": 1.0,
+        "leaseId": "<generated>",
+        "model": "scripted/deterministic",
+        "profile": null,
+        "resumeSessionId": "harness-session-1",
+        "runId": "<generated>",
+        "task": {
+          "attachments": [],
+          "objective": "Also mention it in the README\n\n## Where this work stands (recorded by the platform)\n- The previous run completed.\n- State: Queued.\n- Pull request: https://gitlab.example.test/acme/app/-/merge_requests/12 (open).\n- CI: not read yet.\nDescribe the state as this says it is: do not report work as pushed or a pull request as open unless it says so.\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+          "risk": "low",
+          "title": "Also mention it in the README"
+        },
+        "tools": {
+          "approvalUrl": "<server>/api/agent/tools/approval",
+          "imageUrl": "<server>/api/agent/tools/attach-image",
+          "memoryUrl": "<server>/api/agent/tools/memory-candidate",
+          "openChangeUrl": "<server>/api/agent/tools/open-change",
+          "token": "<generated>"
+        },
+        "type": "lease",
+        "workspace": {
+          "baseBranch": "main",
+          "baseRef": "feature/full",
+          "branch": "feature/full",
+          "forge": {
+            "access": null,
+            "refreshUrl": "/api/agent/tools/forge-access",
+            "url": "https://gitlab.example.test/acme/app.git"
+          },
+          "path": "<data>/worktrees/ws_full/home",
+          "repoPath": "<data>/repos/repo_full.git"
+        },
+        "workstreamId": "ws_full"
+      }
+    ],
+    "rows": {
+      "checkpoints": [
+        {
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "head_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "resume_session_id": "harness-session-1",
+          "safe_point": "",
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        },
+        {
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "head_sha": "2b0065a04d88081e7108119d8e32268751a4d5b6",
+          "resume_session_id": "harness-session-1",
+          "safe_point": "",
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "mode": "mirror"
+          },
+          "type": "workstream.workspace.chosen"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "feature/full",
+            "epoch": 1.0,
+            "runId": "run_full",
+            "runtimeId": "rt_parity",
+            "worktree": "<data>/worktrees/ws_full/home"
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "adapter": "scripted",
+            "baseRef": "",
+            "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+            "model": "",
+            "runId": "run_full"
+          },
+          "type": "run.started"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "resumable": true,
+            "resumed": false,
+            "runId": "run_full",
+            "sessionId": "harness-session-1"
+          },
+          "type": "session.started"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "writing the file",
+            "runId": "run_full"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "text": "Also mention it in the README"
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "branchDiffstat": {
+              "additions": 1.0,
+              "deletions": 0.0,
+              "files": 1.0
+            },
+            "diffstat": {
+              "additions": 1.0,
+              "deletions": 0.0,
+              "files": 1.0
+            },
+            "images": [],
+            "runId": "run_full",
+            "summary": "Wrote it",
+            "visualEvidence": {
+              "captureNote": "",
+              "images": 0.0,
+              "status": "not_visual",
+              "text": "Not a visual change, so no screenshot was expected.",
+              "visual": false,
+              "visualPaths": []
+            }
+          },
+          "type": "run.completed"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "base": "main",
+            "head": "feature/full",
+            "number": 12.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/12"
+          },
+          "type": "change.opened"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "attachments": [],
+            "objective": "Also mention it in the README",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "Also mention it in the README"
+          },
+          "type": "task.created"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "type": "routing.decided"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "type": "run.queued"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "feature/full",
+            "epoch": 1.0,
+            "runId": "<generated>",
+            "runtimeId": "rt_parity",
+            "worktree": "<data>/worktrees/ws_full/home"
+          },
+          "type": "run.leased"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "runtime_id": "rt_parity",
+          "shared": true,
+          "status": "completed"
+        },
+        {
+          "epoch": 1.0,
+          "runtime_id": "rt_parity",
+          "shared": true,
+          "status": "active"
+        }
+      ],
+      "merge requests": [
+        {
+          "body": {
+            "description": "\n\n**Run:** Wrote it\n**Diff:** 1 files, +1 −0\n**Branch:** `feature/full`\n\n_Opened by Autopilot._",
+            "remove_source_branch": false,
+            "source_branch": "feature/full",
+            "target_branch": "main",
+            "title": "Full run"
+          },
+          "method": "POST",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/12/diffs?per_page=100&page=1"
+        }
+      ],
+      "runs": [
+        {
+          "attempt": 1.0,
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "billing_label": "Harness sign-in",
+          "billing_mode": "credits",
+          "billing_source": "default",
+          "branch": "feature/full",
+          "error": null,
+          "runtime_id": "rt_parity",
+          "status": "completed",
+          "summary": "Wrote it",
+          "waiting": null,
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        },
+        {
+          "attempt": 1.0,
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "billing_label": "Harness sign-in",
+          "billing_mode": "credits",
+          "billing_source": "default",
+          "branch": "feature/full",
+          "error": null,
+          "runtime_id": "rt_parity",
+          "status": "leased",
+          "summary": null,
+          "waiting": null,
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        }
+      ],
+      "sessions": [
+        {
+          "harness_session_id": "harness-session-1",
+          "resumable": true
+        }
+      ],
+      "snapshots": [
+        {
+          "context_snapshot": {
+            "attachments": [],
+            "capturedAt": "<generated>",
+            "credentials": {
+              "access": [],
+              "billing": {
+                "label": "Harness sign-in",
+                "mode": "credits",
+                "source": "default"
+              },
+              "broker": null,
+              "harness": null
+            },
+            "design": null,
+            "harness": {
+              "adapter": "scripted",
+              "conflictFix": false,
+              "model": null,
+              "profileId": null,
+              "profileName": null,
+              "resumeSession": false,
+              "runtimeId": "rt_parity",
+              "runtimeName": "Parity worker"
+            },
+            "projectInstructions": {
+              "entries": [],
+              "missing": [
+                "Run the application",
+                "Run the tests",
+                "Take a screenshot"
+              ],
+              "recordOffered": true
+            },
+            "prompt": {
+              "objective": "Write the full file\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+              "parts": [
+                "rules.worktree",
+                "design.handoff",
+                "tool.pr",
+                "tool.image",
+                "ui.a2ui"
+              ],
+              "pluginInstructions": [],
+              "pluginTools": [],
+              "risk": "low",
+              "title": "Make it full"
+            },
+            "repository": {
+              "baseBranch": "main",
+              "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+              "branch": "feature/full",
+              "forgeCredential": false,
+              "id": "repo_full",
+              "mode": "shared",
+              "name": "full",
+              "openChangeRequest": true,
+              "provider": "gitlab",
+              "providerLabel": "GitLab",
+              "push": false,
+              "pushBranch": "feature/full",
+              "read": true,
+              "remote": "https://gitlab.example.test/acme/app.git"
+            },
+            "tools": {
+              "approvals": {
+                "autoApprove": false,
+                "rules": [
+                  {
+                    "rule": "bash:ls",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pwd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:head",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tail",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:wc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:which",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:echo",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:true",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:stat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git status",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git log",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git blame",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-parse",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-files",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm i",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm ci",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsx --test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fmt",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go vet",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:python -m pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:ruff check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:autopilot",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:sleep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:gh",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-remote",
+                    "source": "default"
+                  }
+                ]
+              },
+              "granted": [
+                {
+                  "id": "discovery.record",
+                  "name": "Record discovery",
+                  "permission": "ticket:discover",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "image.add",
+                  "name": "Publish image",
+                  "permission": "run:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "investigate",
+                  "name": "Investigate a computer or an app on it",
+                  "permission": "computer:investigate",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "memory.propose",
+                  "name": "Propose project learning",
+                  "permission": "memory:propose",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "playbook.record",
+                  "name": "Record a playbook entry",
+                  "permission": "project:playbook",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "pr.open",
+                  "name": "Open pull request",
+                  "permission": "change_request:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "workstream.status",
+                  "name": "Read this work's state",
+                  "permission": "workstream:read",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                }
+              ],
+              "withheld": [
+                {
+                  "id": "autopilot.linear.comment",
+                  "name": "Comment on a Linear issue",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "autopilot.linear.read",
+                  "name": "Read Linear",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "desktop",
+                  "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "repo.switch",
+                  "name": "Switch repository",
+                  "reason": "This run has no endpoint for this tool."
+                }
+              ]
+            }
+          },
+          "task_snapshot": null
+        },
+        {
+          "context_snapshot": {
+            "attachments": [],
+            "capturedAt": "<generated>",
+            "credentials": {
+              "access": [],
+              "billing": {
+                "label": "Harness sign-in",
+                "mode": "credits",
+                "source": "default"
+              },
+              "broker": null,
+              "harness": null
+            },
+            "design": null,
+            "harness": {
+              "adapter": "scripted",
+              "conflictFix": false,
+              "model": "scripted/deterministic",
+              "profileId": null,
+              "profileName": null,
+              "resumeSession": true,
+              "runtimeId": "rt_parity",
+              "runtimeName": "Parity worker"
+            },
+            "projectInstructions": {
+              "entries": [],
+              "missing": [
+                "Run the application",
+                "Run the tests",
+                "Take a screenshot"
+              ],
+              "recordOffered": true
+            },
+            "prompt": {
+              "objective": "Also mention it in the README\n\n## Where this work stands (recorded by the platform)\n- The previous run completed.\n- State: Queued.\n- Pull request: https://gitlab.example.test/acme/app/-/merge_requests/12 (open).\n- CI: not read yet.\nDescribe the state as this says it is: do not report work as pushed or a pull request as open unless it says so.\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+              "parts": [
+                "rules.worktree",
+                "design.handoff",
+                "tool.pr",
+                "tool.image",
+                "ui.a2ui"
+              ],
+              "pluginInstructions": [],
+              "pluginTools": [],
+              "risk": "low",
+              "title": "Also mention it in the README"
+            },
+            "repository": {
+              "baseBranch": "main",
+              "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+              "branch": "feature/full",
+              "forgeCredential": false,
+              "id": "repo_full",
+              "mode": "shared",
+              "name": "full",
+              "openChangeRequest": true,
+              "provider": "gitlab",
+              "providerLabel": "GitLab",
+              "push": false,
+              "pushBranch": "feature/full",
+              "read": true,
+              "remote": "https://gitlab.example.test/acme/app.git"
+            },
+            "tools": {
+              "approvals": {
+                "autoApprove": false,
+                "rules": [
+                  {
+                    "rule": "bash:ls",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pwd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:head",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tail",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:wc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:which",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:echo",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:true",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:stat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git status",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git log",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git blame",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-parse",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-files",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm i",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm ci",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsx --test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fmt",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go vet",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:python -m pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:ruff check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:autopilot",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:sleep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:gh",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-remote",
+                    "source": "default"
+                  }
+                ]
+              },
+              "granted": [
+                {
+                  "id": "discovery.record",
+                  "name": "Record discovery",
+                  "permission": "ticket:discover",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "image.add",
+                  "name": "Publish image",
+                  "permission": "run:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "investigate",
+                  "name": "Investigate a computer or an app on it",
+                  "permission": "computer:investigate",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "memory.propose",
+                  "name": "Propose project learning",
+                  "permission": "memory:propose",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "playbook.record",
+                  "name": "Record a playbook entry",
+                  "permission": "project:playbook",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "pr.open",
+                  "name": "Open pull request",
+                  "permission": "change_request:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "workstream.status",
+                  "name": "Read this work's state",
+                  "permission": "workstream:read",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                }
+              ],
+              "withheld": [
+                {
+                  "id": "autopilot.linear.comment",
+                  "name": "Comment on a Linear issue",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "autopilot.linear.read",
+                  "name": "Read Linear",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "desktop",
+                  "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "repo.switch",
+                  "name": "Switch repository",
+                  "reason": "This run has no endpoint for this tool."
+                }
+              ]
+            }
+          },
+          "task_snapshot": null
+        }
+      ],
+      "workstream": [
+        {
+          "head_sha": null,
+          "pr_number": 12.0,
+          "pr_provider": "gitlab",
+          "pr_url": "https://gitlab.example.test/acme/app/-/merge_requests/12",
+          "status": "running",
+          "workspace_mode": "mirror"
+        }
+      ],
+      "worktrees": [
+        {
+          "base_ref": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "path": "<data>/worktrees/ws_full/home",
+          "status": "active"
+        },
+        {
+          "base_ref": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "path": "<data>/worktrees/ws_full/home",
+          "status": "active"
+        }
+      ]
+    }
+  },
+  {
+    "step": "the next run pauses on a usage limit",
+    "received": [],
+    "rows": {
+      "checkpoints": [
+        {
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "head_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "resume_session_id": "harness-session-1",
+          "safe_point": "",
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        },
+        {
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "head_sha": "2b0065a04d88081e7108119d8e32268751a4d5b6",
+          "resume_session_id": "harness-session-1",
+          "safe_point": "",
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "system",
+          "payload": {
+            "mode": "mirror"
+          },
+          "type": "workstream.workspace.chosen"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "feature/full",
+            "epoch": 1.0,
+            "runId": "run_full",
+            "runtimeId": "rt_parity",
+            "worktree": "<data>/worktrees/ws_full/home"
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "adapter": "scripted",
+            "baseRef": "",
+            "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+            "model": "",
+            "runId": "run_full"
+          },
+          "type": "run.started"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "resumable": true,
+            "resumed": false,
+            "runId": "run_full",
+            "sessionId": "harness-session-1"
+          },
+          "type": "session.started"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "writing the file",
+            "runId": "run_full"
+          },
+          "type": "run.progress"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "text": "Also mention it in the README"
+          },
+          "type": "user.message"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "branchDiffstat": {
+              "additions": 1.0,
+              "deletions": 0.0,
+              "files": 1.0
+            },
+            "diffstat": {
+              "additions": 1.0,
+              "deletions": 0.0,
+              "files": 1.0
+            },
+            "images": [],
+            "runId": "run_full",
+            "summary": "Wrote it",
+            "visualEvidence": {
+              "captureNote": "",
+              "images": 0.0,
+              "status": "not_visual",
+              "text": "Not a visual change, so no screenshot was expected.",
+              "visual": false,
+              "visualPaths": []
+            }
+          },
+          "type": "run.completed"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "base": "main",
+            "head": "feature/full",
+            "number": 12.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/12"
+          },
+          "type": "change.opened"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "attachments": [],
+            "objective": "Also mention it in the README",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "Also mention it in the README"
+          },
+          "type": "task.created"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "type": "routing.decided"
+        },
+        {
+          "actor_id": "user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "type": "run.queued"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "branch": "feature/full",
+            "epoch": 1.0,
+            "runId": "<generated>",
+            "runtimeId": "rt_parity",
+            "worktree": "<data>/worktrees/ws_full/home"
+          },
+          "type": "run.leased"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "autoContinue": true,
+            "continues": 0.0,
+            "limit": "usage limit",
+            "maxContinues": 3.0,
+            "reason": "Paused on the usage limit (its reset time is not known). Continues automatically at <minute> UTC (continue 1 of 3).",
+            "resetsAt": null,
+            "resumeAt": "<generated>",
+            "runId": "<generated>"
+          },
+          "type": "run.paused"
+        }
+      ],
+      "leases": [
+        {
+          "epoch": 1.0,
+          "runtime_id": "rt_parity",
+          "shared": true,
+          "status": "completed"
+        },
+        {
+          "epoch": 1.0,
+          "runtime_id": "rt_parity",
+          "shared": true,
+          "status": "completed"
+        }
+      ],
+      "runs": [
+        {
+          "attempt": 1.0,
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "billing_label": "Harness sign-in",
+          "billing_mode": "credits",
+          "billing_source": "default",
+          "branch": "feature/full",
+          "error": null,
+          "runtime_id": "rt_parity",
+          "status": "completed",
+          "summary": "Wrote it",
+          "waiting": null,
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        },
+        {
+          "attempt": 1.0,
+          "base_sha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "billing_label": "Harness sign-in",
+          "billing_mode": "credits",
+          "billing_source": "default",
+          "branch": "feature/full",
+          "error": "You've hit your usage limit. Try again later.",
+          "runtime_id": "rt_parity",
+          "status": "paused",
+          "summary": "",
+          "waiting": null,
+          "worktree_path": "<data>/worktrees/ws_full/home"
+        }
+      ],
+      "sessions": [
+        {
+          "harness_session_id": "harness-session-1",
+          "resumable": true
+        }
+      ],
+      "snapshots": [
+        {
+          "context_snapshot": {
+            "attachments": [],
+            "capturedAt": "<generated>",
+            "credentials": {
+              "access": [],
+              "billing": {
+                "label": "Harness sign-in",
+                "mode": "credits",
+                "source": "default"
+              },
+              "broker": null,
+              "harness": null
+            },
+            "design": null,
+            "harness": {
+              "adapter": "scripted",
+              "conflictFix": false,
+              "model": null,
+              "profileId": null,
+              "profileName": null,
+              "resumeSession": false,
+              "runtimeId": "rt_parity",
+              "runtimeName": "Parity worker"
+            },
+            "projectInstructions": {
+              "entries": [],
+              "missing": [
+                "Run the application",
+                "Run the tests",
+                "Take a screenshot"
+              ],
+              "recordOffered": true
+            },
+            "prompt": {
+              "objective": "Write the full file\n\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+              "parts": [
+                "rules.worktree",
+                "design.handoff",
+                "tool.pr",
+                "tool.image",
+                "ui.a2ui"
+              ],
+              "pluginInstructions": [],
+              "pluginTools": [],
+              "risk": "low",
+              "title": "Make it full"
+            },
+            "repository": {
+              "baseBranch": "main",
+              "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+              "branch": "feature/full",
+              "forgeCredential": false,
+              "id": "repo_full",
+              "mode": "shared",
+              "name": "full",
+              "openChangeRequest": true,
+              "provider": "gitlab",
+              "providerLabel": "GitLab",
+              "push": false,
+              "pushBranch": "feature/full",
+              "read": true,
+              "remote": "https://gitlab.example.test/acme/app.git"
+            },
+            "tools": {
+              "approvals": {
+                "autoApprove": false,
+                "rules": [
+                  {
+                    "rule": "bash:ls",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pwd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:head",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tail",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:wc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:which",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:echo",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:true",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:stat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git status",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git log",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git blame",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-parse",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-files",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm i",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm ci",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsx --test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fmt",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go vet",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:python -m pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:ruff check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:autopilot",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:sleep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:gh",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-remote",
+                    "source": "default"
+                  }
+                ]
+              },
+              "granted": [
+                {
+                  "id": "discovery.record",
+                  "name": "Record discovery",
+                  "permission": "ticket:discover",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "image.add",
+                  "name": "Publish image",
+                  "permission": "run:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "investigate",
+                  "name": "Investigate a computer or an app on it",
+                  "permission": "computer:investigate",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "memory.propose",
+                  "name": "Propose project learning",
+                  "permission": "memory:propose",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "playbook.record",
+                  "name": "Record a playbook entry",
+                  "permission": "project:playbook",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "pr.open",
+                  "name": "Open pull request",
+                  "permission": "change_request:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "workstream.status",
+                  "name": "Read this work's state",
+                  "permission": "workstream:read",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                }
+              ],
+              "withheld": [
+                {
+                  "id": "autopilot.linear.comment",
+                  "name": "Comment on a Linear issue",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "autopilot.linear.read",
+                  "name": "Read Linear",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "desktop",
+                  "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "repo.switch",
+                  "name": "Switch repository",
+                  "reason": "This run has no endpoint for this tool."
+                }
+              ]
+            }
+          },
+          "task_snapshot": null
+        },
+        {
+          "context_snapshot": {
+            "attachments": [],
+            "capturedAt": "<generated>",
+            "credentials": {
+              "access": [],
+              "billing": {
+                "label": "Harness sign-in",
+                "mode": "credits",
+                "source": "default"
+              },
+              "broker": null,
+              "harness": null
+            },
+            "design": null,
+            "harness": {
+              "adapter": "scripted",
+              "conflictFix": false,
+              "model": "scripted/deterministic",
+              "profileId": null,
+              "profileName": null,
+              "resumeSession": true,
+              "runtimeId": "rt_parity",
+              "runtimeName": "Parity worker"
+            },
+            "projectInstructions": {
+              "entries": [],
+              "missing": [
+                "Run the application",
+                "Run the tests",
+                "Take a screenshot"
+              ],
+              "recordOffered": true
+            },
+            "prompt": {
+              "objective": "Also mention it in the README\n\n## Where this work stands (recorded by the platform)\n- The previous run completed.\n- State: Queued.\n- Pull request: https://gitlab.example.test/acme/app/-/merge_requests/12 (open).\n- CI: not read yet.\nDescribe the state as this says it is: do not report work as pushed or a pull request as open unless it says so.\nCheck before you claim: run `autopilot status` to read this state again at any point (pushed commits, pull request, CI, what waits on the user).\n\n## Keep the project playbook\n\nThe project playbook is what every run of this project starts with: how to run it, test it and take a screenshot. This project's playbook has no run, test, capture entry yet. When you work out how to do that here, record it.\n\n    autopilot playbook set capture --command \"<command that writes {out}>\" --note \"caveats, such as what the image does not show\"\n    autopilot playbook set test --command \"<command>\"\n    autopilot playbook set run --command \"<command>\"\n\nEntries: toolchains, setup, run, runFake, runReal, build, test, capture. A command runs without a shell in the project's checkout, so it is one program and its arguments (wrap a pipeline in a script and commit the script). A capture command writes one PNG to {out}, shows the screen named by {route} when it takes one, and must work with the screen locked or asleep. Record a command only after you ran it and it worked, and only once it works from the project's main branch: if it depends on a change in this run, say so in --note. The user sees which run recorded an entry and can change it.\n\n## Investigate where it happens\n\nWhen the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:\n\n    autopilot investigate targets\n    autopilot investigate request --target \"<app or computer>\" --computer <id or name> --scope \"<what and why>\" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]\n    autopilot investigate read --target \"<target>\" <file, folder or http://localhost URL>\n    autopilot investigate run --target \"<target>\" -- <command>\n    autopilot investigate watch --target \"<target>\" --log <path> --label \"<what you watch>\"\n    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>\n\n\"The user's computer\" or \"my computer\" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.\n\nFind out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.\n\nLive systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target \"<name>\" --grant <grant id or environment> [--env DATABASE_URL] --scope \"<what and why>\"`. The grant's credential is put in that variable (default `AUTOPILOT_ACCESS_CREDENTIAL`) for each command, e.g. `autopilot investigate run --target \"<name>\" -- psql \"$DATABASE_URL\" -c \"select …\"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer (aws, az, doctl, firebase, fly, gcloud, gh, heroku, kubectl, mysql, postgres, vercel) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope \"<why>\"`, then `autopilot investigate read --target \"Autopilot control plane\" <runtimes|checkouts|tool-errors>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.\n\nWhen no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:\n\n    autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n\n### When you lack access, ask for it\n\nWhenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so.\n## Project memory\n\nNo project memory was selected for this run.",
+              "parts": [
+                "rules.worktree",
+                "design.handoff",
+                "tool.pr",
+                "tool.image",
+                "ui.a2ui"
+              ],
+              "pluginInstructions": [],
+              "pluginTools": [],
+              "risk": "low",
+              "title": "Also mention it in the README"
+            },
+            "repository": {
+              "baseBranch": "main",
+              "baseSha": "694d4f16a809911e03e0e1d4b802350e740dba32",
+              "branch": "feature/full",
+              "forgeCredential": false,
+              "id": "repo_full",
+              "mode": "shared",
+              "name": "full",
+              "openChangeRequest": true,
+              "provider": "gitlab",
+              "providerLabel": "GitLab",
+              "push": false,
+              "pushBranch": "feature/full",
+              "read": true,
+              "remote": "https://gitlab.example.test/acme/app.git"
+            },
+            "tools": {
+              "approvals": {
+                "autoApprove": false,
+                "rules": [
+                  {
+                    "rule": "bash:ls",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pwd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:head",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tail",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:wc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:which",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:echo",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:true",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cd",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:file",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:stat",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git status",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git diff",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git log",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git show",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git blame",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git rev-parse",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-files",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git grep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run typecheck",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run lint",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun run check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm i",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npm ci",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:yarn install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun install",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fetch",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm native:clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:bun test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pnpm exec vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:npx vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsc",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:vitest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:tsx --test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo clippy",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:cargo fmt",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go build",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:go vet",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make test",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:make check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:python -m pytest",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:ruff check",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:autopilot",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:sleep",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:gh",
+                    "source": "default"
+                  },
+                  {
+                    "rule": "bash:git ls-remote",
+                    "source": "default"
+                  }
+                ]
+              },
+              "granted": [
+                {
+                  "id": "discovery.record",
+                  "name": "Record discovery",
+                  "permission": "ticket:discover",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "image.add",
+                  "name": "Publish image",
+                  "permission": "run:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "investigate",
+                  "name": "Investigate a computer or an app on it",
+                  "permission": "computer:investigate",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "memory.propose",
+                  "name": "Propose project learning",
+                  "permission": "memory:propose",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "playbook.record",
+                  "name": "Record a playbook entry",
+                  "permission": "project:playbook",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "pr.open",
+                  "name": "Open pull request",
+                  "permission": "change_request:write",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                },
+                {
+                  "id": "workstream.status",
+                  "name": "Read this work's state",
+                  "permission": "workstream:read",
+                  "scope": "role",
+                  "usage": null,
+                  "version": 1.0
+                }
+              ],
+              "withheld": [
+                {
+                  "id": "autopilot.linear.comment",
+                  "name": "Comment on a Linear issue",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "autopilot.linear.read",
+                  "name": "Read Linear",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "desktop",
+                  "name": "Drive a virtual desktop",
+                  "reason": "This run has no endpoint for this tool."
+                },
+                {
+                  "id": "repo.switch",
+                  "name": "Switch repository",
+                  "reason": "This run has no endpoint for this tool."
+                }
+              ]
+            }
+          },
+          "task_snapshot": null
+        }
+      ],
+      "workstream": [
+        {
+          "head_sha": null,
+          "pr_number": 12.0,
+          "pr_provider": "gitlab",
+          "pr_url": "https://gitlab.example.test/acme/app/-/merge_requests/12",
+          "status": "queued",
+          "workspace_mode": "mirror"
+        }
+      ],
+      "worktrees": [
+        {
+          "base_ref": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "path": "<data>/worktrees/ws_full/home",
+          "status": "active"
+        },
+        {
+          "base_ref": "694d4f16a809911e03e0e1d4b802350e740dba32",
+          "branch": "feature/full",
+          "path": "<data>/worktrees/ws_full/home",
+          "status": "active"
+        }
+      ]
+    }
+  }
+]

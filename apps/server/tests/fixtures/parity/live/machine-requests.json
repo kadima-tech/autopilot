@@ -1,0 +1,504 @@
+[
+  {
+    "step": "a failed model refresh keeps the last list",
+    "answer": {
+      "answer": {
+        "error": "",
+        "ok": false
+      },
+      "status": 400.0
+    },
+    "received": [
+      {
+        "harnessId": "claude",
+        "requestId": "<uuid>",
+        "type": "models.refresh"
+      }
+    ],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "a refresh that reports nothing new",
+    "answer": {
+      "answer": {
+        "ok": true,
+        "result": {
+          "message": "Model list refreshed."
+        }
+      },
+      "status": 200.0
+    },
+    "received": [
+      {
+        "requestId": "<uuid>",
+        "type": "models.refresh"
+      }
+    ],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "a runtime that is not online",
+    "answer": {
+      "answer": {
+        "error": "Runtime rt_away is not online. Reconnect it and try again.",
+        "ok": false
+      },
+      "status": 400.0
+    },
+    "received": [],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "a harness install that fails",
+    "answer": {
+      "answer": {
+        "error": "npm is not installed.",
+        "ok": false
+      },
+      "status": 400.0
+    },
+    "received": [
+      {
+        "harnessId": "codex",
+        "requestId": "<uuid>",
+        "type": "harness.install"
+      }
+    ],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "a harness install",
+    "answer": {
+      "answer": {
+        "ok": true,
+        "result": {
+          "message": "Installed Codex 1.2."
+        }
+      },
+      "status": 200.0
+    },
+    "received": [
+      {
+        "harnessId": "codex",
+        "requestId": "<uuid>",
+        "type": "harness.install"
+      }
+    ],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "protocol": 2.0,
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "OpenShell installed",
+    "answer": {
+      "answer": {
+        "ok": true,
+        "result": {
+          "message": "OpenShell 0.4 installed."
+        }
+      },
+      "status": 200.0
+    },
+    "received": [
+      {
+        "requestId": "<uuid>",
+        "type": "sandbox.install"
+      }
+    ],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "protocol": 2.0,
+          "sandbox": {
+            "available": true,
+            "id": "openshell",
+            "version": "0.4"
+          },
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "reports and an allowance token",
+    "answer": null,
+    "received": [
+      {
+        "error": "No subscription account is connected to the credential broker for this harness.",
+        "ok": false,
+        "requestId": "req_token",
+        "type": "broker.token.result"
+      }
+    ],
+    "rows": [
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "opencode"
+          ],
+          "cwdWorktrees": true,
+          "models": [
+            "scripted/deterministic",
+            "deepseek/deepseek-chat"
+          ]
+        },
+        "id": "rt_local"
+      },
+      {
+        "capabilities": {
+          "adapters": [
+            "scripted",
+            "claude"
+          ],
+          "credentialProfiles": {
+            "prof_a": {
+              "checkedAt": "<generated>",
+              "detail": null,
+              "ready": true
+            },
+            "prof_b": {
+              "checkedAt": "<generated>",
+              "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "ready": false
+            }
+          },
+          "harnesses": [
+            {
+              "adapter": "claude",
+              "id": "claude",
+              "models": {
+                "detail": "The CLI is signed out. Showing the last known list, which may be stale.",
+                "models": [
+                  "sonnet",
+                  "opus"
+                ],
+                "stale": true,
+                "status": "error"
+              },
+              "status": "ready"
+            }
+          ],
+          "maxConcurrent": 1.0,
+          "profileUsage": {
+            "prof_a": {
+              "allowance": "unknown",
+              "detail": null,
+              "fetchedAt": null,
+              "plan": null,
+              "stale": false,
+              "status": "ok",
+              "subscription": null,
+              "windows": []
+            },
+            "prof_c": {
+              "allowance": "unknown",
+              "detail": "No usage was reported by the runtime.",
+              "fetchedAt": null,
+              "plan": null,
+              "stale": false,
+              "status": "unavailable",
+              "subscription": null,
+              "windows": []
+            }
+          },
+          "protocol": 2.0,
+          "sandbox": {
+            "available": true,
+            "id": "openshell",
+            "version": "0.4"
+          },
+          "workspaces": [
+            "shared"
+          ]
+        },
+        "id": "rt_parity"
+      }
+    ]
+  },
+  {
+    "step": "the worker leaves while refreshing",
+    "answer": {
+      "answer": {
+        "error": "The runtime disconnected while refreshing models.",
+        "ok": false
+      },
+      "status": 400.0
+    },
+    "received": [],
+    "rows": null
+  },
+  {
+    "step": "no runtime online",
+    "answer": {
+      "answer": {
+        "error": "No runtime is online, so there is nothing to install OpenShell on.",
+        "ok": false
+      },
+      "status": 400.0
+    },
+    "received": [],
+    "rows": null
+  }
+]

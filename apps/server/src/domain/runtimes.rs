@@ -1,7 +1,6 @@
 //! The worker computers (runtimes) the operator manages in Settings: the list,
-//! and how many agents each runs at once. The live connections are the
-//! TypeScript worker hub's; this server tells it about a decision through the
-//! stream bridge (`autopilot_contracts::stream::runtime_control`).
+//! and how many agents each runs at once. The live connections are the worker
+//! hub's (`domain/worker_hub.rs`), which a decision reaches directly.
 
 use autopilot_contracts::computers::agents_per_computer;
 use autopilot_contracts::runtime_identity::RuntimeApprovalState;
@@ -47,16 +46,15 @@ fn view(row: &PgRow) -> sqlx::Result<RuntimeView> {
 }
 
 /// Every runtime, oldest first, with the runs it holds leases for now.
-pub async fn list(db: &PgPool) -> sqlx::Result<Vec<RuntimeView>> {
-    sqlx::query(
+pub async fn list(db: &PgPool) -> anyhow::Result<Vec<RuntimeView>> {
+    crate::plugins::refresh_harness_registry(db).await?;
+    let rows = sqlx::query(
         "select rt.*, (select count(*)::int from leases l where l.runtime_id = rt.id and l.status = 'active') as active_runs
            from runtimes rt order by rt.created_at asc",
     )
     .fetch_all(db)
-    .await?
-    .iter()
-    .map(view)
-    .collect()
+    .await?;
+    Ok(rows.iter().map(view).collect::<sqlx::Result<_>>()?)
 }
 
 /// Set how many agents a computer runs at once; `None` returns it to its

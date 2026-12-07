@@ -553,7 +553,7 @@ mod tests {
                 { "id": "test", "name": "Test", "group": "Test", "command": "pnpm test", "directory": ".",
                   "source": "Launch configuration", "service": false, "confirm": null,
                   "evidence": { "state": "passed", "detail": "Worker passed · exit 0" } },
-                { "id": "run", "name": "Start app", "group": "Run", "command": "pnpm dev", "directory": "apps/api",
+                { "id": "run", "name": "Start app", "group": "Run", "command": "pnpm dev", "directory": "apps/plugin-host",
                   "service": true, "confirm": "Start app keeps running until you stop it.",
                   "evidence": { "state": "unverified", "detail": "Unverified" } }
             ],
@@ -563,7 +563,7 @@ mod tests {
         assert!(!reply.steps[0].evidence.is_unverified());
         assert!(reply.steps[1].evidence.is_unverified());
         assert_eq!(reply.directory(&reply.steps[0]), "/data/ws/home/");
-        assert_eq!(reply.directory(&reply.steps[1]), "/data/ws/home/apps/api");
+        assert_eq!(reply.directory(&reply.steps[1]), "/data/ws/home/apps/plugin-host");
         assert!(reply.steps[1].confirm.is_some());
         assert!(StepEvidence::default().is_unverified());
     }

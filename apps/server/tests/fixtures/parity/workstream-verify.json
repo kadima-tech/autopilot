@@ -1,0 +1,191 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "test",
+        "workstreamId": "ws_missing"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "test",
+        "workstreamId": "ws_bare"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "This project's playbook has no command to run the tests. Add `test` to the project's playbook.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "fake",
+        "workstreamId": "ws_v"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "This project's playbook has no command to run the app with fake data. Add `runFake` to the project's playbook.",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "test",
+        "workstreamId": "ws_live"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "An agent is working on this right now. Verify runs once its run ends.",
+      "ok": false,
+      "result": {
+        "action": "test",
+        "detail": "An agent is working on this right now. Verify runs once its run ends.",
+        "imageUrl": null,
+        "output": "",
+        "state": "skipped"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "test",
+        "workstreamId": "ws_held"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "Gone box holds commits of this work that never reached the remote (abcdef1), and it is offline. Any other computer would run the branch without them, so nothing ran. Bring Gone box back online, or discard those commits on the work first.",
+      "ok": false,
+      "result": {
+        "action": "test",
+        "detail": "Gone box holds commits of this work that never reached the remote (abcdef1), and it is offline. Any other computer would run the branch without them, so nothing ran. Bring Gone box back online, or discard those commits on the work first.",
+        "imageUrl": null,
+        "output": "",
+        "state": "stale"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "test",
+        "workstreamId": "ws_fresh"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "No computer is online, so there is no checkout to run this in.",
+      "ok": false,
+      "result": {
+        "action": "test",
+        "detail": "No computer is online, so there is no checkout to run this in.",
+        "imageUrl": null,
+        "output": "",
+        "state": "no_checkout"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "action": "test",
+        "workstreamId": "ws_v"
+      },
+      "type": "workstream.verify"
+    },
+    "status": 400,
+    "response": {
+      "error": "No computer is online, so there is no checkout to run this in.",
+      "ok": false,
+      "result": {
+        "action": "test",
+        "detail": "No computer is online, so there is no checkout to run this in.",
+        "imageUrl": null,
+        "output": "",
+        "state": "no_checkout"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_v/verify-status",
+    "request": null,
+    "status": 200,
+    "response": {
+      "state": "idle"
+    }
+  }
+]

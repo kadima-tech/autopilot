@@ -142,6 +142,9 @@ fn argument_matches(pattern: &str, word: &str) -> bool {
     if let Some(prefix) = pattern.strip_suffix('*') {
         return word.starts_with(prefix);
     }
+    if let Some(suffix) = pattern.strip_prefix('*') {
+        return word.ends_with(suffix);
+    }
     if pattern.starts_with("--") {
         return word == pattern || word.starts_with(&format!("{pattern}="));
     }
@@ -246,6 +249,21 @@ pub fn github_intercept(segments: &[Vec<String>], command: &str, unsafe_: bool) 
     platform.or(if found.is_empty() { None } else { Some(0) }).map(|index| found[index].clone())
 }
 
+/// What the run is told when a platform-tracked operation is refused.
+pub fn github_platform_message(found: &GithubInterceptMatch) -> String {
+    let instead = found.instead.as_deref().filter(|instead| !instead.is_empty()).map(|instead| format!("Instead: {instead}."));
+    [Some(format!("Autopilot does not let a run perform `{}`: {}", found.operation, found.why)), instead, Some("Do not retry it another way.".to_string())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The reach line on an approval-gated GitHub operation's approval.
+pub fn github_approval_reach(found: &GithubInterceptMatch) -> String {
+    format!("This GitHub operation always asks ({}) Approve allows this one call; Always allow and auto-approve do not apply.", found.why)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,7 +311,7 @@ mod tests {
     fn wrappers_shells_and_substitutions_do_not_hide_an_operation() {
         for command in [
             "env GH_DEBUG=1 gh repo delete acme/app --yes",
-            "timeout 30 git push --force origin main",
+            "timeout 30 git push --force origin feature",
             "bash -lc 'gh release delete v1 --yes'",
             "echo $(gh repo delete acme/app --yes)",
             "git -C ../other push -f",
@@ -302,6 +320,21 @@ mod tests {
             assert_eq!(bash(command).intercept.map(|found| found.handling), Some(GithubInterceptHandling::Approval), "{command}");
         }
         assert_eq!(bash("gh repo delete x --yes && gh pr create --fill").intercept.map(|found| found.handling), Some(GithubInterceptHandling::Platform));
+    }
+
+    #[test]
+    fn a_push_to_main_is_refused_and_the_run_s_own_git_work_is_not_intercepted() {
+        for command in ["git push origin main", "git push origin HEAD:main", "git push -f origin main", "git push origin :refs/heads/master"] {
+            let found = bash(command).intercept.unwrap_or_else(|| panic!("{command} is not intercepted"));
+            assert_eq!((found.operation.as_str(), found.handling), ("git push to main", GithubInterceptHandling::Platform), "{command}");
+            assert!(github_platform_message(&found).contains("main changes only through the workstream's pull request"), "{command}");
+        }
+        assert_eq!(bash("git push origin HEAD:feature").intercept.map(|found| found.operation), Some("git push".to_string()));
+        for command in ["git fetch origin main", "git merge --no-ff origin/main", "git commit --no-edit", "git rebase origin/main", "git reset --hard HEAD~1", "git merge-base HEAD origin/main"] {
+            let subject = bash(command);
+            assert_eq!(subject.intercept, None, "{command}");
+            assert!(tool_approval_allowed(&subject, default_tool_approval_rules()), "{command}");
+        }
     }
 
     #[test]

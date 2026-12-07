@@ -1,6 +1,6 @@
 import readline from "node:readline";
-import { connectPg } from "../../../api/src/db/index.ts";
-import { EventStore } from "../../../api/src/domain/store.ts";
+import { connectPg } from "../../../plugin-host/src/db/index.ts";
+import { EventStore } from "../../../plugin-host/src/domain/store.ts";
 
 // Appends what each stdin line asks for through the TypeScript EventStore and answers `ok` or `error: …`.
 const [url] = process.argv.slice(2);

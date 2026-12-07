@@ -1,0 +1,646 @@
+[
+  {
+    "step": "GET /api/workstreams/ws_feature/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_nobranch/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "main",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "note": "This workstream has no branch.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_missing/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "main",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/missing",
+      "note": "The branch ws/missing is not available locally yet. This workstream has no linked change request.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_nobase/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "nope",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/feature",
+      "note": "The base branch nope is not available locally yet.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_tracking/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "tracked",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_merged_open/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "release",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/merged",
+      "note": "No changes on this branch.",
+      "patch": "",
+      "state": "empty"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_merged_fork/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 1.0,
+      "base": "release",
+      "commits": [
+        {
+          "sha": "d4bc9674083fc704b27722012d8955d65b9976b1",
+          "subject": "merged work"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 1.0,
+      "head": "ws/merged",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "m.txt"
+        }
+      ],
+      "patch": "diff --git a/m.txt b/m.txt\nnew file mode 100644\nindex 0000000..28ce6a8\n--- /dev/null\n+++ b/m.txt\n@@ -0,0 +1 @@\n+m",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_merged_nofork/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "release",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/merged",
+      "note": "This workstream is merged; its pre-merge base was not recorded, so its changes cannot be reconstructed. This workstream has no linked change request.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_unready/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "main",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/feature",
+      "note": "The repository is not prepared for this workstream yet.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_norepo/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "note": "No repository linked to this workstream.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_forge/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "main",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/feature",
+      "note": "This repository has no remote to compare on.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_home/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 3.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 2.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..156835c\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1,2 @@\n+b\n+uncommitted",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_external/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 3.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 2.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..bbb0de0 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,3 @@\n a\n+more\n+uncommitted\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_external_nobase/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 1.0,
+      "base": "nope",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 1.0,
+      "head": "ws/feature",
+      "note": "nope is not available locally; showing uncommitted changes.",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex d49c2e7..bbb0de0 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n more\n+uncommitted",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_stale_config/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_stale_config/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_source/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_absent/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "main",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/feature",
+      "note": "Could not prepare the repository mirror: No remote URL or local source path to clone from",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_unknown/diff",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown workstream"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_clone/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_late/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 1.0,
+      "base": "later-base",
+      "commits": [
+        {
+          "sha": "5072955180ef9276dd89e7fbea72fcf2b2f4c154",
+          "subject": "late work"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 1.0,
+      "head": "ws/late",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "late.txt"
+        }
+      ],
+      "patch": "diff --git a/late.txt b/late.txt\nnew file mode 100644\nindex 0000000..7f39ac4\n--- /dev/null\n+++ b/late.txt\n@@ -0,0 +1 @@\n+late",
+      "state": "changed"
+    }
+  },
+  {
+    "step": "GET /api/runs/run_ok/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b"
+    }
+  },
+  {
+    "step": "GET /api/runs/run_nohead/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "87a74cab7ed338da1ebad93ddfdeb8fe8c9e45c8",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/gone",
+      "patch": ""
+    }
+  },
+  {
+    "step": "GET /api/runs/run_badbase/diff",
+    "request": null,
+    "status": 500,
+    "response": {
+      "error": "Command failed: git -C <data>/repos/repo_m.git diff --no-color nope..ws/feature\nfatal: ambiguous argument 'nope..ws/feature': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+    }
+  },
+  {
+    "step": "GET /api/runs/run_nullbase/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 2.0,
+      "base": "main",
+      "commits": [
+        {
+          "sha": "ac0dde009d8382c5bd2bbeab801cc700350972ae",
+          "subject": "change a"
+        },
+        {
+          "sha": "6b64d5707fdb5c18bea1dd93595ed7285ec6c974",
+          "subject": "add b"
+        }
+      ],
+      "deletions": 0.0,
+      "files": 2.0,
+      "head": "ws/feature",
+      "numstat": [
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "a.txt"
+        },
+        {
+          "additions": 1.0,
+          "deletions": 0.0,
+          "path": "b.txt"
+        }
+      ],
+      "patch": "diff --git a/a.txt b/a.txt\nindex 7898192..d49c2e7 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n a\n+more\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..6178079\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b"
+    }
+  },
+  {
+    "step": "GET /api/runs/run_norepo/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "note": "no repository",
+      "patch": "",
+      "state": "empty"
+    }
+  },
+  {
+    "step": "GET /api/runs/run_forge/diff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "additions": 0.0,
+      "base": "main",
+      "commits": [],
+      "deletions": 0.0,
+      "files": 0.0,
+      "head": "ws/feature",
+      "note": "This repository has no remote to compare on.",
+      "patch": "",
+      "state": "unavailable"
+    }
+  },
+  {
+    "step": "GET /api/runs/run_unknown/diff",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown run"
+    }
+  }
+]

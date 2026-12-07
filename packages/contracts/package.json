@@ -13,7 +13,9 @@
     "./command-payload": "./src/command-payload.ts",
     "./prompt-parts": "./src/prompt-parts.ts",
     "./chat": "./src/chat.ts",
-    "./worker-protocol": "./src/worker-protocol.ts"
+    "./worker-protocol": "./src/worker-protocol.ts",
+    "./database": "./src/database.ts",
+    "./builtin-harnesses": "./src/builtin-harnesses.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",

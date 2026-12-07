@@ -8,7 +8,7 @@ use autopilot_kit::screen;
 use autopilot_kit::screen::section_head;
 use autopilot_chat::{ApiChatSource, ChatView};
 use autopilot_shared::actions::{self, ActionContext, ActionKind, Command};
-use autopilot_shared::branch::{branch_state, BranchMarks, BranchState, ButtonTone};
+use autopilot_shared::branch::{branch_state, BranchMarks, BranchState, ButtonTone, INVESTIGATION_BADGE};
 use autopilot_shared::api::{command_outcome, ChangeRequest, Diff, UsageTotals, Workstream};
 use autopilot_shared::images::AttachmentRef;
 use autopilot_shared::memory::WorkerMemoryContext;
@@ -417,6 +417,7 @@ impl EngineeringScreen {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(ws.title.clone()),
                             )
+                            .when(ws.is_investigation(), |el| el.child(Pill::new("investigation", INVESTIGATION_BADGE)))
                             .when(ws.archived, |el| el.child(Pill::new("archived", "Archived"))),
                     )
                     .child(self.render_head_actions(ws, cx)),

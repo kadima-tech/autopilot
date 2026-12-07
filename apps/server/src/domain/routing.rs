@@ -1,10 +1,9 @@
 //! Routing policies: authoring, validation, dry runs and the project's
 //! selection. Port of `apps/api/src/domain/routing.ts`. The graph engine
 //! (validation, evaluation, node kinds) is `autopilot_contracts::routing`;
-//! this module reads and writes the rows around it.
-//!
-//! `resolvePolicyRoute`, which applies a policy to new work, is still in the
-//! TypeScript API with the command handling that calls it.
+//! this module reads and writes the rows around it, and applies the selected
+//! policy to new work (`resolvePolicyRoute`). The TypeScript copy of that stays
+//! for its in-process run starts (planning, the MCP endpoint).
 
 use autopilot_contracts::js;
 use autopilot_contracts::routing::{
@@ -435,6 +434,52 @@ pub async fn dry_run_policy_draft(
         Some(configuration) => options(load_routing_catalog(db).await?, &configuration, scope),
     };
     Ok(dry_run_routing_policy(&draft, routing_node_registry(), sample, &options))
+}
+
+/* ------------------------------------------------------------------ */
+/* Applying a policy to new work                                       */
+/* ------------------------------------------------------------------ */
+
+/// What a project's selected policy routes one new work item to.
+pub struct PolicyRoute {
+    pub adapter: String,
+    pub model: String,
+    pub policy_id: String,
+    pub policy_name: String,
+    pub policy_version: i64,
+    pub node_path: Vec<String>,
+    pub reasons: Vec<String>,
+}
+
+/// `resolvePolicyRoute`: the selected policy's route for a new work item;
+/// `Ok(None)` with automatic routing, `Err` when the policy cannot route it.
+pub async fn resolve_policy_route(db: &PgPool, project_id: &str, sample: &RoutingSample) -> anyhow::Result<Result<Option<PolicyRoute>, String>> {
+    let Some(configuration) = project_configuration(db, project_id).await? else { return Ok(Err("Unknown project.".into())) };
+    let selection = project_routing_selection(&configuration);
+    let Some(policy_id) = selection.policy_id.filter(|id| selection.mode == RoutingSelectionMode::Policy && !id.is_empty()) else {
+        return Ok(Ok(None));
+    };
+    let Some(policy) = get_routing_policy(db, &policy_id).await?.filter(|policy| policy.project_id == project_id) else {
+        return Ok(Err("The project's selected routing policy no longer exists. Choose another policy or automatic routing.".into()));
+    };
+    let scope = policy.definition.scope_account_id.clone();
+    let result = dry_run_routing_policy(&policy, routing_node_registry(), sample, &options(load_routing_catalog(db).await?, &configuration, scope));
+    match (result.ok, result.adapter, result.model) {
+        (true, Some(adapter), Some(model)) if !adapter.is_empty() && !model.is_empty() => Ok(Ok(Some(PolicyRoute {
+            adapter,
+            model,
+            policy_id: policy.id.clone(),
+            policy_name: policy.definition.name.clone(),
+            policy_version: policy.version,
+            node_path: result.path.iter().map(|step| step.node_id.clone()).collect(),
+            reasons: result.path.iter().map(|step| format!("{}: {}", step.label, step.detail)).collect(),
+        }))),
+        _ => {
+            let reasons = result.errors.iter().map(|error| error.message.as_str()).collect::<Vec<_>>().join(" ");
+            let reasons = if reasons.is_empty() { "no model was resolved.".to_string() } else { reasons };
+            Ok(Err(format!("The project's routing policy \"{}\" cannot route this task: {reasons}", policy.definition.name)))
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */

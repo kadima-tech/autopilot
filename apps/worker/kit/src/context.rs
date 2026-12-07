@@ -105,6 +105,8 @@ pub struct AdapterContext {
     pub base_branch: Option<String>,
     /// Workstream branch this run branch was forked from.
     pub workstream_branch: Option<String>,
+    /// The approval that lets this run commit past the per-run file limit.
+    pub commit_limit_override: Option<String>,
     pub model: String,
     pub task: Task,
     pub sink: Arc<dyn RunSink>,

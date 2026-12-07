@@ -15,15 +15,14 @@ import {
   type RepoProvider,
   type RepoRef,
   type RepositoryCatalog,
-} from "../../apps/api/src/domain/providers/types";
-import type { Db } from "../../apps/api/src/db";
-import { parseJson } from "../../apps/api/src/domain/project-integrations";
+} from "../../apps/plugin-host/src/domain/providers/types";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { parseJson } from "../../apps/plugin-host/src/domain/project-integrations";
 import { githubCi } from "./ci";
 import { githubDeployments } from "./deployments";
 import { githubGitEnv, isGithubRemote } from "./forge-git-auth";
+import { GITHUB_REST_API as API } from "./github-account";
 import { markGithubNeedsReauthorization, redactGithubSecrets } from "./github";
-
-const API = "https://api.github.com";
 
 type Row = Record<string, any>;
 

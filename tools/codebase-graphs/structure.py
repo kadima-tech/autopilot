@@ -202,7 +202,7 @@ INTEGRATIONS = [
         "id": "postgres",
         "name": "PostgreSQL",
         "category": "database",
-        "blurb": "sqlx Postgres pool in the Rust server and the pg driver in the TypeScript API. docker-compose.yml runs Postgres 17 for a full install.",
+        "blurb": "sqlx Postgres pool in the Rust server and the pg driver in the plugin host. docker-compose.yml runs Postgres 17 for a full install.",
         "prefixes": (),
         "deps": ("sqlx", "pg"),
         "markers": ("sqlx::postgres", "PgPool", "use sqlx", 'from "pg"', "from 'pg'"),
@@ -211,7 +211,7 @@ INTEGRATIONS = [
         "id": "pglite",
         "name": "PGlite",
         "category": "database",
-        "blurb": "Embedded Postgres: pglite-rs in the Rust server and @electric-sql/pglite in the TypeScript API. The default local database.",
+        "blurb": "Embedded Postgres: pglite-rs in the Rust server, the default local database; @electric-sql/pglite in the plugin host's tests.",
         "prefixes": (),
         "deps": ("pglite-rs", "@electric-sql/pglite"),
         "markers": ("pglite", "PGlite"),
@@ -220,8 +220,8 @@ INTEGRATIONS = [
         "id": "websocket",
         "name": "WebSocket",
         "category": "transport",
-        "blurb": "Worker hub. tokio-tungstenite on the Rust worker, the ws package on the TypeScript API.",
-        "prefixes": ("apps/api/src/domain/worker-hub.ts",),
+        "blurb": "Worker hub. tokio-tungstenite on the Rust worker; the Rust server's own WebSocket handling (ws.rs) holds the hub.",
+        "prefixes": ("apps/server/src/ws.rs", "apps/server/src/domain/worker_hub.rs"),
         "deps": ("tokio-tungstenite", "ws"),
         "markers": ("tokio_tungstenite", 'from "ws"', "from 'ws'"),
     },
@@ -229,7 +229,7 @@ INTEGRATIONS = [
         "id": "http",
         "name": "HTTP API",
         "category": "transport",
-        "blurb": "axum in the Rust server, which owns the port, and fastify in the TypeScript API it still proxies to.",
+        "blurb": "axum in the Rust server, which owns the port, and fastify in the plugin host for the built-in plugins' routes.",
         "prefixes": (),
         "deps": ("axum", "fastify", "hyper"),
         "markers": ("use axum", "use hyper", 'from "fastify"', "from 'fastify'"),
@@ -289,7 +289,7 @@ def group_for(path: str) -> str:
         return "harness"
     if path.startswith("apps/worker"):
         return "worker"
-    if path.startswith("apps/server") or path.startswith("apps/api"):
+    if path.startswith("apps/server") or path.startswith("apps/plugin-host"):
         return "control"
     if path.startswith("crates/") or path.startswith("packages/"):
         return "shared"

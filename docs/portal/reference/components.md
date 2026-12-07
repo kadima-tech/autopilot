@@ -6,11 +6,11 @@ Every crate, package and plugin in the repository, with the description its own 
 
 ## Control plane
 
-The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers the routes ported so far; it supervises the TypeScript API and forwards everything else to it. See [The Rust control plane](../../server.md).
+The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers every route; plugin code runs in its plugin host (`apps/plugin-host`). See [The Rust control plane](../../server.md).
 
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
-| [`apps/api`](../../../apps/api/package.json) | `@autopilot/api` | npm package | The TypeScript control plane (Fastify): the routes and commands not yet ported to apps/server, the event store, the worker hub and the plugin runtime |
+| [`apps/plugin-host`](../../../apps/plugin-host/package.json) | `@autopilot/plugin-host` | npm package | The Node side of the Rust server's plugin host: the built-in plugins' process (src/plugins/host-process.ts), each installed plugin's process (src/plugins/plugin-process.mjs), and the TypeScript domain code the plugins call |
 | [`apps/server`](../../../apps/server/Cargo.toml) | `autopilot-server` | Rust crate | The Autopilot control plane in Rust. It owns the port and the database, serves the routes ported so far and forwards the rest to the TypeScript API it supervises until that is gone |
 
 ## Worker
@@ -83,7 +83,7 @@ Integrations, harnesses and agents shipped with the control plane. Each runs in 
 | [`plugins/harness-grok`](../../../plugins/harness-grok/plugin.json) | `autopilot.harness-grok` | Plugin | Runs Grok Build as a harness. |
 | [`plugins/harness-opencode`](../../../plugins/harness-opencode/plugin.json) | `autopilot.harness-opencode` | Plugin | Runs OpenCode as a harness. |
 | [`plugins/linear`](../../../plugins/linear/plugin.json) | `autopilot.linear` | Plugin | Keeps a project's board in step with a Linear team. |
-| [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. |
+| [`plugins/review`](../../../plugins/review/plugin.json) | `autopilot.review` | Plugin | Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node. The node can also act on a review's result: re-run engineering when changes are requested, and merge an approved change. Both are off until turned on. |
 | [`plugins/tech-debt`](../../../plugins/tech-debt/plugin.json) | `autopilot.tech-debt` | Plugin | Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge. |
 
 ## Example plugins

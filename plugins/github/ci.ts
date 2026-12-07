@@ -13,9 +13,9 @@ import {
   type CiJob,
   type CiRun,
   type CiSource,
-} from "../../apps/api/src/domain/providers/ci";
+} from "../../apps/plugin-host/src/domain/providers/ci";
+import { GITHUB_REST_API as API } from "./github-account";
 
-const API = "https://api.github.com";
 /** Events whose runs belong to the branch's pull request rather than a push to it. */
 const CHANGE_EVENTS = new Set(["pull_request", "pull_request_target", "pull_request_review"]);
 

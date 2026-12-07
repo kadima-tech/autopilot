@@ -30,7 +30,7 @@ Color on a crate is its hotspot score, so the boxes that hurt are red before you
 
 Calls are resolved by name (same file, then a resolved import). This is not a type-checked rust-analyzer graph.
 
-There is no inbound webhook receiver. `webhookSecret` is a credential slot on project integrations (`packages/contracts`, `crates/contracts`, `apps/api/src/domain/project-integrations.ts`). Other “webhook” strings in the tree are sample ticket text in tests.
+There is no inbound webhook receiver. `webhookSecret` is a credential slot on project integrations (`packages/contracts`, `crates/contracts`, `apps/plugin-host/src/domain/project-integrations.ts`). Other “webhook” strings in the tree are sample ticket text in tests.
 
 ## Hotspots
 
@@ -53,7 +53,7 @@ Ownership is the share of *added lines*, which is the code-maat entity-ownership
 
 ## Repo facts this was built against
 
-The native client is the Rust app in `apps/native` (`pnpm native`). `apps/server` (`autopilot-server`, axum) owns the port and the database and still proxies to the TypeScript API in `apps/api` (fastify). The worker is `apps/worker`. Contracts exist twice, on purpose, until the API moves: `packages/contracts` and `crates/contracts`. Harnesses are plugins with a TypeScript half in `plugins/harness-*` and a Rust half in `apps/worker/plugins/harness-*`. PostgreSQL is sqlx on the server and `pg` on the API; PGlite is the embedded default. `docker-compose.yml` runs Postgres 17.
+The native client is the Rust app in `apps/native` (`pnpm native`). `apps/server` (`autopilot-server`, axum) owns the port and the database and answers every route; its plugin host runs the plugins in Node (`apps/plugin-host`). The worker is `apps/worker`. Contracts exist twice, on purpose, until the API moves: `packages/contracts` and `crates/contracts`. Harnesses are plugins with a TypeScript half in `plugins/harness-*` and a Rust half in `apps/worker/plugins/harness-*`. PostgreSQL is sqlx on the server and `pg` in the plugin host; PGlite is the embedded default. `docker-compose.yml` runs Postgres 17.
 
 Checks defined by the repo, not used to build these graphs: `pnpm typecheck`, `pnpm test`, `pnpm native:test`, `pnpm server:test`, `pnpm worker:test`. This folder is Python and does not change application code. Its own check is:
 

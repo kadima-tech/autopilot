@@ -688,7 +688,7 @@ paths:
                       integrations:
                         type: array
                         description: What each connection that synced did.
-                        items: { $ref: "#/components/schemas/IntegrationSyncSummary" }
+                        items: { $ref: "#/components/schemas/TrackerSyncSummary" }
                       errors: { type: array, items: { type: string }, description: One sentence per connection that could not sync. }
                       project:
                         description: The project after the sync.

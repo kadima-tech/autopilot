@@ -1,0 +1,2460 @@
+[
+  {
+    "step": "no token",
+    "request": {
+      "id": 1.0,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2024-11-05"
+      }
+    },
+    "status": 401,
+    "response": {
+      "body": {
+        "error": {
+          "code": -32001.0,
+          "message": "Authentication required: send an MCP client token as Authorization: Bearer <token>."
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      },
+      "challenge": "Bearer"
+    }
+  },
+  {
+    "step": "an unknown token",
+    "request": {
+      "id": 1.0,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2024-11-05"
+      }
+    },
+    "status": 401,
+    "response": {
+      "body": {
+        "error": {
+          "code": -32001.0,
+          "message": "This MCP client token is invalid or has been revoked."
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      },
+      "challenge": "Bearer"
+    }
+  },
+  {
+    "step": "initialize",
+    "request": {
+      "id": 1.0,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2024-11-05"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": 1.0,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "instructions": "Autopilot exposes project-scoped tools to authenticated clients. Reading projects and tickets, creating notes, proposing eligible work and creating projects are separate permissions. Work proposals obey the project's existing autonomy: Delegate may start through the normal gate; Review and Board leave a human approval. This server is not a database and not the GitHub integration.",
+          "protocolVersion": "2024-11-05",
+          "serverInfo": {
+            "name": "autopilot",
+            "version": "0.1.0"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "initialize with an unknown version",
+    "request": {
+      "id": 2.0,
+      "jsonrpc": "2.0",
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "1999-01-01"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": 2.0,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "tools": {
+              "listChanged": false
+            }
+          },
+          "instructions": "Autopilot exposes project-scoped tools to authenticated clients. Reading projects and tickets, creating notes, proposing eligible work and creating projects are separate permissions. Work proposals obey the project's existing autonomy: Delegate may start through the normal gate; Review and Board leave a human approval. This server is not a database and not the GitHub integration.",
+          "protocolVersion": "2025-03-26",
+          "serverInfo": {
+            "name": "autopilot",
+            "version": "0.1.0"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "ping",
+    "request": {
+      "id": "p",
+      "jsonrpc": "2.0",
+      "method": "ping"
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "p",
+        "jsonrpc": "2.0",
+        "result": {}
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "a notification",
+    "request": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+    },
+    "status": 202,
+    "response": {
+      "body": null,
+      "challenge": null
+    }
+  },
+  {
+    "step": "tools/list",
+    "request": {
+      "id": 3.0,
+      "jsonrpc": "2.0",
+      "method": "tools/list"
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": 3.0,
+        "jsonrpc": "2.0",
+        "result": {
+          "tools": [
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "List the projects this client may read. Requires the project:read scope. Returns only project identity and stage; no tickets, secrets or database handles.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "list_projects",
+              "title": "List projects"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Read one project's identity, ticket summaries, active workstreams and pending approvals. Requires the project:read scope for that project. This is the same project state the PM reads; it is not raw database access.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "projectId": {
+                    "description": "Project id from list_projects.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId"
+                ],
+                "type": "object"
+              },
+              "name": "read_project",
+              "title": "Read project state"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "ticket:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "List a project's tickets with status, progress and delivery links. Requires the ticket:read scope for that project.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "limit": {
+                    "description": "Maximum tickets to return (1-200, default 100).",
+                    "type": "number"
+                  },
+                  "projectId": {
+                    "description": "Project id.",
+                    "type": "string"
+                  },
+                  "status": {
+                    "description": "Optional board status filter.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId"
+                ],
+                "type": "object"
+              },
+              "name": "list_tickets",
+              "title": "List tickets"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "ticket:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Read one ticket, including its objective, acceptance criteria, workstreams and latest result. Requires the ticket:read scope for the ticket's project.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "taskId": {
+                    "description": "Ticket id within a project this client may read.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId"
+                ],
+                "type": "object"
+              },
+              "name": "read_ticket",
+              "title": "Read ticket state"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "note:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "List a project's rough notes with id, title, status, a short excerpt and updated time. Requires the note:read scope for that project. By default only notes still awaiting refinement (raw or shaping) are returned; set includePromoted and/or includeDismissed to also see those notes, which then carry their produced tickets or dismissal reason. Read-only.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "includeDismissed": {
+                    "description": "Also return dismissed notes (default false).",
+                    "type": "boolean"
+                  },
+                  "includePromoted": {
+                    "description": "Also return promoted notes (default false).",
+                    "type": "boolean"
+                  },
+                  "limit": {
+                    "description": "Maximum notes to return (1-200, default 100).",
+                    "type": "number"
+                  },
+                  "projectId": {
+                    "description": "Project id.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId"
+                ],
+                "type": "object"
+              },
+              "name": "list_notes",
+              "title": "List project notes"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "note:read"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": true
+              },
+              "description": "Read one note's full body and state. Requires the note:read scope for that project. A promoted or dismissed note is only returned when includePromoted or includeDismissed is set on this call. Read-only.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "includeDismissed": {
+                    "description": "Allow a dismissed note (default false).",
+                    "type": "boolean"
+                  },
+                  "includePromoted": {
+                    "description": "Allow a promoted note (default false).",
+                    "type": "boolean"
+                  },
+                  "noteId": {
+                    "description": "Note id from list_notes.",
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "description": "Project id.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "noteId"
+                ],
+                "type": "object"
+              },
+              "name": "read_note",
+              "title": "Read one project note"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "note:create"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": false
+              },
+              "description": "File one raw note in a project. Requires the note:create scope. This writes the existing project-note store with this client recorded as the author; it never creates a ticket, starts a worker or changes autonomy. A repeated requestKey returns the note already filed.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "description": "Note text.",
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "description": "Project that will own the note.",
+                    "type": "string"
+                  },
+                  "requestKey": {
+                    "description": "Stable caller key for idempotent retries of this note.",
+                    "type": "string"
+                  },
+                  "title": {
+                    "description": "Optional short title.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "body",
+                  "requestKey"
+                ],
+                "type": "object"
+              },
+              "name": "create_note",
+              "title": "Create a project note"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "work:propose"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+                "readOnlyHint": false
+              },
+              "description": "Ask Autopilot to start work on an eligible ticket. Requires the work:propose scope. The proposal follows the project's existing autonomy: Delegate may start it through the same gate as the PM, while Review and Board leave it pending for a human approval. It cannot bypass the agent capacity limit, an active worker, a cancelled ticket or a stale proposal.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "objective": {
+                    "description": "Narrower objective for this run; defaults to the ticket objective.",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why this work should start now.",
+                    "type": "string"
+                  },
+                  "requestKey": {
+                    "description": "Stable caller key for idempotent retries of this proposal.",
+                    "type": "string"
+                  },
+                  "risk": {
+                    "description": "Existing risk gate value; defaults to low.",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ],
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "description": "Eligible ticket id.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "requestKey"
+                ],
+                "type": "object"
+              },
+              "name": "propose_work",
+              "title": "Propose or start eligible work"
+            },
+            {
+              "_meta": {
+                "autopilot": {
+                  "requiredScopes": [
+                    "project:create"
+                  ]
+                }
+              },
+              "annotations": {
+                "destructiveHint": false,
+                "idempotentHint": false,
+                "openWorldHint": false,
+                "readOnlyHint": false
+              },
+              "description": "Create a new project with a name and optional description, optionally attaching one repository by its remote URL. Requires the project:create scope on any project this client is granted (\"Create new projects\" in a project's Agents tab). The project is created exactly as one made in the app, with no approval step, and this client is granted the same scopes on it as on the grant that allowed the call. It never starts a worker, changes settings or harnesses, or edits other projects. A project name already in use is refused. Returns the new project's id and name.",
+              "inputSchema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "description": "Optional description.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "Project name (1-120 characters); must not already be in use.",
+                    "type": "string"
+                  },
+                  "repository": {
+                    "additionalProperties": false,
+                    "description": "Optional repository to attach. Omit it to create a project without one.",
+                    "properties": {
+                      "defaultBranch": {
+                        "description": "Default branch; defaults to main.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "Repository name; defaults to the name in the remote URL.",
+                        "type": "string"
+                      },
+                      "remoteUrl": {
+                        "description": "Git remote URL, for example https://github.com/acme/web.git.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "remoteUrl"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              "name": "create_project",
+              "title": "Create a project"
+            }
+          ]
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "an unknown method",
+    "request": {
+      "id": 4.0,
+      "jsonrpc": "2.0",
+      "method": "resources/list"
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "error": {
+          "code": -32601.0,
+          "message": "Method not found: resources/list"
+        },
+        "id": 4.0,
+        "jsonrpc": "2.0"
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "no method",
+    "request": {
+      "id": 5.0,
+      "jsonrpc": "2.0"
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "error": {
+          "code": -32600.0,
+          "message": "Invalid Request: method is required."
+        },
+        "id": 5.0,
+        "jsonrpc": "2.0"
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "an empty batch",
+    "request": [],
+    "status": 400,
+    "response": {
+      "body": {
+        "error": {
+          "code": -32600.0,
+          "message": "Invalid Request: empty batch."
+        },
+        "id": null,
+        "jsonrpc": "2.0"
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "a batch",
+    "request": [
+      {
+        "id": 6.0,
+        "jsonrpc": "2.0",
+        "method": "ping"
+      },
+      7.0,
+      {
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled"
+      }
+    ],
+    "status": 200,
+    "response": {
+      "body": [
+        {
+          "id": 6.0,
+          "jsonrpc": "2.0",
+          "result": {}
+        },
+        {
+          "error": {
+            "code": -32600.0,
+            "message": "Invalid Request."
+          },
+          "id": null,
+          "jsonrpc": "2.0"
+        }
+      ],
+      "challenge": null
+    }
+  },
+  {
+    "step": "a call without a name",
+    "request": {
+      "id": 8.0,
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {}
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": 8.0,
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "tools/call requires a tool name.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "tools/call requires a tool name.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "list_projects",
+    "request": {
+      "id": "list_projects",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": "list_projects"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "list_projects",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"projects\":[{\"id\":\"proj_mcp\",\"name\":\"Release\",\"slug\":\"release\",\"description\":\"Ship the release\",\"stage\":\"active\"}]}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "projects": [
+              {
+                "description": "Ship the release",
+                "id": "proj_mcp",
+                "name": "Release",
+                "slug": "release",
+                "stage": "active"
+              }
+            ]
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_project",
+    "request": {
+      "id": "read_project",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "projectId": "proj_mcp"
+        },
+        "name": "read_project"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_project",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"projectId\":\"proj_mcp\",\"project\":{\"id\":\"proj_mcp\",\"name\":\"Release\",\"slug\":\"release\",\"description\":\"Ship the release\",\"stage\":\"active\",\"organization\":null,\"repositories\":[]},\"ticketCount\":3,\"tickets\":[{\"id\":\"ptask_mcp\",\"projectId\":\"proj_mcp\",\"title\":\"Write the changelog\",\"status\":\"backlog\",\"kind\":\"feature\",\"needsDesign\":false,\"externalIdentifier\":null,\"externalUrl\":null,\"progress\":{\"total\":0,\"done\":0,\"running\":0,\"needsAction\":0},\"updatedAt\":\"<time>\"},{\"id\":\"ptask_empty\",\"projectId\":\"proj_mcp\",\"title\":\"Nothing yet\",\"status\":\"backlog\",\"kind\":\"feature\",\"needsDesign\":false,\"externalIdentifier\":null,\"externalUrl\":null,\"progress\":{\"total\":0,\"done\":0,\"running\":0,\"needsAction\":0},\"updatedAt\":\"<time>\"},{\"id\":\"ptask_done\",\"projectId\":\"proj_mcp\",\"title\":\"Shipped\",\"status\":\"done\",\"kind\":\"feature\",\"needsDesign\":false,\"externalIdentifier\":null,\"externalUrl\":null,\"progress\":{\"total\":0,\"done\":0,\"running\":0,\"needsAction\":0},\"updatedAt\":\"<time>\"}],\"activeWorkstreams\":[],\"pendingProposals\":[]}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "activeWorkstreams": [],
+            "pendingProposals": [],
+            "project": {
+              "description": "Ship the release",
+              "id": "proj_mcp",
+              "name": "Release",
+              "organization": null,
+              "repositories": [],
+              "slug": "release",
+              "stage": "active"
+            },
+            "projectId": "proj_mcp",
+            "ticketCount": 3.0,
+            "tickets": [
+              {
+                "externalIdentifier": null,
+                "externalUrl": null,
+                "id": "ptask_mcp",
+                "kind": "feature",
+                "needsDesign": false,
+                "progress": {
+                  "done": 0.0,
+                  "needsAction": 0.0,
+                  "running": 0.0,
+                  "total": 0.0
+                },
+                "projectId": "proj_mcp",
+                "status": "backlog",
+                "title": "Write the changelog",
+                "updatedAt": "<time>"
+              },
+              {
+                "externalIdentifier": null,
+                "externalUrl": null,
+                "id": "ptask_empty",
+                "kind": "feature",
+                "needsDesign": false,
+                "progress": {
+                  "done": 0.0,
+                  "needsAction": 0.0,
+                  "running": 0.0,
+                  "total": 0.0
+                },
+                "projectId": "proj_mcp",
+                "status": "backlog",
+                "title": "Nothing yet",
+                "updatedAt": "<time>"
+              },
+              {
+                "externalIdentifier": null,
+                "externalUrl": null,
+                "id": "ptask_done",
+                "kind": "feature",
+                "needsDesign": false,
+                "progress": {
+                  "done": 0.0,
+                  "needsAction": 0.0,
+                  "running": 0.0,
+                  "total": 0.0
+                },
+                "projectId": "proj_mcp",
+                "status": "done",
+                "title": "Shipped",
+                "updatedAt": "<time>"
+              }
+            ]
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_project without access",
+    "request": {
+      "id": "read_project without access",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "projectId": "proj_hidden"
+        },
+        "name": "read_project"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_project without access",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "This MCP client has no access to that project.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "This MCP client has no access to that project.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_project with bad input",
+    "request": {
+      "id": "read_project with bad input",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": "read_project"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_project with bad input",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "read_project input is invalid: [\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"projectId\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "read_project input is invalid: [\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"projectId\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "list_tickets",
+    "request": {
+      "id": "list_tickets",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "limit": 1.0,
+          "projectId": "proj_mcp",
+          "status": "backlog"
+        },
+        "name": "list_tickets"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "list_tickets",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"projectId\":\"proj_mcp\",\"tickets\":[{\"id\":\"ptask_mcp\",\"projectId\":\"proj_mcp\",\"title\":\"Write the changelog\",\"status\":\"backlog\",\"kind\":\"feature\",\"needsDesign\":false,\"externalIdentifier\":null,\"externalUrl\":null,\"progress\":{\"total\":0,\"done\":0,\"running\":0,\"needsAction\":0},\"updatedAt\":\"<time>\"}]}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "projectId": "proj_mcp",
+            "tickets": [
+              {
+                "externalIdentifier": null,
+                "externalUrl": null,
+                "id": "ptask_mcp",
+                "kind": "feature",
+                "needsDesign": false,
+                "progress": {
+                  "done": 0.0,
+                  "needsAction": 0.0,
+                  "running": 0.0,
+                  "total": 0.0
+                },
+                "projectId": "proj_mcp",
+                "status": "backlog",
+                "title": "Write the changelog",
+                "updatedAt": "<time>"
+              }
+            ]
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_ticket",
+    "request": {
+      "id": "read_ticket",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "taskId": "ptask_mcp"
+        },
+        "name": "read_ticket"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_ticket",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"task\":{\"id\":\"ptask_mcp\",\"projectId\":\"proj_mcp\",\"title\":\"Write the changelog\",\"objective\":\"All of it\",\"status\":\"backlog\",\"sortOrder\":0,\"kind\":\"feature\",\"needsDesign\":false,\"applicationId\":null,\"designForTaskId\":null,\"designForTaskTitle\":null,\"designTicket\":null,\"designBlock\":null,\"designSkip\":null,\"discovery\":null,\"investigation\":null,\"ignored\":false,\"design\":null,\"designSpec\":null,\"worker\":{\"explicit\":false,\"adapter\":null,\"model\":null,\"profileId\":null,\"label\":\"Project default · automatic routing\",\"blocking\":null,\"project\":{\"adapter\":null,\"model\":null,\"profileId\":null,\"label\":\"automatic routing\"}},\"originNote\":null,\"externalSource\":null,\"externalId\":null,\"externalIdentifier\":null,\"externalNumber\":null,\"externalUrl\":null,\"externalState\":null,\"assignee\":null,\"sync\":null,\"delivery\":{\"source\":\"platform\",\"label\":\"Platform\",\"provider\":null,\"active\":false,\"reason\":\"No issue tracker is configured; the Autopilot board is the source of truth.\",\"needsReauthorization\":false},\"createdAt\":\"<time>\",\"updatedAt\":\"<time>\",\"workstreams\":[],\"stats\":{\"filesChanged\":0,\"additions\":0,\"deletions\":0,\"commits\":0,\"testsPassed\":0,\"testsFailed\":0},\"progress\":{\"total\":0,\"done\":0,\"running\":0,\"needsAction\":0}}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "task": {
+              "applicationId": null,
+              "assignee": null,
+              "createdAt": "<time>",
+              "delivery": {
+                "active": false,
+                "label": "Platform",
+                "needsReauthorization": false,
+                "provider": null,
+                "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+                "source": "platform"
+              },
+              "design": null,
+              "designBlock": null,
+              "designForTaskId": null,
+              "designForTaskTitle": null,
+              "designSkip": null,
+              "designSpec": null,
+              "designTicket": null,
+              "discovery": null,
+              "externalId": null,
+              "externalIdentifier": null,
+              "externalNumber": null,
+              "externalSource": null,
+              "externalState": null,
+              "externalUrl": null,
+              "id": "ptask_mcp",
+              "ignored": false,
+              "investigation": null,
+              "kind": "feature",
+              "needsDesign": false,
+              "objective": "All of it",
+              "originNote": null,
+              "progress": {
+                "done": 0.0,
+                "needsAction": 0.0,
+                "running": 0.0,
+                "total": 0.0
+              },
+              "projectId": "proj_mcp",
+              "sortOrder": 0.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "backlog",
+              "sync": null,
+              "title": "Write the changelog",
+              "updatedAt": "<time>",
+              "worker": {
+                "adapter": null,
+                "blocking": null,
+                "explicit": false,
+                "label": "Project default · automatic routing",
+                "model": null,
+                "profileId": null,
+                "project": {
+                  "adapter": null,
+                  "label": "automatic routing",
+                  "model": null,
+                  "profileId": null
+                }
+              },
+              "workstreams": []
+            }
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_ticket elsewhere",
+    "request": {
+      "id": "read_ticket elsewhere",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "taskId": "ptask_hidden"
+        },
+        "name": "read_ticket"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_ticket elsewhere",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "This MCP client has no access to that project.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "This MCP client has no access to that project.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_ticket unknown",
+    "request": {
+      "id": "read_ticket unknown",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "taskId": "ptask_missing"
+        },
+        "name": "read_ticket"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_ticket unknown",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "Unknown ticket.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "Unknown ticket.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "list_notes",
+    "request": {
+      "id": "list_notes",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "projectId": "proj_mcp"
+        },
+        "name": "list_notes"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "list_notes",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"projectId\":\"proj_mcp\",\"notes\":[{\"id\":\"pnote_open\",\"projectId\":\"proj_mcp\",\"title\":\"Release page\",\"status\":\"raw\",\"excerpt\":\"A page per release\",\"updatedAt\":\"<time>\"}]}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "notes": [
+              {
+                "excerpt": "A page per release",
+                "id": "pnote_open",
+                "projectId": "proj_mcp",
+                "status": "raw",
+                "title": "Release page",
+                "updatedAt": "<time>"
+              }
+            ],
+            "projectId": "proj_mcp"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "list_notes with dismissed",
+    "request": {
+      "id": "list_notes with dismissed",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "includeDismissed": true,
+          "projectId": "proj_mcp"
+        },
+        "name": "list_notes"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "list_notes with dismissed",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"projectId\":\"proj_mcp\",\"notes\":[{\"id\":\"pnote_gone\",\"projectId\":\"proj_mcp\",\"title\":\"Old idea\",\"status\":\"dismissed\",\"excerpt\":\"Dropped\",\"updatedAt\":\"<time>\",\"dismissedAt\":null,\"dismissedReason\":null},{\"id\":\"pnote_open\",\"projectId\":\"proj_mcp\",\"title\":\"Release page\",\"status\":\"raw\",\"excerpt\":\"A page per release\",\"updatedAt\":\"<time>\"}]}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "notes": [
+              {
+                "dismissedAt": null,
+                "dismissedReason": null,
+                "excerpt": "Dropped",
+                "id": "pnote_gone",
+                "projectId": "proj_mcp",
+                "status": "dismissed",
+                "title": "Old idea",
+                "updatedAt": "<time>"
+              },
+              {
+                "excerpt": "A page per release",
+                "id": "pnote_open",
+                "projectId": "proj_mcp",
+                "status": "raw",
+                "title": "Release page",
+                "updatedAt": "<time>"
+              }
+            ],
+            "projectId": "proj_mcp"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_note",
+    "request": {
+      "id": "read_note",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "noteId": "pnote_open",
+          "projectId": "proj_mcp"
+        },
+        "name": "read_note"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_note",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"note\":{\"id\":\"pnote_open\",\"projectId\":\"proj_mcp\",\"title\":\"Release page\",\"status\":\"raw\",\"excerpt\":\"A page per release\",\"updatedAt\":\"<time>\",\"body\":\"A page per release\",\"createdAt\":\"<time>\",\"createdBy\":\"local-user\"}}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "note": {
+              "body": "A page per release",
+              "createdAt": "<time>",
+              "createdBy": "local-user",
+              "excerpt": "A page per release",
+              "id": "pnote_open",
+              "projectId": "proj_mcp",
+              "status": "raw",
+              "title": "Release page",
+              "updatedAt": "<time>"
+            }
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "read_note dismissed",
+    "request": {
+      "id": "read_note dismissed",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "noteId": "pnote_gone",
+          "projectId": "proj_mcp"
+        },
+        "name": "read_note"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "read_note dismissed",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "That note was dismissed. Set includeDismissed to read it.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "That note was dismissed. Set includeDismissed to read it.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "create_note",
+    "request": {
+      "id": "create_note",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "body": "Upload limits",
+          "projectId": "proj_mcp",
+          "requestKey": "note-1"
+        },
+        "name": "create_note"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "create_note",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"ok\":true,\"projectId\":\"proj_mcp\",\"projectName\":\"Release\",\"existed\":false,\"note\":{\"id\":\"<id>\",\"projectId\":\"proj_mcp\",\"title\":\"Upload limits\",\"excerpt\":\"Upload limits\",\"status\":\"raw\",\"promotedTask\":null,\"producedTickets\":[],\"revision\":1,\"createdAt\":\"<time>\",\"updatedAt\":\"<time>\",\"promotedAt\":null,\"archivedAt\":null,\"dismissedAt\":null,\"dismissedReason\":null,\"body\":\"Upload limits\",\"archivedFrom\":null,\"dismissedFrom\":null,\"createdBy\":\"mcp:<id>\",\"updatedBy\":\"mcp:<id>\",\"capturedVia\":\"mcp\",\"routing\":null,\"transfers\":[]},\"message\":\"Filed one note in Release (<id>).\"}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "existed": false,
+            "message": "Filed one note in Release (<id>).",
+            "note": {
+              "archivedAt": null,
+              "archivedFrom": null,
+              "body": "Upload limits",
+              "capturedVia": "mcp",
+              "createdAt": "<time>",
+              "createdBy": "mcp:<id>",
+              "dismissedAt": null,
+              "dismissedFrom": null,
+              "dismissedReason": null,
+              "excerpt": "Upload limits",
+              "id": "<id>",
+              "producedTickets": [],
+              "projectId": "proj_mcp",
+              "promotedAt": null,
+              "promotedTask": null,
+              "revision": 1.0,
+              "routing": null,
+              "status": "raw",
+              "title": "Upload limits",
+              "transfers": [],
+              "updatedAt": "<time>",
+              "updatedBy": "mcp:<id>"
+            },
+            "ok": true,
+            "projectId": "proj_mcp",
+            "projectName": "Release"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "create_note again",
+    "request": {
+      "id": "create_note again",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "body": "Upload limits",
+          "projectId": "proj_mcp",
+          "requestKey": "note-1"
+        },
+        "name": "create_note"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "create_note again",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"ok\":true,\"projectId\":\"proj_mcp\",\"projectName\":\"Release\",\"existed\":true,\"note\":{\"id\":\"<id>\",\"projectId\":\"proj_mcp\",\"title\":\"Upload limits\",\"excerpt\":\"Upload limits\",\"status\":\"raw\",\"promotedTask\":null,\"producedTickets\":[],\"revision\":1,\"createdAt\":\"<time>\",\"updatedAt\":\"<time>\",\"promotedAt\":null,\"archivedAt\":null,\"dismissedAt\":null,\"dismissedReason\":null,\"body\":\"Upload limits\",\"archivedFrom\":null,\"dismissedFrom\":null,\"createdBy\":\"mcp:<id>\",\"updatedBy\":\"mcp:<id>\",\"capturedVia\":\"mcp\",\"routing\":null,\"transfers\":[]},\"message\":\"That request already filed note <id>; nothing new was created.\"}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "existed": true,
+            "message": "That request already filed note <id>; nothing new was created.",
+            "note": {
+              "archivedAt": null,
+              "archivedFrom": null,
+              "body": "Upload limits",
+              "capturedVia": "mcp",
+              "createdAt": "<time>",
+              "createdBy": "mcp:<id>",
+              "dismissedAt": null,
+              "dismissedFrom": null,
+              "dismissedReason": null,
+              "excerpt": "Upload limits",
+              "id": "<id>",
+              "producedTickets": [],
+              "projectId": "proj_mcp",
+              "promotedAt": null,
+              "promotedTask": null,
+              "revision": 1.0,
+              "routing": null,
+              "status": "raw",
+              "title": "Upload limits",
+              "transfers": [],
+              "updatedAt": "<time>",
+              "updatedBy": "mcp:<id>"
+            },
+            "ok": true,
+            "projectId": "proj_mcp",
+            "projectName": "Release"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "create_note empty",
+    "request": {
+      "id": "create_note empty",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "body": "",
+          "projectId": "proj_mcp",
+          "requestKey": "note-2",
+          "title": " "
+        },
+        "name": "create_note"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "create_note empty",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "Add a title or some text before saving a note.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "Add a title or some text before saving a note.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "propose_work",
+    "request": {
+      "id": "propose_work",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "reason": "Ship the changelog",
+          "requestKey": "work-1",
+          "taskId": "ptask_mcp"
+        },
+        "name": "propose_work"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "propose_work",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"ok\":true,\"taskId\":\"ptask_mcp\",\"actionId\":\"<id>\",\"status\":\"pending\",\"outcome\":null,\"message\":\"Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.\"}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "actionId": "<id>",
+            "message": "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.",
+            "ok": true,
+            "outcome": null,
+            "status": "pending",
+            "taskId": "ptask_mcp"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "propose_work again",
+    "request": {
+      "id": "propose_work again",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "requestKey": "work-1",
+          "taskId": "ptask_mcp"
+        },
+        "name": "propose_work"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "propose_work again",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"ok\":true,\"taskId\":\"ptask_mcp\",\"actionId\":\"<id>\",\"status\":\"pending\",\"outcome\":null,\"message\":\"Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.\"}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "actionId": "<id>",
+            "message": "Waiting for human approval; no change applied. The user approves or dismisses it on the proposal card in this conversation; tell them to use that card, not a side panel or Decisions tab.",
+            "ok": true,
+            "outcome": null,
+            "status": "pending",
+            "taskId": "ptask_mcp"
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "propose_work without an objective",
+    "request": {
+      "id": "propose_work without an objective",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "requestKey": "work-2",
+          "taskId": "ptask_empty"
+        },
+        "name": "propose_work"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "propose_work without an objective",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "This ticket has no objective. Provide an objective for this run.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "This ticket has no objective. Provide an objective for this run.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "propose_work on a done ticket",
+    "request": {
+      "id": "propose_work on a done ticket",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "objective": "Again",
+          "requestKey": "work-3",
+          "taskId": "ptask_done"
+        },
+        "name": "propose_work"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "propose_work on a done ticket",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "Reopen this ticket before starting a worker.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "Reopen this ticket before starting a worker.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "propose_work with a bad risk",
+    "request": {
+      "id": "propose_work with a bad risk",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "requestKey": "work-4",
+          "risk": "extreme",
+          "taskId": "ptask_mcp"
+        },
+        "name": "propose_work"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "propose_work with a bad risk",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "propose_work input is invalid: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"low\",\n      \"medium\",\n      \"high\",\n      \"critical\"\n    ],\n    \"path\": [\n      \"risk\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"critical\\\"\"\n  }\n]",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "propose_work input is invalid: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"low\",\n      \"medium\",\n      \"high\",\n      \"critical\"\n    ],\n    \"path\": [\n      \"risk\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"critical\\\"\"\n  }\n]",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "create_project without the permission",
+    "request": {
+      "id": "create_project without the permission",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "name": "New"
+        },
+        "name": "create_project"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "create_project without the permission",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "an unknown tool",
+    "request": {
+      "id": "an unknown tool",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {},
+        "name": "drop_database"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "an unknown tool",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "Unknown tool.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "Unknown tool.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "rows after the calls",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "All of it",
+            "risk": "low",
+            "taskId": "ptask_mcp"
+          },
+          "actor_kind": "mcp",
+          "actor_name": "Claude Desktop",
+          "conversation_kind": "mcp",
+          "reason": "Ship the changelog",
+          "status": "pending",
+          "title": "External agents"
+        }
+      ],
+      "calls": [
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 1.0
+          },
+          "outcome": "ok",
+          "project_id": null,
+          "request_key": null,
+          "tool": "list_projects"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 3.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This MCP client has no access to that project."
+          },
+          "outcome": "refused",
+          "project_id": "proj_hidden",
+          "request_key": null,
+          "tool": "read_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "read_project input is invalid: [\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"projectId\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]"
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "read_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 1.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "list_tickets"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "projectId": "proj_mcp",
+            "taskId": "ptask_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_ticket"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This MCP client has no access to that project."
+          },
+          "outcome": "refused",
+          "project_id": "proj_hidden",
+          "request_key": null,
+          "tool": "read_ticket"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Unknown ticket."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "read_ticket"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 1.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "list_notes"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 2.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "list_notes"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "noteId": "pnote_open",
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "That note was dismissed. Set includeDismissed to read it."
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "existed": false,
+            "noteId": "<id>",
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "note-1",
+          "tool": "create_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "existed": true,
+            "noteId": "<id>",
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "note-1",
+          "tool": "create_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Add a title or some text before saving a note."
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": "note-2",
+          "tool": "create_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "actionId": "<id>",
+            "status": "pending",
+            "taskId": "ptask_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "work-1",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "actionId": "<id>",
+            "status": "pending",
+            "taskId": "ptask_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "work-1",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This ticket has no objective. Provide an objective for this run."
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": "work-2",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Reopen this ticket before starting a worker."
+          },
+          "outcome": "failed",
+          "project_id": "proj_mcp",
+          "request_key": "work-3",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "propose_work input is invalid: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"low\",\n      \"medium\",\n      \"high\",\n      \"critical\"\n    ],\n    \"path\": [\n      \"risk\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"critical\\\"\"\n  }\n]"
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": "work-4",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "create_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Unknown tool."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "unknown"
+        }
+      ],
+      "events": [
+        {
+          "chat_surface": "planning",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "All of it",
+              "risk": "low",
+              "taskId": "ptask_mcp"
+            },
+            "actionId": "<id>",
+            "actor": {
+              "id": "<id>",
+              "kind": "mcp",
+              "name": "Claude Desktop"
+            },
+            "reason": "Ship the changelog"
+          },
+          "type": "action.proposed"
+        },
+        {
+          "chat_surface": "planning",
+          "payload": {
+            "actionId": "<id>",
+            "panel": "decision",
+            "reason": "Ship the changelog"
+          },
+          "type": "panel.focus"
+        }
+      ],
+      "grants": [
+        {
+          "created_by": "local-user",
+          "project_id": "proj_mcp",
+          "scopes": [
+            "project:read",
+            "ticket:read",
+            "note:create",
+            "note:read",
+            "work:propose"
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "body": "Dropped",
+          "captured_via": null,
+          "created_by": "local-user",
+          "project_id": "proj_mcp",
+          "title": "Old idea"
+        },
+        {
+          "body": "A page per release",
+          "captured_via": null,
+          "created_by": "local-user",
+          "project_id": "proj_mcp",
+          "title": "Release page"
+        },
+        {
+          "body": "Upload limits",
+          "captured_via": "mcp",
+          "created_by": "mcp:<id>",
+          "project_id": "proj_mcp",
+          "title": "Upload limits"
+        }
+      ]
+    }
+  },
+  {
+    "step": "create_project from a path",
+    "request": {
+      "id": "create_project from a path",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "name": "Local",
+          "repository": {
+            "remoteUrl": "/Users/me/code"
+          }
+        },
+        "name": "create_project"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "create_project from a path",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "Attach a repository by its remote URL; a path on a computer cannot be attached through MCP.",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": {
+            "error": "Attach a repository by its remote URL; a path on a computer cannot be attached through MCP.",
+            "ok": false
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "create_project",
+    "request": {
+      "id": "create_project",
+      "jsonrpc": "2.0",
+      "method": "tools/call",
+      "params": {
+        "arguments": {
+          "description": "Invoices",
+          "name": "Billing"
+        },
+        "name": "create_project"
+      }
+    },
+    "status": 200,
+    "response": {
+      "body": {
+        "id": "create_project",
+        "jsonrpc": "2.0",
+        "result": {
+          "content": [
+            {
+              "text": "{\"ok\":true,\"projectId\":\"<id>\",\"name\":\"Billing\",\"repositoryCount\":0,\"scopes\":[\"project:read\",\"ticket:read\",\"note:create\",\"note:read\",\"work:propose\",\"project:create\"],\"message\":\"Created project Billing (<id>).\"}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "message": "Created project Billing (<id>).",
+            "name": "Billing",
+            "ok": true,
+            "projectId": "<id>",
+            "repositoryCount": 0.0,
+            "scopes": [
+              "project:read",
+              "ticket:read",
+              "note:create",
+              "note:read",
+              "work:propose",
+              "project:create"
+            ]
+          }
+        }
+      },
+      "challenge": null
+    }
+  },
+  {
+    "step": "rows after creating a project",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "All of it",
+            "risk": "low",
+            "taskId": "ptask_mcp"
+          },
+          "actor_kind": "mcp",
+          "actor_name": "Claude Desktop",
+          "conversation_kind": "mcp",
+          "reason": "Ship the changelog",
+          "status": "pending",
+          "title": "External agents"
+        }
+      ],
+      "calls": [
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 1.0
+          },
+          "outcome": "ok",
+          "project_id": null,
+          "request_key": null,
+          "tool": "list_projects"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 3.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This MCP client has no access to that project."
+          },
+          "outcome": "refused",
+          "project_id": "proj_hidden",
+          "request_key": null,
+          "tool": "read_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "read_project input is invalid: [\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"projectId\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]"
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "read_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 1.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "list_tickets"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "projectId": "proj_mcp",
+            "taskId": "ptask_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_ticket"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This MCP client has no access to that project."
+          },
+          "outcome": "refused",
+          "project_id": "proj_hidden",
+          "request_key": null,
+          "tool": "read_ticket"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Unknown ticket."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "read_ticket"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 1.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "list_notes"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "count": 2.0,
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "list_notes"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "noteId": "pnote_open",
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "That note was dismissed. Set includeDismissed to read it."
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": null,
+          "tool": "read_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "existed": false,
+            "noteId": "<id>",
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "note-1",
+          "tool": "create_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "existed": true,
+            "noteId": "<id>",
+            "projectId": "proj_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "note-1",
+          "tool": "create_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Add a title or some text before saving a note."
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": "note-2",
+          "tool": "create_note"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "actionId": "<id>",
+            "status": "pending",
+            "taskId": "ptask_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "work-1",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "actionId": "<id>",
+            "status": "pending",
+            "taskId": "ptask_mcp"
+          },
+          "outcome": "ok",
+          "project_id": "proj_mcp",
+          "request_key": "work-1",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This ticket has no objective. Provide an objective for this run."
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": "work-2",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Reopen this ticket before starting a worker."
+          },
+          "outcome": "failed",
+          "project_id": "proj_mcp",
+          "request_key": "work-3",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "propose_work input is invalid: [\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"low\",\n      \"medium\",\n      \"high\",\n      \"critical\"\n    ],\n    \"path\": [\n      \"risk\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"low\\\"|\\\"medium\\\"|\\\"high\\\"|\\\"critical\\\"\"\n  }\n]"
+          },
+          "outcome": "refused",
+          "project_id": "proj_mcp",
+          "request_key": "work-4",
+          "tool": "propose_work"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "This MCP client does not have the project:create permission. Turn on \"Create new projects\" for it in a project's Agents tab."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "create_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Unknown tool."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "unknown"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "error": "Attach a repository by its remote URL; a path on a computer cannot be attached through MCP."
+          },
+          "outcome": "refused",
+          "project_id": null,
+          "request_key": null,
+          "tool": "create_project"
+        },
+        {
+          "client_name": "Claude Desktop",
+          "detail": {
+            "name": "Billing",
+            "projectId": "<id>",
+            "repositories": 0.0
+          },
+          "outcome": "ok",
+          "project_id": "<id>",
+          "request_key": null,
+          "tool": "create_project"
+        }
+      ],
+      "events": [
+        {
+          "chat_surface": "planning",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "All of it",
+              "risk": "low",
+              "taskId": "ptask_mcp"
+            },
+            "actionId": "<id>",
+            "actor": {
+              "id": "<id>",
+              "kind": "mcp",
+              "name": "Claude Desktop"
+            },
+            "reason": "Ship the changelog"
+          },
+          "type": "action.proposed"
+        },
+        {
+          "chat_surface": "planning",
+          "payload": {
+            "actionId": "<id>",
+            "panel": "decision",
+            "reason": "Ship the changelog"
+          },
+          "type": "panel.focus"
+        }
+      ],
+      "grants": [
+        {
+          "created_by": "local-user",
+          "project_id": "proj_mcp",
+          "scopes": [
+            "project:read",
+            "ticket:read",
+            "note:create",
+            "note:read",
+            "work:propose",
+            "project:create"
+          ]
+        },
+        {
+          "created_by": "mcp:<id>",
+          "project_id": "<id>",
+          "scopes": [
+            "project:read",
+            "ticket:read",
+            "note:create",
+            "note:read",
+            "work:propose",
+            "project:create"
+          ]
+        }
+      ],
+      "notes": [
+        {
+          "body": "Dropped",
+          "captured_via": null,
+          "created_by": "local-user",
+          "project_id": "proj_mcp",
+          "title": "Old idea"
+        },
+        {
+          "body": "A page per release",
+          "captured_via": null,
+          "created_by": "local-user",
+          "project_id": "proj_mcp",
+          "title": "Release page"
+        },
+        {
+          "body": "Upload limits",
+          "captured_via": "mcp",
+          "created_by": "mcp:<id>",
+          "project_id": "proj_mcp",
+          "title": "Upload limits"
+        }
+      ]
+    }
+  }
+]

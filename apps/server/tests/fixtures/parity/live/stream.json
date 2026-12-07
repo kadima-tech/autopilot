@@ -1,0 +1,4665 @@
+[
+  {
+    "step": "headers",
+    "frames": {
+      "cache-control": "no-cache, no-transform",
+      "content-type": "text/event-stream; charset=utf-8",
+      "x-accel-buffering": "no"
+    }
+  },
+  {
+    "step": "opening",
+    "frames": [
+      {
+        "comment": "retry: 1000\n"
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "snapshot",
+          "snapshot": {
+            "cursor": 0.0,
+            "now": "<generated>",
+            "projects": [
+              {
+                "active": false,
+                "activeWorkstreams": 0.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": true,
+                "id": "proj_notes",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Notes API",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": "notes-api",
+                "repositories": [
+                  {
+                    "activeWorkstreams": 0.0,
+                    "defaultBranch": "main",
+                    "hasRemote": true,
+                    "id": "repo_notes",
+                    "localSources": [],
+                    "name": "notes-api",
+                    "organization": null,
+                    "provider": "local",
+                    "remoteUrl": "<data>/seed/notes-api",
+                    "sortOrder": 0.0,
+                    "workstreamCount": 0.0
+                  }
+                ],
+                "repositoryCount": 1.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "notes-api",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 0.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              },
+              {
+                "active": true,
+                "activeWorkstreams": 5.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": false,
+                "id": "proj_stream",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Stream",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": null,
+                "repositories": [],
+                "repositoryCount": 0.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "stream-parity",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 2.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              }
+            ],
+            "runtimes": [
+              {
+                "activeRuns": 0.0,
+                "approvalState": "pending",
+                "approvedAt": null,
+                "approvedBy": null,
+                "arch": "<host>",
+                "capabilities": {
+                  "adapters": [
+                    "scripted",
+                    "opencode"
+                  ],
+                  "cwdWorktrees": true,
+                  "models": [
+                    "scripted/deterministic",
+                    "deepseek/deepseek-chat"
+                  ]
+                },
+                "createdAt": "<generated>",
+                "fingerprint": null,
+                "host": "localhost",
+                "id": "rt_local",
+                "keyChangedAt": null,
+                "lastSeen": null,
+                "machineId": null,
+                "maxConcurrent": 4.0,
+                "maxConcurrentSetting": null,
+                "name": "local-runtime",
+                "os": "<host>",
+                "publicKey": null,
+                "rejectedAt": null,
+                "removedAt": null,
+                "status": "offline"
+              }
+            ],
+            "workstreams": [
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-3",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_3",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 3",
+                "updatedAt": "<generated>",
+                "version": 0.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-2",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_2",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 2",
+                "updatedAt": "<generated>",
+                "version": 0.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-1",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_1",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 1",
+                "updatedAt": "<generated>",
+                "version": 0.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-0",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_0",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 0",
+                "updatedAt": "<generated>",
+                "version": 0.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "streamed",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_stream",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Streamed work",
+                "updatedAt": "<generated>",
+                "version": 0.0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "typescript archive",
+    "frames": [
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "archived by user"
+            },
+            "runId": null,
+            "seq": 1.0,
+            "type": "workstream.archived",
+            "workstreamId": "ws_stream"
+          },
+          "kind": "event",
+          "seq": 1.0
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": true,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "streamed",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_stream",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": false,
+              "group": "archived",
+              "label": "Archived",
+              "needsAction": false,
+              "state": "archived",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Streamed work",
+            "updatedAt": "<generated>",
+            "version": 1.0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "rust unarchive",
+    "frames": [
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 2.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_stream"
+          },
+          "kind": "event",
+          "seq": 2.0
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": false,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "streamed",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_stream",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": true,
+              "group": "queued",
+              "label": "Queued",
+              "needsAction": false,
+              "state": "queued",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Streamed work",
+            "updatedAt": "<generated>",
+            "version": 2.0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "rust chat row",
+    "frames": [
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "memory": {
+                "assessedAt": "<generated>",
+                "assessedBy": "pm",
+                "author": {
+                  "id": "pm",
+                  "kind": "pm"
+                },
+                "citation": "mem_stream · v2 · pm · <generated>",
+                "createdAt": "<generated>",
+                "id": "mem_stream",
+                "importance": 3.0,
+                "ownerProjectId": "proj_stream",
+                "projectId": "proj_stream",
+                "retiredAt": null,
+                "retiredBy": null,
+                "revision": 2.0,
+                "shared": false,
+                "sharedFromProjectId": null,
+                "shares": [],
+                "source": {
+                  "id": "pturn_stream",
+                  "surface": "planning"
+                },
+                "statement": "Retries are bounded at three attempts.",
+                "status": "active",
+                "supersededById": null,
+                "supersedesId": null,
+                "tags": [],
+                "title": "Retry limit",
+                "updatedAt": "<generated>",
+                "versions": [
+                  {
+                    "correctedBy": "local-user",
+                    "correctionReason": "Stream",
+                    "createdAt": "<generated>",
+                    "id": "<generated>",
+                    "importance": 3.0,
+                    "memoryId": "mem_stream",
+                    "projectId": "proj_stream",
+                    "revision": 2.0,
+                    "statement": "Retries are bounded at three attempts.",
+                    "status": "active",
+                    "tags": [],
+                    "title": "Retry limit"
+                  }
+                ]
+              },
+              "previousStatement": "Retries are bounded at three attempts.",
+              "reason": "Stream"
+            },
+            "seq": 3.0,
+            "surface": "planning",
+            "turnId": "pturn_stream",
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 3.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "pconv_stream",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      }
+    ]
+  },
+  {
+    "step": "typescript capture",
+    "frames": [
+      {
+        "id": null,
+        "message": {
+          "capture": {
+            "acknowledgedAt": null,
+            "body": "Something about the stream",
+            "candidates": [
+              {
+                "projectId": "proj_stream",
+                "projectName": "Stream",
+                "reason": "mentions “Stream”",
+                "score": 6.0
+              }
+            ],
+            "createdAt": "<generated>",
+            "error": null,
+            "excerpt": "Something about the stream",
+            "filedAt": "<generated>",
+            "id": "<generated>",
+            "projectId": "proj_stream",
+            "projectName": "Stream",
+            "projectNoteId": "<generated>",
+            "reason": "Inferred from content: mentions “Stream”.",
+            "routing": {
+              "basis": "content",
+              "confidence": 1.0,
+              "shorthand": null
+            },
+            "status": "filed",
+            "title": "Streamed",
+            "updatedAt": "<generated>"
+          },
+          "kind": "note-capture"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "notes",
+          "projectId": "proj_stream"
+        }
+      }
+    ]
+  },
+  {
+    "step": "rust hints",
+    "frames": [
+      {
+        "id": null,
+        "message": {
+          "kind": "board"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "projects"
+        }
+      }
+    ]
+  },
+  {
+    "step": "typescript hint",
+    "frames": [
+      {
+        "id": null,
+        "message": {
+          "kind": "projects"
+        }
+      }
+    ]
+  },
+  {
+    "step": "rust burst",
+    "frames": [
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 0"
+            },
+            "seq": 4.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 4.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 0",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 1"
+            },
+            "seq": 5.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 5.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 1",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 2"
+            },
+            "seq": 6.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 6.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 2",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 3"
+            },
+            "seq": 7.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 7.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 3",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 4"
+            },
+            "seq": 8.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 8.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 4",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 5"
+            },
+            "seq": 9.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 9.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 5",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 6"
+            },
+            "seq": 10.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 10.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 6",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 7"
+            },
+            "seq": 11.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 11.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 7",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 8"
+            },
+            "seq": 12.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 12.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 8",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 9"
+            },
+            "seq": 13.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 13.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 9",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 10"
+            },
+            "seq": 14.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 14.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 10",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 11"
+            },
+            "seq": 15.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 15.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 11",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 12"
+            },
+            "seq": 16.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 16.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 12",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 13"
+            },
+            "seq": 17.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 17.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 13",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 14"
+            },
+            "seq": 18.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 18.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 14",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 15"
+            },
+            "seq": 19.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 19.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 15",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 16"
+            },
+            "seq": 20.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 20.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 16",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 17"
+            },
+            "seq": 21.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 21.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 17",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 18"
+            },
+            "seq": 22.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 22.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 18",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 19"
+            },
+            "seq": 23.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 23.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 19",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 20"
+            },
+            "seq": 24.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 24.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 20",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 21"
+            },
+            "seq": 25.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 25.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 21",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 22"
+            },
+            "seq": 26.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 26.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 22",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 23"
+            },
+            "seq": 27.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 27.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 23",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 24"
+            },
+            "seq": 28.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 28.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 24",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 25"
+            },
+            "seq": 29.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 29.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 25",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 26"
+            },
+            "seq": 30.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 30.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 26",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 27"
+            },
+            "seq": 31.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 31.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 27",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 28"
+            },
+            "seq": 32.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 32.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 28",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 29"
+            },
+            "seq": 33.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 33.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 29",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 30"
+            },
+            "seq": 34.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 34.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 30",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 31"
+            },
+            "seq": 35.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 35.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 31",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 32"
+            },
+            "seq": 36.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 36.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 32",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 33"
+            },
+            "seq": 37.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 37.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 33",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 34"
+            },
+            "seq": 38.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 38.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 34",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 35"
+            },
+            "seq": 39.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 39.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 35",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 36"
+            },
+            "seq": 40.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 40.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 36",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 37"
+            },
+            "seq": 41.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 41.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 37",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 38"
+            },
+            "seq": 42.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 42.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 38",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "chatId": "pconv_stream",
+            "createdAt": "<generated>",
+            "payload": {
+              "kind": "corrected",
+              "reason": "burst 39"
+            },
+            "seq": 43.0,
+            "surface": "planning",
+            "turnId": null,
+            "type": "memory.corrected"
+          },
+          "id": "pconv_stream",
+          "kind": "chat",
+          "seq": 43.0,
+          "surface": "planning"
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "conversationId": "burst 39",
+          "kind": "planning",
+          "projectId": "proj_stream"
+        }
+      }
+    ]
+  },
+  {
+    "step": "typescript burst",
+    "frames": [
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "archived by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.archived",
+            "workstreamId": "ws_burst_0"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": true,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-0",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_0",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": false,
+              "group": "archived",
+              "label": "Archived",
+              "needsAction": false,
+              "state": "archived",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 0",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "archived by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.archived",
+            "workstreamId": "ws_burst_1"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": true,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-1",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_1",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": false,
+              "group": "archived",
+              "label": "Archived",
+              "needsAction": false,
+              "state": "archived",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 1",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "archived by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.archived",
+            "workstreamId": "ws_burst_2"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": true,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-2",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_2",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": false,
+              "group": "archived",
+              "label": "Archived",
+              "needsAction": false,
+              "state": "archived",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 2",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "archived by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.archived",
+            "workstreamId": "ws_burst_3"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": true,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-3",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_3",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": false,
+              "group": "archived",
+              "label": "Archived",
+              "needsAction": false,
+              "state": "archived",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 3",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "rust unarchives",
+    "frames": [
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_0"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": false,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-0",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_0",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": true,
+              "group": "queued",
+              "label": "Queued",
+              "needsAction": false,
+              "state": "queued",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 0",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_1"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": false,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-1",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_1",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": true,
+              "group": "queued",
+              "label": "Queued",
+              "needsAction": false,
+              "state": "queued",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 1",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_2"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": false,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-2",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_2",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": true,
+              "group": "queued",
+              "label": "Queued",
+              "needsAction": false,
+              "state": "queued",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 2",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": null,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_3"
+          },
+          "kind": "event",
+          "seq": null
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "workstream",
+          "workstream": {
+            "archived": false,
+            "attentions": [],
+            "baseBranch": "main",
+            "branch": "burst-3",
+            "changeRequest": null,
+            "ci": null,
+            "createdAt": "<generated>",
+            "id": "ws_burst_3",
+            "importedSession": null,
+            "latestRun": null,
+            "objective": "",
+            "prNumber": null,
+            "prProvider": null,
+            "prUrl": null,
+            "presentation": {
+              "active": true,
+              "group": "queued",
+              "label": "Queued",
+              "needsAction": false,
+              "state": "queued",
+              "stopped": false,
+              "tone": "faint"
+            },
+            "projectId": "proj_stream",
+            "projectTaskId": null,
+            "repoId": null,
+            "repoName": null,
+            "repoProvider": null,
+            "repoUrl": null,
+            "runCount": 0.0,
+            "source": null,
+            "stats": {
+              "additions": 0.0,
+              "commits": 0.0,
+              "deletions": 0.0,
+              "filesChanged": 0.0,
+              "stepsDone": 0.0,
+              "stepsTotal": 0.0,
+              "testsFailed": 0.0,
+              "testsPassed": 0.0
+            },
+            "status": "queued",
+            "title": "Burst 3",
+            "updatedAt": "<generated>",
+            "version": null
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "reconnect with last-event-id",
+    "frames": [
+      {
+        "comment": "retry: 1000\n"
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 49.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_1"
+          },
+          "kind": "event",
+          "seq": 49.0
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 50.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_2"
+          },
+          "kind": "event",
+          "seq": 50.0
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 51.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_3"
+          },
+          "kind": "event",
+          "seq": 51.0
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "snapshot",
+          "snapshot": {
+            "cursor": 51.0,
+            "now": "<generated>",
+            "projects": [
+              {
+                "active": false,
+                "activeWorkstreams": 0.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": true,
+                "id": "proj_notes",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Notes API",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": "notes-api",
+                "repositories": [
+                  {
+                    "activeWorkstreams": 0.0,
+                    "defaultBranch": "main",
+                    "hasRemote": true,
+                    "id": "repo_notes",
+                    "localSources": [],
+                    "name": "notes-api",
+                    "organization": null,
+                    "provider": "local",
+                    "remoteUrl": "<data>/seed/notes-api",
+                    "sortOrder": 0.0,
+                    "workstreamCount": 0.0
+                  }
+                ],
+                "repositoryCount": 1.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "notes-api",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 0.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              },
+              {
+                "active": true,
+                "activeWorkstreams": 5.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": false,
+                "id": "proj_stream",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Stream",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": null,
+                "repositories": [],
+                "repositoryCount": 0.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "stream-parity",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 2.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              }
+            ],
+            "runtimes": [
+              {
+                "activeRuns": 0.0,
+                "approvalState": "pending",
+                "approvedAt": null,
+                "approvedBy": null,
+                "arch": "<host>",
+                "capabilities": {
+                  "adapters": [
+                    "scripted",
+                    "opencode"
+                  ],
+                  "cwdWorktrees": true,
+                  "models": [
+                    "scripted/deterministic",
+                    "deepseek/deepseek-chat"
+                  ]
+                },
+                "createdAt": "<generated>",
+                "fingerprint": null,
+                "host": "localhost",
+                "id": "rt_local",
+                "keyChangedAt": null,
+                "lastSeen": null,
+                "machineId": null,
+                "maxConcurrent": 4.0,
+                "maxConcurrentSetting": null,
+                "name": "local-runtime",
+                "os": "<host>",
+                "publicKey": null,
+                "rejectedAt": null,
+                "removedAt": null,
+                "status": "offline"
+              }
+            ],
+            "workstreams": [
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-3",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_3",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 3",
+                "updatedAt": "<generated>",
+                "version": 51.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-2",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_2",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 2",
+                "updatedAt": "<generated>",
+                "version": 50.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-1",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_1",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 1",
+                "updatedAt": "<generated>",
+                "version": 49.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-0",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_0",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 0",
+                "updatedAt": "<generated>",
+                "version": 48.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "streamed",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_stream",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Streamed work",
+                "updatedAt": "<generated>",
+                "version": 2.0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "reconnect with cursor",
+    "frames": [
+      {
+        "comment": "retry: 1000\n"
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 49.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_1"
+          },
+          "kind": "event",
+          "seq": 49.0
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 50.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_2"
+          },
+          "kind": "event",
+          "seq": 50.0
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 51.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_3"
+          },
+          "kind": "event",
+          "seq": 51.0
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "snapshot",
+          "snapshot": {
+            "cursor": 51.0,
+            "now": "<generated>",
+            "projects": [
+              {
+                "active": false,
+                "activeWorkstreams": 0.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": true,
+                "id": "proj_notes",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Notes API",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": "notes-api",
+                "repositories": [
+                  {
+                    "activeWorkstreams": 0.0,
+                    "defaultBranch": "main",
+                    "hasRemote": true,
+                    "id": "repo_notes",
+                    "localSources": [],
+                    "name": "notes-api",
+                    "organization": null,
+                    "provider": "local",
+                    "remoteUrl": "<data>/seed/notes-api",
+                    "sortOrder": 0.0,
+                    "workstreamCount": 0.0
+                  }
+                ],
+                "repositoryCount": 1.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "notes-api",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 0.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              },
+              {
+                "active": true,
+                "activeWorkstreams": 5.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": false,
+                "id": "proj_stream",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Stream",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": null,
+                "repositories": [],
+                "repositoryCount": 0.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "stream-parity",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 2.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              }
+            ],
+            "runtimes": [
+              {
+                "activeRuns": 0.0,
+                "approvalState": "pending",
+                "approvedAt": null,
+                "approvedBy": null,
+                "arch": "<host>",
+                "capabilities": {
+                  "adapters": [
+                    "scripted",
+                    "opencode"
+                  ],
+                  "cwdWorktrees": true,
+                  "models": [
+                    "scripted/deterministic",
+                    "deepseek/deepseek-chat"
+                  ]
+                },
+                "createdAt": "<generated>",
+                "fingerprint": null,
+                "host": "localhost",
+                "id": "rt_local",
+                "keyChangedAt": null,
+                "lastSeen": null,
+                "machineId": null,
+                "maxConcurrent": 4.0,
+                "maxConcurrentSetting": null,
+                "name": "local-runtime",
+                "os": "<host>",
+                "publicKey": null,
+                "rejectedAt": null,
+                "removedAt": null,
+                "status": "offline"
+              }
+            ],
+            "workstreams": [
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-3",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_3",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 3",
+                "updatedAt": "<generated>",
+                "version": 51.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-2",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_2",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 2",
+                "updatedAt": "<generated>",
+                "version": 50.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-1",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_1",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 1",
+                "updatedAt": "<generated>",
+                "version": 49.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-0",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_0",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 0",
+                "updatedAt": "<generated>",
+                "version": 48.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "streamed",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_stream",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Streamed work",
+                "updatedAt": "<generated>",
+                "version": 2.0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "reconnect with the later of both",
+    "frames": [
+      {
+        "comment": "retry: 1000\n"
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 49.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_1"
+          },
+          "kind": "event",
+          "seq": 49.0
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 50.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_2"
+          },
+          "kind": "event",
+          "seq": 50.0
+        }
+      },
+      {
+        "id": "seq",
+        "message": {
+          "event": {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "payload": {
+              "reason": "restored by user"
+            },
+            "runId": null,
+            "seq": 51.0,
+            "type": "workstream.unarchived",
+            "workstreamId": "ws_burst_3"
+          },
+          "kind": "event",
+          "seq": 51.0
+        }
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "snapshot",
+          "snapshot": {
+            "cursor": 51.0,
+            "now": "<generated>",
+            "projects": [
+              {
+                "active": false,
+                "activeWorkstreams": 0.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": true,
+                "id": "proj_notes",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Notes API",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": "notes-api",
+                "repositories": [
+                  {
+                    "activeWorkstreams": 0.0,
+                    "defaultBranch": "main",
+                    "hasRemote": true,
+                    "id": "repo_notes",
+                    "localSources": [],
+                    "name": "notes-api",
+                    "organization": null,
+                    "provider": "local",
+                    "remoteUrl": "<data>/seed/notes-api",
+                    "sortOrder": 0.0,
+                    "workstreamCount": 0.0
+                  }
+                ],
+                "repositoryCount": 1.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "notes-api",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 0.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              },
+              {
+                "active": true,
+                "activeWorkstreams": 5.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": false,
+                "id": "proj_stream",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Stream",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": null,
+                "repositories": [],
+                "repositoryCount": 0.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "stream-parity",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 2.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              }
+            ],
+            "runtimes": [
+              {
+                "activeRuns": 0.0,
+                "approvalState": "pending",
+                "approvedAt": null,
+                "approvedBy": null,
+                "arch": "<host>",
+                "capabilities": {
+                  "adapters": [
+                    "scripted",
+                    "opencode"
+                  ],
+                  "cwdWorktrees": true,
+                  "models": [
+                    "scripted/deterministic",
+                    "deepseek/deepseek-chat"
+                  ]
+                },
+                "createdAt": "<generated>",
+                "fingerprint": null,
+                "host": "localhost",
+                "id": "rt_local",
+                "keyChangedAt": null,
+                "lastSeen": null,
+                "machineId": null,
+                "maxConcurrent": 4.0,
+                "maxConcurrentSetting": null,
+                "name": "local-runtime",
+                "os": "<host>",
+                "publicKey": null,
+                "rejectedAt": null,
+                "removedAt": null,
+                "status": "offline"
+              }
+            ],
+            "workstreams": [
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-3",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_3",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 3",
+                "updatedAt": "<generated>",
+                "version": 51.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-2",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_2",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 2",
+                "updatedAt": "<generated>",
+                "version": 50.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-1",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_1",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 1",
+                "updatedAt": "<generated>",
+                "version": 49.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-0",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_0",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 0",
+                "updatedAt": "<generated>",
+                "version": 48.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "streamed",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_stream",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Streamed work",
+                "updatedAt": "<generated>",
+                "version": 2.0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "reconnect with a cursor past the end",
+    "frames": [
+      {
+        "comment": "retry: 1000\n"
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "snapshot",
+          "snapshot": {
+            "cursor": 51.0,
+            "now": "<generated>",
+            "projects": [
+              {
+                "active": false,
+                "activeWorkstreams": 0.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": true,
+                "id": "proj_notes",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Notes API",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": "notes-api",
+                "repositories": [
+                  {
+                    "activeWorkstreams": 0.0,
+                    "defaultBranch": "main",
+                    "hasRemote": true,
+                    "id": "repo_notes",
+                    "localSources": [],
+                    "name": "notes-api",
+                    "organization": null,
+                    "provider": "local",
+                    "remoteUrl": "<data>/seed/notes-api",
+                    "sortOrder": 0.0,
+                    "workstreamCount": 0.0
+                  }
+                ],
+                "repositoryCount": 1.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "notes-api",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 0.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              },
+              {
+                "active": true,
+                "activeWorkstreams": 5.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": false,
+                "id": "proj_stream",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Stream",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": null,
+                "repositories": [],
+                "repositoryCount": 0.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "stream-parity",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 2.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              }
+            ],
+            "runtimes": [
+              {
+                "activeRuns": 0.0,
+                "approvalState": "pending",
+                "approvedAt": null,
+                "approvedBy": null,
+                "arch": "<host>",
+                "capabilities": {
+                  "adapters": [
+                    "scripted",
+                    "opencode"
+                  ],
+                  "cwdWorktrees": true,
+                  "models": [
+                    "scripted/deterministic",
+                    "deepseek/deepseek-chat"
+                  ]
+                },
+                "createdAt": "<generated>",
+                "fingerprint": null,
+                "host": "localhost",
+                "id": "rt_local",
+                "keyChangedAt": null,
+                "lastSeen": null,
+                "machineId": null,
+                "maxConcurrent": 4.0,
+                "maxConcurrentSetting": null,
+                "name": "local-runtime",
+                "os": "<host>",
+                "publicKey": null,
+                "rejectedAt": null,
+                "removedAt": null,
+                "status": "offline"
+              }
+            ],
+            "workstreams": [
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-3",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_3",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 3",
+                "updatedAt": "<generated>",
+                "version": 51.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-2",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_2",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 2",
+                "updatedAt": "<generated>",
+                "version": 50.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-1",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_1",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 1",
+                "updatedAt": "<generated>",
+                "version": 49.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-0",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_0",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 0",
+                "updatedAt": "<generated>",
+                "version": 48.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "streamed",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_stream",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Streamed work",
+                "updatedAt": "<generated>",
+                "version": 2.0
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "step": "reconnect with a cursor that is no whole number",
+    "frames": [
+      {
+        "comment": "retry: 1000\n"
+      },
+      {
+        "id": null,
+        "message": {
+          "kind": "projects"
+        }
+      }
+    ]
+  },
+  {
+    "step": "reconnect with a cursor that is no number",
+    "frames": {
+      "last": {
+        "id": null,
+        "message": {
+          "kind": "snapshot",
+          "snapshot": {
+            "cursor": 51.0,
+            "now": "<generated>",
+            "projects": [
+              {
+                "active": false,
+                "activeWorkstreams": 0.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": true,
+                "id": "proj_notes",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Notes API",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": "notes-api",
+                "repositories": [
+                  {
+                    "activeWorkstreams": 0.0,
+                    "defaultBranch": "main",
+                    "hasRemote": true,
+                    "id": "repo_notes",
+                    "localSources": [],
+                    "name": "notes-api",
+                    "organization": null,
+                    "provider": "local",
+                    "remoteUrl": "<data>/seed/notes-api",
+                    "sortOrder": 0.0,
+                    "workstreamCount": 0.0
+                  }
+                ],
+                "repositoryCount": 1.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "notes-api",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 0.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              },
+              {
+                "active": true,
+                "activeWorkstreams": 5.0,
+                "applications": [],
+                "configuration": {},
+                "configurationSources": {
+                  "allowedHarnesses": "default",
+                  "autoApproveTools": "default",
+                  "autoRouteModels": "default",
+                  "billingMode": "default",
+                  "defaultHarness": "default",
+                  "harnessAccounts": "default",
+                  "harnessModels": "default"
+                },
+                "createdAt": "<generated>",
+                "description": "",
+                "effectiveConfiguration": {},
+                "hasRemote": false,
+                "id": "proj_stream",
+                "integrations": [],
+                "lastActiveAt": null,
+                "name": "Stream",
+                "openWorkspaces": 0.0,
+                "organization": null,
+                "provider": "local",
+                "repoName": null,
+                "repositories": [],
+                "repositoryCount": 0.0,
+                "routing": {
+                  "autoRouteModels": true,
+                  "jev": {
+                    "configured": false,
+                    "endpoint": "https://thejevai.com/v1/systemone",
+                    "model": "typesafe/jev-1.14",
+                    "source": null,
+                    "timeoutMs": 2500.0
+                  }
+                },
+                "slug": "stream-parity",
+                "sortOrder": 0.0,
+                "source": null,
+                "stage": "active",
+                "taskCount": 2.0,
+                "totalWorkspaces": 0.0,
+                "updatedAt": "<generated>"
+              }
+            ],
+            "runtimes": [
+              {
+                "activeRuns": 0.0,
+                "approvalState": "pending",
+                "approvedAt": null,
+                "approvedBy": null,
+                "arch": "<host>",
+                "capabilities": {
+                  "adapters": [
+                    "scripted",
+                    "opencode"
+                  ],
+                  "cwdWorktrees": true,
+                  "models": [
+                    "scripted/deterministic",
+                    "deepseek/deepseek-chat"
+                  ]
+                },
+                "createdAt": "<generated>",
+                "fingerprint": null,
+                "host": "localhost",
+                "id": "rt_local",
+                "keyChangedAt": null,
+                "lastSeen": null,
+                "machineId": null,
+                "maxConcurrent": 4.0,
+                "maxConcurrentSetting": null,
+                "name": "local-runtime",
+                "os": "<host>",
+                "publicKey": null,
+                "rejectedAt": null,
+                "removedAt": null,
+                "status": "offline"
+              }
+            ],
+            "workstreams": [
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-3",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_3",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 3",
+                "updatedAt": "<generated>",
+                "version": 51.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-2",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_2",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 2",
+                "updatedAt": "<generated>",
+                "version": 50.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-1",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_1",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 1",
+                "updatedAt": "<generated>",
+                "version": 49.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "burst-0",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_burst_0",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Burst 0",
+                "updatedAt": "<generated>",
+                "version": 48.0
+              },
+              {
+                "archived": false,
+                "attentions": [],
+                "baseBranch": "main",
+                "branch": "streamed",
+                "changeRequest": null,
+                "ci": null,
+                "createdAt": "<generated>",
+                "id": "ws_stream",
+                "importedSession": null,
+                "latestRun": null,
+                "objective": "",
+                "prNumber": null,
+                "prProvider": null,
+                "prUrl": null,
+                "presentation": {
+                  "active": true,
+                  "group": "queued",
+                  "label": "Queued",
+                  "needsAction": false,
+                  "state": "queued",
+                  "stopped": false,
+                  "tone": "faint"
+                },
+                "projectId": "proj_stream",
+                "projectTaskId": null,
+                "repoId": null,
+                "repoName": null,
+                "repoProvider": null,
+                "repoUrl": null,
+                "runCount": 0.0,
+                "source": null,
+                "stats": {
+                  "additions": 0.0,
+                  "commits": 0.0,
+                  "deletions": 0.0,
+                  "filesChanged": 0.0,
+                  "stepsDone": 0.0,
+                  "stepsTotal": 0.0,
+                  "testsFailed": 0.0,
+                  "testsPassed": 0.0
+                },
+                "status": "queued",
+                "title": "Streamed work",
+                "updatedAt": "<generated>",
+                "version": 2.0
+              }
+            ]
+          }
+        }
+      },
+      "replayed": 51.0
+    }
+  }
+]

@@ -1,0 +1,45 @@
+[
+  {
+    "step": "POST /api/agent/tools/status as tok-live-run",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "lines": [
+          "The previous run completed.",
+          "State: Queued.",
+          "The forge has the branch tools at 0123456.",
+          "No pull request is open yet."
+        ],
+        "state": {
+          "attentions": [],
+          "baseBranch": "main",
+          "branch": "tools",
+          "changeRequest": null,
+          "ci": null,
+          "headSha": "0123456789abcdef",
+          "presentation": {
+            "active": true,
+            "group": "queued",
+            "label": "Queued",
+            "needsAction": false,
+            "state": "queued",
+            "stopped": false,
+            "tone": "faint"
+          },
+          "previousRun": {
+            "error": null,
+            "id": "run_done",
+            "status": "completed"
+          },
+          "status": "queued",
+          "title": "Tools",
+          "unpushed": null,
+          "version": 0.0,
+          "workstreamId": "ws_tools"
+        }
+      }
+    }
+  }
+]

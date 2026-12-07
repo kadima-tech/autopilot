@@ -1,0 +1,3250 @@
+[
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_nope",
+        "title": "Nothing"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_empty",
+        "title": "No repository"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "This project has no repository yet. Add one before creating a task.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "repoId": "repo_side",
+        "title": "Wrong repo"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The selected repository does not belong to this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "opencode",
+        "projectId": "proj_start",
+        "title": "No account"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"opencode\" has no account set up. Add one in Settings → Accounts, then try again.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "grok",
+        "projectId": "proj_start",
+        "title": "Missing"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"grok\" is not installed on any online runtime (available: claude, codex)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "model": "gpt-9",
+        "projectId": "proj_start",
+        "title": "Bad model"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The requested model cannot be used: \"gpt-9\" is not a model claude currently reports. Choose one of: sonnet, opus. Choose a supported model in the harness settings.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "profileId": "prof_codex",
+        "projectId": "proj_start",
+        "title": "Mismatch"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Profile belongs to \"codex\" but this task routes to \"claude\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "profileId": "prof_nope",
+        "projectId": "proj_start",
+        "title": "Unknown profile"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown harness profile",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "attachments": [
+          {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "mimeType": "image/svg+xml",
+            "name": "x.svg"
+          }
+        ],
+        "projectId": "proj_start",
+        "title": "Bad image"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"x.svg\" is not a supported image type (use PNG, JPEG, GIF, WebP, or AVIF)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_design",
+        "title": "From design"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Design tickets run the design loop and never start a worker. Use Start design on the ticket.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_gone",
+        "title": "From cancelled"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Reopen this cancelled planning task before starting a worker",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_side",
+        "title": "From elsewhere"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The planning task belongs to a different project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_nope",
+        "title": "From nowhere"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "objective": "Users cannot log in.",
+        "projectId": "proj_start",
+        "title": "Fix the Login page!"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/fix-the-login-page-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/fix-the-login-page-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "Users cannot log in.",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Fix the Login page!"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "Users cannot log in.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "nodePath": [],
+          "overridden": false,
+          "policy": "default",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback"
+        },
+        "status": "queued",
+        "title": "Fix the Login page!"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/fix-the-login-page-<ws>",
+          "goal": "Users cannot log in.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Fix the Login page!"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "Users cannot log in.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Fix the Login page!"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "overridden": false,
+          "policy": "default",
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "codex",
+        "model": "gpt-5",
+        "projectId": "proj_start",
+        "repoId": "repo_start2",
+        "risk": "high",
+        "title": "Migrate the database"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "codex",
+        "branch": "agent/migrate-the-database-<ws>",
+        "model": "codex/gpt-5",
+        "profileId": "prof_codex",
+        "projectTaskId": null,
+        "repoId": "repo_start2",
+        "requiresApproval": true,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "agent/migrate-the-database-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start2",
+        "repo_ready": false,
+        "status": "needs_action",
+        "title": "Migrate the database"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": true,
+        "risk": "high",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "explicit",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "risk gate requires approval",
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit"
+        },
+        "status": "queued",
+        "title": "Migrate the database"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "pending_approval",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": "execute",
+        "has_task": true,
+        "scope": {
+          "objective": "",
+          "risk": "high"
+        },
+        "status": "pending"
+      }
+    ]
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/migrate-the-database-<ws>",
+          "goal": "",
+          "projectId": "proj_start",
+          "repoId": "repo_start2",
+          "title": "Migrate the database"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "",
+          "requiresApproval": true,
+          "risk": "high",
+          "taskId": "<generated>",
+          "title": "Migrate the database"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "risk gate requires approval",
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "action": "execute",
+          "approvalId": "<generated>",
+          "detail": "High-risk task requires a human gate.",
+          "runId": "<generated>",
+          "scope": {
+            "objective": "",
+            "risk": "high"
+          },
+          "severity": "normal",
+          "title": "Approve execution: Migrate the database"
+        },
+        "type": "approval.requested"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "scripted",
+        "attachments": [
+          {
+            "data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "mimeType": "IMAGE/PNG",
+            "name": " shot.png "
+          },
+          {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "mimeType": "image/png",
+            "name": "  "
+          }
+        ],
+        "projectId": "proj_start",
+        "requiresApproval": false,
+        "title": "Scripted with a screenshot"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "scripted",
+        "branch": "agent/scripted-with-a-screenshot-<ws>",
+        "model": "scripted/deterministic",
+        "profileId": null,
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/scripted-with-a-screenshot-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Scripted with a screenshot"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "explicit",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default"
+        },
+        "status": "queued",
+        "title": "Scripted with a screenshot"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "scripted",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "scripted/deterministic",
+        "profile_id": null,
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "has_run": true,
+        "has_task": true,
+        "mime_type": "image/png",
+        "name": "image-2",
+        "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+        "size": 70.0,
+        "storage": "file"
+      },
+      {
+        "has_run": true,
+        "has_task": true,
+        "mime_type": "image/png",
+        "name": "shot.png",
+        "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+        "size": 70.0,
+        "storage": "file"
+      }
+    ]
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/scripted-with-a-screenshot-<ws>",
+          "goal": "",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Scripted with a screenshot"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<generated>",
+              "mimeType": "image/png",
+              "name": "shot.png",
+              "size": 70.0
+            },
+            {
+              "id": "<generated>",
+              "mimeType": "image/png",
+              "name": "image-2",
+              "size": 70.0
+            }
+          ],
+          "objective": "",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Scripted with a screenshot"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "model": "scripted/deterministic",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_choice",
+        "title": "Chosen run"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "codex",
+        "branch": "agent/chosen-run-<ws>",
+        "model": "codex/gpt-5",
+        "profileId": "prof_codex",
+        "projectTaskId": "ptask_choice",
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/chosen-run-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "Uses codex.",
+        "project_id": "proj_start",
+        "project_task_id": "ptask_choice",
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Chosen run"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "Uses codex.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "task",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "the ticket's saved harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit"
+        },
+        "status": "queued",
+        "title": "Chosen run"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/chosen-run-<ws>",
+          "goal": "Uses codex.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Chosen run"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "Uses codex.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Chosen run"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "task",
+          "reasons": [
+            "the ticket's saved harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "attempt": 1.0,
+          "model": "codex/gpt-5",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "model": "sonnet",
+        "objective": "",
+        "profileId": "prof_claude",
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_plain",
+        "title": "  Plain again "
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/plain-again-<ws>",
+        "model": "claude/sonnet",
+        "profileId": "prof_claude",
+        "projectTaskId": "ptask_plain",
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/plain-again-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "Do the plain thing.",
+        "project_id": "proj_start",
+        "project_task_id": "ptask_plain",
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Plain again"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "Do the plain thing.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "claude/sonnet",
+          "modelReason": "requested model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "explicit",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit"
+        },
+        "status": "queued",
+        "title": "Plain again"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "claude/sonnet",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/plain-again-<ws>",
+          "goal": "Do the plain thing.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Plain again"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "Do the plain thing.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Plain again"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "claude/sonnet",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/sonnet",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_gh",
+        "title": "Crash on save"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/gh-5-crash-on-save-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": "ptask_gh",
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/gh-5-crash-on-save-<ws>",
+        "external_id": "acme/web#5",
+        "external_source": "github",
+        "objective": "The editor crashes.",
+        "project_id": "proj_start",
+        "project_task_id": "ptask_gh",
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Crash on save"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "The editor crashes.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "nodePath": [],
+          "overridden": false,
+          "policy": "default",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback"
+        },
+        "status": "queued",
+        "title": "Crash on save"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/gh-5-crash-on-save-<ws>",
+          "goal": "The editor crashes.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Crash on save"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "The editor crashes.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Crash on save"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "overridden": false,
+          "policy": "default",
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "adapter": "scripted",
+        "projectId": "proj_start",
+        "projectTaskId": "ptask_app",
+        "title": "App work"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "scripted",
+        "branch": "agent/app-work-<ws>",
+        "model": "scripted/deterministic",
+        "profileId": null,
+        "projectTaskId": "ptask_app",
+        "repoId": "repo_start2",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "agent/app-work-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_start",
+        "project_task_id": "ptask_app",
+        "repo_id": "repo_start2",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "App work"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "explicit",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default"
+        },
+        "status": "queued",
+        "title": "App work"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "scripted",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "scripted/deterministic",
+        "profile_id": null,
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/app-work-<ws>",
+          "goal": "",
+          "projectId": "proj_start",
+          "repoId": "repo_start2",
+          "title": "App work"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "App work"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "model": "scripted/deterministic",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "the tickets",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "ptask_app",
+        "status": "in_progress",
+        "worker_adapter": "scripted",
+        "worker_model": null,
+        "worker_profile_id": null
+      },
+      {
+        "id": "ptask_choice",
+        "status": "in_progress",
+        "worker_adapter": " codex ",
+        "worker_model": "gpt-5",
+        "worker_profile_id": null
+      },
+      {
+        "id": "ptask_design",
+        "status": "backlog",
+        "worker_adapter": null,
+        "worker_model": null,
+        "worker_profile_id": null
+      },
+      {
+        "id": "ptask_gh",
+        "status": "review",
+        "worker_adapter": null,
+        "worker_model": null,
+        "worker_profile_id": null
+      },
+      {
+        "id": "ptask_gone",
+        "status": "cancelled",
+        "worker_adapter": null,
+        "worker_model": null,
+        "worker_profile_id": null
+      },
+      {
+        "id": "ptask_plain",
+        "status": "in_progress",
+        "worker_adapter": "claude",
+        "worker_model": "sonnet",
+        "worker_profile_id": "prof_claude"
+      },
+      {
+        "id": "ptask_side",
+        "status": "backlog",
+        "worker_adapter": null,
+        "worker_model": null,
+        "worker_profile_id": null
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_limited",
+        "title": "Limited work"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "codex",
+        "branch": "agent/limited-work-<ws>",
+        "model": "codex/gpt-5",
+        "profileId": "prof_codex",
+        "projectTaskId": null,
+        "repoId": "repo_limited",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "agent/limited-work-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_limited",
+        "project_task_id": null,
+        "repo_id": "repo_limited",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Limited work"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "codex/gpt-5",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "nodePath": [],
+          "overridden": false,
+          "policy": "default",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "auto-routed to allowed harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback"
+        },
+        "status": "queued",
+        "title": "Limited work"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/limited-work-<ws>",
+          "goal": "",
+          "projectId": "proj_limited",
+          "repoId": "repo_limited",
+          "title": "Limited work"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Limited work"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "codex/gpt-5",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "overridden": false,
+          "policy": "default",
+          "reasons": [
+            "auto-routed to allowed harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "attempt": 1.0,
+          "model": "codex/gpt-5",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "objective": "Find why it crashes.",
+        "projectId": "proj_start",
+        "title": "Debug the crash"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/debug-the-crash-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_start",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/debug-the-crash-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "Find why it crashes.",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Debug the crash"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "Find why it crashes.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "claude",
+          "confidence": 0.82,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "auto",
+          "model": "claude/opus",
+          "modelReason": "Jev chose Opus (opus) for a debugging task (confidence 82%).",
+          "nodePath": [],
+          "overridden": false,
+          "policy": "default",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev chose Opus (opus) for a debugging task (confidence 82%)."
+          ],
+          "routedBy": "jev"
+        },
+        "status": "queued",
+        "title": "Debug the crash"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/debug-the-crash-<ws>",
+          "goal": "Find why it crashes.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Debug the crash"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "Find why it crashes.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Debug the crash"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": 0.82,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "auto",
+          "model": "claude/opus",
+          "modelReason": "Jev chose Opus (opus) for a debugging task (confidence 82%).",
+          "overridden": false,
+          "policy": "default",
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev chose Opus (opus) for a debugging task (confidence 82%)."
+          ],
+          "routedBy": "jev",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_policy",
+        "risk": "medium",
+        "title": "Policy work"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "codex",
+        "branch": "agent/policy-work-<ws>",
+        "model": "codex/gpt-5",
+        "profileId": "prof_codex",
+        "projectTaskId": null,
+        "repoId": "repo_policy",
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "agent/policy-work-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_policy",
+        "project_task_id": null,
+        "repo_id": "repo_policy",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Policy work"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": false,
+        "risk": "medium",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "policy",
+          "model": "codex/gpt-5",
+          "modelReason": "Everyday: Resolved to codex/gpt-5.",
+          "nodePath": [
+            "in",
+            "risk",
+            "fb"
+          ],
+          "overridden": false,
+          "policy": "project-policy",
+          "policyId": "<generated>",
+          "policyName": "By risk",
+          "policyVersion": 1.0,
+          "reasons": [
+            "Context: Loaded the prompt and task attributes.",
+            "Risky?: Risk \"medium\" is not in high, critical.",
+            "Everyday: Resolved to codex/gpt-5."
+          ],
+          "routedBy": "project"
+        },
+        "status": "queued",
+        "title": "Policy work"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/policy-work-<ws>",
+          "goal": "",
+          "projectId": "proj_policy",
+          "repoId": "repo_policy",
+          "title": "Policy work"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "",
+          "requiresApproval": false,
+          "risk": "medium",
+          "taskId": "<generated>",
+          "title": "Policy work"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "policy",
+          "model": "codex/gpt-5",
+          "modelReason": "Everyday: Resolved to codex/gpt-5.",
+          "nodePath": [
+            "in",
+            "risk",
+            "fb"
+          ],
+          "overridden": false,
+          "policy": "project-policy",
+          "policyId": "<generated>",
+          "policyName": "By risk",
+          "policyVersion": 1.0,
+          "reasons": [
+            "Context: Loaded the prompt and task attributes.",
+            "Risky?: Risk \"medium\" is not in high, critical.",
+            "Everyday: Resolved to codex/gpt-5."
+          ],
+          "routedBy": "project",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "attempt": 1.0,
+          "model": "codex/gpt-5",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_policy",
+        "risk": "critical",
+        "title": "Risky policy work"
+      },
+      "type": "task.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "adapter": "claude",
+        "branch": "agent/risky-policy-work-<ws>",
+        "model": "claude/opus",
+        "profileId": "prof_claude",
+        "projectTaskId": null,
+        "repoId": "repo_policy",
+        "requiresApproval": true,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands task.create",
+    "request": {
+      "payload": {
+        "projectId": "proj_policy",
+        "title": "Policy gone"
+      },
+      "type": "task.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The project's selected routing policy no longer exists. Choose another policy or automatic routing.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "run_nope"
+      },
+      "type": "task.retry"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown run",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "runId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/fix-the-login-page-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "Users cannot log in.",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Fix the Login page!"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "Users cannot log in.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "nodePath": [],
+          "overridden": false,
+          "policy": "default",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback"
+        },
+        "status": "queued",
+        "title": "Fix the Login page!"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "claude",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      },
+      {
+        "adapter": "claude",
+        "attempt": 2.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/fix-the-login-page-<ws>",
+          "goal": "Users cannot log in.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Fix the Login page!"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "Users cannot log in.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Fix the Login page!"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "overridden": false,
+          "policy": "default",
+          "reasons": [
+            "auto-routed to detected harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 1.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "by": "local-user",
+          "dedupeKey": "run-failed:<generated>"
+        },
+        "type": "attention.resolved"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 2.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "runId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "agent/migrate-the-database-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start2",
+        "repo_ready": false,
+        "status": "needs_action",
+        "title": "Migrate the database"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": true,
+        "risk": "high",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "explicit",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "risk gate requires approval",
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit"
+        },
+        "status": "queued",
+        "title": "Migrate the database"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "failed",
+        "unpaused": true
+      },
+      {
+        "adapter": "codex",
+        "attempt": 2.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "pending_approval",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "action": "execute",
+        "has_task": true,
+        "scope": {
+          "objective": "",
+          "risk": "high"
+        },
+        "status": "pending"
+      },
+      {
+        "action": "execute",
+        "has_task": true,
+        "scope": {
+          "objective": "",
+          "risk": "high"
+        },
+        "status": "pending"
+      }
+    ]
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/migrate-the-database-<ws>",
+          "goal": "",
+          "projectId": "proj_start",
+          "repoId": "repo_start2",
+          "title": "Migrate the database"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "",
+          "requiresApproval": true,
+          "risk": "high",
+          "taskId": "<generated>",
+          "title": "Migrate the database"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "risk gate requires approval",
+            "explicit per-item harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "action": "execute",
+          "approvalId": "<generated>",
+          "detail": "High-risk task requires a human gate.",
+          "runId": "<generated>",
+          "scope": {
+            "objective": "",
+            "risk": "high"
+          },
+          "severity": "normal",
+          "title": "Approve execution: Migrate the database"
+        },
+        "type": "approval.requested"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "by": "local-user",
+          "dedupeKey": "run-failed:<generated>"
+        },
+        "type": "attention.resolved"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "action": "execute",
+          "approvalId": "<generated>",
+          "detail": "High-risk task requires a human gate.",
+          "runId": "<generated>",
+          "scope": {
+            "objective": "",
+            "risk": "high"
+          },
+          "severity": "normal",
+          "title": "Approve execution: Migrate the database"
+        },
+        "type": "approval.requested"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "runId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 400,
+    "response": {
+      "error": "This run was already continued.",
+      "ok": false
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/scripted-with-a-screenshot-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_start",
+        "project_task_id": null,
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Scripted with a screenshot"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "explicit",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default"
+        },
+        "status": "queued",
+        "title": "Scripted with a screenshot"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "scripted",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "scripted/deterministic",
+        "profile_id": null,
+        "status": "paused",
+        "unpaused": true
+      },
+      {
+        "adapter": "scripted",
+        "attempt": 2.0,
+        "continues": 0.0,
+        "model": "scripted/deterministic",
+        "profile_id": null,
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "has_run": true,
+        "has_task": true,
+        "mime_type": "image/png",
+        "name": "image-2",
+        "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+        "size": 70.0,
+        "storage": "file"
+      },
+      {
+        "has_run": true,
+        "has_task": true,
+        "mime_type": "image/png",
+        "name": "shot.png",
+        "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+        "size": 70.0,
+        "storage": "file"
+      }
+    ]
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/scripted-with-a-screenshot-<ws>",
+          "goal": "",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Scripted with a screenshot"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [
+            {
+              "id": "<generated>",
+              "mimeType": "image/png",
+              "name": "shot.png",
+              "size": 70.0
+            },
+            {
+              "id": "<generated>",
+              "mimeType": "image/png",
+              "name": "image-2",
+              "size": 70.0
+            }
+          ],
+          "objective": "",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Scripted with a screenshot"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "off",
+          "model": "scripted/deterministic",
+          "modelReason": "the scripted adapter is deterministic and does not use a model",
+          "overridden": true,
+          "policy": "explicit",
+          "reasons": [
+            "explicit per-item harness/model choice",
+            "the scripted adapter is deterministic and does not use a model"
+          ],
+          "routedBy": "default",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "model": "scripted/deterministic",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "by": "local-user",
+          "dedupeKey": "run-failed:<generated>"
+        },
+        "type": "attention.resolved"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "automatic": false,
+          "nextRunId": "<generated>",
+          "reason": "Resumed by the user.",
+          "runId": "<generated>"
+        },
+        "type": "run.continued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "model": "scripted/deterministic",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "runId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the checkpoint",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "parked_reason": null,
+        "recoveries": 0.0
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "runId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "trunk",
+        "branch": "agent/chosen-run-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "Uses codex.",
+        "project_id": "proj_start",
+        "project_task_id": "ptask_choice",
+        "repo_id": "repo_start",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Chosen run"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "Uses codex.",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "nodePath": [],
+          "overridden": true,
+          "policy": "task",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "the ticket's saved harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit"
+        },
+        "status": "queued",
+        "title": "Chosen run"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "queued",
+        "unpaused": true
+      },
+      {
+        "adapter": "claude",
+        "attempt": 2.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "trunk",
+          "branch": "agent/chosen-run-<ws>",
+          "goal": "Uses codex.",
+          "projectId": "proj_start",
+          "repoId": "repo_start",
+          "title": "Chosen run"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "Uses codex.",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Chosen run"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "explicit",
+          "model": "codex/gpt-5",
+          "modelReason": "requested model",
+          "overridden": true,
+          "policy": "task",
+          "reasons": [
+            "the ticket's saved harness/model choice",
+            "requested model"
+          ],
+          "routedBy": "explicit",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "attempt": 1.0,
+          "model": "codex/gpt-5",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "by": "local-user",
+          "dedupeKey": "run-failed:<generated>"
+        },
+        "type": "attention.resolved"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "attempt": 1.0,
+          "model": "codex/gpt-5",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "by": "local-user",
+          "dedupeKey": "run-failed:<generated>"
+        },
+        "type": "attention.resolved"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "the ticket's harness/model choice changed since the previous run",
+          "overridden": true,
+          "policy": "task",
+          "reasons": [
+            "the ticket's harness/model choice changed since the previous run"
+          ],
+          "routedBy": "project",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 2.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands task.retry",
+    "request": {
+      "payload": {
+        "runId": "<generated>"
+      },
+      "type": "task.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "runId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the workstream",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "base_branch": "main",
+        "branch": "agent/limited-work-<ws>",
+        "external_id": null,
+        "external_source": null,
+        "objective": "",
+        "project_id": "proj_limited",
+        "project_task_id": null,
+        "repo_id": "repo_limited",
+        "repo_ready": false,
+        "status": "queued",
+        "title": "Limited work"
+      }
+    ]
+  },
+  {
+    "step": "its tasks",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "objective": "",
+        "requires_approval": false,
+        "risk": "low",
+        "routing": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "codex/gpt-5",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "nodePath": [],
+          "overridden": false,
+          "policy": "default",
+          "policyId": null,
+          "policyName": null,
+          "policyVersion": null,
+          "reasons": [
+            "auto-routed to allowed harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback"
+        },
+        "status": "queued",
+        "title": "Limited work"
+      }
+    ]
+  },
+  {
+    "step": "its runs",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "adapter": "codex",
+        "attempt": 1.0,
+        "continues": 0.0,
+        "model": "codex/gpt-5",
+        "profile_id": "prof_codex",
+        "status": "queued",
+        "unpaused": true
+      },
+      {
+        "adapter": "claude",
+        "attempt": 2.0,
+        "continues": 0.0,
+        "model": "claude/opus",
+        "profile_id": "prof_claude",
+        "status": "queued",
+        "unpaused": true
+      }
+    ]
+  },
+  {
+    "step": "its approvals",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its attachments",
+    "request": null,
+    "status": 200,
+    "response": []
+  },
+  {
+    "step": "its events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "baseBranch": "main",
+          "branch": "agent/limited-work-<ws>",
+          "goal": "",
+          "projectId": "proj_limited",
+          "repoId": "repo_limited",
+          "title": "Limited work"
+        },
+        "type": "workstream.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "attachments": [],
+          "objective": "",
+          "requiresApproval": false,
+          "risk": "low",
+          "taskId": "<generated>",
+          "title": "Limited work"
+        },
+        "type": "task.created"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "confidence": null,
+          "fallback": true,
+          "fallbackReason": "Jev is not configured for this project; using the harness default.",
+          "mode": "fallback",
+          "model": "codex/gpt-5",
+          "modelReason": "Jev is not configured for this project; using the harness default.",
+          "overridden": false,
+          "policy": "default",
+          "reasons": [
+            "auto-routed to allowed harness on Start box",
+            "Jev is not configured for this project; using the harness default."
+          ],
+          "routedBy": "fallback",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "codex",
+          "attempt": 1.0,
+          "model": "codex/gpt-5",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "by": "local-user",
+          "dedupeKey": "run-failed:<generated>"
+        },
+        "type": "attention.resolved"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "confidence": null,
+          "fallback": false,
+          "fallbackReason": null,
+          "mode": "fallback",
+          "model": "claude/opus",
+          "modelReason": "\"codex\" is no longer allowed by this project, so the retry was routed again",
+          "overridden": true,
+          "policy": "task",
+          "reasons": [
+            "\"codex\" is no longer allowed by this project, so the retry was routed again"
+          ],
+          "routedBy": "project",
+          "taskId": "<generated>"
+        },
+        "type": "routing.decided"
+      },
+      {
+        "actor_id": "local-user",
+        "payload": {
+          "adapter": "claude",
+          "attempt": 2.0,
+          "model": "claude/opus",
+          "runId": "<generated>",
+          "taskId": "<generated>"
+        },
+        "type": "run.queued"
+      }
+    ]
+  }
+]

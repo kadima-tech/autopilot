@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { runtimeFingerprint } from "@autopilot/contracts";
 import type { Contract } from "./harness";
 
-/** The seeded runtime's id and token (apps/api/src/seed.ts). */
+/** The seeded runtime's id and token (apps/server/src/domain/seed.rs). */
 export const SEEDED_RUNTIME = { id: "rt_local", token: "dev-local-token" } as const;
 
 export interface Lease {

@@ -26,7 +26,7 @@ test("documentation, tests, lockfiles and backend code are not visual", () => {
     "src/components/__tests__/Button.tsx",
     "src/components/Button.stories.tsx",
     "pnpm-lock.yaml",
-    "apps/api/src/domain/commands.ts",
+    "apps/plugin-host/src/domain/commands.ts",
     "packages/contracts/src/index.ts",
     "apps/native/shared/src/pm_report.rs",
     ".github/workflows/ci.yml",
@@ -84,7 +84,7 @@ test("every native surface path the heuristic can name is visual", () => {
 });
 
 test("a screenshot the agent attached counts as visual even when the paths look backend-only", () => {
-  const evidence = visualEvidenceFor({ changedPaths: ["apps/api/src/domain/commands.ts"], images: 1 });
+  const evidence = visualEvidenceFor({ changedPaths: ["apps/plugin-host/src/domain/commands.ts"], images: 1 });
   assert.equal(evidence.status, "attached");
   assert.deepEqual(evidence.visualPaths, []);
 });

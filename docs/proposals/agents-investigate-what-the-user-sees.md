@@ -7,7 +7,7 @@
 > records `blocked` with the missing access, the needs-you item.
 > `autopilot pr open --reproduced …` must carry the same reproduction's output
 > after the change, and the pull request gains its before and after
-> (`packages/contracts/src/discovery.ts`, `apps/api/src/domain/discovery.ts`).
+> (`packages/contracts/src/discovery.ts`, `apps/plugin-host/src/domain/discovery.ts`).
 > The "platform before user" rule is in AGENTS.md and the run rules. Step 2 (§3.3) is implemented: a report
 > names the computer (machine id and its runtime), a report from a failed
 > call carries that call with a symptom key, and a follow-up links the earlier
@@ -15,7 +15,7 @@
 > (§3.1, §3.2, §5) is implemented for computers and apps on them:
 > `autopilot investigate targets|request|read|run|watch|output|stop`
 > (`packages/contracts/src/investigate.ts` and its Rust port decide each call;
-> `apps/api/src/domain/investigate.ts` keeps targets, rules and watches; the
+> `apps/plugin-host/src/domain/investigate.ts` keeps targets, rules and watches; the
 > worker runs `investigate.exec` outside any checkout), the approval beside
 > the command, the watching bar and Settings › Access. Step 4 is
 > implemented: a live-system target reads through a ready #398 grant (the

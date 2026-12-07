@@ -16,8 +16,9 @@ state.
 Autopilot's goal is to be the one place that owns that work, whatever agent
 does the typing:
 
-- **The platform owns git.** Every workstream gets its own worktree and branch.
-  Agents change files; the platform commits, pushes and opens the pull request.
+- **The platform owns the hand-off, not the agent's git.** Every workstream
+  gets its own worktree and branch, where agents use git freely; the platform
+  pushes the branch, opens the pull request and keeps main behind review.
 - **Agents are plugins.** A harness (Claude Code, Codex, OpenCode, Grok, …)
   plugs in behind one adapter interface. Switching agents does not change how
   work is planned, run or reviewed.
@@ -31,7 +32,7 @@ does the typing:
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Control plane | `apps/server` (Rust), `apps/api` (TypeScript, being ported) | Projects, tickets, workstreams, leases, approvals, the event log, the HTTP and MCP APIs |
+| Control plane | `apps/server` (Rust); the built-in plugin host in `apps/plugin-host` (TypeScript) | Projects, tickets, workstreams, leases, approvals, the event log, the HTTP and MCP APIs |
 | Worker | `apps/worker` (Rust) | Runs on each computer, takes leases and drives the harness CLIs |
 | Native app | `apps/native` (Rust, GPUI) | The client: planning, engineering, design, approvals, diffs |
 | Contracts | `packages/contracts`, `crates/contracts` | The shared contract, in TypeScript and Rust, held equal by generated fixtures |

@@ -1,8 +1,9 @@
 //! Read models. Port of `listHarnessViews`, `listProjectViews`,
-//! `loadProjectView`, `loadWorkstreamView` and `listWorkstreamViews` in
-//! `apps/api/src/domain/views.ts`, which keeps its own copies for its
-//! in-process callers (commands answering with a project, planning, the MCP
-//! endpoint, the board, the stream and the snapshot).
+//! `loadProjectView`, `loadWorkstreamView`, `listWorkstreamViews` and
+//! `loadSnapshot` in `apps/plugin-host/src/domain/views.ts`, which keeps its own
+//! copies for its in-process callers (commands answering with a project,
+//! planning, the MCP endpoint, the board and the stream, which opens with a
+//! snapshot).
 
 use std::collections::{HashMap, HashSet};
 
@@ -352,7 +353,7 @@ async fn load_attentions(db: &PgPool, workstream_ids: &[String]) -> sqlx::Result
 }
 
 /// A JSON column as `parseJson` read it: absent or unparsable is `{}`.
-fn parse_json(value: Option<Value>) -> Value {
+pub fn parse_json(value: Option<Value>) -> Value {
     match value {
         None | Some(Value::Null) => json!({}),
         Some(Value::String(text)) => serde_json::from_str(&text).unwrap_or_else(|_| json!({})),
@@ -369,7 +370,7 @@ fn stored_record(value: Option<Value>) -> Option<Map<String, Value>> {
 }
 
 /// `parseStoredChange`: the cached provider reading, with `draft` defaulted.
-fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
+pub fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
     let mut record = stored_record(value)?;
     let well_formed = record.get("provider").is_some_and(Value::is_string)
         && record.get("number").is_some_and(Value::is_number)
@@ -384,7 +385,7 @@ fn parse_stored_change(value: Option<Value>) -> Option<Map<String, Value>> {
     Some(record)
 }
 
-fn parse_imported_session(value: Option<Value>) -> Value {
+pub fn parse_imported_session(value: Option<Value>) -> Value {
     let Some(record) = stored_record(value) else { return Value::Null };
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
     if text("id").is_none() || text("harness").is_none() {
@@ -400,7 +401,7 @@ fn parse_ci_observation(value: Option<Value>) -> Option<CiObservation> {
 }
 
 /// The stored reading as `workstreamPresentation` reads it.
-fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
+pub fn presented_change(record: &Map<String, Value>) -> ChangeRequestStatus {
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
     ChangeRequestStatus {
         provider: text("provider").unwrap_or_default(),
@@ -431,6 +432,7 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
     let archived = row.try_get::<Option<bool>, _>("archived")?.unwrap_or(false);
     let status = text("status")?.unwrap_or_default();
     let branch = text("branch")?.unwrap_or_default();
+    let investigation = text("kind")?.as_deref() == Some("investigation");
     let presentation = workstream_presentation(&PresentationInput {
         status: status.clone(),
         archived,
@@ -441,9 +443,10 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
         ci: ci.clone(),
         attention_count: attentions.len() as i64,
         latest_run_status: latest_run.get("status").and_then(Value::as_str).map(str::to_string),
+        investigation,
     });
     let now = chrono::Utc::now;
-    Ok(json!({
+    let mut view = json!({
         "id": id,
         "projectId": text("project_id")?,
         "projectTaskId": text("project_task_id")?,
@@ -481,7 +484,12 @@ fn workstream_view(row: &PgRow, attentions: Vec<Value>) -> sqlx::Result<Value> {
             "stepsTotal": stat("stepsTotal"),
         },
         "presentation": to_value(&presentation),
-    }))
+    });
+    // Only an investigation says so; absent means `work`.
+    if investigation {
+        view["kind"] = json!("investigation");
+    }
+    Ok(view)
 }
 
 async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Value>> {
@@ -493,6 +501,18 @@ async fn workstream_views(db: &PgPool, rows: Vec<PgRow>) -> sqlx::Result<Vec<Val
 pub async fn load_workstream_view(db: &PgPool, id: &str) -> sqlx::Result<Option<Value>> {
     let Some(row) = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.id = $1")).bind(id).fetch_optional(db).await? else { return Ok(None) };
     Ok(workstream_views(db, vec![row]).await?.pop())
+}
+
+/// The unarchived workstreams of these tickets, most recently updated first.
+pub async fn list_workstreams_for_project_tasks(db: &PgPool, project_task_ids: &[String]) -> sqlx::Result<Vec<Value>> {
+    if project_task_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(&format!("{WORKSTREAM_SELECT} where w.project_task_id = any($1) and w.archived = false order by w.updated_at desc"))
+        .bind(project_task_ids)
+        .fetch_all(db)
+        .await?;
+    workstream_views(db, rows).await
 }
 
 /// The normal list leaves archived workstreams out; `archived` reads the archive instead.
@@ -628,4 +648,15 @@ pub async fn list_project_views(db: &PgPool, project_ids: &[String]) -> anyhow::
 /// One project with its repository collection.
 pub async fn load_project_view(db: &PgPool, id: &str) -> anyhow::Result<Option<ProjectView>> {
     Ok(list_project_views(db, &[id.to_string()]).await?.into_iter().next())
+}
+
+/// What a client opens with: the event cursor, the projects, the open
+/// workstreams and the computers.
+pub async fn load_snapshot(db: &PgPool) -> anyhow::Result<Value> {
+    crate::plugins::refresh_harness_registry(db).await?;
+    let cursor: i32 = sqlx::query_scalar("select coalesce(max(seq), 0)::int from events").fetch_one(db).await?;
+    let projects = list_project_views(db, &[]).await?;
+    let workstreams = list_workstream_views(db, false).await?;
+    let runtimes = crate::domain::runtimes::list(db).await?;
+    Ok(json!({ "cursor": cursor, "projects": projects, "workstreams": workstreams, "runtimes": runtimes, "now": iso(chrono::Utc::now()) }))
 }

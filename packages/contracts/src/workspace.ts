@@ -87,13 +87,27 @@ export const PluginClient = z.looseObject({
 });
 export type PluginClient = z.infer<typeof PluginClient>;
 
+/** Where a plugin's server half runs. Absent means `node`; only a built-in plugin can be `native`. */
+export const PluginServerRuntime = z.enum(["node", "native"]);
+export type PluginServerRuntime = z.infer<typeof PluginServerRuntime>;
+
 /** The control plane's half of a plugin: code run in its own environment. */
-export const PluginServer = z.looseObject({
-  /** The module inside the source the control plane loads. */
-  entry: z.string().trim().min(1).max(400),
-  /** The server plugin API version it was written against. */
-  api: z.number().int().min(1),
-});
+export const PluginServer = z
+  .looseObject({
+    /** The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server. */
+    entry: z.string().trim().min(1).max(400).optional(),
+    /** Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only. */
+    runtime: PluginServerRuntime.optional(),
+    /** The server plugin API version it was written against. */
+    api: z.number().int().min(1),
+  })
+  .superRefine((server, ctx) => {
+    const native = server.runtime === "native";
+    if (native && server.entry !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["entry"], message: "A native server half has no entry: its code is compiled into the server" });
+    }
+    if (!native && server.entry === undefined) ctx.addIssue({ code: "custom", path: ["entry"], message: "Name the module the plugin host loads" });
+  });
 export type PluginServer = z.infer<typeof PluginServer>;
 
 /** The worker's half of a plugin: code loaded into the worker process, such as a harness's adapter. */
@@ -180,6 +194,9 @@ export function manifestProblem(manifest: PluginManifest): string | null {
   }
   if (manifest.worker && manifest.worker.api > WORKER_PLUGIN_API_VERSION) {
     return `"${manifest.name}" needs worker plugin API ${manifest.worker.api}; this Autopilot provides ${WORKER_PLUGIN_API_VERSION}. Update Autopilot to install it.`;
+  }
+  if (manifest.server?.runtime === "native" && manifest.source.kind !== "builtin") {
+    return `"${manifest.name}" has a native server half, which only a plugin built into Autopilot can have.`;
   }
   if (manifest.worker && !manifest.permissions.includes(PERMISSION_WORKER_EXECUTE)) {
     return `"${manifest.name}" has code that runs on worker computers, so its manifest must ask for the "${PERMISSION_WORKER_EXECUTE}" permission.`;

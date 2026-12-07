@@ -195,3 +195,79 @@ export function initiativeStatus(phases: Array<{ phase: InitiativePhase; done: b
   const open = INITIATIVE_PHASES.find((phase) => phases.some((entry) => entry.phase === phase && entry.required && !entry.done));
   return open ? PHASE_STATUS[open] : "ready";
 }
+
+// The initiatives of `GET /api/projects/:id/planning`, as the Rust server
+// builds them (`apps/server/src/domain/initiatives.rs`).
+
+/** Evidence as it was verified and stored. */
+export interface InitiativeEvidence {
+  kind: InitiativeEvidenceKind;
+  ref: string;
+  /** What a reader sees: the source and, after a dot, what it shows. */
+  label: string;
+  note: string;
+  url: string | null;
+  verifiedAt: string;
+  verifiedBy: string;
+}
+
+export interface InitiativeItemView {
+  id: string;
+  kind: InitiativeItemKind;
+  kindLabel: string;
+  phase: InitiativePhase;
+  title: string;
+  owner: string;
+  taskId: string | null;
+  state: InitiativeItemState;
+  /** For a linked ticket, its board status ("In review"); else the state. */
+  stateLabel: string;
+  tone: InitiativeTone;
+  evidence: InitiativeEvidence[];
+}
+
+export interface InitiativePhaseView {
+  phase: InitiativePhase;
+  label: string;
+  required: boolean;
+  /** Completed with evidence, and none of its items has opened since. */
+  done: boolean;
+  evidence: InitiativeEvidence[];
+  completedAt: string | null;
+  completedBy: string | null;
+  /** The items still keeping this phase open. */
+  openItems: string[];
+}
+
+export interface InitiativeEventView {
+  id: string;
+  actorKind: "pm" | "user";
+  actorName: string;
+  operation: string;
+  summary: string;
+  evidence: InitiativeEvidence[];
+  at: string;
+}
+
+export interface InitiativeView {
+  id: string;
+  title: string;
+  summary: string;
+  owner: string;
+  status: InitiativeStatus;
+  statusLabel: string;
+  tone: InitiativeTone;
+  /** One line on what is still open, for the row under the title. */
+  headline: string;
+  openItems: number;
+  phases: InitiativePhaseView[];
+  items: InitiativeItemView[];
+  signedOff: { by: string; at: string; note: string } | null;
+  /** Every piece of evidence the completed phases and items rest on. */
+  proof: InitiativeEvidence[];
+  /** The newest change, preferring one that linked evidence. */
+  latest: InitiativeEventView | null;
+  events: InitiativeEventView[];
+  revision: number;
+  updatedAt: string;
+}

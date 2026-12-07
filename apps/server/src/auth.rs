@@ -2,10 +2,11 @@
 //!
 //! With no `AUTOPILOT_API_TOKEN` the control plane is open and must bind to
 //! loopback. With one, every `/api` route outside the public list needs the
-//! token as a bearer or the session cookie derived from it. Routes forwarded
-//! to the TypeScript API are checked there, with the same configuration.
+//! token as a bearer or the session cookie derived from it.
 
 use std::time::Duration;
+
+use autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
 
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -87,10 +88,26 @@ pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     )
 }
 
+/// A fresh 256-bit secret, URL-safe, for a link between this server and a process it starts.
+pub fn random_secret() -> String {
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret).expect("the OS random source is available");
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
+}
+
 /// Constant time for equal lengths, like `crypto.timingSafeEqual`.
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Whether a worker's hello token is accepted: the shared enrollment secret
+/// when auth is on, otherwise the runtime row's own token.
+pub fn worker_authorized(config: &AuthConfig, presented: &str, stored_token: Option<&str>) -> bool {
+    if config.api_token.is_some() {
+        return config.worker_token.as_deref().is_some_and(|token| safe_equal(presented, token));
+    }
+    stored_token.is_some_and(|token| safe_equal(presented, token))
 }
 
 /// Rotating the API token invalidates every session derived from it.
@@ -101,7 +118,7 @@ pub fn session_value(api_token: &str) -> String {
 }
 
 /// `decodeURIComponent`, or `None` where JavaScript would throw.
-fn decode_uri_component(value: &str) -> Option<String> {
+pub fn decode_uri_component(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -220,6 +237,21 @@ pub fn authorize(method: &Method, uri: &str, headers: &HeaderMap, config: &AuthC
     AuthDecision::Denied
 }
 
+/// The stable owner identity resolved by operator authentication.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActingProfile(pub String);
+
+/// Legacy operator credentials and locally open access belong to the default
+/// profile. Scoped public endpoints retain their own authorization checks.
+pub fn acting_profile(decision: AuthDecision) -> Option<ActingProfile> {
+    match decision {
+        AuthDecision::Denied | AuthDecision::Forbidden => None,
+        AuthDecision::Public | AuthDecision::Bearer | AuthDecision::Session => {
+            Some(ActingProfile(DEFAULT_PROFILE_ID.to_owned()))
+        }
+    }
+}
+
 fn is_https(headers: &HeaderMap) -> bool {
     header_str(headers, "x-forwarded-proto")
         .and_then(|value| value.split(',').next())
@@ -241,7 +273,7 @@ fn session_cookie(headers: &HeaderMap, value: &str, max_age: u64) -> String {
 }
 
 /// `encodeURIComponent`.
-fn encode_uri_component(value: &str) -> String {
+pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
@@ -253,29 +285,58 @@ fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// The check every route this server owns runs before its handler.
-pub async fn require_operator(State(state): State<AppState>, request: Request, next: Next) -> Response {
+/// The answer to a request the operator check refuses, or `None` when it may go on.
+pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Response> {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
-    match authorize(request.method(), &uri, request.headers(), &state.config.auth) {
+    refusal(authorize(request.method(), &uri, request.headers(), config))
+}
+
+fn refusal(decision: AuthDecision) -> Option<Response> {
+    match decision {
         AuthDecision::Denied => {
             let mut response =
                 json_response(StatusCode::UNAUTHORIZED, &json!({ "ok": false, "error": "authentication required" }));
             let headers = response.headers_mut();
             headers.insert(AUTH_REQUIRED_HEADER, "required".parse().expect("static header"));
             headers.insert(header::CACHE_CONTROL, "no-store".parse().expect("static header"));
-            response
+            Some(response)
         }
         AuthDecision::Forbidden => {
-            json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" }))
+            Some(json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" })))
         }
-        _ => next.run(request).await,
+        _ => None,
     }
+}
+
+/// The check every route this server owns runs before its handler.
+pub async fn require_operator(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let decision = authorize(
+        request.method(),
+        request.uri().path(),
+        request.headers(),
+        &state.config.auth,
+    );
+    if let Some(response) = refusal(decision) {
+        return response;
+    }
+    if let Some(profile) = acting_profile(decision) {
+        request.extensions_mut().insert(profile);
+    }
+    next.run(request).await
 }
 
 async fn session(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let config = &state.config.auth;
-    let authenticated = authorize(&Method::GET, "/api/snapshot", &headers, config) != AuthDecision::Denied;
-    json_response(StatusCode::OK, &json!({ "required": config.api_token.is_some(), "authenticated": authenticated }))
+    let profile = acting_profile(authorize(&Method::GET, "/api/snapshot", &headers, config));
+    let authenticated = profile.is_some();
+    json_response(
+        StatusCode::OK,
+        &json!({ "required": config.api_token.is_some(), "authenticated": authenticated, "profileId": profile.map(|p| p.0) }),
+    )
 }
 
 async fn login(State(state): State<AppState>, headers: HeaderMap, JsonBody(body): JsonBody) -> Response {

@@ -1,0 +1,1016 @@
+[
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "computers": [
+            {
+              "arch": "x64",
+              "commit": null,
+              "current": false,
+              "name": "Build box",
+              "online": false,
+              "os": "linux",
+              "runtimeId": "rt_build",
+              "user": false
+            },
+            {
+              "arch": "arm64",
+              "commit": "0123456789abcdef0123",
+              "current": false,
+              "name": "Home Mac",
+              "online": false,
+              "os": "darwin",
+              "runtimeId": "rt_home",
+              "user": false
+            },
+            {
+              "arch": "x64",
+              "commit": null,
+              "current": true,
+              "name": "Parity worker",
+              "online": true,
+              "os": "linux",
+              "runtimeId": "rt_parity",
+              "user": false
+            }
+          ],
+          "mode": "ask",
+          "targets": [],
+          "userComputer": null
+        }
+      },
+      "status": 200.0
+    },
+    "step": "targets",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "approvalId": "<generated>",
+          "message": "Waiting for the user to approve this target in Autopilot.",
+          "state": "pending",
+          "targetId": "<itg>"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "a target is requested",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "detail": "Finished.",
+          "exitCode": 0.0,
+          "output": "line one\nAuthorization: Bearer [redacted]\npassword=[redacted]",
+          "ran": true
+        }
+      },
+      "status": 200.0
+    },
+    "step": "a read is relayed and its output redacted",
+    "worker": [
+      {
+        "command": "if [ -d '/var/log/app/today.log' ]; then ls -la '/var/log/app/today.log'; else tail -n 50 '/var/log/app/today.log'; fi",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": false,
+        "timeoutMs": 300000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "detail": "exit 1",
+          "exitCode": 1.0,
+          "output": "",
+          "ran": false
+        }
+      },
+      "status": 200.0
+    },
+    "step": "a command a rule allows runs and fails",
+    "worker": [
+      {
+        "command": "cat /etc/hosts",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": false,
+        "timeoutMs": 300000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "approvalId": "<generated>",
+          "decision": "pending",
+          "message": "This needs the user's decision in Autopilot.",
+          "parts": [
+            {
+              "decision": "ask",
+              "reason": "Not covered by a rule",
+              "rule": null,
+              "text": "http://localhost:3000/health"
+            }
+          ],
+          "prefix": "Fetch(domain:localhost)"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "a URL asks first",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "detail": "Finished.",
+          "output": "",
+          "ran": true
+        }
+      },
+      "status": 200.0
+    },
+    "step": "the approved URL is fetched once",
+    "worker": [
+      {
+        "command": "curl -sS -i --max-time 20 -- 'http://localhost:3000/health'",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": false,
+        "timeoutMs": 300000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "deny",
+          "message": "Denied: uname -a (The project's hook denied it). No approval can allow it; the user changes the rule in Settings › Access if it should run."
+        }
+      },
+      "status": 200.0
+    },
+    "step": "the hook denies",
+    "worker": [
+      {
+        "command": "./decide.sh",
+        "cwd": "/var/log/app",
+        "env": {
+          "AUTOPILOT_INVESTIGATE_COMMAND": "uname -a",
+          "AUTOPILOT_INVESTIGATE_TARGET": "Server"
+        },
+        "requestId": "<request>",
+        "stream": false,
+        "timeoutMs": 30000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "detail": "Finished.",
+          "exitCode": 0.0,
+          "output": "Linux",
+          "ran": true
+        }
+      },
+      "status": 200.0
+    },
+    "step": "the hook allows",
+    "worker": [
+      {
+        "command": "./decide.sh",
+        "cwd": "/var/log/app",
+        "env": {
+          "AUTOPILOT_INVESTIGATE_COMMAND": "uname -a",
+          "AUTOPILOT_INVESTIGATE_TARGET": "Server"
+        },
+        "requestId": "<request>",
+        "stream": false,
+        "timeoutMs": 30000.0,
+        "type": "investigate.exec"
+      },
+      {
+        "command": "uname -a",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": false,
+        "timeoutMs": 300000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "message": "Watching App log on Parity worker for up to 1 min. Ask the user to reproduce it now; read lines with `autopilot investigate output <iwt>` and end it with `autopilot investigate stop <iwt>`.",
+          "watchId": "<iwt>"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "a watch starts",
+    "worker": [
+      {
+        "command": "tail -n 0 -F '/var/log/app/today.log'",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": true,
+        "timeoutMs": 30000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "lines": [
+            "first line",
+            "token=[redacted] second"
+          ],
+          "next": 2.0,
+          "reason": "",
+          "state": "watching"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "the watch's lines",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "lines": [
+            "token=[redacted] second"
+          ],
+          "next": 2.0,
+          "reason": "",
+          "state": "watching"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "from a later line",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "watches": [
+          {
+            "computer": "Parity worker",
+            "id": "<iwt>",
+            "runId": "run_live",
+            "startedAt": "<time>",
+            "stream": "App log",
+            "target": "Server",
+            "targetId": "<itg>"
+          }
+        ]
+      },
+      "status": 200.0
+    },
+    "step": "the watching bar",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "watches": []
+      },
+      "status": 200.0
+    },
+    "step": "another workstream's bar",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "message": "Stopped by the user",
+        "ok": true,
+        "state": "stopped"
+      },
+      "status": 200.0
+    },
+    "step": "the user stops it",
+    "worker": [
+      {
+        "requestId": "<request>",
+        "type": "investigate.stop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "lines": [
+            "first line",
+            "token=[redacted] second"
+          ],
+          "next": 2.0,
+          "reason": "Stopped by the user",
+          "state": "stopped"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "its output once stopped",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "message": "Already stopped.",
+          "state": "stopped"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "stopping it again",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "watches": []
+      },
+      "status": 200.0
+    },
+    "step": "the bar is empty",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "message": "Watching Server log on Parity worker for up to 10 min. Ask the user to reproduce it now; read lines with `autopilot investigate output <iwt>` and end it with `autopilot investigate stop <iwt>`.",
+          "watchId": "<iwt>"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "a second watch",
+    "worker": [
+      {
+        "command": "tail -n 0 -F '/var/log/app/other.log'",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": true,
+        "timeoutMs": 600000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "message": "Stopped by the agent",
+          "state": "stopped"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "the agent stops it",
+    "worker": [
+      {
+        "requestId": "<request>",
+        "type": "investigate.stop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "lines": [],
+          "next": 0.0,
+          "reason": "Stopped by the agent",
+          "state": "stopped"
+        }
+      },
+      "status": 200.0
+    },
+    "step": "stopped by the agent",
+    "worker": []
+  },
+  {
+    "answer": {
+      "output": {
+        "body": {
+          "ok": true,
+          "result": {
+            "lines": [],
+            "next": 0.0,
+            "reason": "The command ended",
+            "state": "stopped"
+          }
+        },
+        "status": 200.0
+      },
+      "started": {
+        "body": {
+          "ok": true,
+          "result": {
+            "decision": "allow",
+            "message": "Watching Server log on Parity worker for up to 1 min. Ask the user to reproduce it now; read lines with `autopilot investigate output <iwt>` and end it with `autopilot investigate stop <iwt>`.",
+            "watchId": "<iwt>"
+          }
+        },
+        "status": 200.0
+      }
+    },
+    "step": "a watch whose command ends",
+    "worker": [
+      {
+        "command": "tail -n 0 -F '/var/log/app/third.log'",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": true,
+        "timeoutMs": 5000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "bar": {
+        "body": {
+          "watches": []
+        },
+        "status": 200.0
+      },
+      "output": {
+        "body": {
+          "ok": true,
+          "result": {
+            "lines": [],
+            "next": 0.0,
+            "reason": "Stopped by the agent",
+            "state": "stopped"
+          }
+        },
+        "status": 200.0
+      },
+      "started": {
+        "body": {
+          "ok": true,
+          "result": {
+            "decision": "allow",
+            "message": "Watching Server log on Parity worker for up to 10 min. Ask the user to reproduce it now; read lines with `autopilot investigate output <iwt>` and end it with `autopilot investigate stop <iwt>`.",
+            "watchId": "<iwt>"
+          }
+        },
+        "status": 200.0
+      }
+    },
+    "step": "a watch whose run ended stops",
+    "worker": [
+      {
+        "command": "tail -n 0 -F '/var/log/app/fourth.log'",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": true,
+        "timeoutMs": 600000.0,
+        "type": "investigate.exec"
+      },
+      {
+        "requestId": "<request>",
+        "type": "investigate.stop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "output": {
+        "body": {
+          "ok": true,
+          "result": {
+            "lines": [],
+            "next": 0.0,
+            "reason": "The runtime disconnected while running an investigation command.",
+            "state": "stopped"
+          }
+        },
+        "status": 200.0
+      },
+      "started": {
+        "body": {
+          "ok": true,
+          "result": {
+            "decision": "allow",
+            "message": "Watching Server log on Parity worker for up to 10 min. Ask the user to reproduce it now; read lines with `autopilot investigate output <iwt>` and end it with `autopilot investigate stop <iwt>`.",
+            "watchId": "<iwt>"
+          }
+        },
+        "status": 200.0
+      }
+    },
+    "step": "the computer disconnects during a watch",
+    "worker": [
+      {
+        "command": "tail -n 0 -F '/var/log/app/fifth.log'",
+        "cwd": "/var/log/app",
+        "requestId": "<request>",
+        "stream": true,
+        "timeoutMs": 600000.0,
+        "type": "investigate.exec"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "decision": "allow",
+          "detail": "The computer rt_parity is not online. Ask the user to start Autopilot's worker there.",
+          "output": "",
+          "ran": false
+        }
+      },
+      "status": 200.0
+    },
+    "step": "the computer is offline",
+    "worker": []
+  },
+  {
+    "answer": {
+      "approvals": [
+        {
+          "action": "investigate_target",
+          "command": null,
+          "status": "pending"
+        },
+        {
+          "action": "investigate_command",
+          "command": "http://localhost:3000/health",
+          "status": "approved"
+        }
+      ],
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_target",
+            "approvalId": "<generated>",
+            "detail": "Server · Parity worker · Live\nLogs\nLog: /var/log/app/*.log\nApproving keeps reads inside this target for later runs. Other commands still follow your rules.",
+            "runId": "run_live",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Approve",
+              "computer": "Parity worker",
+              "computerId": "rt_parity",
+              "dataDir": null,
+              "declineLabel": "Decline",
+              "kind": "app",
+              "logs": [
+                "/var/log/app/*.log"
+              ],
+              "port": null,
+              "process": null,
+              "project": "Live",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "scope": "Logs",
+              "target": "Server",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve investigation target"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "/var/log/app/today.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "exitCode": 0.0,
+            "name": "investigate",
+            "ok": true,
+            "output": "line one\nAuthorization: Bearer [redacted]\npassword=[redacted]",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "cat /etc/hosts",
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "run",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "exitCode": 1.0,
+            "name": "investigate",
+            "ok": false,
+            "output": "exit 1",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "worker",
+          "payload": {
+            "action": "investigate_command",
+            "approvalId": "<generated>",
+            "detail": "Server · Parity worker · Live · Ask mode\nhttp://localhost:3000/health\nAsk http://localhost:3000/health · Not covered by a rule",
+            "runId": "run_live",
+            "scope": {
+              "alwaysAsk": true,
+              "approveLabel": "Yes",
+              "command": "http://localhost:3000/health",
+              "computer": "Parity worker",
+              "computerId": "rt_parity",
+              "declineLabel": "No, tell the agent what to do instead",
+              "mode": "ask",
+              "modeLabel": "Ask mode",
+              "op": "read",
+              "parts": [
+                {
+                  "decision": "ask",
+                  "reason": "Not covered by a rule",
+                  "rule": null,
+                  "text": "http://localhost:3000/health"
+                }
+              ],
+              "prefix": "Fetch(domain:localhost)",
+              "prefixLabel": "domain:localhost",
+              "project": "Live",
+              "reach": "computer",
+              "reaches": [
+                "computer",
+                "project"
+              ],
+              "target": "Server",
+              "targetId": "<itg>"
+            },
+            "severity": "normal",
+            "title": "Approve a read"
+          },
+          "type": "approval.requested"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "ask",
+              "mode": "ask",
+              "op": "read",
+              "path": "http://localhost:3000/health",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "Finished.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "uname -a",
+              "computer": "Parity worker",
+              "decision": "deny",
+              "mode": "ask",
+              "op": "run",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "Denied: uname -a (The project's hook denied it). No approval can allow it; the user changes the rule in Settings › Access if it should run.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "command": "uname -a",
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "run",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "exitCode": 0.0,
+            "name": "investigate",
+            "ok": true,
+            "output": "Linux",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "computer": "Parity worker",
+            "runId": "run_live",
+            "stream": "App log",
+            "target": "Server",
+            "targetId": "<itg>",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.started"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "Stopped by the user",
+            "runId": "run_live",
+            "stream": "App log",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.stopped"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "watch read",
+              "path": "/var/log/app/today.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "first line\ntoken=[redacted] second",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "computer": "Parity worker",
+            "runId": "run_live",
+            "stream": "Server log",
+            "target": "Server",
+            "targetId": "<itg>",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.started"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "Stopped by the agent",
+            "runId": "run_live",
+            "stream": "Server log",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.stopped"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "watch read",
+              "path": "/var/log/app/other.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "Stopped.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "computer": "Parity worker",
+            "runId": "run_live",
+            "stream": "Server log",
+            "target": "Server",
+            "targetId": "<itg>",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.started"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "The command ended",
+            "runId": "run_live",
+            "stream": "Server log",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.stopped"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "watch read",
+              "path": "/var/log/app/third.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "Finished.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "computer": "Parity worker",
+            "runId": "run_live",
+            "stream": "Server log",
+            "target": "Server",
+            "targetId": "<itg>",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.started"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "Stopped by the agent",
+            "runId": "run_live",
+            "stream": "Server log",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.stopped"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "watch read",
+              "path": "/var/log/app/fourth.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": true,
+            "output": "Stopped.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "computer": "Parity worker",
+            "runId": "run_live",
+            "stream": "Server log",
+            "target": "Server",
+            "targetId": "<itg>",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.started"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "The runtime disconnected while running an investigation command.",
+            "runId": "run_live",
+            "stream": "Server log",
+            "watchId": "<iwt>"
+          },
+          "type": "investigate.watch.stopped"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "watch read",
+              "path": "/var/log/app/fifth.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The runtime disconnected while running an investigation command.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "args": {
+              "computer": "Parity worker",
+              "decision": "allow",
+              "mode": "ask",
+              "op": "read",
+              "path": "/var/log/app/today.log",
+              "target": "Server"
+            },
+            "callId": "<call>",
+            "name": "investigate",
+            "ok": false,
+            "output": "The computer rt_parity is not online. Ask the user to start Autopilot's worker there.",
+            "phase": "completed",
+            "runId": "run_live"
+          },
+          "type": "tool.call"
+        }
+      ],
+      "targets": [
+        {
+          "last_used_for": "read: /var/log/app/today.log",
+          "name": "Server"
+        }
+      ]
+    },
+    "step": "what the run recorded",
+    "worker": []
+  }
+]

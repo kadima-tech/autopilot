@@ -193,7 +193,7 @@ paths:
         "200":
           description: The stages.
           x-unverified: true
-          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          x-unverified-reason: No contract test calls this route yet.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkStages" }
@@ -212,7 +212,7 @@ paths:
         "404":
           description: No workstream has that id.
           x-unverified: true
-          x-unverified-reason: Served by the Rust server only; the contract tests run the TypeScript API.
+          x-unverified-reason: No contract test calls this route yet.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -591,9 +591,11 @@ paths:
         checkout on this machine (its `home` worktree), so what is typed acts
         on the branch under review. Follow it with
         `GET /api/terminals/{id}/output` and type with
-        `POST /api/terminals/{id}/input`. A forge workspace has no checkout on
-        the control plane, and neither has a workstream whose run has not been
-        leased, so both are refused.
+        `POST /api/terminals/{id}/input`. When the workstream has no checkout on
+        this machine (it ran elsewhere, is a forge workspace, or has not been
+        leased), Autopilot prepares one first: it clones the mirror if missing,
+        fetches the branch (fast-forward only, so unmerged work is kept) and
+        adds the `home` worktree.
       parameters:
         - $ref: "#/components/parameters/WorkstreamsId"
       requestBody:
@@ -632,11 +634,13 @@ paths:
                   createdAt: "2026-11-27T02:23:20.211Z"
                   updatedAt: "2026-11-27T02:23:20.211Z"
         "400":
-          description: The workstream has no checkout on this machine (a forge workspace, or no run leased yet), or the shell could not start.
+          description: Autopilot could not prepare the checkout (for example the remote is unreachable), or the shell could not start. The message says what failed.
+          x-unverified: true
+          x-unverified-reason: Preparing the checkout needs a remote that fails on demand, which the contract harness has none of.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-              example: { error: "This workstream has no checkout on this machine yet, so a terminal has nowhere to open. Start a run or create a task first." }
+              example: { error: "Could not fetch the branch from the remote." }
         "404":
           description: No workstream has that id.
           content:
@@ -1240,6 +1244,53 @@ components:
       schema: { type: string }
       example: step_3a73efc28ebb4402
   schemas:
+    VerifyStep:
+      type: object
+      description: A run, build or test step from the project's playbook, with what the worker itself established about it.
+      properties:
+        id: { type: string, enum: [run, fake, real, build, test] }
+        name: { type: string }
+        group: { $ref: "#/components/schemas/StepGroup" }
+        command: { type: string }
+        directory: { type: string, description: Relative to the checkout. }
+        source: { type: string, description: "Where the step's command comes from." }
+        service: { type: boolean, description: Keeps running until stopped (a service). }
+        confirm: { type: [string, "null"], description: What the confirmation says before a long-running or destructive step starts; null when it needs none. }
+        evidence: { $ref: "#/components/schemas/StepEvidence" }
+      required: [id, name, group, command, directory, source, service, confirm, evidence]
+    StepGroup:
+      type: string
+      enum: [Run, Build, Test]
+    StepEvidence:
+      description: "What the worker established: a step it never ran is `unverified`, never reported as working."
+      anyOf:
+        - type: object
+          properties:
+            state: { type: string, const: unverified }
+            detail: { type: string }
+          required: [state, detail]
+        - type: object
+          properties:
+            state: { type: string, enum: [passed, failed] }
+            detail: { type: string }
+            exitCode: { type: [number, "null"] }
+          required: [state, detail, exitCode]
+    StepRunView:
+      type: object
+      description: A playbook step running on the control plane's machine, in the workstream's checkout.
+      properties:
+        id: { type: string }
+        workstreamId: { type: string }
+        stepId: { type: string }
+        command: { type: string }
+        directory: { type: string }
+        status: { $ref: "#/components/schemas/StepRunStatus" }
+        exitCode: { type: [number, "null"] }
+        startedAt: { type: string }
+      required: [id, workstreamId, stepId, command, directory, status, exitCode, startedAt]
+    StepRunStatus:
+      type: string
+      enum: [running, stopping, passed, failed, stopped, error]
     KeptDesktopView:
       type: object
       properties:

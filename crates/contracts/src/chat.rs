@@ -38,6 +38,15 @@ pub struct ChatRef {
     pub id: String,
 }
 
+/// The query of `GET /api/chat/:surface/:id`: the page of rows before `before` (a seq), at most `limit`.
+#[contract]
+pub struct ChatPageQuery {
+    #[contract(coerce, positive)]
+    pub before: Option<i64>,
+    #[contract(coerce, min = 1, max = 1000, default = 200)]
+    pub limit: i64,
+}
+
 #[contract]
 pub enum ToolGrantId {
     #[contract(rename = "pr.open")]
@@ -972,7 +981,7 @@ fn workstream_line(row: &ChatEventRow) -> String {
         "investigate.watch.started" => crate::investigate::investigation_watch_label(&s(get("stream")), &s(get("computer"))),
         "investigate.watch.stopped" => crate::investigate::investigation_watch_stopped_label(&s(get("stream")), &s(get("reason"))),
         // Discovery's own account of itself: one text, shared with the ticket.
-        "discovery.recorded" | "discovery.decided" => {
+        "discovery.recorded" | "discovery.decided" | "review.automated" => {
             let message = s(get("message"));
             if message.is_empty() { row.kind.clone() } else { message }
         }

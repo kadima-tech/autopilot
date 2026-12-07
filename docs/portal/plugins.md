@@ -12,7 +12,7 @@ A plugin is a manifest plus up to three pieces of code:
 
 | Half | Runs | Written against | Can provide |
 | --- | --- | --- | --- |
-| Server | On the control plane: in its own locked-down Node process for an installed plugin, in the API process for a built-in one | `@autopilot/plugin-api` ([reference](reference/plugin-host-api.md)) | Agent tools, trackers, harness definitions, agent instructions, workflow event handlers |
+| Server | On the control plane: in its own locked-down Node process for an installed plugin; a built-in one in the plugin host's Node process, or compiled into the server when its manifest says `"runtime": "native"` | `@autopilot/plugin-api` ([reference](reference/plugin-host-api.md)) | Agent tools, trackers, harness definitions, agent instructions, workflow event handlers |
 | Client | Inside the native app, on each computer that approves it | The `autopilot-plugin` crate (`apps/native/plugin`) | Views, tabs, palette commands, chat widgets, panels |
 | Worker | Inside the worker process (approved by name at install) | `examples/plugins/echo-harness/worker.mjs` shows the shape | A harness's adapter |
 
@@ -138,7 +138,7 @@ It runs under Node's permission model with an empty environment: it can read
 only its own folder, cannot write files, start processes or worker threads,
 load native add-ons, or see environment variables, so it never holds the
 operator or worker token. It can make outbound network requests. These limits
-are tested in `apps/api/src/plugins/runtime.test.ts`.
+are tested in `apps/plugin-host/src/plugins/runtime.test.ts`.
 
 For editor types, write the plugin in TypeScript against
 `@autopilot/plugin-api` (`definePlugin`, `PluginHost`, `PluginTool`, …) and
@@ -171,9 +171,10 @@ that builds the app with it, and starts that build; Settings → Plugins offers
 
 A harness has two halves: its definition (data: name, how to detect it, its
 settings and sign-in methods) and the adapter that drives one run. For the
-built-in harnesses the definition is `plugins/harness-*/definition.json` and
-the adapter is a Rust crate under `apps/worker/plugins`, implementing
-`WorkerHarness` from `autopilot-worker-kit`.
+built-in harnesses the definition is `plugins/harness-*/definition.json`,
+which the server compiles in (their server half is native), and the adapter
+is a Rust crate under `apps/worker/plugins`, implementing `WorkerHarness`
+from `autopilot-worker-kit`.
 
 An installed plugin's harness is accepted and packaged by the control plane
 (its manifest needs a `worker` half and an approved `worker:execute`), but the
@@ -185,7 +186,7 @@ changes, a new harness means a new built-in harness plugin in this repository.
 
 A plugin that ships with Autopilot lives in `plugins/<name>/`: `plugin.json`
 (its manifest, with `"source": { "kind": "builtin" }`), `server.ts` (its
-`setup`, which receives a `TrustedHost` from `apps/api/src/plugins/trusted.ts`
+`setup`, which receives a `TrustedHost` from `apps/plugin-host/src/plugins/trusted.ts`
 with core services an installed plugin is not given), and its code and tests.
 HTTP routes are a separate `routes` export, registered at start whether the
 plugin is on or not, answering 404 while it is off. A built-in plugin turned off

@@ -1,5 +1,5 @@
-import type { Db } from "../../apps/api/src/db";
-import { parseJson, publishIntegrationViews } from "../../apps/api/src/domain/project-integrations";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { parseJson, publishIntegrationViews } from "../../apps/plugin-host/src/domain/project-integrations";
 
 type Row = Record<string, any>;
 
@@ -23,6 +23,9 @@ type Row = Record<string, any>;
  */
 
 export const GITHUB_API_URL = "https://api.github.com";
+
+/** The REST API the forge reads: `AUTOPILOT_GITHUB_API_URL` (a test's stub) or GitHub's. */
+export const GITHUB_REST_API = (process.env.AUTOPILOT_GITHUB_API_URL?.trim() || GITHUB_API_URL).replace(/\/+$/, "");
 
 const ACCOUNT_KEY_PREFIX = "integration:github:account:";
 

@@ -1,0 +1,148 @@
+[
+  {
+    "step": "POST /api/agent/tools/memory-candidate as tok-live-run",
+    "request": {
+      "evidence": "pnpm test failed without it",
+      "statement": "The API tests need a running Postgres.",
+      "tags": [
+        "tests"
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "candidateId": "<generated>",
+        "duplicate": false,
+        "message": "Candidate learning recorded for the PM to assess. No memory was written.",
+        "status": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/memory as tok-live-run",
+    "request": {
+      "evidence": "pnpm test failed without it",
+      "statement": "The API tests need a running Postgres.",
+      "tags": [
+        "tests"
+      ]
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "candidateId": "<generated>",
+        "duplicate": true,
+        "message": "Candidate learning recorded for the PM to assess. No memory was written.",
+        "status": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/memory-candidate as nobody",
+    "request": {
+      "statement": "Builds are cached per lockfile.",
+      "token": "tok-live-run"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "candidateId": "<generated>",
+        "duplicate": false,
+        "message": "Candidate learning recorded for the PM to assess. No memory was written.",
+        "status": "pending"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/memory-candidate as tok-live-run",
+    "request": {
+      "statement": "short"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected string to have >=12 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/memory-candidate as tok-live-run",
+    "request": {
+      "statement": "line\u0001 with a control character in it"
+    },
+    "status": 400,
+    "response": {
+      "error": "Memory must be plain text; control characters are not allowed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/memory-candidate as tok-done",
+    "request": {
+      "evidence": "pnpm test failed without it",
+      "statement": "The API tests need a running Postgres.",
+      "tags": [
+        "tests"
+      ]
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot propose a learning",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/memory-candidate as nobody",
+    "request": {
+      "evidence": "pnpm test failed without it",
+      "statement": "The API tests need a running Postgres.",
+      "tags": [
+        "tests"
+      ]
+    },
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "memory candidates",
+    "request": null,
+    "status": 200,
+    "response": {
+      "candidates": [
+        {
+          "author_id": "scripted",
+          "author_kind": "worker",
+          "evidence": "",
+          "project_id": "proj_tools",
+          "run_id": "run_live",
+          "session_id": "run_live",
+          "session_kind": "worker_run",
+          "statement": "Builds are cached per lockfile.",
+          "status": "pending",
+          "tags": [],
+          "task_id": "ptask_tools"
+        },
+        {
+          "author_id": "scripted",
+          "author_kind": "worker",
+          "evidence": "pnpm test failed without it",
+          "project_id": "proj_tools",
+          "run_id": "run_live",
+          "session_id": "run_live",
+          "session_kind": "worker_run",
+          "statement": "The API tests need a running Postgres.",
+          "status": "pending",
+          "tags": [
+            "tests"
+          ],
+          "task_id": "ptask_tools"
+        }
+      ]
+    }
+  }
+]

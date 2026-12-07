@@ -1,0 +1,465 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_ghost",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "expectedRevision": 2.0,
+        "noteId": "note_shape",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note changed in another window. Reload it to see the latest version.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_raw",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only a shaping note can be promoted to a ticket.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_dismissed",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note was dismissed from a refinement session. Restore it before promoting it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_untitled",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "Give the note a title before promoting it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_old",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note has already been promoted.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "expectedRevision": 3.0,
+        "noteId": "note_shape",
+        "projectId": "proj_notes",
+        "status": "planned",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": null,
+          "body": "The body of it",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "The body of it",
+          "id": "note_shape",
+          "producedTickets": [
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "The ticket"
+            }
+          ],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "<generated>",
+            "status": "planned",
+            "title": "The ticket"
+          },
+          "revision": 4.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Shaped idea",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "note_shape",
+        "projectId": "proj_notes",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpec": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "objective": "The body of it",
+          "originNote": {
+            "id": "note_shape",
+            "status": "archived",
+            "title": "Shaped idea"
+          },
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 5.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "planned",
+          "sync": null,
+          "title": "The ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_shape",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note has already been promoted.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "noteId": "note_second",
+        "objective": "A clearer objective",
+        "projectId": "proj_notes",
+        "title": "  The ticket  "
+      },
+      "type": "projectNote.promote"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": null,
+          "body": "Second body",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "Second body",
+          "id": "note_second",
+          "producedTickets": [
+            {
+              "id": "<generated>",
+              "status": "backlog",
+              "title": "The ticket"
+            }
+          ],
+          "projectId": "proj_notes",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "<generated>",
+            "status": "backlog",
+            "title": "The ticket"
+          },
+          "revision": 2.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Another idea",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "note_second",
+        "projectId": "proj_notes",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpec": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "objective": "A clearer objective",
+          "originNote": {
+            "id": "note_second",
+            "status": "archived",
+            "title": "Another idea"
+          },
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "The ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the notes",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "archived": false,
+        "id": "note_dismissed",
+        "linked": false,
+        "promoted": false,
+        "revision": 1.0,
+        "status": "dismissed"
+      },
+      {
+        "archived": false,
+        "id": "note_old",
+        "linked": false,
+        "promoted": true,
+        "revision": 1.0,
+        "status": "archived"
+      },
+      {
+        "archived": false,
+        "id": "note_raw",
+        "linked": false,
+        "promoted": false,
+        "revision": 1.0,
+        "status": "raw"
+      },
+      {
+        "archived": true,
+        "id": "note_second",
+        "linked": true,
+        "promoted": true,
+        "revision": 2.0,
+        "status": "archived"
+      },
+      {
+        "archived": true,
+        "id": "note_shape",
+        "linked": true,
+        "promoted": true,
+        "revision": 4.0,
+        "status": "archived"
+      },
+      {
+        "archived": false,
+        "id": "note_untitled",
+        "linked": false,
+        "promoted": false,
+        "revision": 1.0,
+        "status": "shaping"
+      }
+    ]
+  },
+  {
+    "step": "the tickets",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "A clearer objective",
+        "sort_order": 0.0,
+        "status": "backlog",
+        "title": "The ticket"
+      },
+      {
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "The body of it",
+        "sort_order": 5.0,
+        "status": "planned",
+        "title": "The ticket"
+      }
+    ]
+  },
+  {
+    "step": "the links",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "note_id": "note_second",
+        "title": "The ticket"
+      },
+      {
+        "note_id": "note_shape",
+        "title": "The ticket"
+      }
+    ]
+  }
+]

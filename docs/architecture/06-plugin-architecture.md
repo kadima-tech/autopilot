@@ -153,23 +153,46 @@ older one supports. Each of these is tested.
 
 ## Server plugins
 
-A plugin's `server.entry` module default-exports an object with
+`server.runtime` says where a plugin's server half runs. `node`, the
+default, is a module (`server.entry`) the plugin host loads. `native` is code
+compiled into the Rust server and has no entry; only a built-in plugin can be
+native (`manifest_problem` refuses one from any other source). The built-in
+plugins are moving to `native` one by one (the harness plugins, the CI
+responder, discovery, technical debt and review so far), and the Node host leaves a native one out (`builtins.ts`).
+A native plugin with handlers implements `NativePlugin`
+(`apps/server/src/plugins/native.rs`): the workflow events it subscribes to,
+the node containers whose finished turns it handles, its agent tools and what
+it adds to agents' instructions, which a reload puts in effect, and the
+handlers the plugin host calls instead of the Node host. Its storage is the
+same `plugin_storage` rows a Node plugin's `host.storage` writes
+(`NativeStorage`).
+A plugin step's turn is queued on the harness `node_turn_harness`
+(`domain/task_worker.rs`) picks for its node. Its routes, timers and listeners are the server's own
+(the CI responder's `POST /api/hooks/ci`, its backup poll and its
+branch-failure listener, in `apps/server/src/plugins/ci_responder.rs`), each
+doing nothing while the plugin is disabled.
+
+A Node plugin's `server.entry` module default-exports an object with
 `setup(host)`. `setup` registers what the plugin provides, one method per
 extension point, and is run again whenever the plugins in effect change, so
 everything a disabled plugin provided is gone. The interface is
-`packages/plugin-api`; the runtime is `apps/api/src/plugins/`.
+`packages/plugin-api`; the host is the Rust server
+(`apps/server/src/plugin_host`, "The plugin host" in `docs/server.md`), which
+runs the built-in plugins in one Node process
+(`apps/plugin-host/src/plugins/host-process.ts`) and each installed plugin in one of
+its own.
 
 **Two trust levels, one interface.**
 
 | | Built-in plugin | Installed plugin |
 |---|---|---|
 | Where its code is | This repository, `plugins/<name>/` | Fetched by the control plane from its source |
-| Where `setup` and its handlers run | In the API process | In a process of its own |
-| What it can reach | The same things the API can | Its own folder (read only), its own stored data, and the host calls below |
+| Where `setup` and its handlers run | In the built-in host, one Node process for all of them | In a process of its own |
+| What it can reach | The database, the environment and the network, as the built-in host can | Its own folder (read only), its own stored data, and the host calls below |
 
 **What an installed plugin's process cannot do** (enforced by Node's
 permission model and how it is started, and tested in
-`apps/api/src/plugins/runtime.test.ts`): read a file outside its folder,
+`apps/plugin-host/src/plugins/runtime.test.ts`): read a file outside its folder,
 write any file, start a process or a worker thread, load a native add-on, or
 see an environment variable. It is started with an empty environment, so it
 never holds the operator or worker token. **What is not restricted:** Node
@@ -196,7 +219,7 @@ no dependencies outside its folder; `@autopilot/plugin-api` is types only.
 
 **Built-in plugins.** Each folder under `plugins/` is one: `plugin.json`
 (the manifest), `server.ts` (its `setup`) and its code. Their `setup`
-receives a `TrustedHost` (`apps/api/src/plugins/trusted.ts`): the plain host
+receives a `TrustedHost` (`apps/plugin-host/src/plugins/trusted.ts`): the plain host
 plus the extension points and core services only trusted code is given
 (the database, the event bus). The control plane's own code does
 not import a plugin; it reaches what a plugin provides through a registry,
@@ -209,12 +232,12 @@ has its routes.
 
 | Plugin | Provides |
 |---|---|
-| `plugins/linear` | The Linear tracker |
+| `plugins/linear` | The Linear tracker and the `read`, `comment` and `write` agent tools, native in the server (`apps/server/src/plugins/linear.rs`; the sync in `linear/sync.rs`) |
 | `plugins/github` | The GitHub Issues tracker, the GitHub forge, the GitHub account and OAuth routes, and bug reports filed as GitHub issues |
-| `plugins/gitlab` | The GitLab forge |
+| `plugins/gitlab` | The GitLab forge, native in the server (`apps/server/src/plugins/gitlab.rs`): merge requests, comparisons and GitLab CI over the REST API, with the token from `GITLAB_TOKEN`/`GL_TOKEN` or `glab` |
 | `plugins/harness-claude`, `-codex`, `-opencode`, `-antigravity`, `-grok`, `-dsh` | One harness each: its definition, the worker module that runs it, its adapter and its own helpers |
 | `plugins/harness-detect` | The coding agents that are recognised on a computer but not driven |
-| `plugins/canvas` | The design canvas (`autopilot.canvas`): one document per project in its own storage, its routes (`/api/canvas/:projectId…`), the `read` and `apply` tools the agents edit it with, and the design agent's instructions. Its client half is `apps/native/plugins/canvas`, the Canvas view, which is off the default layout and added (or swapped for Design) in Settings → Layout |
+| `plugins/canvas` | The design canvas (`autopilot.canvas`), native in the server: one document per project in its own storage (the model in `crates/contracts/src/canvas.rs`, the store and tools in `apps/server/src/plugins/canvas.rs`), its routes (`/api/canvas/:projectId…`, `apps/server/src/routes/canvas.rs`), the `read`, `apply` and `capture` tools the canvas agent works with, and the design agent's instructions. Its client half is `apps/native/plugins/canvas`, the Canvas view, which is off the default layout and added (or swapped for Design) in Settings → Layout |
 
 **Extension points so far.**
 
@@ -230,7 +253,7 @@ has its routes.
   service. Everything the control plane does with one (validating a
   connection, syncing, claiming a ticket before work starts, wording a pull
   request's closing line, naming a branch after a ticket) goes through
-  `TrackerDriver` (`apps/api/src/domain/trackers.ts`), never a tracker's
+  `TrackerDriver` (`apps/plugin-host/src/domain/trackers.ts`), never a tracker's
   name.
   - A built-in plugin registers a full `TrackerDriver`, which reads and
     writes the board itself.
@@ -267,8 +290,9 @@ client can offer a connection for a tracker without knowing it.
 A harness has two halves. Its **definition** (`HarnessDefinition`, in
 `packages/contracts/src/harnesses/types.ts`) is data: its name, how to detect
 it, its settings, its sign-in methods, where it keeps its config. A built-in
-harness keeps it in `plugins/harness-*/definition.json`, which the server half
-registers and the worker half compiles in. Its **worker half** is a Rust
+harness keeps it in `plugins/harness-*/definition.json`, which the server
+compiles in and registers (the harness plugins' server half is native) and
+the worker half compiles in too. Its **worker half** is a Rust
 crate, `apps/worker/plugins/harness-*`, implementing `WorkerHarness`
 (`apps/worker/kit`): the adapter that drives one run, and optionally its
 account, usage and model probes and a helper command its CLI can call back
@@ -277,7 +301,9 @@ account, usage and model probes and a helper command its CLI can call back
 `packages/contracts/src/harnesses` holds no harness. It is a registry
 (`HARNESS_DEFINITIONS`, replaced in place by `setHarnessDefinitions`) and the
 tables derived from it are functions, so they follow the plugins in effect.
-The control plane fills it from the server plugins' `host.harnesses.define`;
+The control plane fills it with the harnesses the plugins in effect define: a
+built-in plugin's `definition.json`, an installed plugin's
+`host.harnesses.define`;
 the worker fills the Rust registry (`harnesses::set_harness_definitions`) and
 its module map from the harness crates listed in
 `apps/worker/src/registry.rs`. `scripted` is not a plugin: it is the
@@ -297,7 +323,7 @@ served separately as `HarnessView.found`: candidates to set up, never run on.
 loads every built-in harness plugin it has and reports what it finds. The
 control plane cuts every report down to the harnesses its plugins in effect
 define wherever it reads one (`offeredCapabilities`,
-`apps/api/src/domain/runtime-capabilities.ts`), so turning a harness plugin
+`apps/plugin-host/src/domain/runtime-capabilities.ts`), so turning a harness plugin
 off removes it from the catalog, from routing and from lease dispatch without
 the worker restarting, and turning it on again needs no new report.
 
@@ -329,7 +355,7 @@ of a run). That is what running a harness requires, and it is why the
 approval is separate and explicit. The plugin's server half stays isolated.
 
 Rules that tests enforce (`packages/contracts/src/harnesses.test.ts`): shared
-code (`packages/contracts`, `packages/plugin-api`, `apps/api`, the worker's
+code (`packages/contracts`, `packages/plugin-api`, `apps/plugin-host`, the worker's
 `src` and `kit`, the native app) names no harness, a harness plugin (either
 half) names no other harness, and no other plugin names one.
 
@@ -434,6 +460,6 @@ in on a first launch.
 | Server plugin runtime: built-in plugins in process, installed plugins isolated, per-plugin storage, install from a git source | Built |
 | Plugin tools | Built |
 | Plugin trackers and forges; Linear, GitHub and GitLab as built-in plugins | Built. The app's Integrations tab shows a panel per tracker in effect: the Linear and GitHub plugins contribute their own (`apps/native/plugins/{linear,github}`), and a tracker whose plugin contributes none gets a generic panel that edits the connection's settings as JSON. Forge status in that tab is still drawn by the Projects view. The Linear and GitHub panels' form rules are still in `autopilot-shared`. |
-| Plugin harnesses; the six driven harnesses and the detection-only list as built-in plugins; a harness from an installed plugin, with its worker code approved at install | Built. Two harness-specific lists remain in shared code and are not behind a plugin yet: the model-API hosts the sandbox allows (`apps/worker/kit/src/openshell.rs`) and the Conductor import's `opencode:` model prefix (`apps/api/src/domain/conductor.ts`). |
+| Plugin harnesses; the six driven harnesses and the detection-only list as built-in plugins; a harness from an installed plugin, with its worker code approved at install | Built. Two harness-specific lists remain in shared code and are not behind a plugin yet: the model-API hosts the sandbox allows (`apps/worker/kit/src/openshell.rs`) and the Conductor import's `opencode:` model prefix (`apps/server/src/domain/conductor.rs`). |
 | Plugin agents | A plugin can add instructions and tools to the engineering, PM and breakout agents. A plugin defining a standalone agent of its own is not built. |
 | Installing a plugin's client code: per-computer approval, fetch, a generated build, relaunch | Built for an app started with `pnpm native`. A packaged app that cannot rebuild itself is not covered. |

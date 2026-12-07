@@ -1,0 +1,1101 @@
+[
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "   "
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "A project name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "Start"
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "A project named \"Start\" already exists",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "Duplicates",
+        "repositories": [
+          {
+            "remoteUrl": "https://github.com/acme/dup.git"
+          },
+          {
+            "remoteUrl": "git@github.com:acme/dup"
+          }
+        ]
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository git@github.com:acme/dup is already part of this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "Nowhere",
+        "sourcePath": "/nonexistent-autopilot-checkout"
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "That folder is on your Mac, not on the control plane: /nonexistent-autopilot-checkout does not exist on the computer Autopilot's control plane runs on, so it cannot clone it. Add the repository by its remote URL, or choose the folder in the app, which reads the remote from the checkout and never sends the path as the remote.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "Unpushed",
+        "repository": {
+          "localCheckout": {
+            "machineId": "mach_app",
+            "path": "/Users/me/code/local"
+          },
+          "name": "local-only"
+        }
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"local-only\" has no remote, so no other computer could fetch it. Create a repository for it first (the app offers to), then add it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "Broken",
+        "repository": {
+          "name": "plain",
+          "sourcePath": "<sources>/plain"
+        }
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Could not prepare repository \"plain\" from <sources>/plain: Command failed: git clone --bare <sources>/plain <data>/repos/<repo>.git.partial-<uuid> fatal: repository '<sources>/plain' does not exist ",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "configuration": {
+          "planning": {
+            "autonomy": "delegate"
+          }
+        },
+        "description": "Notes",
+        "name": "  Notes App  ",
+        "repositories": [
+          {
+            "defaultBranch": "develop",
+            "remoteUrl": "https://github.com/acme/notes.git"
+          },
+          {
+            "localCheckout": {
+              "machineId": "mach_app",
+              "path": "/Users/me/code/notes"
+            },
+            "name": "local",
+            "remoteUrl": "https://github.com/acme/notes-local.git",
+            "sourcePath": "<sources>/notes"
+          }
+        ],
+        "stage": "planning"
+      },
+      "type": "project.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "organization": "acme",
+        "project": {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "Notes",
+          "effectiveConfiguration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "hasRemote": true,
+          "id": "<generated>",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Notes App",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "notes",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "develop",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "notes",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/notes",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "local",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes-local.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 2.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "<jev stub>",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "notes-app",
+          "sortOrder": 1.0,
+          "source": null,
+          "stage": "planning",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "<generated>",
+        "repoId": "<generated>",
+        "repositories": [
+          "<generated>",
+          "<generated>"
+        ]
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "name": "Bare",
+        "stage": "weird"
+      },
+      "type": "project.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"concept\"|\"planning\"|\"active\"|\"maintenance\"|\"paused\"|\"archived\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.create",
+    "request": {
+      "payload": {
+        "defaultBranch": "main",
+        "name": "Flat",
+        "remoteUrl": "https://gitlab.com/acme/flat.git"
+      },
+      "type": "project.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "organization": "acme",
+        "project": {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {},
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "",
+          "effectiveConfiguration": {},
+          "hasRemote": true,
+          "id": "<generated>",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Flat",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "gitlab",
+          "repoName": "flat",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "flat",
+              "organization": "acme",
+              "provider": "gitlab",
+              "remoteUrl": "https://gitlab.com/acme/flat.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 1.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "<jev stub>",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "flat",
+          "sortOrder": 2.0,
+          "source": null,
+          "stage": "active",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "<generated>",
+        "repoId": "<generated>",
+        "repositories": [
+          "<generated>"
+        ]
+      }
+    }
+  },
+  {
+    "step": "the projects",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "configuration": {},
+        "description": "",
+        "name": "Empty",
+        "organization": null,
+        "slug": "empty",
+        "sort_order": 0.0,
+        "stage": "active"
+      },
+      {
+        "configuration": {
+          "allowedHarnesses": [
+            "codex"
+          ]
+        },
+        "description": "",
+        "name": "Limited",
+        "organization": null,
+        "slug": "limited",
+        "sort_order": 0.0,
+        "stage": "active"
+      },
+      {
+        "configuration": {},
+        "description": "",
+        "name": "Notes API",
+        "organization": null,
+        "slug": "notes-api",
+        "sort_order": 0.0,
+        "stage": "active"
+      },
+      {
+        "configuration": {},
+        "description": "",
+        "name": "Policy",
+        "organization": null,
+        "slug": "policy",
+        "sort_order": 0.0,
+        "stage": "active"
+      },
+      {
+        "configuration": {},
+        "description": "",
+        "name": "Side",
+        "organization": null,
+        "slug": "side",
+        "sort_order": 0.0,
+        "stage": "active"
+      },
+      {
+        "configuration": {
+          "applications": [
+            {
+              "id": "api-app",
+              "name": "API",
+              "repoId": "repo_start2"
+            }
+          ]
+        },
+        "description": "",
+        "name": "Start",
+        "organization": null,
+        "slug": "start",
+        "sort_order": 0.0,
+        "stage": "active"
+      },
+      {
+        "configuration": {
+          "planning": {
+            "autonomy": "delegate"
+          }
+        },
+        "description": "Notes",
+        "name": "Notes App",
+        "organization": "acme",
+        "slug": "notes-app",
+        "sort_order": 1.0,
+        "stage": "planning"
+      },
+      {
+        "configuration": {},
+        "description": "",
+        "name": "Flat",
+        "organization": "acme",
+        "slug": "flat",
+        "sort_order": 2.0,
+        "stage": "active"
+      }
+    ]
+  },
+  {
+    "step": "the repositories",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "flat",
+        "project": "Flat",
+        "remote_url": "https://gitlab.com/acme/flat.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "/mirrors/lim.git",
+        "name": "lim",
+        "project": "Limited",
+        "remote_url": "https://github.com/acme/lim.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/repo_notes.git",
+        "name": "notes-api",
+        "project": "Notes API",
+        "remote_url": "<data>/seed/notes-api",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "develop",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "notes",
+        "project": "Notes App",
+        "remote_url": "https://github.com/acme/notes.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "local",
+        "project": "Notes App",
+        "remote_url": "https://github.com/acme/notes-local.git",
+        "sort_order": 1.0,
+        "source_path": "<sources>/notes"
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "/mirrors/pol.git",
+        "name": "pol",
+        "project": "Policy",
+        "remote_url": "https://github.com/acme/pol.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "/mirrors/side.git",
+        "name": "side",
+        "project": "Side",
+        "remote_url": "https://github.com/acme/side.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "trunk",
+        "mirror_path": "/mirrors/web.git",
+        "name": "web",
+        "project": "Start",
+        "remote_url": "https://github.com/acme/web.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "/mirrors/api.git",
+        "name": "api",
+        "project": "Start",
+        "remote_url": "https://github.com/acme/api.git",
+        "sort_order": 1.0,
+        "source_path": null
+      }
+    ]
+  },
+  {
+    "step": "the checkouts",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "machine_id": "mach_app",
+        "name": "local",
+        "path": "/Users/me/code/notes"
+      }
+    ]
+  },
+  {
+    "step": "mirrors cloned",
+    "request": null,
+    "status": 200,
+    "response": 2.0
+  },
+  {
+    "step": "POST /api/commands project.addRepository",
+    "request": {
+      "payload": {
+        "projectId": "proj_nope",
+        "remoteUrl": "https://github.com/acme/x.git"
+      },
+      "type": "project.addRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.addRepository",
+    "request": {
+      "payload": {
+        "defaultBranch": "main",
+        "projectId": "<generated>"
+      },
+      "type": "project.addRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "A repository remote URL, source path, or name is required",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.addRepository",
+    "request": {
+      "payload": {
+        "projectId": "<generated>",
+        "remoteUrl": "git@github.com:acme/notes.git"
+      },
+      "type": "project.addRepository"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository git@github.com:acme/notes.git is already part of this project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands project.addRepository",
+    "request": {
+      "payload": {
+        "projectId": "<generated>",
+        "repository": {
+          "localCheckout": {
+            "machineId": "mach_app",
+            "path": "/Users/me/code/docs"
+          },
+          "name": "docs",
+          "remoteUrl": "https://github.com/acme/docs.git"
+        }
+      },
+      "type": "project.addRepository"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "Notes",
+          "effectiveConfiguration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "hasRemote": true,
+          "id": "<generated>",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Notes App",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "notes",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "develop",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "notes",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/notes",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "local",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes-local.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/docs",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "docs",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/docs.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 3.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "<jev stub>",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "notes-app",
+          "sortOrder": 1.0,
+          "source": null,
+          "stage": "planning",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "<generated>",
+        "repoId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands project.addRepository",
+    "request": {
+      "payload": {
+        "name": "named-only",
+        "projectId": "<generated>"
+      },
+      "type": "project.addRepository"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "Notes",
+          "effectiveConfiguration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "hasRemote": true,
+          "id": "<generated>",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Notes App",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "notes",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "develop",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "notes",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/notes",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "local",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes-local.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/docs",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "docs",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/docs.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "named-only",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 4.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "<jev stub>",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "notes-app",
+          "sortOrder": 1.0,
+          "source": null,
+          "stage": "planning",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "<generated>",
+        "repoId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands project.addRepository",
+    "request": {
+      "payload": {
+        "name": "seeded",
+        "projectId": "<generated>",
+        "sourcePath": "<sources>/notes"
+      },
+      "type": "project.addRepository"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "project": {
+          "active": false,
+          "activeWorkstreams": 0.0,
+          "applications": [],
+          "configuration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "configurationSources": {
+            "allowedHarnesses": "default",
+            "autoApproveTools": "default",
+            "autoRouteModels": "default",
+            "billingMode": "default",
+            "defaultHarness": "default",
+            "harnessAccounts": "default",
+            "harnessModels": "default"
+          },
+          "createdAt": "<generated>",
+          "description": "Notes",
+          "effectiveConfiguration": {
+            "planning": {
+              "autonomy": "delegate"
+            }
+          },
+          "hasRemote": true,
+          "id": "<generated>",
+          "integrations": [],
+          "lastActiveAt": null,
+          "name": "Notes App",
+          "openWorkspaces": 0.0,
+          "organization": "acme",
+          "provider": "github",
+          "repoName": "notes",
+          "repositories": [
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "develop",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "notes",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes.git",
+              "sortOrder": 0.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/notes",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "local",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/notes-local.git",
+              "sortOrder": 1.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": true,
+              "id": "<generated>",
+              "localSources": [
+                {
+                  "computerName": null,
+                  "machineId": "mach_app",
+                  "path": "/Users/me/code/docs",
+                  "repoId": "<generated>"
+                }
+              ],
+              "name": "docs",
+              "organization": "acme",
+              "provider": "github",
+              "remoteUrl": "https://github.com/acme/docs.git",
+              "sortOrder": 2.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "named-only",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 3.0,
+              "workstreamCount": 0.0
+            },
+            {
+              "activeWorkstreams": 0.0,
+              "defaultBranch": "main",
+              "hasRemote": false,
+              "id": "<generated>",
+              "localSources": [],
+              "name": "seeded",
+              "organization": null,
+              "provider": "local",
+              "remoteUrl": null,
+              "sortOrder": 4.0,
+              "workstreamCount": 0.0
+            }
+          ],
+          "repositoryCount": 5.0,
+          "routing": {
+            "autoRouteModels": true,
+            "jev": {
+              "configured": false,
+              "endpoint": "<jev stub>",
+              "model": "typesafe/jev-1.14",
+              "source": null,
+              "timeoutMs": 2500.0
+            }
+          },
+          "slug": "notes-app",
+          "sortOrder": 1.0,
+          "source": null,
+          "stage": "planning",
+          "taskCount": 0.0,
+          "totalWorkspaces": 0.0,
+          "updatedAt": "<generated>"
+        },
+        "projectId": "<generated>",
+        "repoId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the repositories after adding",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "default_branch": "develop",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "notes",
+        "remote_url": "https://github.com/acme/notes.git",
+        "sort_order": 0.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "local",
+        "remote_url": "https://github.com/acme/notes-local.git",
+        "sort_order": 1.0,
+        "source_path": "<sources>/notes"
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "docs",
+        "remote_url": "https://github.com/acme/docs.git",
+        "sort_order": 2.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "named-only",
+        "remote_url": null,
+        "sort_order": 3.0,
+        "source_path": null
+      },
+      {
+        "default_branch": "main",
+        "mirror_path": "<data>/repos/<repo>.git",
+        "name": "seeded",
+        "remote_url": null,
+        "sort_order": 4.0,
+        "source_path": "<sources>/notes"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands forge.repository.create",
+    "request": {
+      "payload": {
+        "forge": "bitbucket",
+        "name": "new-repo"
+      },
+      "type": "forge.repository.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The forge \"bitbucket\" cannot create repositories here.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands forge.repository.create",
+    "request": {
+      "payload": {
+        "forge": "gitlab",
+        "name": "new-repo"
+      },
+      "type": "forge.repository.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The forge \"gitlab\" cannot create repositories here.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands forge.repository.create",
+    "request": {
+      "payload": {
+        "deviceId": "dev_none",
+        "forge": "github",
+        "name": "new-repo",
+        "owner": "acme"
+      },
+      "type": "forge.repository.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The repository was not created: Connect GitHub before choosing or creating a repository.",
+      "ok": false
+    }
+  }
+]

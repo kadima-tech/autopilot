@@ -1,6 +1,6 @@
 //! The accounts a harness view lists: what the user set up, merged with the
 //! sign-ins and config folders runtimes reported. Port of
-//! `apps/api/src/domain/harness-instances.ts`, which the TypeScript API keeps
+//! `apps/plugin-host/src/domain/harness-instances.ts`, which the TypeScript API keeps
 //! for choosing an account for a run.
 
 use std::collections::{HashMap, HashSet};

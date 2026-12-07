@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  projectTaskDelivery,
+  type ProjectIntegrationView,
+} from "@autopilot/contracts";
+import {
+  advanceProjectTaskForDelivery,
+  deliveryClosingPhrase,
+  ticketForProjectTask,
+  withDeliveryTicket,
+} from "./delivery";
+import { openMemoryDb } from "../db/testing";
+import { startBuiltinPlugins } from "../plugins/testing";
+import { trackerLabels } from "./trackers";
+
+// The ticket wording and the tracker names come from the trackers in effect,
+// so the built-in plugins are loaded the way the control plane loads them.
+let TRACKERS: ReturnType<typeof trackerLabels> = {};
+test.before(async () => {
+  const db = await openMemoryDb();
+  await startBuiltinPlugins(db);
+  await db.close();
+  TRACKERS = trackerLabels();
+});
+
+function githubTask(overrides: Record<string, unknown> = {}) {
+  return {
+    external_source: "github",
+    external_identifier: "acme/web#42",
+    external_number: 42,
+    external_url: "https://github.com/acme/web/issues/42",
+    external_metadata: JSON.stringify({
+      provider: "github",
+      repository: { owner: "acme", repo: "web" },
+    }),
+    ...overrides,
+  };
+}
+
+function integration(overrides: Partial<ProjectIntegrationView> = {}): ProjectIntegrationView {
+  const now = new Date().toISOString();
+  return {
+    id: "int_1",
+    projectId: "p1",
+    provider: "github",
+    name: "GitHub Issues",
+    enabled: true,
+    config: { repository: "acme/web" },
+    configured: true,
+    auth: { state: "connected", message: null, reconnectable: false },
+    status: { state: "ok", message: null },
+    lastSyncedAt: now,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+test("a GitHub PR keeps the short reference and closes the same-repository issue", () => {
+  const ticket = ticketForProjectTask(githubTask(), "acme/web");
+  assert.ok(ticket);
+  assert.equal(ticket.reference, "#42");
+
+  const change = withDeliveryTicket(
+    { title: "Add note creation", body: "Implements the create endpoint.", draft: false },
+    ticket,
+    false,
+  );
+
+  assert.equal(change.title, "Add note creation (#42)");
+  assert.match(change.body, /Ticket: \[#42\]\(https:\/\/github\.com\/acme\/web\/issues\/42\)/);
+  assert.match(change.body, /^Closes #42$/m);
+  assert.equal(deliveryClosingPhrase(ticket, false), "Closes #42");
+});
+
+test("a cross-repository GitHub issue uses its fully qualified closing reference", () => {
+  const ticket = ticketForProjectTask(githubTask(), "acme/other");
+  assert.ok(ticket);
+  assert.equal(ticket.reference, "acme/web#42");
+
+  const change = withDeliveryTicket({ title: "Add notes", body: "Body.", draft: false }, ticket, false);
+
+  assert.equal(change.title, "Add notes (acme/web#42)");
+  assert.match(change.body, /^Closes acme\/web#42$/m);
+});
+
+test("partial GitHub work never claims to close the issue", () => {
+  const ticket = ticketForProjectTask(githubTask(), "acme/web");
+  assert.ok(ticket);
+
+  const change = withDeliveryTicket(
+    { title: "Add notes", body: "First slice.\n\nCloses #42", draft: false },
+    ticket,
+    true,
+  );
+
+  assert.match(change.body, /^Part of #42$/m);
+  assert.doesNotMatch(change.body, /^Closes #42$/m);
+  assert.equal((change.body.match(/Part of #42/g) ?? []).length, 1);
+});
+
+test("a task with no issue has no delivery ticket", () => {
+  assert.equal(ticketForProjectTask({ external_source: null }, "acme/web"), null);
+  assert.equal(ticketForProjectTask({ external_source: "jira" }, "acme/web"), null);
+});
+
+test("the platform owns delivery when no integration is configured", () => {
+  const delivery = projectTaskDelivery({ externalSource: null }, [], TRACKERS);
+  assert.equal(delivery.source, "platform");
+  assert.equal(delivery.active, false);
+  assert.match(delivery.reason ?? "", /No issue tracker is configured/);
+});
+
+test("a working tracker owns delivery, and an unusable one falls back to the platform", () => {
+  const active = projectTaskDelivery({ externalSource: "github" }, [integration()], TRACKERS);
+  assert.equal(active.source, "github");
+  assert.equal(active.label, "GitHub Issues");
+  assert.equal(active.active, true);
+  assert.equal(active.reason, null);
+
+  for (const broken of [
+    integration({ enabled: false }),
+    integration({ configured: false }),
+    integration({ status: { state: "error", message: "Bad credentials" } }),
+  ]) {
+    const delivery = projectTaskDelivery({ externalSource: "github" }, [broken], TRACKERS);
+    assert.equal(delivery.source, "platform");
+    assert.equal(delivery.active, false);
+    assert.match(delivery.reason ?? "", /Autopilot board is the source of truth/);
+  }
+});
+
+test("a credential that needs reauthorization says so and offers repair, not a generic failure", () => {
+  const reauth = integration({
+    auth: {
+      state: "needs_reauth",
+      message: "GitHub rejected the saved credential. Reconnect GitHub to authorize this project again.",
+      reconnectable: true,
+    },
+    status: { state: "error", message: "Bad credentials" },
+  });
+  const delivery = projectTaskDelivery({ externalSource: "github" }, [reauth], TRACKERS);
+  assert.equal(delivery.source, "platform");
+  assert.equal(delivery.active, false);
+  assert.equal(delivery.needsReauthorization, true);
+  assert.match(delivery.reason ?? "", /needs reauthorization/i);
+  assert.match(delivery.reason ?? "", /Reconnect GitHub/);
+  assert.doesNotMatch(delivery.reason ?? "", /Bad credentials/);
+});
+
+test("a local card stays on the platform until a tracker adopts it", () => {
+  const delivery = projectTaskDelivery({ externalSource: null }, [integration()], TRACKERS);
+  assert.equal(delivery.source, "platform");
+  assert.equal(delivery.provider, "github");
+  assert.match(delivery.reason ?? "", /No ticket is linked yet/);
+});
+
+test("delivery status only advances from a real review or merge", async (t) => {
+  const db = await openMemoryDb();
+  t.after(() => db.close());
+  await db.rows(`insert into projects (id, name, slug) values ('p1','One','one')`);
+  await db.rows(
+    `insert into project_tasks (id, project_id, title, status, sort_order)
+     values ('task_1','p1','Ship it','in_progress',0),
+            ('task_2','p1','Cancelled work','cancelled',0)`,
+  );
+
+  assert.equal(await advanceProjectTaskForDelivery(db, "task_1", "in_review"), true);
+  let task = await db.one<Record<string, any>>(`select * from project_tasks where id = 'task_1'`);
+  assert.equal(task?.status, "in_review");
+
+  assert.equal(await advanceProjectTaskForDelivery(db, "task_1", "done"), true);
+  task = await db.one<Record<string, any>>(`select * from project_tasks where id = 'task_1'`);
+  assert.equal(task?.status, "done");
+
+  // Repeating the same event, or trying to complete a cancelled card, is a no-op.
+  assert.equal(await advanceProjectTaskForDelivery(db, "task_1", "done"), false);
+  assert.equal(await advanceProjectTaskForDelivery(db, "task_2", "done"), false);
+});

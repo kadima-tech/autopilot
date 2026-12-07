@@ -90,7 +90,7 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
         name: shared.name.clone(),
         host: host_name(),
         os: autopilot_contracts::computers::process_platform(std::env::consts::OS),
-        arch: node_arch().into(),
+        arch: autopilot_contracts::computers::process_arch().into(),
         machine_id: shared.machine_id.clone(),
         public_key: Some(shared.identity.public_key.clone()),
         fingerprint: Some(shared.identity.fingerprint.clone()),
@@ -127,15 +127,6 @@ fn hello(shared: &Shared, scan: &Scan) -> WorkerToControl {
 /// The host name as the OS reports it.
 pub fn host_name() -> String {
     autopilot_platform::machine::host_name().unwrap_or_else(|| "localhost".into())
-}
-
-/// `process.arch`.
-fn node_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    }
 }
 
 async fn register(shared: &Shared, session: &Session, force: bool) {

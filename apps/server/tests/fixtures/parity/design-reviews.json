@@ -1,0 +1,5482 @@
+[
+  {
+    "step": "GET /api/design/reviews",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": "g3",
+          "designCount": 6.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_html",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": "discovery-shotgun",
+          "packName": "Elephant–Goldfish + Design Shotgun",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_html",
+          "projectTaskTitle": "Design: cart",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "calm",
+                "directionName": "Calm",
+                "note": "Chosen at G2.",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "calm",
+              "directionName": "Calm",
+              "format": "html",
+              "iteration": 2.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 2.0,
+              "sourceVersionId": "dver_html_dir2",
+              "state": "available",
+              "title": "Cart prototype",
+              "version": 1.0,
+              "versionId": "dver_html_spec"
+            },
+            "requestedCount": 6.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "bold",
+                "directionName": "Bold",
+                "note": "no",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "stage": "prototype"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Cart",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_static",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_static",
+          "projectTaskTitle": "Design: search",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 2.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": "list",
+              "directionName": "List",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": "The HTML artifact has no clickable controls. It is a static proposal, not an interactive prototype.",
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_static_dir",
+              "state": "unavailable",
+              "title": "Search mock",
+              "version": 1.0,
+              "versionId": "dver_static_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_broken",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_broken",
+          "projectTaskTitle": "Design: broken",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "html",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The prototype is not linked to a source direction that exists in this review, so its link cannot be shown as working.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "broken",
+              "title": "Broken",
+              "version": 1.0,
+              "versionId": "dver_broken_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Broken",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_blank",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_blank",
+          "projectTaskTitle": "Design: blank",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "html",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The prototype artifact has no HTML content.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "broken",
+              "title": "Blank",
+              "version": 1.0,
+              "versionId": "dver_blank_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Blank",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_md",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_md",
+          "projectTaskTitle": "Design: markdown",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "markdown",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The current spec is a static document, not a clickable prototype. No static proposal is presented as interactive.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": "Markdown spec",
+              "version": 1.0,
+              "versionId": "dver_md_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Markdown spec",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_blocked",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_blocked",
+          "projectTaskTitle": "Design: blocked",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No harness can render HTML.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "blocked",
+          "title": "Blocked",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 1.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_none",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_none",
+          "projectTaskTitle": "Design: none",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 1.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "None yet",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g1",
+          "designCount": 8.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_annot",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "modeLabel": "Annotated low-fi spec",
+          "packId": "custom-pack",
+          "packName": "Unregistered pack (custom-pack)",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_annot",
+          "projectTaskTitle": "Design: annotated",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 8.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "blocked",
+          "title": "Annotated",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": "ptask_feat_cart",
+          "id": "dreview_handoff",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": "dver_ho_spec1",
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_handoff",
+          "projectTaskTitle": "Design: handed off",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "only",
+                "directionName": "Only",
+                "note": "Chosen at G2.",
+                "version": 1.0,
+                "versionId": "dver_ho_dir"
+              }
+            ],
+            "iteration": 1.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "only",
+              "directionName": "Only",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_ho_dir",
+              "state": "available",
+              "title": "Pinned",
+              "version": 1.0,
+              "versionId": "dver_ho_spec1"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "prototype"
+          },
+          "stage": "handoff",
+          "status": "handed_off",
+          "title": "Handed off",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g2",
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_busy",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_busy",
+          "projectTaskTitle": "Design: busy",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 1.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Busy",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_other",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "modeLabel": "Annotated low-fi spec",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr2",
+          "projectTaskId": "ptask_d_other",
+          "projectTaskTitle": "Design: other",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "Other",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectId=proj_dr",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": "g3",
+          "designCount": 6.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_html",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": "discovery-shotgun",
+          "packName": "Elephant–Goldfish + Design Shotgun",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_html",
+          "projectTaskTitle": "Design: cart",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "calm",
+                "directionName": "Calm",
+                "note": "Chosen at G2.",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "calm",
+              "directionName": "Calm",
+              "format": "html",
+              "iteration": 2.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 2.0,
+              "sourceVersionId": "dver_html_dir2",
+              "state": "available",
+              "title": "Cart prototype",
+              "version": 1.0,
+              "versionId": "dver_html_spec"
+            },
+            "requestedCount": 6.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "bold",
+                "directionName": "Bold",
+                "note": "no",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "stage": "prototype"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Cart",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_static",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_static",
+          "projectTaskTitle": "Design: search",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 2.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": "list",
+              "directionName": "List",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": "The HTML artifact has no clickable controls. It is a static proposal, not an interactive prototype.",
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_static_dir",
+              "state": "unavailable",
+              "title": "Search mock",
+              "version": 1.0,
+              "versionId": "dver_static_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_broken",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_broken",
+          "projectTaskTitle": "Design: broken",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "html",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The prototype is not linked to a source direction that exists in this review, so its link cannot be shown as working.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "broken",
+              "title": "Broken",
+              "version": 1.0,
+              "versionId": "dver_broken_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Broken",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_blank",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_blank",
+          "projectTaskTitle": "Design: blank",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "html",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The prototype artifact has no HTML content.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "broken",
+              "title": "Blank",
+              "version": 1.0,
+              "versionId": "dver_blank_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Blank",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_md",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_md",
+          "projectTaskTitle": "Design: markdown",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "markdown",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The current spec is a static document, not a clickable prototype. No static proposal is presented as interactive.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": "Markdown spec",
+              "version": 1.0,
+              "versionId": "dver_md_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Markdown spec",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_blocked",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_blocked",
+          "projectTaskTitle": "Design: blocked",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No harness can render HTML.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "blocked",
+          "title": "Blocked",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 1.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_none",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_none",
+          "projectTaskTitle": "Design: none",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 1.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "None yet",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g1",
+          "designCount": 8.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_annot",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "modeLabel": "Annotated low-fi spec",
+          "packId": "custom-pack",
+          "packName": "Unregistered pack (custom-pack)",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_annot",
+          "projectTaskTitle": "Design: annotated",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 8.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "blocked",
+          "title": "Annotated",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": "ptask_feat_cart",
+          "id": "dreview_handoff",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": "dver_ho_spec1",
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_handoff",
+          "projectTaskTitle": "Design: handed off",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "only",
+                "directionName": "Only",
+                "note": "Chosen at G2.",
+                "version": 1.0,
+                "versionId": "dver_ho_dir"
+              }
+            ],
+            "iteration": 1.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "only",
+              "directionName": "Only",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_ho_dir",
+              "state": "available",
+              "title": "Pinned",
+              "version": 1.0,
+              "versionId": "dver_ho_spec1"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "prototype"
+          },
+          "stage": "handoff",
+          "status": "handed_off",
+          "title": "Handed off",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g2",
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_busy",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_busy",
+          "projectTaskTitle": "Design: busy",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 1.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Busy",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectId=%20proj_dr2%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_other",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "modeLabel": "Annotated low-fi spec",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr2",
+          "projectTaskId": "ptask_d_other",
+          "projectTaskTitle": "Design: other",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "Other",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectId=",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": "g3",
+          "designCount": 6.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_html",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": "discovery-shotgun",
+          "packName": "Elephant–Goldfish + Design Shotgun",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_html",
+          "projectTaskTitle": "Design: cart",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "calm",
+                "directionName": "Calm",
+                "note": "Chosen at G2.",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "calm",
+              "directionName": "Calm",
+              "format": "html",
+              "iteration": 2.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 2.0,
+              "sourceVersionId": "dver_html_dir2",
+              "state": "available",
+              "title": "Cart prototype",
+              "version": 1.0,
+              "versionId": "dver_html_spec"
+            },
+            "requestedCount": 6.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "bold",
+                "directionName": "Bold",
+                "note": "no",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "stage": "prototype"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Cart",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_static",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_static",
+          "projectTaskTitle": "Design: search",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 2.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": "list",
+              "directionName": "List",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": "The HTML artifact has no clickable controls. It is a static proposal, not an interactive prototype.",
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_static_dir",
+              "state": "unavailable",
+              "title": "Search mock",
+              "version": 1.0,
+              "versionId": "dver_static_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_broken",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_broken",
+          "projectTaskTitle": "Design: broken",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "html",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The prototype is not linked to a source direction that exists in this review, so its link cannot be shown as working.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "broken",
+              "title": "Broken",
+              "version": 1.0,
+              "versionId": "dver_broken_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Broken",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_blank",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_blank",
+          "projectTaskTitle": "Design: blank",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "html",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The prototype artifact has no HTML content.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "broken",
+              "title": "Blank",
+              "version": 1.0,
+              "versionId": "dver_blank_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Blank",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_md",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_md",
+          "projectTaskTitle": "Design: markdown",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "markdown",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The current spec is a static document, not a clickable prototype. No static proposal is presented as interactive.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": "Markdown spec",
+              "version": 1.0,
+              "versionId": "dver_md_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Markdown spec",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_blocked",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_blocked",
+          "projectTaskTitle": "Design: blocked",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No harness can render HTML.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "blocked",
+          "title": "Blocked",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 1.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_none",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_none",
+          "projectTaskTitle": "Design: none",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 1.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "None yet",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g1",
+          "designCount": 8.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_annot",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "modeLabel": "Annotated low-fi spec",
+          "packId": "custom-pack",
+          "packName": "Unregistered pack (custom-pack)",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_annot",
+          "projectTaskTitle": "Design: annotated",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 8.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "blocked",
+          "title": "Annotated",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": "ptask_feat_cart",
+          "id": "dreview_handoff",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": "dver_ho_spec1",
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_handoff",
+          "projectTaskTitle": "Design: handed off",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "only",
+                "directionName": "Only",
+                "note": "Chosen at G2.",
+                "version": 1.0,
+                "versionId": "dver_ho_dir"
+              }
+            ],
+            "iteration": 1.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "only",
+              "directionName": "Only",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_ho_dir",
+              "state": "available",
+              "title": "Pinned",
+              "version": 1.0,
+              "versionId": "dver_ho_spec1"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "prototype"
+          },
+          "stage": "handoff",
+          "status": "handed_off",
+          "title": "Handed off",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g2",
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_busy",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_busy",
+          "projectTaskTitle": "Design: busy",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 1.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Busy",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "handoffProjectTaskId": null,
+          "id": "dreview_other",
+          "intent": "new_feature",
+          "mode": "annotated-spec",
+          "modeLabel": "Annotated low-fi spec",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr2",
+          "projectTaskId": "ptask_d_other",
+          "projectTaskTitle": "Design: other",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "brief",
+          "status": "in_progress",
+          "title": "Other",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectId=nope",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": []
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectTaskId=ptask_feat_cart",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": "g3",
+          "designCount": 6.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_html",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": "discovery-shotgun",
+          "packName": "Elephant–Goldfish + Design Shotgun",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_html",
+          "projectTaskTitle": "Design: cart",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "calm",
+                "directionName": "Calm",
+                "note": "Chosen at G2.",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "calm",
+              "directionName": "Calm",
+              "format": "html",
+              "iteration": 2.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 2.0,
+              "sourceVersionId": "dver_html_dir2",
+              "state": "available",
+              "title": "Cart prototype",
+              "version": 1.0,
+              "versionId": "dver_html_spec"
+            },
+            "requestedCount": 6.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "bold",
+                "directionName": "Bold",
+                "note": "no",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "stage": "prototype"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Cart",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_md",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_md",
+          "projectTaskTitle": "Design: markdown",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "markdown",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The current spec is a static document, not a clickable prototype. No static proposal is presented as interactive.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": "Markdown spec",
+              "version": 1.0,
+              "versionId": "dver_md_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Markdown spec",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": "ptask_feat_cart",
+          "id": "dreview_handoff",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": "dver_ho_spec1",
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_handoff",
+          "projectTaskTitle": "Design: handed off",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "only",
+                "directionName": "Only",
+                "note": "Chosen at G2.",
+                "version": 1.0,
+                "versionId": "dver_ho_dir"
+              }
+            ],
+            "iteration": 1.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "only",
+              "directionName": "Only",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_ho_dir",
+              "state": "available",
+              "title": "Pinned",
+              "version": 1.0,
+              "versionId": "dver_ho_spec1"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "prototype"
+          },
+          "stage": "handoff",
+          "status": "handed_off",
+          "title": "Handed off",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectTaskId=ptask_d_static",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_static",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_static",
+          "projectTaskTitle": "Design: search",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 2.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": "list",
+              "directionName": "List",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": "The HTML artifact has no clickable controls. It is a static proposal, not an interactive prototype.",
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_static_dir",
+              "state": "unavailable",
+              "title": "Search mock",
+              "version": 1.0,
+              "versionId": "dver_static_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?designForTaskId=ptask_feat_search",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_static",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_static",
+          "projectTaskTitle": "Design: search",
+          "session": {
+            "carriedForward": [],
+            "iteration": 1.0,
+            "producedCount": 2.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": "list",
+              "directionName": "List",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": "The HTML artifact has no clickable controls. It is a static proposal, not an interactive prototype.",
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_static_dir",
+              "state": "unavailable",
+              "title": "Search mock",
+              "version": 1.0,
+              "versionId": "dver_static_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Search",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": "g2",
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "handoffProjectTaskId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews?projectId=proj_dr&designForTaskId=ptask_feat_cart&projectTaskId=%20",
+    "request": null,
+    "status": 200,
+    "response": {
+      "reviews": [
+        {
+          "awaitingGate": "g3",
+          "designCount": 6.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_html",
+          "intent": "iteration",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": "discovery-shotgun",
+          "packName": "Elephant–Goldfish + Design Shotgun",
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_html",
+          "projectTaskTitle": "Design: cart",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "calm",
+                "directionName": "Calm",
+                "note": "Chosen at G2.",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "calm",
+              "directionName": "Calm",
+              "format": "html",
+              "iteration": 2.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 2.0,
+              "sourceVersionId": "dver_html_dir2",
+              "state": "available",
+              "title": "Cart prototype",
+              "version": 1.0,
+              "versionId": "dver_html_spec"
+            },
+            "requestedCount": 6.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "bold",
+                "directionName": "Bold",
+                "note": "no",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "ghost",
+                "directionName": "ghost",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "dense",
+                "directionName": "Dense",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_html_dir2"
+              }
+            ],
+            "stage": "prototype"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Cart",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": null,
+          "id": "dreview_md",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_md",
+          "projectTaskTitle": "Design: markdown",
+          "session": {
+            "carriedForward": [],
+            "iteration": 0.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": "markdown",
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "The current spec is a static document, not a clickable prototype. No static proposal is presented as interactive.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "unavailable",
+              "title": "Markdown spec",
+              "version": 1.0,
+              "versionId": "dver_md_spec"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "explore"
+          },
+          "stage": "spec",
+          "status": "in_progress",
+          "title": "Markdown spec",
+          "updatedAt": "<generated>"
+        },
+        {
+          "awaitingGate": null,
+          "designCount": 4.0,
+          "designForTaskId": "ptask_feat_cart",
+          "designForTaskTitle": "Cart redesign",
+          "handoffProjectTaskId": "ptask_feat_cart",
+          "id": "dreview_handoff",
+          "intent": "new_feature",
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "packId": null,
+          "packName": null,
+          "pinnedSpecVersionId": "dver_ho_spec1",
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_handoff",
+          "projectTaskTitle": "Design: handed off",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "only",
+                "directionName": "Only",
+                "note": "Chosen at G2.",
+                "version": 1.0,
+                "versionId": "dver_ho_dir"
+              }
+            ],
+            "iteration": 1.0,
+            "producedCount": 0.0,
+            "prototype": {
+              "clickable": true,
+              "directionId": "only",
+              "directionName": "Only",
+              "format": "html",
+              "iteration": 1.0,
+              "label": "Prototype",
+              "reason": null,
+              "sourceVersion": 1.0,
+              "sourceVersionId": "dver_ho_dir",
+              "state": "available",
+              "title": "Pinned",
+              "version": 1.0,
+              "versionId": "dver_ho_spec1"
+            },
+            "requestedCount": 4.0,
+            "selections": [],
+            "stage": "prototype"
+          },
+          "stage": "handoff",
+          "status": "handed_off",
+          "title": "Handed off",
+          "updatedAt": "<generated>"
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_html",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": "g3",
+        "brief": "Make the cart calmer.",
+        "chosenDirectionId": "calm",
+        "chosenDirectionVersionId": "dver_html_dir2",
+        "conversation": [
+          {
+            "body": "Make the cart calmer.",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_html_brief",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "brief",
+            "versionId": "dver_html_brief"
+          },
+          {
+            "body": "Who checks out?\nMobile first?",
+            "createdAt": "<generated>",
+            "id": "questions-dver_html_brief",
+            "kind": "question",
+            "role": "agent",
+            "stage": "brief",
+            "versionId": "dver_html_brief"
+          },
+          {
+            "body": "G1 approved.",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_html_g1",
+            "kind": "gate",
+            "role": "system",
+            "stage": "brief",
+            "versionId": "dver_html_brief"
+          },
+          {
+            "body": "Focus on totals",
+            "createdAt": "<generated>",
+            "id": "note-dturn_h1",
+            "kind": "message",
+            "role": "user",
+            "stage": "critique",
+            "turnId": "dturn_h1",
+            "versionId": "dver_html_crit"
+          },
+          {
+            "body": "Cart critique. The totals jump around when coupons apply.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_html_crit",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "critique",
+            "versionId": "dver_html_crit"
+          },
+          {
+            "body": "More options please",
+            "createdAt": "<generated>",
+            "id": "note-dver_html_dir1",
+            "kind": "message",
+            "role": "user",
+            "stage": "directions",
+            "turnId": null,
+            "versionId": "dver_html_dir1"
+          },
+          {
+            "body": "I worked out 2 designs: Calm, Bold. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_html_dir1",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_html_dir1"
+          },
+          {
+            "body": "G2 rejected. Too similar",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_html_g2r",
+            "kind": "gate",
+            "role": "system",
+            "stage": "directions",
+            "versionId": "dver_html_dir1"
+          },
+          {
+            "answered": true,
+            "body": "1. Which device?\n   Options: Phone · Desktop\n   If unanswered: Phone",
+            "createdAt": "<generated>",
+            "id": "questions-dturn_h2",
+            "kind": "question",
+            "questions": [
+              {
+                "assumption": "Phone",
+                "id": "q1",
+                "options": [
+                  "Phone",
+                  "Desktop"
+                ],
+                "prompt": "Which device?"
+              }
+            ],
+            "role": "agent",
+            "stage": "directions",
+            "turnId": "dturn_h2",
+            "versionId": null
+          },
+          {
+            "body": "I worked out 3 designs: Calm, Bold, Dense. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_html_dir2",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_html_dir2"
+          },
+          {
+            "body": "G2 approved — calm. Go calm",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_html_g2",
+            "kind": "handoff",
+            "role": "system",
+            "stage": "directions",
+            "versionId": "dver_html_dir2"
+          },
+          {
+            "body": "Tighter spacing",
+            "createdAt": "<generated>",
+            "id": "note-dturn_h3",
+            "kind": "message",
+            "role": "user",
+            "stage": "spec",
+            "turnId": "dturn_h3",
+            "versionId": null
+          },
+          {
+            "body": "The Spec run failed. Harness crashed",
+            "createdAt": "<generated>",
+            "id": "error-dturn_h3",
+            "kind": "error",
+            "role": "system",
+            "stage": "spec",
+            "versionId": null
+          },
+          {
+            "body": "The Spec run cancelled.",
+            "createdAt": "<generated>",
+            "id": "error-dturn_h4",
+            "kind": "error",
+            "role": "system",
+            "stage": "spec",
+            "versionId": null
+          },
+          {
+            "body": "Cart prototype. The interactive prototype is ready in the Spec tab of the canvas.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_html_spec",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_html_spec"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 6.0,
+        "designForTaskId": "ptask_feat_cart",
+        "designForTaskTitle": "Cart redesign",
+        "executions": [
+          {
+            "createdAt": "<generated>",
+            "error": null,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "id": "dturn_h1",
+            "model": "opus",
+            "notes": "Focus on totals",
+            "progress": "Done",
+            "stage": "critique",
+            "status": "completed"
+          },
+          {
+            "createdAt": "<generated>",
+            "error": null,
+            "finishedAt": "<generated>",
+            "harness": "claude",
+            "id": "dturn_h2",
+            "model": "",
+            "notes": "",
+            "progress": "Waiting for your answers",
+            "questions": [
+              {
+                "assumption": "Phone",
+                "id": "q1",
+                "options": [
+                  "Phone",
+                  "Desktop"
+                ],
+                "prompt": "Which device?"
+              }
+            ],
+            "stage": "directions",
+            "status": "completed"
+          },
+          {
+            "createdAt": "<generated>",
+            "error": "Harness crashed",
+            "finishedAt": null,
+            "harness": "claude",
+            "id": "dturn_h3",
+            "model": "",
+            "notes": "Tighter spacing",
+            "progress": "",
+            "stage": "spec",
+            "status": "failed"
+          },
+          {
+            "createdAt": "<generated>",
+            "error": null,
+            "finishedAt": "<generated>",
+            "harness": "codex",
+            "id": "dturn_h4",
+            "model": "5",
+            "notes": "",
+            "progress": "",
+            "stage": "spec",
+            "status": "cancelled"
+          }
+        ],
+        "gates": [
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "approved",
+            "directionId": null,
+            "gate": "g1",
+            "id": "dgate_html_g1",
+            "note": "",
+            "reviewId": "dreview_html",
+            "versionId": "dver_html_brief"
+          },
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "rejected",
+            "directionId": null,
+            "gate": "g2",
+            "id": "dgate_html_g2r",
+            "note": "Too similar",
+            "reviewId": "dreview_html",
+            "versionId": "dver_html_dir1"
+          },
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "approved",
+            "directionId": "calm",
+            "gate": "g2",
+            "id": "dgate_html_g2",
+            "note": "Go calm",
+            "reviewId": "dreview_html",
+            "versionId": "dver_html_dir2"
+          }
+        ],
+        "grounding": {
+          "components": [
+            {
+              "name": "Button",
+              "path": "src/Button.tsx"
+            }
+          ],
+          "conventions": [],
+          "missing": [
+            {
+              "detail": "No runtime was reachable.",
+              "kind": "runtime"
+            }
+          ],
+          "notes": [
+            "Captured from main."
+          ],
+          "provenance": null,
+          "provisional": true,
+          "requestedScreens": [
+            {
+              "name": "Cart",
+              "route": "/cart"
+            }
+          ],
+          "screens": [],
+          "status": "partial",
+          "tokens": []
+        },
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_html",
+        "intent": "iteration",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "spec",
+        "packId": "discovery-shotgun",
+        "packName": "Elephant–Goldfish + Design Shotgun",
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_html",
+        "projectTaskTitle": "Design: cart",
+        "session": {
+          "carriedForward": [
+            {
+              "decidedAt": "<generated>",
+              "decision": "keep",
+              "directionId": "ghost",
+              "directionName": "ghost",
+              "note": "",
+              "version": 2.0,
+              "versionId": "dver_html_dir2"
+            },
+            {
+              "decidedAt": "<generated>",
+              "decision": "keep",
+              "directionId": "dense",
+              "directionName": "Dense",
+              "note": "",
+              "version": 2.0,
+              "versionId": "dver_html_dir2"
+            },
+            {
+              "decidedAt": "<generated>",
+              "decision": "keep",
+              "directionId": "calm",
+              "directionName": "Calm",
+              "note": "Chosen at G2.",
+              "version": 2.0,
+              "versionId": "dver_html_dir2"
+            }
+          ],
+          "iteration": 2.0,
+          "producedCount": 3.0,
+          "prototype": {
+            "clickable": true,
+            "directionId": "calm",
+            "directionName": "Calm",
+            "format": "html",
+            "iteration": 2.0,
+            "label": "Prototype",
+            "reason": null,
+            "sourceVersion": 2.0,
+            "sourceVersionId": "dver_html_dir2",
+            "state": "available",
+            "title": "Cart prototype",
+            "version": 1.0,
+            "versionId": "dver_html_spec"
+          },
+          "requestedCount": 6.0,
+          "selections": [
+            {
+              "decidedAt": "<generated>",
+              "decision": "discard",
+              "directionId": "bold",
+              "directionName": "Bold",
+              "note": "no",
+              "version": 2.0,
+              "versionId": "dver_html_dir2"
+            },
+            {
+              "decidedAt": "<generated>",
+              "decision": "keep",
+              "directionId": "ghost",
+              "directionName": "ghost",
+              "note": "",
+              "version": 2.0,
+              "versionId": "dver_html_dir2"
+            },
+            {
+              "decidedAt": "<generated>",
+              "decision": "keep",
+              "directionId": "dense",
+              "directionName": "Dense",
+              "note": "",
+              "version": 2.0,
+              "versionId": "dver_html_dir2"
+            }
+          ],
+          "stage": "prototype"
+        },
+        "stage": "spec",
+        "stageVersions": {
+          "brief": [
+            {
+              "approvedAt": "<generated>",
+              "approvedBy": "local-user",
+              "artifact": {
+                "body": "# Brief\n\nShoppers abandon carts.\n\n## Open questions\n- Who checks out?\n* Mobile first?\n\n## Risks\nNone",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Cart brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_html_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_html",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            }
+          ],
+          "critique": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "## Critique\n_draft_\n\nThe totals jump around when coupons apply.\n\nSecond paragraph.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Cart critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_html_crit",
+              "mode": "html-prototype",
+              "notes": "Focus on totals",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_html",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "directions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "calm",
+                    "name": "Calm",
+                    "summary": "Calm layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "bold",
+                    "name": "Bold",
+                    "summary": "Bold layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Cart directions"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_html_dir1",
+              "mode": "html-prototype",
+              "notes": "More options please",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_html",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "calm",
+                    "name": "Calm",
+                    "summary": "Calm layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "bold",
+                    "name": "Bold",
+                    "summary": "Bold layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "dense",
+                    "name": "Dense",
+                    "summary": "Dense layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "options": [
+                  {
+                    "id": "calm",
+                    "name": "Calm",
+                    "summary": "Quiet."
+                  },
+                  {
+                    "id": "bold",
+                    "name": "Bold",
+                    "summary": "Loud."
+                  },
+                  {
+                    "id": "dense",
+                    "name": "Dense",
+                    "summary": "Packed."
+                  }
+                ],
+                "title": "Cart directions"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_html_dir2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_html",
+              "stage": "directions",
+              "status": "approved",
+              "version": 2.0
+            }
+          ],
+          "handoff": [],
+          "spec": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "<div><button onclick=\"go()\">Pay</button></div>",
+                "format": "html",
+                "kind": "spec",
+                "prototype": {
+                  "directionId": "calm",
+                  "directionName": "Calm",
+                  "iteration": 2.0,
+                  "label": "Prototype",
+                  "prototype": true,
+                  "sourceVersion": 2.0,
+                  "sourceVersionId": "dver_html_dir2"
+                },
+                "title": "Cart prototype"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_html_spec",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": "discovery-shotgun",
+              "prompt": "",
+              "reviewId": "dreview_html",
+              "stage": "spec",
+              "status": "draft",
+              "version": 1.0
+            }
+          ]
+        },
+        "status": "in_progress",
+        "title": "Cart",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": "<generated>",
+            "approvedBy": "local-user",
+            "artifact": {
+              "body": "# Brief\n\nShoppers abandon carts.\n\n## Open questions\n- Who checks out?\n* Mobile first?\n\n## Risks\nNone",
+              "format": "markdown",
+              "kind": "brief",
+              "title": "Cart brief"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_html_brief",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_html",
+            "stage": "brief",
+            "status": "approved",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "## Critique\n_draft_\n\nThe totals jump around when coupons apply.\n\nSecond paragraph.",
+              "format": "markdown",
+              "kind": "critique",
+              "title": "Cart critique"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_html_crit",
+            "mode": "html-prototype",
+            "notes": "Focus on totals",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_html",
+            "stage": "critique",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Directions.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "calm",
+                  "name": "Calm",
+                  "summary": "Calm layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "bold",
+                  "name": "Bold",
+                  "summary": "Bold layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "title": "Cart directions"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_html_dir1",
+            "mode": "html-prototype",
+            "notes": "More options please",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_html",
+            "stage": "directions",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Directions.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "calm",
+                  "name": "Calm",
+                  "summary": "Calm layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "bold",
+                  "name": "Bold",
+                  "summary": "Bold layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "dense",
+                  "name": "Dense",
+                  "summary": "Dense layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "options": [
+                {
+                  "id": "calm",
+                  "name": "Calm",
+                  "summary": "Quiet."
+                },
+                {
+                  "id": "bold",
+                  "name": "Bold",
+                  "summary": "Loud."
+                },
+                {
+                  "id": "dense",
+                  "name": "Dense",
+                  "summary": "Packed."
+                }
+              ],
+              "title": "Cart directions"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_html_dir2",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_html",
+            "stage": "directions",
+            "status": "approved",
+            "version": 2.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "<div><button onclick=\"go()\">Pay</button></div>",
+              "format": "html",
+              "kind": "spec",
+              "prototype": {
+                "directionId": "calm",
+                "directionName": "Calm",
+                "iteration": 2.0,
+                "label": "Prototype",
+                "prototype": true,
+                "sourceVersion": 2.0,
+                "sourceVersionId": "dver_html_dir2"
+              },
+              "title": "Cart prototype"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_html_spec",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": "discovery-shotgun",
+            "prompt": "",
+            "reviewId": "dreview_html",
+            "stage": "spec",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_static",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "Find things.",
+        "chosenDirectionId": "grid",
+        "chosenDirectionVersionId": "dver_static_dir",
+        "conversation": [
+          {
+            "body": "Find things.",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "I worked out 2 designs: Grid, List. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_static_dir",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_static_dir"
+          },
+          {
+            "body": "Search mock. The interactive prototype is ready in the Spec tab of the canvas.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_static_spec",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_static_spec"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": "ptask_feat_search",
+        "designForTaskTitle": "Search",
+        "executions": [],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_static",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_static",
+        "projectTaskTitle": "Design: search",
+        "session": {
+          "carriedForward": [],
+          "iteration": 1.0,
+          "producedCount": 2.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": "list",
+            "directionName": "List",
+            "format": "html",
+            "iteration": 1.0,
+            "label": "Prototype",
+            "reason": "The HTML artifact has no clickable controls. It is a static proposal, not an interactive prototype.",
+            "sourceVersion": 1.0,
+            "sourceVersionId": "dver_static_dir",
+            "state": "unavailable",
+            "title": "Search mock",
+            "version": 1.0,
+            "versionId": "dver_static_spec"
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "select"
+        },
+        "stage": "spec",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "grid",
+                    "name": "Grid",
+                    "summary": "Grid layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "list",
+                    "name": "List",
+                    "summary": "List layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Search directions"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_static_dir",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_static",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "handoff": [],
+          "spec": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "<main><h1>Static</h1><p>Only text.</p></main>",
+                "format": "html",
+                "kind": "spec",
+                "meta": {
+                  "directionId": "list",
+                  "extra": 1.0
+                },
+                "title": "Search mock"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_static_spec",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_static",
+              "stage": "spec",
+              "status": "draft",
+              "version": 1.0
+            }
+          ]
+        },
+        "status": "in_progress",
+        "title": "Search",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Directions.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "grid",
+                  "name": "Grid",
+                  "summary": "Grid layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "list",
+                  "name": "List",
+                  "summary": "List layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "title": "Search directions"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_static_dir",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_static",
+            "stage": "directions",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "<main><h1>Static</h1><p>Only text.</p></main>",
+              "format": "html",
+              "kind": "spec",
+              "meta": {
+                "directionId": "list",
+                "extra": 1.0
+              },
+              "title": "Search mock"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_static_spec",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_static",
+            "stage": "spec",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_broken",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "b",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "b",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "Broken. The interactive prototype is ready in the Spec tab of the canvas.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_broken_spec",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_broken_spec"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_broken",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_broken",
+        "projectTaskTitle": "Design: broken",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": "html",
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "The prototype is not linked to a source direction that exists in this review, so its link cannot be shown as working.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "broken",
+            "title": "Broken",
+            "version": 1.0,
+            "versionId": "dver_broken_spec"
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "spec",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [],
+          "handoff": [],
+          "spec": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "<a href=\"#\">x</a>",
+                "format": "html",
+                "kind": "spec",
+                "title": "Broken"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_broken_spec",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_broken",
+              "stage": "spec",
+              "status": "draft",
+              "version": 1.0
+            }
+          ]
+        },
+        "status": "in_progress",
+        "title": "Broken",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "<a href=\"#\">x</a>",
+              "format": "html",
+              "kind": "spec",
+              "title": "Broken"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_broken_spec",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_broken",
+            "stage": "spec",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_blank",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "b",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "b",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "Blank. The interactive prototype is ready in the Spec tab of the canvas.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_blank_spec",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_blank_spec"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_blank",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_blank",
+        "projectTaskTitle": "Design: blank",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": "html",
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "The prototype artifact has no HTML content.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "broken",
+            "title": "Blank",
+            "version": 1.0,
+            "versionId": "dver_blank_spec"
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "spec",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [],
+          "handoff": [],
+          "spec": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "   ",
+                "format": "html",
+                "kind": "spec",
+                "title": "Blank"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_blank_spec",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_blank",
+              "stage": "spec",
+              "status": "draft",
+              "version": 1.0
+            }
+          ]
+        },
+        "status": "in_progress",
+        "title": "Blank",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "   ",
+              "format": "html",
+              "kind": "spec",
+              "title": "Blank"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_blank_spec",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_blank",
+            "stage": "spec",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_md",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "b",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "b",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "Critique. Kept paragraph.\nSame paragraph.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_md_crit",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "critique",
+            "versionId": "dver_md_crit"
+          },
+          {
+            "body": "Markdown spec. 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀…",
+            "createdAt": "<generated>",
+            "id": "stage-dver_md_spec",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_md_spec"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": "ptask_feat_cart",
+        "designForTaskTitle": "Cart redesign",
+        "executions": [
+          {
+            "createdAt": "<generated>",
+            "error": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "id": "dturn_md",
+            "model": "",
+            "notes": "",
+            "progress": "",
+            "stage": "critique",
+            "status": "completed"
+          }
+        ],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_md",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_md",
+        "projectTaskTitle": "Design: markdown",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": "markdown",
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "The current spec is a static document, not a clickable prototype. No static proposal is presented as interactive.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "unavailable",
+            "title": "Markdown spec",
+            "version": 1.0,
+            "versionId": "dver_md_spec"
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "spec",
+        "stageVersions": {
+          "brief": [],
+          "critique": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "#\nEaten line\n\n___\n\nKept paragraph.\nSame paragraph.\n \n\nNext.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_md_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_md",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "directions": [],
+          "handoff": [],
+          "spec": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "# Spec\n\n## Layout\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n\nSecond.",
+                "format": "markdown",
+                "kind": "spec",
+                "title": "Markdown spec"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_md_spec",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_md",
+              "stage": "spec",
+              "status": "draft",
+              "version": 1.0
+            }
+          ]
+        },
+        "status": "in_progress",
+        "title": "Markdown spec",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "#\nEaten line\n\n___\n\nKept paragraph.\nSame paragraph.\n \n\nNext.",
+              "format": "markdown",
+              "kind": "critique",
+              "title": "Critique"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_md_crit",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_md",
+            "stage": "critique",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "# Spec\n\n## Layout\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n\nSecond.",
+              "format": "markdown",
+              "kind": "spec",
+              "title": "Markdown spec"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_md_spec",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_md",
+            "stage": "spec",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_blocked",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "b",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "b",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_blocked",
+        "intent": "new_feature",
+        "lastError": "No harness can render HTML.",
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_blocked",
+        "projectTaskTitle": "Design: blocked",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": null,
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "No harness can render HTML.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "unavailable",
+            "title": null,
+            "version": null,
+            "versionId": null
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "brief",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [],
+          "handoff": [],
+          "spec": []
+        },
+        "status": "blocked",
+        "title": "Blocked",
+        "updatedAt": "<generated>",
+        "versions": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_none",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "b",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "b",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 1.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_none",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_none",
+        "projectTaskTitle": "Design: none",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": null,
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "none",
+            "title": null,
+            "version": null,
+            "versionId": null
+          },
+          "requestedCount": 1.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "brief",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [],
+          "handoff": [],
+          "spec": []
+        },
+        "status": "in_progress",
+        "title": "None yet",
+        "updatedAt": "<generated>",
+        "versions": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_annot",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": "g1",
+        "brief": "Annotate it.",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "Annotate it.",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "Please be brief",
+            "createdAt": "<generated>",
+            "id": "note-dver_annot_brief",
+            "kind": "message",
+            "role": "user",
+            "stage": "brief",
+            "turnId": null,
+            "versionId": "dver_annot_brief"
+          },
+          {
+            "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_annot_brief",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "brief",
+            "versionId": "dver_annot_brief"
+          },
+          {
+            "body": "one\n-two",
+            "createdAt": "<generated>",
+            "id": "questions-dver_annot_brief",
+            "kind": "question",
+            "role": "agent",
+            "stage": "brief",
+            "versionId": "dver_annot_brief"
+          },
+          {
+            "body": "G1 rejected. Shorter",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_annot_g1",
+            "kind": "gate",
+            "role": "system",
+            "stage": "brief",
+            "versionId": "dver_annot_brief"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 8.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [],
+        "gates": [
+          {
+            "actorId": "reviewer",
+            "createdAt": "<generated>",
+            "decision": "rejected",
+            "directionId": null,
+            "gate": "g1",
+            "id": "dgate_annot_g1",
+            "note": "Shorter",
+            "reviewId": "dreview_annot",
+            "versionId": "dver_annot_brief"
+          }
+        ],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_annot",
+        "intent": "new_feature",
+        "lastError": "x",
+        "mode": "annotated-spec",
+        "modeLabel": "Annotated low-fi spec",
+        "nextStage": "brief",
+        "packId": "custom-pack",
+        "packName": "Unregistered pack (custom-pack)",
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_annot",
+        "projectTaskTitle": "Design: annotated",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": null,
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "unavailable",
+            "title": null,
+            "version": null,
+            "versionId": null
+          },
+          "requestedCount": 8.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "brief",
+        "stageVersions": {
+          "brief": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Intro.\n##   questions   \n\n  - one\n-two\n## Next\nAfter.",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Annotated brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_annot_brief",
+              "mode": "annotated-spec",
+              "notes": "Please be brief",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_annot",
+              "stage": "brief",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "critique": [],
+          "directions": [],
+          "handoff": [],
+          "spec": []
+        },
+        "status": "blocked",
+        "title": "Annotated",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Intro.\n##   questions   \n\n  - one\n-two\n## Next\nAfter.",
+              "format": "markdown",
+              "kind": "brief",
+              "title": "Annotated brief"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_annot_brief",
+            "mode": "annotated-spec",
+            "notes": "Please be brief",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_annot",
+            "stage": "brief",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_handoff",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "Done.",
+        "chosenDirectionId": "only",
+        "chosenDirectionVersionId": "dver_ho_dir",
+        "conversation": [
+          {
+            "body": "Done.",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_ho_brief",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "brief",
+            "versionId": "dver_ho_brief"
+          },
+          {
+            "body": "G1 approved.",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_ho_g1",
+            "kind": "gate",
+            "role": "system",
+            "stage": "brief",
+            "versionId": "dver_ho_brief"
+          },
+          {
+            "body": "Critique",
+            "createdAt": "<generated>",
+            "id": "stage-dver_ho_crit",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "critique",
+            "versionId": "dver_ho_crit"
+          },
+          {
+            "body": "I worked out 1 designs: Only. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_ho_dir",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_ho_dir"
+          },
+          {
+            "body": "G2 approved — only.",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_ho_g2",
+            "kind": "handoff",
+            "role": "system",
+            "stage": "directions",
+            "versionId": "dver_ho_dir"
+          },
+          {
+            "body": "Pinned. The interactive prototype is ready in the Spec tab of the canvas.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_ho_spec1",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_ho_spec1"
+          },
+          {
+            "body": "Later draft. The interactive prototype is ready in the Spec tab of the canvas.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_ho_spec2",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "spec",
+            "versionId": "dver_ho_spec2"
+          },
+          {
+            "body": "G3 approved. Ship it",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_ho_g3",
+            "kind": "gate",
+            "role": "system",
+            "stage": "spec",
+            "versionId": "dver_ho_spec1"
+          },
+          {
+            "body": "Ship it",
+            "createdAt": "<generated>",
+            "id": "note-dver_ho_handoff",
+            "kind": "message",
+            "role": "user",
+            "stage": "handoff",
+            "turnId": null,
+            "versionId": "dver_ho_handoff"
+          },
+          {
+            "body": "Handoff. Build the pinned spec.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_ho_handoff",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "handoff",
+            "versionId": "dver_ho_handoff"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": "ptask_feat_cart",
+        "designForTaskTitle": "Cart redesign",
+        "executions": [],
+        "gates": [
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "approved",
+            "directionId": null,
+            "gate": "g1",
+            "id": "dgate_ho_g1",
+            "note": "",
+            "reviewId": "dreview_handoff",
+            "versionId": "dver_ho_brief"
+          },
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "approved",
+            "directionId": "only",
+            "gate": "g2",
+            "id": "dgate_ho_g2",
+            "note": "",
+            "reviewId": "dreview_handoff",
+            "versionId": "dver_ho_dir"
+          },
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "approved",
+            "directionId": null,
+            "gate": "g3",
+            "id": "dgate_ho_g3",
+            "note": "Ship it",
+            "reviewId": "dreview_handoff",
+            "versionId": "dver_ho_spec1"
+          }
+        ],
+        "grounding": null,
+        "handoffProjectTaskId": "ptask_feat_cart",
+        "handoffVersionId": "dver_ho_handoff",
+        "id": "dreview_handoff",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": null,
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": {
+          "approvedAt": null,
+          "approvedBy": null,
+          "artifact": {
+            "body": "<form><input name=\"q\"></form>",
+            "format": "html",
+            "kind": "spec",
+            "title": "Pinned"
+          },
+          "createdAt": "<generated>",
+          "generator": "builtin-v1",
+          "harness": "claude",
+          "harnessReason": "Ready.",
+          "id": "dver_ho_spec1",
+          "mode": "html-prototype",
+          "notes": "",
+          "packId": null,
+          "prompt": "",
+          "reviewId": "dreview_handoff",
+          "stage": "spec",
+          "status": "approved",
+          "version": 1.0
+        },
+        "pinnedSpecVersionId": "dver_ho_spec1",
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_handoff",
+        "projectTaskTitle": "Design: handed off",
+        "session": {
+          "carriedForward": [
+            {
+              "decidedAt": "<generated>",
+              "decision": "keep",
+              "directionId": "only",
+              "directionName": "Only",
+              "note": "Chosen at G2.",
+              "version": 1.0,
+              "versionId": "dver_ho_dir"
+            }
+          ],
+          "iteration": 1.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": true,
+            "directionId": "only",
+            "directionName": "Only",
+            "format": "html",
+            "iteration": 1.0,
+            "label": "Prototype",
+            "reason": null,
+            "sourceVersion": 1.0,
+            "sourceVersionId": "dver_ho_dir",
+            "state": "available",
+            "title": "Pinned",
+            "version": 1.0,
+            "versionId": "dver_ho_spec1"
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "prototype"
+        },
+        "stage": "handoff",
+        "stageVersions": {
+          "brief": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "No questions here.",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_ho_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_handoff",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            }
+          ],
+          "critique": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_ho_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_handoff",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "directions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Just one.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "only",
+                    "name": "Only",
+                    "summary": "Only layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "options": [],
+                "title": "One way"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_ho_dir",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_handoff",
+              "stage": "directions",
+              "status": "approved",
+              "version": 1.0
+            }
+          ],
+          "handoff": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Build the pinned spec.",
+                "format": "markdown",
+                "kind": "handoff",
+                "title": "Handoff"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_ho_handoff",
+              "mode": "html-prototype",
+              "notes": "Ship it",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_handoff",
+              "stage": "handoff",
+              "status": "approved",
+              "version": 1.0
+            }
+          ],
+          "spec": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "<form><input name=\"q\"></form>",
+                "format": "html",
+                "kind": "spec",
+                "title": "Pinned"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_ho_spec1",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_handoff",
+              "stage": "spec",
+              "status": "approved",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "<p>later</p>",
+                "format": "html",
+                "kind": "spec",
+                "title": "Later draft"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_ho_spec2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_handoff",
+              "stage": "spec",
+              "status": "draft",
+              "version": 2.0
+            }
+          ]
+        },
+        "status": "handed_off",
+        "title": "Handed off",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "No questions here.",
+              "format": "markdown",
+              "kind": "brief",
+              "title": "Brief"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_ho_brief",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_handoff",
+            "stage": "brief",
+            "status": "approved",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "",
+              "format": "markdown",
+              "kind": "critique",
+              "title": "Critique"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_ho_crit",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_handoff",
+            "stage": "critique",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Just one.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "only",
+                  "name": "Only",
+                  "summary": "Only layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "options": [],
+              "title": "One way"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_ho_dir",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_handoff",
+            "stage": "directions",
+            "status": "approved",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "<form><input name=\"q\"></form>",
+              "format": "html",
+              "kind": "spec",
+              "title": "Pinned"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_ho_spec1",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_handoff",
+            "stage": "spec",
+            "status": "approved",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "<p>later</p>",
+              "format": "html",
+              "kind": "spec",
+              "title": "Later draft"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_ho_spec2",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_handoff",
+            "stage": "spec",
+            "status": "draft",
+            "version": 2.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Build the pinned spec.",
+              "format": "markdown",
+              "kind": "handoff",
+              "title": "Handoff"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_ho_handoff",
+            "mode": "html-prototype",
+            "notes": "Ship it",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_handoff",
+            "stage": "handoff",
+            "status": "approved",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_select",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": "g2",
+        "brief": "Pick.",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "Pick.",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_sel_brief",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "brief",
+            "versionId": "dver_sel_brief"
+          },
+          {
+            "body": "G1 approved.",
+            "createdAt": "<generated>",
+            "id": "gate-dgate_sel_g1",
+            "kind": "gate",
+            "role": "system",
+            "stage": "brief",
+            "versionId": "dver_sel_brief"
+          },
+          {
+            "body": "Critique. Fine.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_sel_crit",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "critique",
+            "versionId": "dver_sel_crit"
+          },
+          {
+            "body": "I worked out 2 designs: Alpha, Beta. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_sel_dir1",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_sel_dir1"
+          },
+          {
+            "body": "I worked out 3 designs: Alpha, Beta, Gamma. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_sel_dir2",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_sel_dir2"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": "ptask_feat_search",
+        "designForTaskTitle": "Search",
+        "executions": [],
+        "gates": [
+          {
+            "actorId": "local-user",
+            "createdAt": "<generated>",
+            "decision": "approved",
+            "directionId": null,
+            "gate": "g1",
+            "id": "dgate_sel_g1",
+            "note": "",
+            "reviewId": "dreview_select",
+            "versionId": "dver_sel_brief"
+          }
+        ],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_select",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "directions",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_select",
+        "projectTaskTitle": "Design: select",
+        "session": {
+          "carriedForward": [],
+          "iteration": 2.0,
+          "producedCount": 3.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": null,
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "none",
+            "title": null,
+            "version": null,
+            "versionId": null
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "select"
+        },
+        "stage": "directions",
+        "stageVersions": {
+          "brief": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "## Questions\n",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            }
+          ],
+          "critique": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Fine.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "directions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "First set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir1",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "c",
+                    "name": "Gamma",
+                    "summary": "Gamma layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Second set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 2.0
+            }
+          ],
+          "handoff": [],
+          "spec": []
+        },
+        "status": "in_progress",
+        "title": "Select",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "## Questions\n",
+              "format": "markdown",
+              "kind": "brief",
+              "title": "Brief"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_sel_brief",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_select",
+            "stage": "brief",
+            "status": "approved",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Fine.",
+              "format": "markdown",
+              "kind": "critique",
+              "title": "Critique"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_sel_crit",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_select",
+            "stage": "critique",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Directions.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "a",
+                  "name": "Alpha",
+                  "summary": "Alpha layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "b",
+                  "name": "Beta",
+                  "summary": "Beta layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "title": "First set"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_sel_dir1",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_select",
+            "stage": "directions",
+            "status": "draft",
+            "version": 1.0
+          },
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Directions.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "a",
+                  "name": "Alpha",
+                  "summary": "Alpha layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "b",
+                  "name": "Beta",
+                  "summary": "Beta layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                },
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "c",
+                  "name": "Gamma",
+                  "summary": "Gamma layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "title": "Second set"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_sel_dir2",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_select",
+            "stage": "directions",
+            "status": "draft",
+            "version": 2.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_busy",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "b",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "b",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          },
+          {
+            "body": "I worked out 1 designs: Ex. The design canvas has the previews; pick one there.",
+            "createdAt": "<generated>",
+            "id": "stage-dver_busy_dir",
+            "kind": "stage",
+            "role": "agent",
+            "stage": "directions",
+            "versionId": "dver_busy_dir"
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [
+          {
+            "createdAt": "<generated>",
+            "error": null,
+            "finishedAt": null,
+            "harness": "claude",
+            "id": "dturn_busy",
+            "model": "",
+            "notes": "",
+            "progress": "",
+            "stage": "directions",
+            "status": "queued"
+          }
+        ],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_busy",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "html-prototype",
+        "modeLabel": "Interactive HTML prototype",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr",
+        "projectTaskId": "ptask_d_busy",
+        "projectTaskTitle": "Design: busy",
+        "session": {
+          "carriedForward": [],
+          "iteration": 1.0,
+          "producedCount": 1.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": null,
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "none",
+            "title": null,
+            "version": null,
+            "versionId": null
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "select"
+        },
+        "stage": "directions",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "x",
+                    "name": "Ex",
+                    "summary": "Ex layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Busy set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_busy_dir",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_busy",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            }
+          ],
+          "handoff": [],
+          "spec": []
+        },
+        "status": "in_progress",
+        "title": "Busy",
+        "updatedAt": "<generated>",
+        "versions": [
+          {
+            "approvedAt": null,
+            "approvedBy": null,
+            "artifact": {
+              "body": "Directions.",
+              "directions": [
+                {
+                  "bestFor": "Returning shoppers",
+                  "id": "x",
+                  "name": "Ex",
+                  "summary": "Ex layout.",
+                  "tradeoffs": [
+                    "Slower"
+                  ]
+                }
+              ],
+              "format": "markdown",
+              "kind": "directions",
+              "title": "Busy set"
+            },
+            "createdAt": "<generated>",
+            "generator": "builtin-v1",
+            "harness": "claude",
+            "harnessReason": "Ready.",
+            "id": "dver_busy_dir",
+            "mode": "html-prototype",
+            "notes": "",
+            "packId": null,
+            "prompt": "",
+            "reviewId": "dreview_busy",
+            "stage": "directions",
+            "status": "draft",
+            "version": 1.0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_other",
+    "request": null,
+    "status": 200,
+    "response": {
+      "review": {
+        "awaitingGate": null,
+        "brief": "o",
+        "chosenDirectionId": null,
+        "chosenDirectionVersionId": null,
+        "conversation": [
+          {
+            "body": "o",
+            "createdAt": "<generated>",
+            "id": "brief",
+            "kind": "brief",
+            "role": "user",
+            "stage": null,
+            "versionId": null
+          }
+        ],
+        "createdAt": "<generated>",
+        "designCount": 4.0,
+        "designForTaskId": null,
+        "designForTaskTitle": null,
+        "executions": [],
+        "gates": [],
+        "grounding": null,
+        "handoffProjectTaskId": null,
+        "handoffVersionId": null,
+        "id": "dreview_other",
+        "intent": "new_feature",
+        "lastError": null,
+        "mode": "annotated-spec",
+        "modeLabel": "Annotated low-fi spec",
+        "nextStage": "brief",
+        "packId": null,
+        "packName": null,
+        "pinnedSpec": null,
+        "pinnedSpecVersionId": null,
+        "projectId": "proj_dr2",
+        "projectTaskId": "ptask_d_other",
+        "projectTaskTitle": "Design: other",
+        "session": {
+          "carriedForward": [],
+          "iteration": 0.0,
+          "producedCount": 0.0,
+          "prototype": {
+            "clickable": false,
+            "directionId": null,
+            "directionName": null,
+            "format": null,
+            "iteration": null,
+            "label": "Prototype",
+            "reason": "This review uses Annotated low-fi spec. A clickable prototype is only produced in the interactive HTML prototype design mode; start a new design in that mode.",
+            "sourceVersion": null,
+            "sourceVersionId": null,
+            "state": "unavailable",
+            "title": null,
+            "version": null,
+            "versionId": null
+          },
+          "requestedCount": 4.0,
+          "selections": [],
+          "stage": "explore"
+        },
+        "stage": "brief",
+        "stageVersions": {
+          "brief": [],
+          "critique": [],
+          "directions": [],
+          "handoff": [],
+          "spec": []
+        },
+        "status": "in_progress",
+        "title": "Other",
+        "updatedAt": "<generated>",
+        "versions": []
+      }
+    }
+  },
+  {
+    "step": "GET /api/design/reviews/dreview_ghost",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown design review"
+    }
+  }
+]

@@ -1,18 +1,26 @@
-//! The credential broker as Settings drives it: the read (accounts, each
-//! subscription harness's readiness and the broker's public key), connecting,
-//! reconnecting and revoking an account, recording live billing evidence, and
-//! sealing the vault key to the broker. Never a token or ciphertext in an
-//! answer. Minting, refreshing and billing resolution are still the
-//! TypeScript API's (`apps/api/src/domain/credential-broker.ts`): they spend
-//! the vendor refresh token over the network.
+//! The credential broker: the Settings read (accounts, each subscription
+//! harness's readiness and the broker's public key), connecting,
+//! reconnecting and revoking an account, recording live billing evidence,
+//! sealing the vault key to the broker, swapping its tokens in a vault
+//! rotation, and minting (`POST /api/broker/mint`): a lease's capability is
+//! checked, and the vendor's single-use refresh token is spent under a
+//! durable refresh lease with crash recovery and the access-token cache.
+//! Never a refresh token or ciphertext in an answer. The TypeScript API keeps
+//! its copy of the mint path (`mintFor` in `credential-broker.ts`) for
+//! `mintUsageToken`, which its worker hub calls over a runtime's socket, and
+//! its billing resolution for the chat turns and grants it still builds; both
+//! share these rows and the refresh lease, so the two processes never spend
+//! one lineage at once. A workstream grant built here resolves its billing
+//! and mint capability with `resolve_billing` and `issue_broker_capability`
+//! (`resolveBilling`, `issueBrokerCapability`).
 
 use autopilot_contracts::credential_broker::{
     broker_provider_defaults, is_subscription_harness, reconnect_instruction, reconnect_reason_label, subscription_harness_name,
     subscription_harnesses, BillingEvidence, BillingMode, BrokerAccountStatus, BrokerAccountView, BrokerHarnessView, BrokerSettingsView,
 };
-use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, sealed_box_public_key_for};
+use autopilot_contracts::harness_credentials::{is_credential_ciphertext, is_sealed_box_envelope, sealed_box_public_key_for, CredentialCiphertext};
 use autopilot_contracts::js;
-use autopilot_contracts::stream::push_vault;
+use indexmap::IndexMap;
 use serde_json::{json, Value};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -23,7 +31,9 @@ use crate::domain::ids::new_id;
 use crate::domain::settings_audit::{self, AuditInput, SETTINGS_ACTOR};
 use crate::domain::vault::INSTALL_VAULT_ID;
 use crate::plugins::refresh_harness_registry;
-use crate::stream;
+
+mod mint;
+pub use mint::{mint_broker_token, mint_usage_token, MintRefusal, Minted};
 
 /// The single sealed vault-key row.
 const BROKER_VAULT_ROW: &str = "broker_install";
@@ -31,12 +41,17 @@ const BROKER_VAULT_ROW: &str = "broker_install";
 const ACCOUNT_COLUMNS: &str = "id, profile_id, harness_id, display_name, account_id, plan_type, status, status_reason, billing_evidence,
     access_expires_at, last_refresh_at, last_mint_at, revoked_at, created_at, updated_at";
 
-/// The broker's public key, or `None` when the install has not configured
-/// `AUTOPILOT_BROKER_SECRET_KEY` (or `_FILE`) as a 32-byte base64url key.
-fn broker_public_key() -> Option<String> {
+/// The X25519 secret that opens the sealed vault key: `AUTOPILOT_BROKER_SECRET_KEY`
+/// (or `_FILE`) as a 32-byte base64url key, never a database column.
+fn broker_secret_key() -> Option<String> {
     let secret = auth::secret(&|name| std::env::var(name).ok(), "AUTOPILOT_BROKER_SECRET_KEY").ok().flatten()?;
     let shaped = secret.len() == 43 && secret.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    shaped.then(|| sealed_box_public_key_for(&secret).ok()).flatten()
+    shaped.then_some(secret)
+}
+
+/// The broker's public key, or `None` when the install has not configured a broker.
+fn broker_public_key() -> Option<String> {
+    sealed_box_public_key_for(&broker_secret_key()?).ok()
 }
 
 fn account_view(row: &PgRow) -> sqlx::Result<BrokerAccountView> {
@@ -254,7 +269,6 @@ pub async fn save_account(db: &PgPool, input: &SaveAccountInput) -> anyhow::Resu
         },
     )
     .await?;
-    stream::publish(&mut tx, &push_vault()).await?;
     tx.commit().await?;
     match account_row(db, &id).await? {
         Some(row) => Ok(Ok(account_view(&row)?)),
@@ -318,9 +332,6 @@ async fn change_account(db: &PgPool, id: &str, update: &str, action: &str, annou
         },
     )
     .await?;
-    if announce {
-        stream::publish(&mut tx, &push_vault()).await?;
-    }
     tx.commit().await?;
     Ok(account_row(db, id).await?.map(|row| account_view(&row)).transpose()?)
 }
@@ -340,6 +351,18 @@ pub async fn revoke_account(db: &PgPool, id: &str) -> anyhow::Result<Option<Brok
         true,
     )
     .await
+}
+
+/// The active accounts whose allowance an approved runtime reads (`brokerUsageProfiles`).
+pub async fn broker_usage_profiles(db: &PgPool) -> sqlx::Result<Vec<Value>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "select profile_id, harness_id from broker_accounts
+          where profile_id is not null and status = 'active' and ciphertext is not null
+          order by created_at",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(profile_id, harness_id)| json!({ "profileId": profile_id, "harnessId": harness_id })).collect())
 }
 
 /// Record that a live billing test passed. Only this explicit operator
@@ -387,4 +410,200 @@ pub async fn save_vault_key(db: &PgPool, envelope: &Value, fingerprint: &Value) 
     .await?;
     tx.commit().await?;
     Ok(Ok(fingerprint))
+}
+
+/// `applyBrokerRotation`: swap the re-encrypted refresh tokens in the vault
+/// rotation's transaction. The sealed vault key is dropped with the old key,
+/// so a forgotten re-seal fails closed instead of minting with a stale key.
+pub async fn apply_rotation(tx: &mut PgConnection, replacements: &IndexMap<String, CredentialCiphertext>) -> anyhow::Result<()> {
+    for (id, ciphertext) in replacements {
+        sqlx::query(
+            "update broker_accounts set ciphertext = $2, access_ciphertext = null,
+                    access_expires_at = null, generation = generation + 1, updated_at = now()
+              where id = $1 and status <> 'revoked'",
+        )
+        .bind(id)
+        .bind(serde_json::to_value(ciphertext)?)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("delete from broker_vault_keys where id = $1").bind(BROKER_VAULT_ROW).execute(&mut *tx).await?;
+    Ok(())
+}
+
+/// How a run on a harness the broker does not serve pays: whatever it signs in with.
+pub const OWN_SIGN_IN_LABEL: &str = "Harness sign-in";
+
+/// What `resolveBilling` decides from.
+pub struct ResolveBillingInput<'a> {
+    pub adapter: &'a str,
+    pub profile_id: Option<&'a str>,
+    pub profile_settings: &'a Value,
+    pub project_configuration: &'a Value,
+}
+
+/// A run's billing (`{ mode, label, source, accountId }`) and the broker
+/// account a subscription run draws on (its row as `select *` reads it), or null.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedBilling {
+    pub billing: Value,
+    pub account: Value,
+}
+
+async fn broker_account(db: &PgPool, sql: &str, key: &str) -> sqlx::Result<Option<Value>> {
+    Ok(sqlx::query(sql).bind(key).fetch_optional(db).await?.map(|row| Value::Object(crate::db::node_row(&row))))
+}
+
+/// `accountKeyBilling`: `credits` when the profile holds an API key (a credits method).
+async fn account_key_billing(db: &PgPool, profile_id: Option<&str>) -> sqlx::Result<Option<BillingMode>> {
+    let Some(profile_id) = profile_id else { return Ok(None) };
+    let kinds: Vec<String> = sqlx::query_scalar("select kind from harness_credentials where profile_id = $1").bind(profile_id).fetch_all(db).await?;
+    let methods = autopilot_contracts::harnesses::harness_credential_methods();
+    let credits = kinds.iter().any(|kind| {
+        methods
+            .iter()
+            .find(|(_, method)| method.kind.as_deref() == Some(kind.as_str()))
+            .is_some_and(|(_, method)| method.billing == BillingMode::Credits)
+    });
+    Ok(credits.then_some(BillingMode::Credits))
+}
+
+/// `resolveBilling`: how a run pays, decided before it is leased. Profile
+/// beats project, an absent setting is credits, and a subscription run needs
+/// a healthy broker account now; it never falls back to credits.
+pub async fn resolve_billing(db: &PgPool, input: &ResolveBillingInput<'_>) -> anyhow::Result<Result<ResolvedBilling, String>> {
+    let profile_id = input.profile_id.filter(|id| !id.is_empty());
+    let linked = match profile_id {
+        Some(profile_id) => {
+            broker_account(db, "select * from broker_accounts where profile_id = $1 and status <> 'revoked' order by created_at limit 1", profile_id).await?
+        }
+        None => None,
+    };
+    let from_profile = match autopilot_contracts::credential_broker::profile_billing_mode(input.profile_settings) {
+        Some(mode) => Some(mode),
+        None if linked.is_some() => Some(BillingMode::Subscription),
+        None => account_key_billing(db, profile_id).await?,
+    };
+    let from_project = autopilot_contracts::credential_broker::project_billing_mode(input.project_configuration);
+    let mode = from_profile.or(from_project).unwrap_or(BillingMode::Credits);
+    let source = if from_profile.is_some() {
+        "profile"
+    } else if from_project.is_some() {
+        "project"
+    } else {
+        "default"
+    };
+    let credits = |label: &str| ResolvedBilling {
+        billing: json!({ "mode": "credits", "label": label, "source": source, "accountId": null }),
+        account: Value::Null,
+    };
+
+    if mode == BillingMode::Credits {
+        let own_sign_in = source == "default" && !is_subscription_harness(input.adapter);
+        return Ok(Ok(credits(if own_sign_in { OWN_SIGN_IN_LABEL } else { BillingMode::Credits.label() })));
+    }
+    if !is_subscription_harness(input.adapter) {
+        if source == "project" {
+            return Ok(Ok(credits(OWN_SIGN_IN_LABEL)));
+        }
+        return Ok(Err(format!(
+            "Subscription usage through the broker is only available for Codex and Grok; {} uses its own sign-in.",
+            input.adapter
+        )));
+    }
+    let account = match linked {
+        Some(account) => Some(account),
+        None => {
+            broker_account(
+                db,
+                "select * from broker_accounts where harness_id = $1 and status <> 'revoked'
+                  order by (profile_id is null) desc, created_at limit 1",
+                input.adapter,
+            )
+            .await?
+        }
+    };
+    let name = subscription_harness_name(input.adapter);
+    let Some(account) = account else {
+        return Ok(Err(format!(
+            "This run is set to subscription usage, but no {name} account is connected to the credential broker. Connect one in Settings or set the run to API credits."
+        )));
+    };
+    if account.get("status").and_then(Value::as_str) != Some("active") {
+        return Ok(Err(format!(
+            "{name} needs a reconnect: {} {}",
+            reconnect_reason_label(account.get("status_reason").and_then(Value::as_str)),
+            reconnect_instruction(input.adapter)
+        )));
+    }
+    let evidence =
+        if account.get("billing_evidence").and_then(Value::as_str) == Some("recorded") { BillingEvidence::Recorded } else { BillingEvidence::Unverified };
+    let account_id = js::to_string(account.get("id")).unwrap_or_default();
+    Ok(Ok(ResolvedBilling {
+        billing: json!({ "mode": "subscription", "label": evidence.subscription_label(), "source": source, "accountId": account_id }),
+        account,
+    }))
+}
+
+/// `Number(account.generation ?? 1)`.
+fn generation_of(account: &Value) -> i64 {
+    match account.get("generation") {
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(1),
+        Some(Value::String(text)) => text.trim().parse().unwrap_or(1),
+        _ => 1,
+    }
+}
+
+/// `issueBrokerCapability` for a workstream lease: the mint capability bound
+/// to its `leases` row; none for a credits run.
+pub async fn issue_broker_capability(db: &PgPool, lease_id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
+    issue_capability(db, "leases", lease_id, billing, account).await
+}
+
+/// `billChatTurn`: a claimed turn's billing and mint capability, kept on its row in `table` (`chat_turns` or `node_turns`), or why it cannot be billed.
+pub async fn bill_turn(db: &PgPool, table: &str, turn_id: &str, input: &ResolveBillingInput<'_>) -> anyhow::Result<Result<(Value, Option<Value>), String>> {
+    match resolve_billing(db, input).await? {
+        Ok(resolved) => {
+            let broker = issue_capability(db, table, turn_id, &resolved.billing, &resolved.account).await?;
+            Ok(Ok((resolved.billing, broker)))
+        }
+        Err(error) => Ok(Err(error)),
+    }
+}
+
+async fn issue_capability(db: &PgPool, table: &str, id: &str, billing: &Value, account: &Value) -> anyhow::Result<Option<Value>> {
+    if billing.get("mode").and_then(Value::as_str) != Some("subscription") || !account.is_object() {
+        return Ok(None);
+    }
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret)?;
+    let token = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret);
+    let generation = generation_of(account);
+    let account_id = js::to_string(account.get("id")).unwrap_or_default();
+    sqlx::query(&format!("update {table} set broker_token = $2, broker_account_id = $3, broker_generation = $4 where id = $1"))
+        .bind(id)
+        .bind(&token)
+        .bind(&account_id)
+        .bind(generation as i32)
+        .execute(db)
+        .await?;
+    Ok(Some(json!({
+        "mintPath": "/api/broker/mint",
+        "token": token,
+        "accountId": account_id,
+        "harnessId": account.get("harness_id").cloned().unwrap_or(Value::Null),
+        "generation": generation,
+    })))
+}
+
+#[cfg(test)]
+mod billing_tests {
+    use super::*;
+
+    #[test]
+    fn a_generation_read_as_text_or_missing_is_a_number() {
+        assert_eq!(generation_of(&json!({ "generation": "3" })), 3);
+        assert_eq!(generation_of(&json!({ "generation": 2 })), 2);
+        assert_eq!(generation_of(&json!({})), 1);
+    }
 }

@@ -1,6 +1,7 @@
 //! Workstream reads: the list (`?archived=1` reads the archive), one
-//! workstream, and its events, newest page first, paging back with `before`
-//! (a seq) and `limit` (1–2000, default 500).
+//! workstream, its events, newest page first, paging back with `before`
+//! (a seq) and `limit` (1–2000, default 500), and the ticket its latest run
+//! started from (`task-snapshot`).
 
 use std::collections::HashMap;
 
@@ -11,7 +12,7 @@ use axum::routing::get;
 use axum::Router;
 use serde_json::json;
 
-use crate::domain::{store, views};
+use crate::domain::{run_task_snapshot, store, views};
 use crate::http::{json_response, ok, ApiResult};
 use crate::state::AppState;
 
@@ -44,11 +45,24 @@ async fn events(State(state): State<AppState>, Path(id): Path<String>, Query(par
     Ok(ok(&store::workstream_page(&state.db, &id, before, limit).await?))
 }
 
+async fn task_snapshot(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let exists: Option<i32> = sqlx::query_scalar("select 1 from workstreams where id = $1").bind(&id).fetch_optional(&state.db).await?;
+    if exists.is_none() {
+        return Ok(json_response(StatusCode::NOT_FOUND, &json!({ "error": "not found" })));
+    }
+    let mut answer = json!({ "ok": true });
+    if let (Some(out), serde_json::Value::Object(snapshot)) = (answer.as_object_mut(), run_task_snapshot::workstream_task_snapshot(&state.db, &id).await?) {
+        out.extend(snapshot);
+    }
+    Ok(ok(&answer))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/workstreams", get(list))
         .route("/api/workstreams/{id}", get(one))
         .route("/api/workstreams/{id}/events", get(events))
+        .route("/api/workstreams/{id}/task-snapshot", get(task_snapshot))
 }
 
 #[cfg(test)]

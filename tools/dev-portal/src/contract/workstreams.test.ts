@@ -50,12 +50,15 @@ test("workstream routes answer as documented", async (t) => {
   assert.equal((await ws("/ci/runs/{runId}", { params: { runId: "1" } })).status, 409);
   assert.equal((await ws("/ci-source", { body: { provider: null } }, "put")).status, 200);
 
-  // Verify steps and terminals need a checkout on this machine; there is none before a run is leased.
+  // Verify steps need a checkout on this machine; there is none before a run is leased.
   await api.command("project.update", { projectId: "proj_notes", configuration: { playbook: { test: "echo verified", build: "sleep 30" } } });
   assert.equal((await ws("/verify-steps", unknown)).status, 404);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { step: "test" } }, "post")).status, 400);
   assert.equal((await ws("/verify-steps/{step}/run", { params: { id: "ws_nope", step: "test" } }, "post")).status, 404);
-  assert.equal((await ws("/terminals", { body: {} }, "post")).status, 400);
+  // Autopilot prepares the checkout itself, so a terminal opens even before a lease.
+  const early = await ws("/terminals", { body: {} }, "post");
+  assert.equal(early.status, 200);
+  await api.call("delete", "/api/terminals/{id}", { params: { id: early.body.terminal.id } });
   assert.equal((await ws("/terminals", { ...unknown, body: {} }, "post")).status, 404);
   assert.equal((await ws("/terminals", unknown)).status, 404);
   // A worker's lease puts the workstream's checkout on this machine.

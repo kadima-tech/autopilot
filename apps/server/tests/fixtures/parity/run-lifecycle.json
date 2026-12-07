@@ -1,0 +1,5067 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unknown"
+      },
+      "type": "workstream.openChange"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.openChange {\"workstreamId\":\"ws_unknown\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_close"
+      },
+      "type": "workstream.openChange"
+    },
+    "status": 400,
+    "response": {
+      "error": "A change request is already open: https://gitlab.example.test/acme/app/-/merge_requests/5",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.openChange {\"workstreamId\":\"ws_close\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_plain"
+      },
+      "type": "workstream.openChange"
+    },
+    "status": 400,
+    "response": {
+      "error": "No repository linked to this workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.openChange {\"workstreamId\":\"ws_plain\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_local"
+      },
+      "type": "workstream.openChange"
+    },
+    "status": 400,
+    "response": {
+      "error": "This repository has no remote — add one to open a change request",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.openChange {\"workstreamId\":\"ws_local\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "title": "Mine",
+        "workstreamId": "ws_nopr"
+      },
+      "type": "workstream.openChange"
+    },
+    "status": 400,
+    "response": {
+      "error": "The latest run has not completed; there is nothing to review yet",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.openChange {\"workstreamId\":\"ws_nopr\",\"title\":\"Mine\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unknown"
+      },
+      "type": "workstream.markReady"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.markReady {\"workstreamId\":\"ws_unknown\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_plain"
+      },
+      "type": "workstream.markReady"
+    },
+    "status": 400,
+    "response": {
+      "error": "No repository linked to this workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.markReady {\"workstreamId\":\"ws_plain\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_local"
+      },
+      "type": "workstream.markReady"
+    },
+    "status": 400,
+    "response": {
+      "error": "This repository has no remote with a draft change request",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.markReady {\"workstreamId\":\"ws_local\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_nopr"
+      },
+      "type": "workstream.markReady"
+    },
+    "status": 400,
+    "response": {
+      "error": "This workstream has a change-request link but no PR/MR number.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.markReady {\"workstreamId\":\"ws_nopr\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [],
+      "forge": [],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_draft"
+      },
+      "type": "workstream.markReady"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "change": {
+          "baseSha": "base000",
+          "draft": true,
+          "headBranch": "branch-6",
+          "headSha": "head6",
+          "mergeCommitSha": null,
+          "mergeable": true,
+          "mergeableState": "draft",
+          "merged": false,
+          "number": 6.0,
+          "provider": "gitlab",
+          "state": "opened",
+          "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+        },
+        "message": "Marked gitlab #6 ready for review."
+      }
+    }
+  },
+  {
+    "step": "workstream.markReady {\"workstreamId\":\"ws_draft\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_nopr"
+      },
+      "type": "workstream.fixConflicts"
+    },
+    "status": 400,
+    "response": {
+      "error": "This workstream has no change request; open one before resolving conflicts.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.fixConflicts {\"workstreamId\":\"ws_nopr\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_draft"
+      },
+      "type": "workstream.fixConflicts"
+    },
+    "status": 400,
+    "response": {
+      "error": "The provider no longer reports a conflict (state: draft).",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.fixConflicts {\"workstreamId\":\"ws_draft\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_conflict"
+      },
+      "type": "workstream.fixConflicts"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "attachments": [],
+        "conflictFix": true,
+        "number": 7.0,
+        "provider": "gitlab",
+        "queued": false,
+        "requiresApproval": false,
+        "runId": "<generated>",
+        "taskId": "<generated>",
+        "workstreamId": "ws_conflict"
+      }
+    }
+  },
+  {
+    "step": "workstream.fixConflicts {\"workstreamId\":\"ws_conflict\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_conflict"
+      },
+      "type": "workstream.fixConflicts"
+    },
+    "status": 400,
+    "response": {
+      "error": "This workstream already has a run in progress. Wait for it to finish before resolving conflicts.",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.fixConflicts {\"workstreamId\":\"ws_conflict\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_plain"
+      },
+      "type": "workstream.unpushed.discard"
+    },
+    "status": 400,
+    "response": {
+      "error": "No computer holds unpushed commits of this workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.unpushed.discard {\"workstreamId\":\"ws_plain\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": "credential",
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unpushed"
+      },
+      "type": "workstream.unpushed.retry"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Autopilot pushes the commits on Builder (abcdef1) again. A run on it starts now and pushes them when it ends.",
+        "runtimeName": "Builder",
+        "sha": "abcdef1234567",
+        "workstreamId": "ws_unpushed"
+      }
+    }
+  },
+  {
+    "step": "workstream.unpushed.retry {\"workstreamId\":\"ws_unpushed\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unpushed"
+      },
+      "type": "workstream.unpushed.retry"
+    },
+    "status": 400,
+    "response": {
+      "error": "No push of this workstream is waiting to be retried",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.unpushed.retry {\"workstreamId\":\"ws_unpushed\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": "rt_life",
+          "unpushed_sha": "abcdef1234567"
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unpushed"
+      },
+      "type": "workstream.unpushed.discard"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Autopilot no longer waits for Builder. Its unpushed commits (abcdef1) will not be pushed; the next run starts from what the forge has, on any computer. They are not deleted from Builder's checkout.",
+        "runtimeName": "Builder",
+        "sha": "abcdef1234567",
+        "workstreamId": "ws_unpushed"
+      }
+    }
+  },
+  {
+    "step": "workstream.unpushed.discard {\"workstreamId\":\"ws_unpushed\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "discarded",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.cleared",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unpushed"
+      },
+      "type": "workstream.unpushed.discard"
+    },
+    "status": 400,
+    "response": {
+      "error": "No computer holds unpushed commits of this workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.unpushed.discard {\"workstreamId\":\"ws_unpushed\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "discarded",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.cleared",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_unknown"
+      },
+      "type": "workstream.archive"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "workstream.archive {\"workstreamId\":\"ws_unknown\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "discarded",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.cleared",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": false,
+          "id": "ws_close",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "workstreamId": "ws_close"
+      },
+      "type": "workstream.archive"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": true,
+        "branch": "branch-5",
+        "closedChange": {
+          "number": 5.0,
+          "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+        },
+        "workstreamId": "ws_close"
+      }
+    }
+  },
+  {
+    "step": "workstream.archive {\"workstreamId\":\"ws_close\"} leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "discarded",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.cleared",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "the workstream was archived by user",
+            "runId": "run_close"
+          },
+          "run_id": "run_close",
+          "type": "run.cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": false,
+              "headBranch": "branch-5",
+              "headSha": "head5",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "mergeable",
+              "merged": false,
+              "number": 5.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_close"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        },
+        {
+          "body": {
+            "body": "Closed by Autopilot: the workstream \"Close\" that opened this was archived, so the work is no longer going ahead here.\n\nRestoring the workstream does not reopen this; reopen it here if the change is still wanted."
+          },
+          "method": "POST",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5/notes"
+        },
+        {
+          "body": {
+            "state_event": "close"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": true,
+          "mode": "work",
+          "model": null,
+          "status": "cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": true,
+          "id": "ws_close",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "branch-5",
+            "headSha": "head5",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 5.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_plain/archive",
+    "request": null,
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "archived": true,
+        "branch": "plain",
+        "workstreamId": "ws_plain"
+      }
+    }
+  },
+  {
+    "step": "/api/workstreams/ws_plain/archive leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "discarded",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.cleared",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "the workstream was archived by user",
+            "runId": "run_close"
+          },
+          "run_id": "run_close",
+          "type": "run.cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": false,
+              "headBranch": "branch-5",
+              "headSha": "head5",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "mergeable",
+              "merged": false,
+              "number": 5.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
+          "workstream_id": "ws_plain"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        },
+        {
+          "body": {
+            "body": "Closed by Autopilot: the workstream \"Close\" that opened this was archived, so the work is no longer going ahead here.\n\nRestoring the workstream does not reopen this; reopen it here if the change is still wanted."
+          },
+          "method": "POST",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5/notes"
+        },
+        {
+          "body": {
+            "state_event": "close"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": true,
+          "mode": "work",
+          "model": null,
+          "status": "cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": true,
+          "id": "ws_close",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "branch-5",
+            "headSha": "head5",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 5.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": true,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/workstreams/ws_unknown/archive",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Unknown workstream",
+      "ok": false
+    }
+  },
+  {
+    "step": "/api/workstreams/ws_unknown/archive leaves",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": true,
+              "headBranch": "branch-6",
+              "headSha": "head6",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "draft",
+              "merged": false,
+              "number": 6.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "number": 6.0,
+            "provider": "gitlab",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "run_id": null,
+          "type": "change.ready",
+          "workstream_id": "ws_draft"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "text": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict."
+          },
+          "run_id": null,
+          "type": "user.message",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "attachments": [],
+            "objective": "The merge request #7 for this workstream conflicts with the latest main.\nThis is an Autopilot merge-conflict run. Resolve the conflict on this branch:\n1. Fetch the latest base with `git fetch origin +refs/heads/main:refs/remotes/origin/main`.\n2. Merge it into this branch: `git merge --no-ff origin/main`.\n3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.\n4. Run the checks that cover the resolved files.\nDo not push and do not merge the merge request; the platform pushes this branch when this run finishes.\nIf a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.",
+            "requiresApproval": false,
+            "risk": "low",
+            "taskId": "<generated>",
+            "title": "The merge request #7 for this workstream conflicts with the latest …"
+          },
+          "run_id": null,
+          "type": "task.created",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "confidence": null,
+            "fallback": false,
+            "fallbackReason": null,
+            "mode": "off",
+            "model": "scripted/deterministic",
+            "modelReason": "the scripted adapter is deterministic and does not use a model",
+            "overridden": false,
+            "policy": "continuation",
+            "reasons": [
+              "follow-up message",
+              "the scripted adapter is deterministic and does not use a model"
+            ],
+            "routedBy": "default",
+            "taskId": "<generated>"
+          },
+          "run_id": null,
+          "type": "routing.decided",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 1.0,
+            "model": "scripted/deterministic",
+            "runId": "<generated>",
+            "taskId": "<generated>"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "runtimeId": "rt_life",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.held",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "by": "local-user",
+            "dedupeKey": "run-failed:run_unpushed"
+          },
+          "run_id": null,
+          "type": "attention.resolved",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "adapter": "scripted",
+            "attempt": 2.0,
+            "model": "",
+            "runId": "<generated>",
+            "taskId": "task_unpushed"
+          },
+          "run_id": "<generated>",
+          "type": "run.queued",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "discarded",
+            "runtimeName": "Builder",
+            "sha": "abcdef1234567"
+          },
+          "run_id": null,
+          "type": "workstream.unpushed.cleared",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "the workstream was archived by user",
+            "runId": "run_close"
+          },
+          "run_id": "run_close",
+          "type": "run.cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "status": {
+              "baseSha": "base000",
+              "draft": false,
+              "headBranch": "branch-5",
+              "headSha": "head5",
+              "mergeCommitSha": null,
+              "mergeable": true,
+              "mergeableState": "mergeable",
+              "merged": false,
+              "number": 5.0,
+              "provider": "gitlab",
+              "state": "opened",
+              "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+            }
+          },
+          "run_id": null,
+          "type": "change.observed",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "local-user",
+          "payload": {
+            "reason": "archived by user"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
+          "workstream_id": "ws_plain"
+        }
+      ],
+      "forge": [
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": {
+            "title": "Make it"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/6"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/7"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        },
+        {
+          "body": {
+            "body": "Closed by Autopilot: the workstream \"Close\" that opened this was archived, so the work is no longer going ahead here.\n\nRestoring the workstream does not reopen this; reopen it here if the change is still wanted."
+          },
+          "method": "POST",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5/notes"
+        },
+        {
+          "body": {
+            "state_event": "close"
+          },
+          "method": "PUT",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        },
+        {
+          "body": null,
+          "method": "GET",
+          "target": "/api/v4/projects/acme%2Fapp/merge_requests/5"
+        }
+      ],
+      "runs": [
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": true,
+          "mode": "work",
+          "model": null,
+          "status": "cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "conflict_fix",
+          "model": "scripted/deterministic",
+          "status": "queued",
+          "workstream_id": "ws_conflict"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "running",
+          "workstream_id": "ws_nopr"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 1.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "failed",
+          "workstream_id": "ws_unpushed"
+        },
+        {
+          "adapter": "scripted",
+          "attempt": 2.0,
+          "finished": false,
+          "mode": "work",
+          "model": null,
+          "status": "queued",
+          "workstream_id": "ws_unpushed"
+        }
+      ],
+      "workstreams": [
+        {
+          "archived": true,
+          "id": "ws_close",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "branch-5",
+            "headSha": "head5",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 5.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/5"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_conflict",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_draft",
+          "pr_status": {
+            "baseSha": "base000",
+            "draft": true,
+            "headBranch": "branch-6",
+            "headSha": "head6",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "draft",
+            "merged": false,
+            "number": 6.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/6"
+          },
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_local",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_nopr",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": true,
+          "id": "ws_plain",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        },
+        {
+          "archived": false,
+          "id": "ws_unpushed",
+          "pr_status": null,
+          "unpushed_refused": null,
+          "unpushed_runtime_id": null,
+          "unpushed_sha": null
+        }
+      ]
+    }
+  }
+]

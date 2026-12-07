@@ -247,6 +247,50 @@ mod tests {
         assert_eq!(approval.always_allow_label().as_deref(), Some("pnpm install"));
     }
 
+    /// Issue #827: the pinned choice card showed discovery's summary and
+    /// "Write your own" but none of the options to choose from, because the
+    /// attention item it is built from carries no scope.
+    #[test]
+    fn a_pinned_discovery_choice_shows_every_option_from_the_transcript() {
+        use autopilot_shared::chat::choice::DiscoveryChoice;
+        use autopilot_shared::chat::fill_pinned_scopes;
+        let extras = extras(&ws(json!({
+            "id": "ws1", "status": "needs_action",
+            "attentions": [{
+                "id": "att_1", "kind": "approval", "title": "Choose how to solve this ticket",
+                "detail": "Issuer is nullable.", "approvalId": "apv_1", "action": "approve",
+                "approvalAction": "discovery_choice",
+            }],
+        })));
+        let requested = ChatEntry {
+            key: "e1".into(),
+            kind: ChatEntryKind::Widget,
+            event_type: Some("approval.requested".into()),
+            widget: Some(ChatWidgetData {
+                kind: WidgetKind::Approval,
+                data: json!({
+                    "approvalId": "apv_1", "action": "discovery_choice", "title": "Choose how to solve this ticket",
+                    "scope": {
+                        "projectTaskId": "ptask_1", "answerLabel": "Write your own", "constraints": [],
+                        "options": [
+                            { "number": 1, "title": "Admin dry-run endpoint", "size": "Small", "changes": "Changes: a",
+                              "manual": "You would still do by hand: call it", "hasManualSteps": true,
+                              "repositories": "Repositories: veed-micro-ts", "risk": "Risk: Low", "breaks": null },
+                            { "number": 2, "title": "Automatic fill on startup", "size": "Medium", "changes": "Changes: b",
+                              "manual": "No manual steps: nothing is left for a person to do by hand.", "hasManualSteps": false,
+                              "repositories": "Repositories: veed-micro-ts", "risk": null, "breaks": null }
+                        ]
+                    }
+                }),
+            }),
+            ..Default::default()
+        };
+        let pinned = fill_pinned_scopes(&extras.pinned, &[requested]);
+        let choice = DiscoveryChoice::from_data(&pinned[0].widget_data()).expect("a choice card");
+        let titles: Vec<_> = choice.options.iter().map(|option| option.title.as_str()).collect();
+        assert_eq!(titles, vec!["Admin dry-run endpoint", "Automatic fill on startup"]);
+    }
+
     #[test]
     fn an_archived_workstream_is_locked_and_pins_nothing() {
         let extras = extras(&ws(json!({ "id": "ws1", "status": "done", "archived": true,

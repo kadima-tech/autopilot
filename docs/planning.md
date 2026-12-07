@@ -16,7 +16,7 @@ project's assigned harness account. It runs in one scratch directory per
 conversation with a per-turn capability token.
 
 A PM or breakout conversation resumes its harness session
-(`apps/api/src/domain/planning-session.ts`). Each turn records the session the
+(`apps/server/src/domain/harness_session.rs`, `planning_turns.rs`). Each turn records the session the
 harness reported on its turn row (`chat_turns.data.session`). The next turn on
 the same computer, harness and account resumes that session. It receives only
 what is new since the last turn: the new messages, results of earlier proposals,
@@ -36,7 +36,7 @@ still has it; the agent reads the file when the recent messages do not settle
 what the user means.
 
 A fresh session starts from a project brief
-(`apps/api/src/domain/planning-brief.ts`) selected by relevance rather than age:
+(`apps/server/src/domain/planning_context.rs`) selected by relevance rather than age:
 the plan and instructions; what needs a decision (pending proposals, workstreams
 that are blocked, failed or asking something, with their latest reply, and
 memory candidates); open tickets and active workstreams as a compact index; notes
@@ -109,7 +109,7 @@ a worker or changes autonomy.
 ### Initiatives
 
 An initiative is the PM's living account of one outcome above its tickets
-(`apps/api/src/domain/initiatives.ts`, tables `project_initiatives` and
+(`apps/server/src/domain/initiatives.rs`, tables `project_initiatives` and
 `project_initiative_events`). It is project-owned, so every conversation reads
 the same record: the brief and `autopilot planning context` carry it as
 `initiatives`, and the Conversation tab shows it in the **In flight** panel
@@ -158,7 +158,18 @@ cannot carry URLs, scripts, arbitrary routes, or a different project ID.
 A proposal contains `requestKey`, `reason` and `action`. Supported action kinds:
 `create_task` (title, objective, backlog/planned status), `update_task` (taskId and
 optional title/objective/status), and `delegate` (taskId, objective, optional repoId
-and risk). `create_task`, `update_task` and refinement proposals also carry a
+and risk), and `start_investigation` (question, optional scope and title). An
+investigation is a read-only engineer for evidence the PM cannot get itself: it
+runs as a workstream of kind `investigation` with no repository, branch or change
+request (so it cannot commit, push or open a pull request). It may read: it is
+told the project's repositories and may clone them shallow into its scratch
+directory, use git history commands and read-only `gh` queries, and read through the
+project's approved investigation targets; it must not write anywhere. It follows worker-start rules (only
+`delegate` autonomy applies it without the user; the worker limit applies). Its
+logs show in the engineering panel marked "Investigation · no PR", its final
+message is the findings report and returns to the PM as an `agent.reply` that
+starts a turn, and a finished one is archived like any workstream.
+`create_task`, `update_task` and refinement proposals also carry a
 `designDecision` (`required` or `not_required`) and a `designReason`; the decision
 is recorded on the ticket objective and shown before approval. A required decision
 reuses the shipped `Needs design` path to create or link exactly one design ticket,

@@ -106,9 +106,7 @@ paths:
       description: |
         Runs one command, `{ type, payload }`: the path most writes take.
         Each type's payload, what it does and its result are in the
-        [command reference](../portal/reference/commands.md). The Rust server
-        runs the types it has ported itself and forwards the rest, unchanged,
-        to the TypeScript API.
+        [command reference](../portal/reference/commands.md).
 
         With an `x-idempotency-key` header, a command that succeeded is
         recorded under the key, and a later request with the same key gets

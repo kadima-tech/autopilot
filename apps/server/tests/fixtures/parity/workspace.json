@@ -1,0 +1,3855 @@
+[
+  {
+    "step": "GET /api/workspace",
+    "request": null,
+    "status": 200,
+    "response": {
+      "layout": {
+        "defaultView": "engineering",
+        "intents": {
+          "board.open": "planning",
+          "design.task.open": "design",
+          "notes.open": "planning",
+          "pm.open": "planning",
+          "project.close": "projects",
+          "project.import": "projects",
+          "project.open": "projects",
+          "project.settings.open": "planning",
+          "supervisor.open": "projects",
+          "task.open": "planning",
+          "workstream.open": "engineering"
+        },
+        "slots": {
+          "autopilot.design/tabs": [
+            "autopilot.design/conversation",
+            "autopilot.design/history",
+            "autopilot.design/options",
+            "autopilot.design/brief",
+            "autopilot.design/current",
+            "autopilot.design/spec"
+          ],
+          "autopilot.engineering/detail": [
+            "autopilot.engineering/activity",
+            "autopilot.engineering/task",
+            "autopilot.engineering/stages",
+            "autopilot.engineering/changes",
+            "autopilot.engineering/memory",
+            "autopilot.engineering/ci",
+            "autopilot.engineering/terminal",
+            "autopilot.engineering/desktop"
+          ],
+          "autopilot.planning/tabs": [
+            "autopilot.planning/conversation",
+            "autopilot.planning/breakouts",
+            "autopilot.planning/board",
+            "autopilot.planning/notes",
+            "autopilot.planning/memory",
+            "autopilot.planning/mcps",
+            "autopilot.planning/terminal",
+            "autopilot.projects/settings"
+          ],
+          "autopilot.projects/detail": [
+            "autopilot.projects/overview",
+            "autopilot.projects/environments",
+            "autopilot.projects/design",
+            "autopilot.projects/routing",
+            "autopilot.projects/repositories",
+            "autopilot.projects/vault",
+            "autopilot.projects/harnesses",
+            "autopilot.projects/integrations",
+            "autopilot.projects/agents",
+            "autopilot.projects/rules",
+            "autopilot.projects/skills"
+          ],
+          "autopilot.settings/sections": [
+            "autopilot.settings/accounts",
+            "autopilot.settings/computers",
+            "autopilot.settings/harness-defaults",
+            "autopilot.settings/security",
+            "autopilot.settings/external-access",
+            "autopilot.settings/activity",
+            "autopilot.settings/voice",
+            "autopilot.workspace/layout",
+            "autopilot.workspace/plugins"
+          ],
+          "autopilot/palette": [
+            "autopilot.engineering/all-work",
+            "autopilot.projects/portfolio"
+          ]
+        },
+        "version": 1.0,
+        "views": [
+          {
+            "contribution": "autopilot.engineering/view",
+            "id": "engineering",
+            "placement": "main",
+            "shortcut": "cmd-1"
+          },
+          {
+            "contribution": "autopilot.design/view",
+            "id": "design",
+            "placement": "main"
+          },
+          {
+            "contribution": "autopilot.planning/view",
+            "id": "planning",
+            "placement": "main",
+            "shortcut": "cmd-2"
+          },
+          {
+            "contribution": "autopilot.projects/view",
+            "id": "projects",
+            "placement": "main",
+            "shortcut": "cmd-3"
+          },
+          {
+            "contribution": "autopilot.settings/view",
+            "id": "settings",
+            "placement": "preferences"
+          }
+        ]
+      },
+      "plugins": [
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "workstream.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Engineering"
+              },
+              {
+                "handles": [
+                  "workstream.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Engineering",
+                "view": "autopilot.engineering/view"
+              },
+              {
+                "handles": [],
+                "id": "activity",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Activity"
+              },
+              {
+                "handles": [],
+                "id": "task",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Run"
+              },
+              {
+                "handles": [],
+                "id": "stages",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Stages"
+              },
+              {
+                "handles": [],
+                "id": "changes",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Changes"
+              },
+              {
+                "handles": [],
+                "id": "memory",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "verify",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Check"
+              },
+              {
+                "handles": [],
+                "id": "ci",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "CI"
+              },
+              {
+                "handles": [],
+                "id": "terminal",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Terminal"
+              },
+              {
+                "handles": [],
+                "id": "desktop",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Try it"
+              },
+              {
+                "group": "Project",
+                "handles": [],
+                "id": "all-work",
+                "kind": "command",
+                "slot": "autopilot/palette",
+                "title": "All Work"
+              }
+            ],
+            "description": "Workstreams, their activity, changes and memory.",
+            "id": "autopilot.engineering",
+            "manifestVersion": 1.0,
+            "name": "Engineering",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "design.task.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Design"
+              },
+              {
+                "handles": [
+                  "design.task.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Design",
+                "view": "autopilot.design/view"
+              },
+              {
+                "handles": [],
+                "id": "conversation",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Conversation"
+              },
+              {
+                "handles": [],
+                "id": "history",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "History"
+              },
+              {
+                "handles": [],
+                "id": "options",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Options"
+              },
+              {
+                "handles": [],
+                "id": "brief",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Brief"
+              },
+              {
+                "handles": [],
+                "id": "current",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Current state"
+              },
+              {
+                "handles": [],
+                "id": "spec",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Spec"
+              }
+            ],
+            "description": "Design tasks, previews and reviews.",
+            "id": "autopilot.design",
+            "manifestVersion": 1.0,
+            "name": "Design",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "task.open",
+                  "notes.open",
+                  "pm.open",
+                  "board.open",
+                  "project.settings.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Planning"
+              },
+              {
+                "handles": [
+                  "task.open",
+                  "notes.open",
+                  "pm.open",
+                  "board.open",
+                  "project.settings.open"
+                ],
+                "id": "pm",
+                "kind": "node",
+                "title": "Planning",
+                "view": "autopilot.planning/view"
+              },
+              {
+                "handles": [],
+                "id": "breakout",
+                "kind": "node",
+                "title": "Breakout"
+              },
+              {
+                "handles": [],
+                "id": "conversation",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Conversation"
+              },
+              {
+                "handles": [],
+                "id": "breakouts",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Breakouts"
+              },
+              {
+                "handles": [],
+                "id": "board",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Board"
+              },
+              {
+                "handles": [],
+                "id": "notes",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Notes"
+              },
+              {
+                "handles": [],
+                "id": "memory",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "mcps",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "MCPs"
+              },
+              {
+                "handles": [],
+                "id": "terminal",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Terminal"
+              }
+            ],
+            "description": "The PM, the board, notes and memory.",
+            "id": "autopilot.planning",
+            "manifestVersion": 1.0,
+            "name": "Planning",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "project.open",
+                  "project.close",
+                  "project.import",
+                  "supervisor.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Projects"
+              },
+              {
+                "handles": [
+                  "supervisor.open"
+                ],
+                "id": "supervisor",
+                "kind": "node",
+                "title": "Head of Product"
+              },
+              {
+                "handles": [],
+                "id": "overview",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Overview"
+              },
+              {
+                "handles": [],
+                "id": "environments",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Environments"
+              },
+              {
+                "handles": [],
+                "id": "design",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Design"
+              },
+              {
+                "handles": [],
+                "id": "routing",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Model routing"
+              },
+              {
+                "handles": [],
+                "id": "repositories",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Repositories"
+              },
+              {
+                "handles": [],
+                "id": "vault",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Vault"
+              },
+              {
+                "handles": [],
+                "id": "harnesses",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Harnesses"
+              },
+              {
+                "handles": [],
+                "id": "integrations",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Integrations"
+              },
+              {
+                "handles": [],
+                "id": "agents",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Agents & tools"
+              },
+              {
+                "handles": [],
+                "id": "rules",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Rules"
+              },
+              {
+                "handles": [],
+                "id": "skills",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Skills"
+              },
+              {
+                "handles": [],
+                "id": "settings",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Project settings"
+              },
+              {
+                "group": "View",
+                "handles": [],
+                "id": "portfolio",
+                "kind": "command",
+                "slot": "autopilot/palette",
+                "title": "Projects overview"
+              }
+            ],
+            "description": "The Head of Product, the project portfolio and each project's setup.",
+            "id": "autopilot.projects",
+            "manifestVersion": 1.0,
+            "name": "Projects",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "view",
+                "kind": "view",
+                "title": "Settings"
+              },
+              {
+                "handles": [],
+                "id": "accounts",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Accounts"
+              },
+              {
+                "handles": [],
+                "id": "computers",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Computers"
+              },
+              {
+                "handles": [],
+                "id": "harness-defaults",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Harness defaults"
+              },
+              {
+                "handles": [],
+                "id": "security",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Security"
+              },
+              {
+                "handles": [],
+                "id": "external-access",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "External access"
+              },
+              {
+                "handles": [],
+                "id": "activity",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Activity"
+              },
+              {
+                "handles": [],
+                "id": "voice",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Voice"
+              }
+            ],
+            "description": "Accounts, computers, harness defaults and security.",
+            "id": "autopilot.settings",
+            "manifestVersion": 1.0,
+            "name": "Settings",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "layout",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Layout"
+              },
+              {
+                "handles": [],
+                "id": "plugins",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Plugins"
+              }
+            ],
+            "description": "The Layout and Plugins settings: how the app is put together.",
+            "id": "autopilot.workspace",
+            "manifestVersion": 1.0,
+            "name": "Workspace",
+            "permissions": [],
+            "requires": [
+              "autopilot.settings"
+            ],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "canvas.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Canvas"
+              },
+              {
+                "handles": [
+                  "canvas.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Canvas",
+                "view": "autopilot.canvas/view"
+              }
+            ],
+            "description": "A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features.",
+            "id": "autopilot.canvas",
+            "manifestVersion": 1.0,
+            "name": "Design canvas",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "ci.main",
+                "emits": [
+                  "ci.status_changed"
+                ],
+                "handles": [],
+                "id": "main",
+                "kind": "node",
+                "options": [
+                  {
+                    "choices": [
+                      {
+                        "title": "A merge that broke it",
+                        "value": "merge"
+                      },
+                      {
+                        "title": "Any red default branch",
+                        "value": "any"
+                      }
+                    ],
+                    "default": "merge",
+                    "help": "A red default branch is sent to Engineering only when a merged pull request made it red; anything else is reported to you.",
+                    "id": "attribution",
+                    "kind": "choice",
+                    "title": "Start a fix for"
+                  }
+                ],
+                "subscribes": [],
+                "title": "Main branch CI"
+              }
+            ],
+            "description": "CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own.",
+            "id": "autopilot.ci-responder",
+            "manifestVersion": 1.0,
+            "name": "CI",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.2.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "activity": "intent-only",
+                "capability": "discovery",
+                "emits": [
+                  "ticket.ready",
+                  "work.state_changed"
+                ],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "agent",
+                "kind": "node",
+                "output": {
+                  "file": "discovery.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [
+                  "role.discovery"
+                ],
+                "subscribes": [
+                  "ticket.ready",
+                  "design.approved"
+                ],
+                "title": "Discovery",
+                "view": "autopilot.planning/view",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
+            "id": "autopilot.discovery",
+            "manifestVersion": 1.0,
+            "name": "Discovery",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "connection",
+                "kind": "panel",
+                "slot": "autopilot.projects/integrations",
+                "title": "GitHub Issues"
+              }
+            ],
+            "description": "GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues.",
+            "id": "autopilot.github",
+            "manifestVersion": 1.0,
+            "name": "GitHub",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "entry": "server.ts"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "provides": {
+            "trackers": [
+              {
+                "id": "github",
+                "label": "GitHub Issues"
+              }
+            ]
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "GitLab as a forge for merge requests.",
+            "id": "autopilot.gitlab",
+            "manifestVersion": 1.0,
+            "name": "GitLab",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Antigravity as a harness.",
+            "id": "autopilot.harness-antigravity",
+            "manifestVersion": 1.0,
+            "name": "Antigravity",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Claude Code as a harness.",
+            "id": "autopilot.harness-claude",
+            "manifestVersion": 1.0,
+            "name": "Claude Code",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Codex as a harness.",
+            "id": "autopilot.harness-codex",
+            "manifestVersion": 1.0,
+            "name": "Codex",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Lists other coding agents found on a computer (Gemini CLI, Cursor Agent, Crush, Amp, Aider, Goose, Qwen Code, Droid). Autopilot recognises them but does not run them. The accounts found for the harnesses it does run are not part of this plugin.",
+            "id": "autopilot.harness-detect",
+            "manifestVersion": 1.0,
+            "name": "Other coding agents",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs the DeepSeek harness.",
+            "id": "autopilot.harness-dsh",
+            "manifestVersion": 1.0,
+            "name": "DeepSeek Harness",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Grok Build as a harness.",
+            "id": "autopilot.harness-grok",
+            "manifestVersion": 1.0,
+            "name": "Grok",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs OpenCode as a harness.",
+            "id": "autopilot.harness-opencode",
+            "manifestVersion": 1.0,
+            "name": "OpenCode",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "connection",
+                "kind": "panel",
+                "slot": "autopilot.projects/integrations",
+                "title": "Linear"
+              }
+            ],
+            "description": "Keeps a project's board in step with a Linear team.",
+            "id": "autopilot.linear",
+            "manifestVersion": 1.0,
+            "name": "Linear",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "provides": {
+            "trackers": [
+              {
+                "id": "linear",
+                "label": "Linear"
+              }
+            ]
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "review",
+                "emits": [
+                  "work.state_changed",
+                  "ticket.ready"
+                ],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "agent",
+                "kind": "node",
+                "leaseSession": true,
+                "output": {
+                  "file": "verdict.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [
+                  "role.review"
+                ],
+                "subscribes": [
+                  "pr.opened",
+                  "pr.updated",
+                  "ci.status_changed"
+                ],
+                "title": "Review",
+                "workspace": "git-worktree"
+              }
+            ],
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+            "id": "autopilot.review",
+            "manifestVersion": 1.0,
+            "name": "Review",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "activity": "intent-only",
+                "capability": "debt.post_merge",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "post-merge",
+                "kind": "node",
+                "output": {
+                  "file": "debt.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "pr.merged"
+                ],
+                "title": "Technical debt after merge",
+                "workspace": "scratch"
+              },
+              {
+                "activity": "intent-only",
+                "capability": "debt.scan",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "scanner",
+                "kind": "node",
+                "output": {
+                  "file": "debt.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "debt.scan_requested"
+                ],
+                "title": "Technical debt scan",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+            "id": "autopilot.tech-debt",
+            "manifestVersion": 1.0,
+            "name": "Technical debt",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        }
+      ],
+      "resolved": {
+        "defaultView": "engineering",
+        "intents": {
+          "board.open": "planning",
+          "design.task.open": "design",
+          "notes.open": "planning",
+          "pm.open": "planning",
+          "project.close": "projects",
+          "project.import": "projects",
+          "project.open": "projects",
+          "project.settings.open": "planning",
+          "supervisor.open": "projects",
+          "task.open": "planning",
+          "workstream.open": "engineering"
+        },
+        "slots": {
+          "autopilot.design/tabs": [
+            "autopilot.design/conversation",
+            "autopilot.design/history",
+            "autopilot.design/options",
+            "autopilot.design/brief",
+            "autopilot.design/current",
+            "autopilot.design/spec"
+          ],
+          "autopilot.engineering/detail": [
+            "autopilot.engineering/activity",
+            "autopilot.engineering/task",
+            "autopilot.engineering/stages",
+            "autopilot.engineering/changes",
+            "autopilot.engineering/memory",
+            "autopilot.engineering/ci",
+            "autopilot.engineering/terminal",
+            "autopilot.engineering/desktop"
+          ],
+          "autopilot.planning/tabs": [
+            "autopilot.planning/conversation",
+            "autopilot.planning/breakouts",
+            "autopilot.planning/board",
+            "autopilot.planning/notes",
+            "autopilot.planning/memory",
+            "autopilot.planning/mcps",
+            "autopilot.planning/terminal",
+            "autopilot.projects/settings"
+          ],
+          "autopilot.projects/detail": [
+            "autopilot.projects/overview",
+            "autopilot.projects/environments",
+            "autopilot.projects/design",
+            "autopilot.projects/routing",
+            "autopilot.projects/repositories",
+            "autopilot.projects/vault",
+            "autopilot.projects/harnesses",
+            "autopilot.projects/integrations",
+            "autopilot.projects/agents",
+            "autopilot.projects/rules",
+            "autopilot.projects/skills"
+          ],
+          "autopilot.settings/sections": [
+            "autopilot.settings/accounts",
+            "autopilot.settings/computers",
+            "autopilot.settings/harness-defaults",
+            "autopilot.settings/security",
+            "autopilot.settings/external-access",
+            "autopilot.settings/activity",
+            "autopilot.settings/voice",
+            "autopilot.workspace/layout",
+            "autopilot.workspace/plugins"
+          ],
+          "autopilot/palette": [
+            "autopilot.engineering/all-work",
+            "autopilot.projects/portfolio"
+          ]
+        },
+        "version": 1.0,
+        "views": [
+          {
+            "contribution": "autopilot.engineering/view",
+            "id": "engineering",
+            "placement": "main",
+            "shortcut": "cmd-1"
+          },
+          {
+            "contribution": "autopilot.design/view",
+            "id": "design",
+            "placement": "main"
+          },
+          {
+            "contribution": "autopilot.planning/view",
+            "id": "planning",
+            "placement": "main",
+            "shortcut": "cmd-2"
+          },
+          {
+            "contribution": "autopilot.projects/view",
+            "id": "projects",
+            "placement": "main",
+            "shortcut": "cmd-3"
+          },
+          {
+            "contribution": "autopilot.settings/view",
+            "id": "settings",
+            "placement": "preferences"
+          }
+        ]
+      },
+      "revision": 0.0
+    }
+  },
+  {
+    "step": "GET /api/workspace",
+    "request": null,
+    "status": 200,
+    "response": {
+      "layout": {
+        "defaultView": "engineering",
+        "intents": {
+          "board.open": "planning",
+          "design.task.open": "design",
+          "notes.open": "planning",
+          "pm.open": "planning",
+          "project.close": "projects",
+          "project.import": "projects",
+          "project.open": "projects",
+          "project.settings.open": "planning",
+          "supervisor.open": "projects",
+          "task.open": "planning",
+          "workstream.open": "engineering"
+        },
+        "slots": {
+          "autopilot.design/tabs": [
+            "autopilot.design/conversation",
+            "autopilot.design/history",
+            "autopilot.design/options",
+            "autopilot.design/brief",
+            "autopilot.design/current",
+            "autopilot.design/spec"
+          ],
+          "autopilot.engineering/detail": [
+            "autopilot.engineering/activity",
+            "autopilot.engineering/task",
+            "autopilot.engineering/stages",
+            "autopilot.engineering/changes",
+            "autopilot.engineering/memory",
+            "autopilot.engineering/ci",
+            "autopilot.engineering/terminal",
+            "autopilot.engineering/desktop"
+          ],
+          "autopilot.planning/tabs": [
+            "autopilot.planning/conversation",
+            "autopilot.planning/breakouts",
+            "autopilot.planning/board",
+            "autopilot.planning/notes",
+            "autopilot.planning/memory",
+            "autopilot.planning/mcps",
+            "autopilot.planning/terminal",
+            "autopilot.projects/settings"
+          ],
+          "autopilot.projects/detail": [
+            "autopilot.projects/overview",
+            "autopilot.projects/environments",
+            "autopilot.projects/design",
+            "autopilot.projects/routing",
+            "autopilot.projects/repositories",
+            "autopilot.projects/vault",
+            "autopilot.projects/harnesses",
+            "autopilot.projects/integrations",
+            "autopilot.projects/agents",
+            "autopilot.projects/rules",
+            "autopilot.projects/skills"
+          ],
+          "autopilot.settings/sections": [
+            "autopilot.settings/accounts",
+            "autopilot.settings/computers",
+            "autopilot.settings/harness-defaults",
+            "autopilot.settings/security",
+            "autopilot.settings/external-access",
+            "autopilot.settings/activity",
+            "autopilot.settings/voice",
+            "autopilot.workspace/layout",
+            "autopilot.workspace/plugins"
+          ],
+          "autopilot/palette": [
+            "autopilot.engineering/all-work",
+            "autopilot.projects/portfolio"
+          ]
+        },
+        "version": 1.0,
+        "views": [
+          {
+            "contribution": "autopilot.engineering/view",
+            "id": "engineering",
+            "placement": "main",
+            "shortcut": "cmd-1"
+          },
+          {
+            "contribution": "autopilot.design/view",
+            "id": "design",
+            "placement": "main"
+          },
+          {
+            "contribution": "autopilot.planning/view",
+            "id": "planning",
+            "placement": "main",
+            "shortcut": "cmd-2"
+          },
+          {
+            "contribution": "autopilot.projects/view",
+            "id": "projects",
+            "placement": "main",
+            "shortcut": "cmd-3"
+          },
+          {
+            "contribution": "autopilot.settings/view",
+            "id": "settings",
+            "placement": "preferences"
+          }
+        ]
+      },
+      "plugins": [
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "workstream.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Engineering"
+              },
+              {
+                "handles": [
+                  "workstream.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Engineering",
+                "view": "autopilot.engineering/view"
+              },
+              {
+                "handles": [],
+                "id": "activity",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Activity"
+              },
+              {
+                "handles": [],
+                "id": "task",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Run"
+              },
+              {
+                "handles": [],
+                "id": "stages",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Stages"
+              },
+              {
+                "handles": [],
+                "id": "changes",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Changes"
+              },
+              {
+                "handles": [],
+                "id": "memory",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "verify",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Check"
+              },
+              {
+                "handles": [],
+                "id": "ci",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "CI"
+              },
+              {
+                "handles": [],
+                "id": "terminal",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Terminal"
+              },
+              {
+                "handles": [],
+                "id": "desktop",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Try it"
+              },
+              {
+                "group": "Project",
+                "handles": [],
+                "id": "all-work",
+                "kind": "command",
+                "slot": "autopilot/palette",
+                "title": "All Work"
+              }
+            ],
+            "description": "Workstreams, their activity, changes and memory.",
+            "id": "autopilot.engineering",
+            "manifestVersion": 1.0,
+            "name": "Engineering",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "design.task.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Design"
+              },
+              {
+                "handles": [
+                  "design.task.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Design",
+                "view": "autopilot.design/view"
+              },
+              {
+                "handles": [],
+                "id": "conversation",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Conversation"
+              },
+              {
+                "handles": [],
+                "id": "history",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "History"
+              },
+              {
+                "handles": [],
+                "id": "options",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Options"
+              },
+              {
+                "handles": [],
+                "id": "brief",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Brief"
+              },
+              {
+                "handles": [],
+                "id": "current",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Current state"
+              },
+              {
+                "handles": [],
+                "id": "spec",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Spec"
+              }
+            ],
+            "description": "Design tasks, previews and reviews.",
+            "id": "autopilot.design",
+            "manifestVersion": 1.0,
+            "name": "Design",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "task.open",
+                  "notes.open",
+                  "pm.open",
+                  "board.open",
+                  "project.settings.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Planning"
+              },
+              {
+                "handles": [
+                  "task.open",
+                  "notes.open",
+                  "pm.open",
+                  "board.open",
+                  "project.settings.open"
+                ],
+                "id": "pm",
+                "kind": "node",
+                "title": "Planning",
+                "view": "autopilot.planning/view"
+              },
+              {
+                "handles": [],
+                "id": "breakout",
+                "kind": "node",
+                "title": "Breakout"
+              },
+              {
+                "handles": [],
+                "id": "conversation",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Conversation"
+              },
+              {
+                "handles": [],
+                "id": "breakouts",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Breakouts"
+              },
+              {
+                "handles": [],
+                "id": "board",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Board"
+              },
+              {
+                "handles": [],
+                "id": "notes",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Notes"
+              },
+              {
+                "handles": [],
+                "id": "memory",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "mcps",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "MCPs"
+              },
+              {
+                "handles": [],
+                "id": "terminal",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Terminal"
+              }
+            ],
+            "description": "The PM, the board, notes and memory.",
+            "id": "autopilot.planning",
+            "manifestVersion": 1.0,
+            "name": "Planning",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "project.open",
+                  "project.close",
+                  "project.import",
+                  "supervisor.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Projects"
+              },
+              {
+                "handles": [
+                  "supervisor.open"
+                ],
+                "id": "supervisor",
+                "kind": "node",
+                "title": "Head of Product"
+              },
+              {
+                "handles": [],
+                "id": "overview",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Overview"
+              },
+              {
+                "handles": [],
+                "id": "environments",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Environments"
+              },
+              {
+                "handles": [],
+                "id": "design",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Design"
+              },
+              {
+                "handles": [],
+                "id": "routing",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Model routing"
+              },
+              {
+                "handles": [],
+                "id": "repositories",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Repositories"
+              },
+              {
+                "handles": [],
+                "id": "vault",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Vault"
+              },
+              {
+                "handles": [],
+                "id": "harnesses",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Harnesses"
+              },
+              {
+                "handles": [],
+                "id": "integrations",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Integrations"
+              },
+              {
+                "handles": [],
+                "id": "agents",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Agents & tools"
+              },
+              {
+                "handles": [],
+                "id": "rules",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Rules"
+              },
+              {
+                "handles": [],
+                "id": "skills",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Skills"
+              },
+              {
+                "handles": [],
+                "id": "settings",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Project settings"
+              },
+              {
+                "group": "View",
+                "handles": [],
+                "id": "portfolio",
+                "kind": "command",
+                "slot": "autopilot/palette",
+                "title": "Projects overview"
+              }
+            ],
+            "description": "The Head of Product, the project portfolio and each project's setup.",
+            "id": "autopilot.projects",
+            "manifestVersion": 1.0,
+            "name": "Projects",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "view",
+                "kind": "view",
+                "title": "Settings"
+              },
+              {
+                "handles": [],
+                "id": "accounts",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Accounts"
+              },
+              {
+                "handles": [],
+                "id": "computers",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Computers"
+              },
+              {
+                "handles": [],
+                "id": "harness-defaults",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Harness defaults"
+              },
+              {
+                "handles": [],
+                "id": "security",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Security"
+              },
+              {
+                "handles": [],
+                "id": "external-access",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "External access"
+              },
+              {
+                "handles": [],
+                "id": "activity",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Activity"
+              },
+              {
+                "handles": [],
+                "id": "voice",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Voice"
+              }
+            ],
+            "description": "Accounts, computers, harness defaults and security.",
+            "id": "autopilot.settings",
+            "manifestVersion": 1.0,
+            "name": "Settings",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "layout",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Layout"
+              },
+              {
+                "handles": [],
+                "id": "plugins",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Plugins"
+              }
+            ],
+            "description": "The Layout and Plugins settings: how the app is put together.",
+            "id": "autopilot.workspace",
+            "manifestVersion": 1.0,
+            "name": "Workspace",
+            "permissions": [],
+            "requires": [
+              "autopilot.settings"
+            ],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "canvas.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Canvas"
+              },
+              {
+                "handles": [
+                  "canvas.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Canvas",
+                "view": "autopilot.canvas/view"
+              }
+            ],
+            "description": "A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features.",
+            "id": "autopilot.canvas",
+            "manifestVersion": 1.0,
+            "name": "Design canvas",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "ci.main",
+                "emits": [
+                  "ci.status_changed"
+                ],
+                "handles": [],
+                "id": "main",
+                "kind": "node",
+                "options": [
+                  {
+                    "choices": [
+                      {
+                        "title": "A merge that broke it",
+                        "value": "merge"
+                      },
+                      {
+                        "title": "Any red default branch",
+                        "value": "any"
+                      }
+                    ],
+                    "default": "merge",
+                    "help": "A red default branch is sent to Engineering only when a merged pull request made it red; anything else is reported to you.",
+                    "id": "attribution",
+                    "kind": "choice",
+                    "title": "Start a fix for"
+                  }
+                ],
+                "subscribes": [],
+                "title": "Main branch CI"
+              }
+            ],
+            "description": "CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own.",
+            "id": "autopilot.ci-responder",
+            "manifestVersion": 1.0,
+            "name": "CI",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.2.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "activity": "intent-only",
+                "capability": "discovery",
+                "emits": [
+                  "ticket.ready",
+                  "work.state_changed"
+                ],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "agent",
+                "kind": "node",
+                "output": {
+                  "file": "discovery.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [
+                  "role.discovery"
+                ],
+                "subscribes": [
+                  "ticket.ready",
+                  "design.approved"
+                ],
+                "title": "Discovery",
+                "view": "autopilot.planning/view",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
+            "id": "autopilot.discovery",
+            "manifestVersion": 1.0,
+            "name": "Discovery",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "connection",
+                "kind": "panel",
+                "slot": "autopilot.projects/integrations",
+                "title": "GitHub Issues"
+              }
+            ],
+            "description": "GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues.",
+            "id": "autopilot.github",
+            "manifestVersion": 1.0,
+            "name": "GitHub",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "entry": "server.ts"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "provides": {
+            "trackers": [
+              {
+                "id": "github",
+                "label": "GitHub Issues"
+              }
+            ]
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "GitLab as a forge for merge requests.",
+            "id": "autopilot.gitlab",
+            "manifestVersion": 1.0,
+            "name": "GitLab",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Antigravity as a harness.",
+            "id": "autopilot.harness-antigravity",
+            "manifestVersion": 1.0,
+            "name": "Antigravity",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Claude Code as a harness.",
+            "id": "autopilot.harness-claude",
+            "manifestVersion": 1.0,
+            "name": "Claude Code",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Codex as a harness.",
+            "id": "autopilot.harness-codex",
+            "manifestVersion": 1.0,
+            "name": "Codex",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Lists other coding agents found on a computer (Gemini CLI, Cursor Agent, Crush, Amp, Aider, Goose, Qwen Code, Droid). Autopilot recognises them but does not run them. The accounts found for the harnesses it does run are not part of this plugin.",
+            "id": "autopilot.harness-detect",
+            "manifestVersion": 1.0,
+            "name": "Other coding agents",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs the DeepSeek harness.",
+            "id": "autopilot.harness-dsh",
+            "manifestVersion": 1.0,
+            "name": "DeepSeek Harness",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Grok Build as a harness.",
+            "id": "autopilot.harness-grok",
+            "manifestVersion": 1.0,
+            "name": "Grok",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs OpenCode as a harness.",
+            "id": "autopilot.harness-opencode",
+            "manifestVersion": 1.0,
+            "name": "OpenCode",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": false,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "connection",
+                "kind": "panel",
+                "slot": "autopilot.projects/integrations",
+                "title": "Linear"
+              }
+            ],
+            "description": "Keeps a project's board in step with a Linear team.",
+            "id": "autopilot.linear",
+            "manifestVersion": 1.0,
+            "name": "Linear",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "off"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "review",
+                "emits": [
+                  "work.state_changed",
+                  "ticket.ready"
+                ],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "agent",
+                "kind": "node",
+                "leaseSession": true,
+                "output": {
+                  "file": "verdict.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [
+                  "role.review"
+                ],
+                "subscribes": [
+                  "pr.opened",
+                  "pr.updated",
+                  "ci.status_changed"
+                ],
+                "title": "Review",
+                "workspace": "git-worktree"
+              }
+            ],
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+            "id": "autopilot.review",
+            "manifestVersion": 1.0,
+            "name": "Review",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "activity": "intent-only",
+                "capability": "debt.post_merge",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "post-merge",
+                "kind": "node",
+                "output": {
+                  "file": "debt.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "pr.merged"
+                ],
+                "title": "Technical debt after merge",
+                "workspace": "scratch"
+              },
+              {
+                "activity": "intent-only",
+                "capability": "debt.scan",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "scanner",
+                "kind": "node",
+                "output": {
+                  "file": "debt.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "debt.scan_requested"
+                ],
+                "title": "Technical debt scan",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+            "id": "autopilot.tech-debt",
+            "manifestVersion": 1.0,
+            "name": "Technical debt",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        }
+      ],
+      "resolved": {
+        "defaultView": "engineering",
+        "intents": {
+          "board.open": "planning",
+          "design.task.open": "design",
+          "notes.open": "planning",
+          "pm.open": "planning",
+          "project.close": "projects",
+          "project.import": "projects",
+          "project.open": "projects",
+          "project.settings.open": "planning",
+          "supervisor.open": "projects",
+          "task.open": "planning",
+          "workstream.open": "engineering"
+        },
+        "slots": {
+          "autopilot.design/tabs": [
+            "autopilot.design/conversation",
+            "autopilot.design/history",
+            "autopilot.design/options",
+            "autopilot.design/brief",
+            "autopilot.design/current",
+            "autopilot.design/spec"
+          ],
+          "autopilot.engineering/detail": [
+            "autopilot.engineering/activity",
+            "autopilot.engineering/task",
+            "autopilot.engineering/stages",
+            "autopilot.engineering/changes",
+            "autopilot.engineering/memory",
+            "autopilot.engineering/ci",
+            "autopilot.engineering/terminal",
+            "autopilot.engineering/desktop"
+          ],
+          "autopilot.planning/tabs": [
+            "autopilot.planning/conversation",
+            "autopilot.planning/breakouts",
+            "autopilot.planning/board",
+            "autopilot.planning/notes",
+            "autopilot.planning/memory",
+            "autopilot.planning/mcps",
+            "autopilot.planning/terminal",
+            "autopilot.projects/settings"
+          ],
+          "autopilot.projects/detail": [
+            "autopilot.projects/overview",
+            "autopilot.projects/environments",
+            "autopilot.projects/design",
+            "autopilot.projects/routing",
+            "autopilot.projects/repositories",
+            "autopilot.projects/vault",
+            "autopilot.projects/harnesses",
+            "autopilot.projects/integrations",
+            "autopilot.projects/agents",
+            "autopilot.projects/rules",
+            "autopilot.projects/skills"
+          ],
+          "autopilot.settings/sections": [
+            "autopilot.settings/accounts",
+            "autopilot.settings/computers",
+            "autopilot.settings/harness-defaults",
+            "autopilot.settings/security",
+            "autopilot.settings/external-access",
+            "autopilot.settings/activity",
+            "autopilot.settings/voice",
+            "autopilot.workspace/layout",
+            "autopilot.workspace/plugins"
+          ],
+          "autopilot/palette": [
+            "autopilot.engineering/all-work",
+            "autopilot.projects/portfolio"
+          ]
+        },
+        "version": 1.0,
+        "views": [
+          {
+            "contribution": "autopilot.engineering/view",
+            "id": "engineering",
+            "placement": "main",
+            "shortcut": "cmd-1"
+          },
+          {
+            "contribution": "autopilot.design/view",
+            "id": "design",
+            "placement": "main"
+          },
+          {
+            "contribution": "autopilot.planning/view",
+            "id": "planning",
+            "placement": "main",
+            "shortcut": "cmd-2"
+          },
+          {
+            "contribution": "autopilot.projects/view",
+            "id": "projects",
+            "placement": "main",
+            "shortcut": "cmd-3"
+          },
+          {
+            "contribution": "autopilot.settings/view",
+            "id": "settings",
+            "placement": "preferences"
+          }
+        ]
+      },
+      "revision": 1.0
+    }
+  },
+  {
+    "step": "GET /api/workspace",
+    "request": null,
+    "status": 200,
+    "response": {
+      "layout": {
+        "defaultView": "engineering",
+        "intents": {
+          "board.open": "planning",
+          "design.task.open": "design",
+          "notes.open": "planning",
+          "pm.open": "planning",
+          "project.close": "projects",
+          "project.import": "projects",
+          "project.open": "projects",
+          "project.settings.open": "planning",
+          "supervisor.open": "projects",
+          "task.open": "planning",
+          "workstream.open": "engineering"
+        },
+        "slots": {
+          "autopilot.design/tabs": [
+            "autopilot.design/conversation",
+            "autopilot.design/history",
+            "autopilot.design/options",
+            "autopilot.design/brief",
+            "autopilot.design/current",
+            "autopilot.design/spec"
+          ],
+          "autopilot.engineering/detail": [
+            "autopilot.engineering/activity",
+            "autopilot.engineering/task",
+            "autopilot.engineering/stages",
+            "autopilot.engineering/changes",
+            "autopilot.engineering/memory",
+            "autopilot.engineering/ci",
+            "autopilot.engineering/terminal",
+            "autopilot.engineering/desktop"
+          ],
+          "autopilot.planning/tabs": [
+            "autopilot.planning/conversation",
+            "autopilot.planning/breakouts",
+            "autopilot.planning/board",
+            "autopilot.planning/notes",
+            "autopilot.planning/memory",
+            "autopilot.planning/mcps",
+            "autopilot.planning/terminal",
+            "autopilot.projects/settings"
+          ],
+          "autopilot.projects/detail": [
+            "autopilot.projects/overview",
+            "autopilot.projects/environments",
+            "autopilot.projects/design",
+            "autopilot.projects/routing",
+            "autopilot.projects/repositories",
+            "autopilot.projects/vault",
+            "autopilot.projects/harnesses",
+            "autopilot.projects/integrations",
+            "autopilot.projects/agents",
+            "autopilot.projects/rules",
+            "autopilot.projects/skills"
+          ],
+          "autopilot.settings/sections": [
+            "autopilot.settings/accounts",
+            "autopilot.settings/computers",
+            "autopilot.settings/harness-defaults",
+            "autopilot.settings/security",
+            "autopilot.settings/external-access",
+            "autopilot.settings/activity",
+            "autopilot.settings/voice",
+            "autopilot.workspace/layout",
+            "autopilot.workspace/plugins"
+          ],
+          "autopilot/palette": [
+            "autopilot.engineering/all-work",
+            "autopilot.projects/portfolio"
+          ]
+        },
+        "version": 1.0,
+        "views": [
+          {
+            "contribution": "autopilot.engineering/view",
+            "id": "engineering",
+            "placement": "main",
+            "shortcut": "cmd-1"
+          },
+          {
+            "contribution": "autopilot.design/view",
+            "id": "design",
+            "placement": "main"
+          },
+          {
+            "contribution": "autopilot.planning/view",
+            "id": "planning",
+            "placement": "main",
+            "shortcut": "cmd-2"
+          },
+          {
+            "contribution": "autopilot.projects/view",
+            "id": "projects",
+            "placement": "main",
+            "shortcut": "cmd-3"
+          },
+          {
+            "contribution": "autopilot.settings/view",
+            "id": "settings",
+            "placement": "preferences"
+          }
+        ]
+      },
+      "plugins": [
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "workstream.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Engineering"
+              },
+              {
+                "handles": [
+                  "workstream.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Engineering",
+                "view": "autopilot.engineering/view"
+              },
+              {
+                "handles": [],
+                "id": "activity",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Activity"
+              },
+              {
+                "handles": [],
+                "id": "task",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Run"
+              },
+              {
+                "handles": [],
+                "id": "stages",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Stages"
+              },
+              {
+                "handles": [],
+                "id": "changes",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Changes"
+              },
+              {
+                "handles": [],
+                "id": "memory",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "verify",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Check"
+              },
+              {
+                "handles": [],
+                "id": "ci",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "CI"
+              },
+              {
+                "handles": [],
+                "id": "terminal",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Terminal"
+              },
+              {
+                "handles": [],
+                "id": "desktop",
+                "kind": "tab",
+                "slot": "autopilot.engineering/detail",
+                "title": "Try it"
+              },
+              {
+                "group": "Project",
+                "handles": [],
+                "id": "all-work",
+                "kind": "command",
+                "slot": "autopilot/palette",
+                "title": "All Work"
+              }
+            ],
+            "description": "Workstreams, their activity, changes and memory.",
+            "id": "autopilot.engineering",
+            "manifestVersion": 1.0,
+            "name": "Engineering",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "design.task.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Design"
+              },
+              {
+                "handles": [
+                  "design.task.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Design",
+                "view": "autopilot.design/view"
+              },
+              {
+                "handles": [],
+                "id": "conversation",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Conversation"
+              },
+              {
+                "handles": [],
+                "id": "history",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "History"
+              },
+              {
+                "handles": [],
+                "id": "options",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Options"
+              },
+              {
+                "handles": [],
+                "id": "brief",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Brief"
+              },
+              {
+                "handles": [],
+                "id": "current",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Current state"
+              },
+              {
+                "handles": [],
+                "id": "spec",
+                "kind": "tab",
+                "slot": "autopilot.design/tabs",
+                "title": "Spec"
+              }
+            ],
+            "description": "Design tasks, previews and reviews.",
+            "id": "autopilot.design",
+            "manifestVersion": 1.0,
+            "name": "Design",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "task.open",
+                  "notes.open",
+                  "pm.open",
+                  "board.open",
+                  "project.settings.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Planning"
+              },
+              {
+                "handles": [
+                  "task.open",
+                  "notes.open",
+                  "pm.open",
+                  "board.open",
+                  "project.settings.open"
+                ],
+                "id": "pm",
+                "kind": "node",
+                "title": "Planning",
+                "view": "autopilot.planning/view"
+              },
+              {
+                "handles": [],
+                "id": "breakout",
+                "kind": "node",
+                "title": "Breakout"
+              },
+              {
+                "handles": [],
+                "id": "conversation",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Conversation"
+              },
+              {
+                "handles": [],
+                "id": "breakouts",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Breakouts"
+              },
+              {
+                "handles": [],
+                "id": "board",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Board"
+              },
+              {
+                "handles": [],
+                "id": "notes",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Notes"
+              },
+              {
+                "handles": [],
+                "id": "memory",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Memory"
+              },
+              {
+                "handles": [],
+                "id": "mcps",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "MCPs"
+              },
+              {
+                "handles": [],
+                "id": "terminal",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Terminal"
+              }
+            ],
+            "description": "The PM, the board, notes and memory.",
+            "id": "autopilot.planning",
+            "manifestVersion": 1.0,
+            "name": "Planning",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "project.open",
+                  "project.close",
+                  "project.import",
+                  "supervisor.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Projects"
+              },
+              {
+                "handles": [
+                  "supervisor.open"
+                ],
+                "id": "supervisor",
+                "kind": "node",
+                "title": "Head of Product"
+              },
+              {
+                "handles": [],
+                "id": "overview",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Overview"
+              },
+              {
+                "handles": [],
+                "id": "environments",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Environments"
+              },
+              {
+                "handles": [],
+                "id": "design",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Design"
+              },
+              {
+                "handles": [],
+                "id": "routing",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Model routing"
+              },
+              {
+                "handles": [],
+                "id": "repositories",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Repositories"
+              },
+              {
+                "handles": [],
+                "id": "vault",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Vault"
+              },
+              {
+                "handles": [],
+                "id": "harnesses",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Harnesses"
+              },
+              {
+                "handles": [],
+                "id": "integrations",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Integrations"
+              },
+              {
+                "handles": [],
+                "id": "agents",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Agents & tools"
+              },
+              {
+                "handles": [],
+                "id": "rules",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Rules"
+              },
+              {
+                "handles": [],
+                "id": "skills",
+                "kind": "tab",
+                "slot": "autopilot.projects/detail",
+                "title": "Skills"
+              },
+              {
+                "handles": [],
+                "id": "settings",
+                "kind": "tab",
+                "slot": "autopilot.planning/tabs",
+                "title": "Project settings"
+              },
+              {
+                "group": "View",
+                "handles": [],
+                "id": "portfolio",
+                "kind": "command",
+                "slot": "autopilot/palette",
+                "title": "Projects overview"
+              }
+            ],
+            "description": "The Head of Product, the project portfolio and each project's setup.",
+            "id": "autopilot.projects",
+            "manifestVersion": 1.0,
+            "name": "Projects",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "view",
+                "kind": "view",
+                "title": "Settings"
+              },
+              {
+                "handles": [],
+                "id": "accounts",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Accounts"
+              },
+              {
+                "handles": [],
+                "id": "computers",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Computers"
+              },
+              {
+                "handles": [],
+                "id": "harness-defaults",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Harness defaults"
+              },
+              {
+                "handles": [],
+                "id": "security",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Security"
+              },
+              {
+                "handles": [],
+                "id": "external-access",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "External access"
+              },
+              {
+                "handles": [],
+                "id": "activity",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Activity"
+              },
+              {
+                "handles": [],
+                "id": "voice",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Voice"
+              }
+            ],
+            "description": "Accounts, computers, harness defaults and security.",
+            "id": "autopilot.settings",
+            "manifestVersion": 1.0,
+            "name": "Settings",
+            "permissions": [],
+            "requires": [],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "layout",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Layout"
+              },
+              {
+                "handles": [],
+                "id": "plugins",
+                "kind": "tab",
+                "slot": "autopilot.settings/sections",
+                "title": "Plugins"
+              }
+            ],
+            "description": "The Layout and Plugins settings: how the app is put together.",
+            "id": "autopilot.workspace",
+            "manifestVersion": 1.0,
+            "name": "Workspace",
+            "permissions": [],
+            "requires": [
+              "autopilot.settings"
+            ],
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [
+                  "canvas.open"
+                ],
+                "id": "view",
+                "kind": "view",
+                "title": "Canvas"
+              },
+              {
+                "handles": [
+                  "canvas.open"
+                ],
+                "id": "agent",
+                "kind": "node",
+                "title": "Canvas",
+                "view": "autopilot.canvas/view"
+              }
+            ],
+            "description": "A canvas the user and the design agent edit together: the app as it is, and proposed directions for new features.",
+            "id": "autopilot.canvas",
+            "manifestVersion": 1.0,
+            "name": "Design canvas",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "ci.main",
+                "emits": [
+                  "ci.status_changed"
+                ],
+                "handles": [],
+                "id": "main",
+                "kind": "node",
+                "options": [
+                  {
+                    "choices": [
+                      {
+                        "title": "A merge that broke it",
+                        "value": "merge"
+                      },
+                      {
+                        "title": "Any red default branch",
+                        "value": "any"
+                      }
+                    ],
+                    "default": "merge",
+                    "help": "A red default branch is sent to Engineering only when a merged pull request made it red; anything else is reported to you.",
+                    "id": "attribution",
+                    "kind": "choice",
+                    "title": "Start a fix for"
+                  }
+                ],
+                "subscribes": [],
+                "title": "Main branch CI"
+              }
+            ],
+            "description": "CI events for a project's workflow. Main branch CI is a trigger: linked to Engineering, a merge that breaks the default branch gets one fix run. It also reads ticket branches' CI so Engineering can send ci.failed, which a workflow loops back to the engineer. Nothing happens until the project's workflow links them. No node has a screen of its own.",
+            "id": "autopilot.ci-responder",
+            "manifestVersion": 1.0,
+            "name": "CI",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.2.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "activity": "intent-only",
+                "capability": "discovery",
+                "emits": [
+                  "ticket.ready",
+                  "work.state_changed"
+                ],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "agent",
+                "kind": "node",
+                "output": {
+                  "file": "discovery.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [
+                  "role.discovery"
+                ],
+                "subscribes": [
+                  "ticket.ready",
+                  "design.approved"
+                ],
+                "title": "Discovery",
+                "view": "autopilot.planning/view",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Judges a work package against every repository in the project before engineering starts. A project opts in by listing the node.",
+            "id": "autopilot.discovery",
+            "manifestVersion": 1.0,
+            "name": "Discovery",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "connection",
+                "kind": "panel",
+                "slot": "autopilot.projects/integrations",
+                "title": "GitHub Issues"
+              }
+            ],
+            "description": "GitHub Issues as a tracker, GitHub as a forge for pull requests, and bug reports filed as GitHub issues.",
+            "id": "autopilot.github",
+            "manifestVersion": 1.0,
+            "name": "GitHub",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "entry": "server.ts"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "provides": {
+            "trackers": [
+              {
+                "id": "github",
+                "label": "GitHub Issues"
+              }
+            ]
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "GitLab as a forge for merge requests.",
+            "id": "autopilot.gitlab",
+            "manifestVersion": 1.0,
+            "name": "GitLab",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Antigravity as a harness.",
+            "id": "autopilot.harness-antigravity",
+            "manifestVersion": 1.0,
+            "name": "Antigravity",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Claude Code as a harness.",
+            "id": "autopilot.harness-claude",
+            "manifestVersion": 1.0,
+            "name": "Claude Code",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Codex as a harness.",
+            "id": "autopilot.harness-codex",
+            "manifestVersion": 1.0,
+            "name": "Codex",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Lists other coding agents found on a computer (Gemini CLI, Cursor Agent, Crush, Amp, Aider, Goose, Qwen Code, Droid). Autopilot recognises them but does not run them. The accounts found for the harnesses it does run are not part of this plugin.",
+            "id": "autopilot.harness-detect",
+            "manifestVersion": 1.0,
+            "name": "Other coding agents",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs the DeepSeek harness.",
+            "id": "autopilot.harness-dsh",
+            "manifestVersion": 1.0,
+            "name": "DeepSeek Harness",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs Grok Build as a harness.",
+            "id": "autopilot.harness-grok",
+            "manifestVersion": 1.0,
+            "name": "Grok",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [],
+            "description": "Runs OpenCode as a harness.",
+            "id": "autopilot.harness-opencode",
+            "manifestVersion": 1.0,
+            "name": "OpenCode",
+            "permissions": [
+              "worker:execute"
+            ],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "handles": [],
+                "id": "connection",
+                "kind": "panel",
+                "slot": "autopilot.projects/integrations",
+                "title": "Linear"
+              }
+            ],
+            "description": "Keeps a project's board in step with a Linear team.",
+            "id": "autopilot.linear",
+            "manifestVersion": 1.0,
+            "name": "Linear",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "provides": {
+            "trackers": [
+              {
+                "id": "linear",
+                "label": "Linear"
+              }
+            ]
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "capability": "review",
+                "emits": [
+                  "work.state_changed",
+                  "ticket.ready"
+                ],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "agent",
+                "kind": "node",
+                "leaseSession": true,
+                "output": {
+                  "file": "verdict.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [
+                  "role.review"
+                ],
+                "subscribes": [
+                  "pr.opened",
+                  "pr.updated",
+                  "ci.status_changed"
+                ],
+                "title": "Review",
+                "workspace": "git-worktree"
+              }
+            ],
+            "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
+            "id": "autopilot.review",
+            "manifestVersion": 1.0,
+            "name": "Review",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        },
+        {
+          "builtin": true,
+          "enabled": true,
+          "manifest": {
+            "contributes": [
+              {
+                "activity": "intent-only",
+                "capability": "debt.post_merge",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "post-merge",
+                "kind": "node",
+                "output": {
+                  "file": "debt.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "pr.merged"
+                ],
+                "title": "Technical debt after merge",
+                "workspace": "scratch"
+              },
+              {
+                "activity": "intent-only",
+                "capability": "debt.scan",
+                "emits": [],
+                "handles": [],
+                "harnessChoice": true,
+                "id": "scanner",
+                "kind": "node",
+                "output": {
+                  "file": "debt.json",
+                  "kind": "json-file",
+                  "maxBytes": 65536.0
+                },
+                "prompt": [],
+                "subscribes": [
+                  "debt.scan_requested"
+                ],
+                "title": "Technical debt scan",
+                "workspace": "scratch"
+              }
+            ],
+            "description": "Finds, records and prioritises technical debt. After a merge a node reads the transcript and code changes for shortcuts and debt; a scanner node reads the codebase on its own. The Project Lead proposes solving or prioritising an item only after asking you. A project opts in by adding the nodes; a failed debt node never blocks a ticket or merge.",
+            "id": "autopilot.tech-debt",
+            "manifestVersion": 1.0,
+            "name": "Technical debt",
+            "permissions": [],
+            "requires": [],
+            "server": {
+              "api": 1.0,
+              "runtime": "native"
+            },
+            "source": {
+              "kind": "builtin"
+            },
+            "version": "1.0.0"
+          },
+          "server": {
+            "state": "running"
+          }
+        }
+      ],
+      "resolved": {
+        "defaultView": "engineering",
+        "intents": {
+          "board.open": "planning",
+          "design.task.open": "design",
+          "notes.open": "planning",
+          "pm.open": "planning",
+          "project.close": "projects",
+          "project.import": "projects",
+          "project.open": "projects",
+          "project.settings.open": "planning",
+          "supervisor.open": "projects",
+          "task.open": "planning",
+          "workstream.open": "engineering"
+        },
+        "slots": {
+          "autopilot.design/tabs": [
+            "autopilot.design/conversation",
+            "autopilot.design/history",
+            "autopilot.design/options",
+            "autopilot.design/brief",
+            "autopilot.design/current",
+            "autopilot.design/spec"
+          ],
+          "autopilot.engineering/detail": [
+            "autopilot.engineering/activity",
+            "autopilot.engineering/task",
+            "autopilot.engineering/stages",
+            "autopilot.engineering/changes",
+            "autopilot.engineering/memory",
+            "autopilot.engineering/ci",
+            "autopilot.engineering/terminal",
+            "autopilot.engineering/desktop"
+          ],
+          "autopilot.planning/tabs": [
+            "autopilot.planning/conversation",
+            "autopilot.planning/breakouts",
+            "autopilot.planning/board",
+            "autopilot.planning/notes",
+            "autopilot.planning/memory",
+            "autopilot.planning/mcps",
+            "autopilot.planning/terminal",
+            "autopilot.projects/settings"
+          ],
+          "autopilot.projects/detail": [
+            "autopilot.projects/overview",
+            "autopilot.projects/environments",
+            "autopilot.projects/design",
+            "autopilot.projects/routing",
+            "autopilot.projects/repositories",
+            "autopilot.projects/vault",
+            "autopilot.projects/harnesses",
+            "autopilot.projects/integrations",
+            "autopilot.projects/agents",
+            "autopilot.projects/rules",
+            "autopilot.projects/skills"
+          ],
+          "autopilot.settings/sections": [
+            "autopilot.settings/accounts",
+            "autopilot.settings/computers",
+            "autopilot.settings/harness-defaults",
+            "autopilot.settings/security",
+            "autopilot.settings/external-access",
+            "autopilot.settings/activity",
+            "autopilot.settings/voice",
+            "autopilot.workspace/layout",
+            "autopilot.workspace/plugins"
+          ],
+          "autopilot/palette": [
+            "autopilot.engineering/all-work",
+            "autopilot.projects/portfolio"
+          ]
+        },
+        "version": 1.0,
+        "views": [
+          {
+            "contribution": "autopilot.engineering/view",
+            "id": "engineering",
+            "placement": "main",
+            "shortcut": "cmd-1"
+          },
+          {
+            "contribution": "autopilot.design/view",
+            "id": "design",
+            "placement": "main"
+          },
+          {
+            "contribution": "autopilot.planning/view",
+            "id": "planning",
+            "placement": "main",
+            "shortcut": "cmd-2"
+          },
+          {
+            "contribution": "autopilot.projects/view",
+            "id": "projects",
+            "placement": "main",
+            "shortcut": "cmd-3"
+          },
+          {
+            "contribution": "autopilot.settings/view",
+            "id": "settings",
+            "placement": "preferences"
+          }
+        ]
+      },
+      "revision": 2.0
+    }
+  }
+]

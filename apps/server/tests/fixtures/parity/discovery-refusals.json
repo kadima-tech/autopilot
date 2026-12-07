@@ -1,0 +1,507 @@
+[
+  {
+    "step": "POST /api/agent/tools/discovery as nobody",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 401,
+    "response": {
+      "error": "Missing run token",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-unknown",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 401,
+    "response": {
+      "error": "This run token is invalid or expired",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-done",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "The run has already finished; it cannot record discovery",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-pinned",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "This tool was not granted to this run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-design",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery applies to engineering tickets only; this run is not on one.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-fresh",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery has not started on this ticket.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-loose",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery applies to engineering tickets only; this run is not on one.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Discovery is already recorded (Implementing). It is recorded once per run.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: recommendation Invalid option: expected one of \"proceed\"|\"split\"|\"options\"|\"blocked\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "recommendation": "merge"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: recommendation Invalid option: expected one of \"proceed\"|\"split\"|\"options\"|\"blocked\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": [
+      1.0
+    ],
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: input Invalid input: expected object, received array",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": "proceed",
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: input Invalid input: expected object, received string",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Say what you inspected before recommending anything.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "couldNotInspect": [
+        "Staging queue"
+      ],
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "You listed something you could not inspect, so there is no verified picture to recommend on. Record recommendation \"blocked\" and name the missing access.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed",
+      "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: summary Too big: expected string to have <=4000 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "  "
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: inspected.0 Too small: expected string to have >=1 characters",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "packages": [
+        {
+          "risk": "Prevents duplicate webhooks.",
+          "title": "Make delivery idempotent"
+        }
+      ],
+      "recommendation": "split"
+    },
+    "status": 400,
+    "response": {
+      "error": "A split recommendation needs at least two work packages, each with the risk it removes.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "packages": [
+        {
+          "title": "A"
+        }
+      ],
+      "recommendation": "split"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: packages.0.risk Invalid input: expected string, received undefined",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "couldNotInspect": [
+        "Staging queue"
+      ],
+      "recommendation": "blocked"
+    },
+    "status": 400,
+    "response": {
+      "error": "A blocked discovery must name the missing access (missingAccess).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "missingAccess": "Read access to the staging queue",
+      "recommendation": "blocked"
+    },
+    "status": 400,
+    "response": {
+      "error": "You have not asked for this access, so it is not missing yet. Ask for it first with `autopilot investigate request`; the user approves it and the command waits for their answer:\n- an app or a computer: --target \"<app>\" --computer <name> --scope \"<what and why>\" (also when the computer is offline now)\n- Autopilot's own runs, checkouts and tool errors: --kind control-plane --scope \"<why>\"\n- a database, API or deployment: --kind system --target \"<name>\" --grant <environment> --scope \"<why>\"\n- an environment no grant covers yet (a cloud project, a database, an API): autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n- one of the user's logins: --kind login --login <gcloud|aws|…> --scope \"<why>\"\nRecord blocked once the user declined, or the access they approved still cannot reach what you need (for example the computer is still offline). If no request can give this access, say why in unrequestable.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "options": [
+        {
+          "changes": "Marks P3009 as applied.",
+          "manualSteps": [
+            "Run `prisma migrate resolve` against dev"
+          ],
+          "repositories": [
+            "iam-service"
+          ],
+          "size": "small",
+          "title": "No-op migration plus a runbook",
+          "violates": [
+            "\"no database operations by hand\""
+          ]
+        }
+      ],
+      "recommendation": "options"
+    },
+    "status": 400,
+    "response": {
+      "error": "Options need at least two materially different approaches. With one clear approach, record proceed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "options": [
+        {
+          "changes": "Marks P3009 as applied.",
+          "manualSteps": [
+            "Run `prisma migrate resolve` against dev"
+          ],
+          "repositories": [
+            "iam-service"
+          ],
+          "size": "small",
+          "title": "No-op migration plus a runbook",
+          "violates": [
+            "No downtime"
+          ]
+        },
+        {
+          "changes": "Adds a resolve mode.",
+          "repositories": [
+            "iam-service",
+            "migration-runner"
+          ],
+          "risk": "Touches the shared runner.",
+          "size": "medium",
+          "title": "Resolve mode in the migration runner"
+        }
+      ],
+      "recommendation": "options"
+    },
+    "status": 400,
+    "response": {
+      "error": "Option 1 says it breaks \"No downtime\", which is not one of the user's constraints. Quote the constraint exactly as the brief states it: \"No database operations by hand\".",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "options": [
+        {
+          "changes": "a",
+          "size": "huge",
+          "title": "A"
+        },
+        {
+          "changes": "Adds a resolve mode.",
+          "repositories": [
+            "iam-service",
+            "migration-runner"
+          ],
+          "risk": "Touches the shared runner.",
+          "size": "medium",
+          "title": "Resolve mode in the migration runner"
+        }
+      ],
+      "recommendation": "options"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: options.0.size Invalid option: expected one of \"small\"|\"medium\"|\"large\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed",
+      "reproduction": {
+        "command": "x",
+        "how": "guess",
+        "observed": "y"
+      }
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid discovery record: reproduction.how Invalid option: expected one of \"investigate\"|\"tool\"|\"test\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "recommendation": "proceed"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is a bug: reproduce the failure before recommending anything. Add reproduction {how, target?, command, observed} with the output that shows it (an investigate run, a tool call, or a test that fails before the change). If you cannot reproduce it, record recommendation \"blocked\" and name in missingAccess the access you need to.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/discovery as tok-disc-live",
+    "request": {
+      "inspected": [
+        "Webhook dispatcher",
+        "Retry tests"
+      ],
+      "packages": [
+        {
+          "risk": "Prevents duplicate webhooks.",
+          "title": "Make delivery idempotent"
+        },
+        {
+          "risk": "Gives operators a rollback path.",
+          "title": "Route delivery through the queue"
+        }
+      ],
+      "recommendation": "split"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is a bug: reproduce the failure before recommending anything. Add reproduction {how, target?, command, observed} with the output that shows it (an investigate run, a tool call, or a test that fails before the change). If you cannot reproduce it, record recommendation \"blocked\" and name in missingAccess the access you need to.",
+      "ok": false
+    }
+  },
+  {
+    "step": "nothing recorded",
+    "request": null,
+    "status": 200,
+    "response": {
+      "approvals": [],
+      "discovery": [
+        {
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "constraints": [
+              "No database operations by hand"
+            ],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "missingAccess": null,
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "discovering",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "<generated>",
+            "workstreamId": "ws_disc"
+          },
+          "id": "ptask_disc"
+        }
+      ],
+      "events": [],
+      "workstreams": [
+        {
+          "id": "ws_design",
+          "status": "queued"
+        },
+        {
+          "id": "ws_disc",
+          "status": "queued"
+        },
+        {
+          "id": "ws_fresh",
+          "status": "queued"
+        },
+        {
+          "id": "ws_loose",
+          "status": "queued"
+        }
+      ]
+    }
+  }
+]

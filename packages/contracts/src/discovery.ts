@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { Id } from "./attachments";
 import { BUG_REPORT_LABEL, BUG_REPORT_MARKER } from "./bug-report";
+import { PROPOSE_ACCESS_COMMAND } from "./investigate";
 
 /**
  * This module is imported as `@autopilot/contracts/discovery`, not through the
  * package index: the types reach clients through `ProjectTaskCard`, and the
  * one command (`projectTask.decideDiscovery`) is declared with the others.
+ * The index re-exports `DiscoveryRecordSchema` so the conformance fixture covers it.
  *
  * Discovery: the judgement before an engineering run.
  *
@@ -643,4 +645,233 @@ export function discoveryOptionsProblem(options: readonly DiscoveryOptionInput[]
 export function normalizedViolations(option: DiscoveryOptionInput, constraints: readonly string[]): string[] {
   const byKey = new Map(constraints.map((c) => [c.toLowerCase(), c]));
   return option.violates.map((c) => byKey.get(c.trim().replace(/^"|"$/g, "").toLowerCase()) ?? c);
+}
+
+/* ------------------------------------------------------------------ */
+/* Recording: what `autopilot discovery record` may put on the ticket   */
+/* ------------------------------------------------------------------ */
+
+export const DISCOVERY_RECORD_COMMAND = "autopilot discovery record";
+/** Keeps an agent waiting on its access request; the record command names the request's id. */
+export const DISCOVERY_WAIT_COMMAND = "autopilot discovery wait";
+
+/** A record in a state, with nothing found yet. */
+export function freshDiscovery(status: DiscoveryStatus, workstreamId: string | null, bug: boolean, updatedAt: string): ProjectTaskDiscovery {
+  return {
+    status,
+    inspected: [],
+    couldNotInspect: [],
+    risks: [],
+    summary: "",
+    recommendation: null,
+    missingAccess: null,
+    asked: [],
+    unrequestable: null,
+    packages: [],
+    bug,
+    reproduction: null,
+    decision: null,
+    options: [],
+    constraints: [],
+    choice: null,
+    workstreamId,
+    updatedAt,
+    failed: false,
+    label: DISCOVERY_STATE_LABELS[status],
+    open: DISCOVERY_OPEN_STATUSES.includes(status),
+  };
+}
+
+/**
+ * Why a run may not record discovery on its ticket, or null when it may: the
+ * ticket must be an engineering ticket whose discovery has started and is not
+ * recorded yet.
+ */
+export function discoveryRecordBlock(applies: boolean, current: Pick<ProjectTaskDiscovery, "status" | "label"> | null): string | null {
+  if (!applies) return "Discovery applies to engineering tickets only; this run is not on one.";
+  if (current?.status === "discovering") return null;
+  return current ? `Discovery is already recorded (${current.label}). It is recorded once per run.` : "Discovery has not started on this ticket.";
+}
+
+/** The rule behind "never judge an unverified picture"; null when the record is acceptable. */
+export function discoveryRecordProblem(input: DiscoveryRecordInput, constraints: readonly string[] = []): string | null {
+  if (input.recommendation === "blocked") {
+    if (!input.missingAccess) return "A blocked discovery must name the missing access (missingAccess).";
+    return null;
+  }
+  if (input.inspected.length === 0) return "Say what you inspected before recommending anything.";
+  if (input.couldNotInspect.length > 0) {
+    return "You listed something you could not inspect, so there is no verified picture to recommend on. Record recommendation \"blocked\" and name the missing access.";
+  }
+  if (input.recommendation === "split" && input.packages.length < 2) {
+    return "A split recommendation needs at least two work packages, each with the risk it removes.";
+  }
+  if (input.recommendation === "options") return discoveryOptionsProblem(input.options, constraints);
+  return null;
+}
+
+/**
+ * Why a block is refused because the agent never asked for the access, or
+ * null. An agent that can request access asks before it says it has none.
+ */
+export function unaskedBlockProblem(input: Pick<DiscoveryRecordInput, "recommendation" | "unrequestable">, asked: readonly string[]): string | null {
+  if (input.recommendation !== "blocked" || asked.length > 0 || input.unrequestable) return null;
+  return [
+    "You have not asked for this access, so it is not missing yet. Ask for it first with `autopilot investigate request`; the user approves it and the command waits for their answer:",
+    '- an app or a computer: --target "<app>" --computer <name> --scope "<what and why>" (also when the computer is offline now)',
+    "- Autopilot's own runs, checkouts and tool errors: --kind control-plane --scope \"<why>\"",
+    '- a database, API or deployment: --kind system --target "<name>" --grant <environment> --scope "<why>"',
+    `- an environment no grant covers yet (a cloud project, a database, an API): ${PROPOSE_ACCESS_COMMAND}`,
+    "- one of the user's logins: --kind login --login <gcloud|aws|…> --scope \"<why>\"",
+    "Record blocked once the user declined, or the access they approved still cannot reach what you need (for example the computer is still offline). If no request can give this access, say why in unrequestable.",
+  ].join("\n");
+}
+
+/** What the ticket's discovery holds when a record is checked against it. */
+export interface DiscoveryRecordContext {
+  /** The constraints the run's brief carries. */
+  constraints: readonly string[];
+  /** The access the agent asked for while discovering. */
+  asked: readonly string[];
+  bug: boolean;
+  /** The run may request access, so a block must follow a request. */
+  canAsk: boolean;
+}
+
+export type DiscoveryRecordCheck = { ok: true; input: DiscoveryRecordInput } | { ok: false; error: string };
+
+/**
+ * The agent's record, parsed and checked: refuses anything that would put an
+ * unverified picture on the ticket (a proceed or split with something left
+ * uninspected, a block that does not name the access or was never asked for,
+ * a split of fewer than two packages, options that are no real choice, a bug
+ * with no reproduction).
+ */
+export function checkDiscoveryRecord(raw: unknown, context: DiscoveryRecordContext): DiscoveryRecordCheck {
+  const parsed = DiscoveryRecordSchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return { ok: false, error: `Invalid discovery record: ${issue?.path.join(".") || "input"} ${issue?.message ?? ""}`.trim() };
+  }
+  const input = parsed.data;
+  const problem =
+    discoveryRecordProblem(input, context.constraints) ??
+    reproductionProblem(input, context.bug) ??
+    (context.canAsk ? unaskedBlockProblem(input, context.asked) : null);
+  return problem ? { ok: false, error: problem } : { ok: true, input };
+}
+
+const RECORD_STATUS: Record<DiscoveryRecordInput["recommendation"], DiscoveryStatus> = {
+  proceed: "proceed",
+  split: "split_proposed",
+  options: "options_proposed",
+  blocked: "blocked",
+};
+
+/** What a checked record puts on the ticket. */
+export function recordedDiscovery(
+  input: DiscoveryRecordInput,
+  context: Pick<DiscoveryRecordContext, "constraints" | "asked" | "bug">,
+  workstreamId: string,
+  updatedAt: string,
+): ProjectTaskDiscovery {
+  const blocked = input.recommendation === "blocked";
+  return {
+    ...freshDiscovery(RECORD_STATUS[input.recommendation], workstreamId, context.bug, updatedAt),
+    inspected: input.inspected,
+    couldNotInspect: input.couldNotInspect,
+    risks: input.risks,
+    summary: input.summary,
+    // A block records no recommendation: it was not judged on a verified picture.
+    recommendation: input.recommendation === "blocked" ? null : input.recommendation,
+    missingAccess: blocked ? input.missingAccess ?? null : null,
+    asked: [...context.asked],
+    unrequestable: blocked ? input.unrequestable ?? null : null,
+    packages: input.recommendation === "split" ? input.packages : [],
+    options:
+      input.recommendation === "options"
+        ? input.options.map((option) => ({ ...option, violates: normalizedViolations(option, context.constraints) }))
+        : [],
+    constraints: [...context.constraints],
+    reproduction: input.reproduction ? recordedReproduction(input.reproduction) : null,
+  };
+}
+
+/** What the agent is told to do once its record is on the ticket. */
+export function discoveryRecordNext(status: DiscoveryStatus): string {
+  if (status === "proceed") return "Recorded. Continue into implementation.";
+  if (status === "split_proposed") return "Recorded. The user decides whether to split. Stop now and do not implement anything.";
+  if (status === "options_proposed") return "Recorded. The user is asked to choose an approach.";
+  return "Recorded. The user is asked for this access.";
+}
+
+/** The approval card a recorded discovery opens. */
+export interface DiscoveryRequest {
+  action: typeof DISCOVERY_ACCESS_ACTION | typeof DISCOVERY_CHOICE_ACTION;
+  title: string;
+  detail: string;
+  scope: Record<string, unknown>;
+}
+
+/**
+ * The access request a block opens: the approval card the user answers. It
+ * names its own actions, so the app shows "give access", "answer" and
+ * "decline" rather than a generic approve/deny.
+ */
+export function discoveryAccessRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): DiscoveryRequest {
+  const missing = discovery.missingAccess ?? "Access it could not name";
+  // The card shows the first lines: what it needs, then that the run waits.
+  const lines = [`The agent needs: ${missing}`, "The run waits for you: give the access and continue, or answer with what it should know or do instead."];
+  if (discovery.couldNotInspect.length) lines.push(`It could not inspect: ${discovery.couldNotInspect.join("; ")}`);
+  return {
+    action: DISCOVERY_ACCESS_ACTION,
+    title: "The agent needs access to continue",
+    detail: lines.join("\n"),
+    scope: {
+      projectTaskId,
+      missingAccess: missing,
+      approveLabel: "I've given the access, continue",
+      answerLabel: "Answer",
+      declineLabel: "Decline",
+    },
+  };
+}
+
+/**
+ * The choice an options record opens: the approval card the workstream shows
+ * with every option inline. Its scope carries the options and the user's
+ * constraints, so the card renders them without reading the ticket.
+ */
+export function discoveryChoiceRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): DiscoveryRequest {
+  const lines = [
+    discovery.summary || "Discovery found materially different ways to solve this ticket.",
+    "The run waits for you: choose an approach, or write your own.",
+  ];
+  return {
+    action: DISCOVERY_CHOICE_ACTION,
+    title: "Choose how to solve this ticket",
+    detail: lines.join("\n"),
+    scope: {
+      projectTaskId,
+      // Each option in the words the card shows, so the app renders and never rewords them.
+      options: discovery.options.map(discoveryOptionCard),
+      constraints: discovery.constraints,
+      answerLabel: "Write your own",
+      approveLabel: "Choose",
+      declineLabel: null,
+    },
+  };
+}
+
+/** The approval a recorded discovery opens, or null when it asks the user nothing. */
+export function discoveryRequest(projectTaskId: string, discovery: ProjectTaskDiscovery): DiscoveryRequest | null {
+  if (discovery.status === "blocked") return discoveryAccessRequest(projectTaskId, discovery);
+  if (discovery.status === "options_proposed") return discoveryChoiceRequest(projectTaskId, discovery);
+  return null;
+}
+
+/** What the agent is told while its access request or choice of approach waits on the user. */
+export function discoveryWaiting(action: DiscoveryRequest["action"], approvalId: string): string {
+  const what = action === DISCOVERY_CHOICE_ACTION ? "Nobody has chosen an approach yet." : "Nobody has answered the access request yet.";
+  return `${what} Keep the run open: run \`${DISCOVERY_WAIT_COMMAND} ${approvalId}\` to keep waiting.`;
 }
