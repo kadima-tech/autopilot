@@ -136,7 +136,10 @@ export interface RepositoryChoice {
 export type RepositoryCatalogState = "no_connection" | "needs_reauthorization" | "refused";
 
 /** The forge has no such branch (or repository) to compare: nothing was pushed there under that name. */
-export class ForgeRefNotFoundError extends Error {}
+/** A ref the forge does not have; the name crosses to the server, which says the branch is not pushed yet. */
+export class ForgeRefNotFoundError extends Error {
+  override name = "ForgeRefNotFoundError";
+}
 
 export class RepositoryCatalogError extends Error {
   constructor(

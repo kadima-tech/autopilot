@@ -11,7 +11,8 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 use crate::domain::hosted_commands::Reach;
-use crate::plugin_host::{storage, ToolCaller};
+use crate::plugin_host::process::CallError;
+use crate::plugin_host::{storage, Forge, ToolCaller};
 
 /// One workflow event a native plugin handles on one container.
 pub struct NativeBinding {
@@ -95,6 +96,27 @@ pub trait NativePlugin: Sync {
     fn agents(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+
+    /// The forges it provides while it is in effect.
+    fn forges(&self) -> Vec<&'static dyn NativeForge> {
+        Vec::new()
+    }
+}
+
+/// A forge a native plugin provides (`RepoProvider`).
+pub trait NativeForge: Sync {
+    /// What the server knows of it without calling it.
+    fn descriptor(&self) -> Forge;
+
+    /// `method` (a dotted path: `ci.runs`) with the arguments the TypeScript
+    /// method takes. A method it does not have fails as `It has no <method>`,
+    /// as a plugin host forge's does.
+    fn call<'a>(&'a self, reach: &'a Reach<'a>, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<Value, CallError>>;
+}
+
+/// The failure of a method a forge does not have (`It has no <method>`).
+pub fn no_such_method(method: &str) -> CallError {
+    CallError::new(format!("It has no {method}"))
 }
 
 /// A line in the server log on behalf of a plugin.
@@ -145,11 +167,16 @@ impl NativeStorage<'_> {
     }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin];
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {
     NATIVE.iter().copied().find(|plugin| plugin.id() == id)
+}
+
+/// The native forge with this id, whichever plugin provides it.
+pub fn native_forge(id: &str) -> Option<&'static dyn NativeForge> {
+    NATIVE.iter().flat_map(|plugin| plugin.forges()).find(|forge| forge.descriptor().id == id)
 }
 
 /// Whether the plugin with this manifest id is installed and enabled (`pluginEnabled`).
