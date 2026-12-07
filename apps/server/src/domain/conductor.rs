@@ -67,21 +67,7 @@ fn remote_parts(remote_url: Option<&str>) -> Option<(String, String)> {
 
 /// `decodeURIComponent`, keeping the text as it is where that would throw.
 fn decode_uri_component(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = text.get(index + 1..index + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok());
-            let Some(byte) = hex else { return text.to_string() };
-            out.push(byte);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+    crate::auth::decode_uri_component(text).unwrap_or_else(|| text.to_string())
 }
 
 /// The remote's owner or group (`github.com/kadima-tech/…` → `kadima-tech`).

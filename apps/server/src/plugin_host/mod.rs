@@ -239,6 +239,8 @@ struct InEffect {
     agents: Vec<(String, String)>,
     /// Installed plugins' trackers by registry key: (plugin id, tracker id).
     isolated_trackers: HashMap<String, (String, String)>,
+    /// Every tracker in effect, by provider, in registration order.
+    trackers: Vec<String>,
     /// The workflow handlers in effect: (plugin id, built in, binding), in reload order.
     workflow: Vec<(String, bool, WorkflowBinding)>,
     /// The node turn handlers in effect: (container, plugin id, built in); the first registered wins.
@@ -606,6 +608,9 @@ impl PluginHost {
                 agents,
                 tools,
                 forges: native.map(|plugin| plugin.forges().iter().map(|forge| forge.descriptor()).collect()).unwrap_or_default(),
+                trackers: native
+                    .map(|plugin| plugin.trackers().iter().map(|tracker| (tracker.provider().to_string(), tracker.label().to_string())).collect())
+                    .unwrap_or_default(),
                 ..Provided::default()
             });
         }
@@ -759,6 +764,7 @@ impl PluginHost {
             checks_availability: checks_availability.clone(),
             agents: agents.clone(),
             isolated_trackers: isolated_trackers.clone(),
+            trackers: tracker_registry.iter().map(|(provider, _)| provider.clone()).collect(),
             workflow,
             turns,
         };
@@ -766,7 +772,12 @@ impl PluginHost {
             .trusted
             .request(
                 "activate",
-                json!({ "plugins": builtins_in_effect, "isolatedTrackers": isolated_list, "harnesses": harnesses }),
+                json!({
+                    "plugins": builtins_in_effect,
+                    "isolatedTrackers": isolated_list,
+                    "harnesses": harnesses,
+                    "nativeTrackers": crate::plugins::native::native_tracker_providers(),
+                }),
                 HOST_START_TIMEOUT,
             )
             .await;
@@ -813,6 +824,9 @@ impl PluginHost {
             if let Err(error) = self.trusted.request("integrations.publish", json!({}), CALL_TIMEOUT).await {
                 eprintln!("[server] could not publish the integrations' views: {error}");
             }
+        }
+        if let Err(error) = self.publish_native_views(&json!({})).await {
+            eprintln!("[server] could not publish the native trackers' views: {error:#}");
         }
         *self.detected.lock().unwrap_or_else(|p| p.into_inner()) = None;
         if let Some(hub) = self.hub.get() {
@@ -887,8 +901,36 @@ impl PluginHost {
     /// The tracker whose settings and claim apply to a ticket (`trackerForTask`): the one
     /// its card came from, else the one that governs cards from no tracker.
     pub async fn tracker_for_task(&self, external_source: Option<&str>) -> Result<Option<TaskTracker>, CallError> {
+        let describe = |tracker: &dyn crate::plugins::native::NativeTracker| TaskTracker {
+            provider: tracker.provider().to_string(),
+            label: tracker.label().to_string(),
+            ticket_noun: tracker.ticket_noun().to_string(),
+        };
+        if let Some(native) = external_source.and_then(|source| self.native_tracker_in_effect(source)) {
+            return Ok(Some(describe(native)));
+        }
         let answer = self.trusted_call("tracker.forTask", json!({ "externalSource": external_source })).await?;
-        Ok(serde_json::from_value(answer).ok())
+        let hosted: Option<TaskTracker> = serde_json::from_value(answer).ok();
+        if external_source.is_some() {
+            return Ok(hosted);
+        }
+        // A card from no tracker: the first tracker in registration order that governs such cards, native or not.
+        let order = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).trackers.clone();
+        for provider in order {
+            if let Some(native) = self.native_tracker_in_effect(&provider).filter(|tracker| tracker.governs_local_cards()) {
+                return Ok(Some(describe(native)));
+            }
+            if hosted.as_ref().is_some_and(|tracker| tracker.provider == provider) {
+                return Ok(hosted);
+            }
+        }
+        Ok(hosted)
+    }
+
+    /// The native tracker with this provider, while it is in effect.
+    fn native_tracker_in_effect(&self, provider: &str) -> Option<&'static dyn crate::plugins::native::NativeTracker> {
+        let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).trackers.iter().any(|known| known == provider);
+        crate::plugins::native::native_tracker(provider).filter(|_| in_effect)
     }
 
     /// The plugin tools in effect as a lease in `project_id` sees them
@@ -1075,15 +1117,29 @@ impl PluginHost {
             .collect())
     }
 
-    /// A tracker's method, on the built-in host (which proxies an installed plugin's tracker to its process).
+    /// A tracker's method: a native tracker's here, any other on the built-in
+    /// host (which proxies an installed plugin's tracker to its process). With
+    /// `notify` the answer is `{ result, notified }`.
     pub async fn tracker_call(&self, provider: &str, method: &str, args: Vec<Value>, with: TrackerCall) -> Result<Value, CallError> {
+        if let Some(native) = self.native_tracker_in_effect(provider) {
+            let answer = native.call(&self.reach(), method, args).await?;
+            return Ok(if with.notify { json!({ "result": answer.result, "notified": answer.notified }) } else { answer.result });
+        }
         self.trusted_call("tracker.call", json!({ "provider": provider, "method": method, "args": args, "db": with.db, "notify": with.notify }))
             .await
     }
 
-    /// `publishIntegrationViews` for the connections `only` names (`{ id }`, `{ provider }`), or for all with `{}`.
+    /// `publishIntegrationViews` for the connections `only` names (`{ id }`,
+    /// `{ provider }`), or for all with `{}`: the built-in host publishes its
+    /// trackers' connections, and this server the native trackers'.
     pub async fn publish_integrations(&self, only: Value) -> Result<(), CallError> {
-        self.trusted_call("integrations.publish", only).await.map(drop)
+        self.trusted_call("integrations.publish", only.clone()).await?;
+        self.publish_native_views(&only).await.map_err(|err| CallError::new(format!("{err:#}")))
+    }
+
+    async fn publish_native_views(&self, only: &Value) -> Result<()> {
+        let in_effect = self.in_effect.read().unwrap_or_else(|p| p.into_inner()).trackers.clone();
+        crate::domain::project_integrations::publish_native_views(&self.db, only, &in_effect).await
     }
 
     /// `providerForRemote`: the forge in effect that owns `remote_url`, as (id, label); `None` for the local mirror.

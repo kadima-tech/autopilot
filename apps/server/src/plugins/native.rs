@@ -101,6 +101,48 @@ pub trait NativePlugin: Sync {
     fn forges(&self) -> Vec<&'static dyn NativeForge> {
         Vec::new()
     }
+
+    /// The trackers it provides while it is in effect.
+    fn trackers(&self) -> Vec<&'static dyn NativeTracker> {
+        Vec::new()
+    }
+}
+
+/// What a native tracker's method answered, and whether it changed the board
+/// (the `notify` callback a plugin host tracker is passed).
+pub struct TrackerAnswer {
+    pub result: Value,
+    pub notified: bool,
+}
+
+impl TrackerAnswer {
+    pub fn quiet(result: Value) -> TrackerAnswer {
+        TrackerAnswer { result, notified: false }
+    }
+}
+
+/// A tracker a native plugin provides (`TrackerDriver`).
+pub trait NativeTracker: Sync {
+    /// The provider id its connections are stored under (`project_integrations.provider`).
+    fn provider(&self) -> &'static str;
+    fn label(&self) -> &'static str;
+    /// How its ticket is named in a refusal ("The Linear ticket").
+    fn ticket_noun(&self) -> &'static str;
+    /// Whether cards from no tracker follow it (`governsLocalCards`).
+    fn governs_local_cards(&self) -> bool {
+        false
+    }
+
+    /// A stored connection's view: its public config and whether it is
+    /// configured (`parseConfig`, `publicConfig`, `configured`); why not,
+    /// when the config does not parse.
+    fn view(&self, raw: &Value) -> Result<(Value, bool), String>;
+
+    /// `method` with the arguments the TypeScript driver takes, less the
+    /// database the plugin host would put first (`parseConfig`, `autoStart`,
+    /// `syncProject`, `syncAll`, `claim`, `ticket`, `ticketImages`, …). A
+    /// method it does not have fails as `It has no <method>`.
+    fn call<'a>(&'a self, reach: &'a Reach<'a>, method: &'a str, args: Vec<Value>) -> BoxFuture<'a, Result<TrackerAnswer, CallError>>;
 }
 
 /// A forge a native plugin provides (`RepoProvider`).
@@ -167,11 +209,21 @@ impl NativeStorage<'_> {
     }
 }
 
-static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin];
+static NATIVE: &[&dyn NativePlugin] = &[&super::ci_responder::CiResponderPlugin, &super::discovery::DiscoveryPlugin, &super::tech_debt::TechDebtPlugin, &super::review::ReviewPlugin, &super::canvas::CanvasPlugin, &super::gitlab::GitLabPlugin, &super::linear::LinearPlugin];
 
 /// The native plugin with this manifest id, when it handles anything.
 pub fn native_plugin(id: &str) -> Option<&'static dyn NativePlugin> {
     NATIVE.iter().copied().find(|plugin| plugin.id() == id)
+}
+
+/// The native tracker with this provider id, whichever plugin provides it.
+pub fn native_tracker(provider: &str) -> Option<&'static dyn NativeTracker> {
+    NATIVE.iter().flat_map(|plugin| plugin.trackers()).find(|tracker| tracker.provider() == provider)
+}
+
+/// Every native tracker's provider id, in or out of effect.
+pub fn native_tracker_providers() -> Vec<&'static str> {
+    NATIVE.iter().flat_map(|plugin| plugin.trackers()).map(|tracker| tracker.provider()).collect()
 }
 
 /// The native forge with this id, whichever plugin provides it.

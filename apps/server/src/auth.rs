@@ -116,7 +116,7 @@ pub fn session_value(api_token: &str) -> String {
 }
 
 /// `decodeURIComponent`, or `None` where JavaScript would throw.
-fn decode_uri_component(value: &str) -> Option<String> {
+pub fn decode_uri_component(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

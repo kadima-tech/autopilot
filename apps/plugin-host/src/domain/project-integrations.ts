@@ -72,6 +72,13 @@ const SECRET_FIELDS = new Set([
 /** Providers that store credentials rather than a tracker connection. */
 const INTERNAL_PROVIDERS = new Set(["jev", "config"]);
 
+/** Trackers the server runs natively: it publishes their connections' views, so this never does. */
+let nativeTrackers = new Set<string>();
+
+export function setNativeTrackers(providers: string[]): void {
+  nativeTrackers = new Set(providers);
+}
+
 export function parseJson(value: unknown): any {
   if (value == null) return {};
   if (typeof value === "string") {
@@ -264,7 +271,8 @@ export async function publishIntegrationViews(db: Db, only: { id?: string; provi
     [only.id ?? null, only.provider ?? null],
   );
   const now = Date.now();
-  for (const row of rows.filter((candidate) => !INTERNAL_PROVIDERS.has(String(candidate.provider)))) {
+  const published = (provider: string) => !INTERNAL_PROVIDERS.has(provider) && !nativeTrackers.has(provider);
+  for (const row of rows.filter((candidate) => published(String(candidate.provider)))) {
     const driver = trackerDriver(String(row.provider));
     const resolved = driver?.withSharedCredential ? await driver.withSharedCredential(db, row) : row;
     const view = mapProjectIntegrationView(resolved, driver, now);

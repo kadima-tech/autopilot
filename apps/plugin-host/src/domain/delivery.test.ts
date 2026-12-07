@@ -100,30 +100,6 @@ test("partial GitHub work never claims to close the issue", () => {
   assert.equal((change.body.match(/Part of #42/g) ?? []).length, 1);
 });
 
-test("a Linear PR uses the ticket key and the native Fixes phrase", () => {
-  const ticket = ticketForProjectTask(
-    {
-      external_source: "linear",
-      external_identifier: "ENG-123",
-      external_url: "https://linear.app/acme/issue/ENG-123",
-    },
-    "acme/web",
-  );
-  assert.ok(ticket);
-
-  const change = withDeliveryTicket(
-    { title: "Ship onboarding", body: "Implements onboarding.", draft: false },
-    ticket,
-    false,
-  );
-
-  assert.equal(change.title, "Ship onboarding (ENG-123)");
-  assert.match(change.body, /Ticket: \[ENG-123\]/);
-  assert.match(change.body, /^Fixes ENG-123$/m);
-  assert.equal(deliveryClosingPhrase(ticket, false), "Fixes ENG-123");
-  assert.equal(deliveryClosingPhrase(ticket, true), "Refs ENG-123");
-});
-
 test("a task with no issue has no delivery ticket", () => {
   assert.equal(ticketForProjectTask({ external_source: null }, "acme/web"), null);
   assert.equal(ticketForProjectTask({ external_source: "jira" }, "acme/web"), null);

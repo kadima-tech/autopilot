@@ -201,6 +201,16 @@ mod tests {
     }
 
     #[test]
+    fn a_linear_ticket_uses_its_key_and_the_fixes_phrase() {
+        let ticket = json!({ "reference": "ENG-123", "url": "https://linear.app/acme/issue/ENG-123", "closes": "Fixes ENG-123", "partOf": "Refs ENG-123" });
+        let change = ChangeDraft { title: "Ship onboarding".into(), body: "Implements onboarding.".into(), draft: false };
+        let applied = with_delivery_ticket(change.clone(), ticket.as_object().unwrap(), false);
+        assert_eq!(applied.title, "Ship onboarding (ENG-123)");
+        assert_eq!(applied.body, "Implements onboarding.\n\nTicket: [ENG-123](https://linear.app/acme/issue/ENG-123)\n\nFixes ENG-123");
+        assert!(with_delivery_ticket(change, ticket.as_object().unwrap(), true).body.ends_with("\nRefs ENG-123"));
+    }
+
+    #[test]
     fn a_ticket_replaces_a_stale_closing_line() {
         let ticket = json!({ "reference": "#4", "url": "https://x/4", "closes": "Closes #4", "partOf": "Part of #4" });
         let change = ChangeDraft { title: "Fix".into(), body: "Body\nFixes #9".into(), draft: false };

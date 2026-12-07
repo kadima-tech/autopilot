@@ -9,7 +9,7 @@
   },
   "permissions": [],
   "server": {
-    "entry": "server.ts",
+    "runtime": "native",
     "api": 1
   },
   "contributes": [
