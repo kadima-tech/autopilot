@@ -2038,7 +2038,7 @@
                       "ci.status_changed"
                     ],
                     "title": "Review",
-                    "workspace": "scratch"
+                    "workspace": "git-worktree"
                   }
                 ],
                 "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
@@ -3582,7 +3582,7 @@
                       "ci.status_changed"
                     ],
                     "title": "Review",
-                    "workspace": "scratch"
+                    "workspace": "git-worktree"
                   }
                 ],
                 "description": "Classifies a pull request by risk and routes low and medium risk to the review agent. It has no screen of its own. A project opts in by adding the node.",
