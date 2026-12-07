@@ -96,11 +96,14 @@ pub(crate) struct Stream {
     pub last_text: String,
     pub last_error: String,
     pub tools: ToolCalls,
+    message: String,
+    message_open: bool,
+    thought: String,
 }
 
 impl Stream {
     pub(crate) fn new(tools: ToolCalls) -> Self {
-        Self { last_text: String::new(), last_error: String::new(), tools }
+        Self { last_text: String::new(), last_error: String::new(), tools, message: String::new(), message_open: false, thought: String::new() }
     }
 }
 
@@ -197,6 +200,7 @@ async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         HarnessRun { binary, args, cwd: ctx.worktree.clone(), env, idle: None, max: None, on_line: &mut on_line, on_stderr: None },
     )
     .await?;
+    finish_stream(ctx, &mut stream);
     if result.code != 0 {
         return Err(harness_exit(&result, "grok", &stream.last_error));
     }
@@ -212,30 +216,117 @@ const SHAPE: LooseShape = LooseShape {
 
 pub(crate) fn handle_line(ctx: &AdapterContext, stream: &mut Stream, line: &str) {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
-        // streaming-json should always parse; otherwise treat it as text.
         if !line.trim().is_empty() {
-            stream.last_text = line.trim().to_owned();
-            ctx.emit("agent.message", json!({ "text": stream.last_text }));
+            close_answer(ctx, stream);
+            stream.message = line.trim().to_owned();
+            emit_message(ctx, stream, false);
         }
         return;
     };
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
     if event.get("toolCallId").is_some() {
+        if kind != "tool_call_update" {
+            close_answer(ctx, stream);
+        }
         acp_tool_event(ctx, stream, &event);
         return;
     }
+    if matches!(kind, "usage" | "end") {
+        close_answer(ctx, stream);
+        return;
+    }
+    if matches!(kind, "thought" | "thinking" | "reasoning") {
+        if let Some(chunk) = stream_piece(&event) {
+            if !chunk.is_empty() {
+                stream.thought = accumulate(&stream.thought, &chunk);
+            }
+            return;
+        }
+    }
+    if kind == "text" {
+        if let Some(chunk) = stream_piece(&event) {
+            if !chunk.is_empty() {
+                close_thought(ctx, stream);
+                stream.message = accumulate(&stream.message, &chunk);
+                emit_message(ctx, stream, true);
+            }
+            return;
+        }
+    }
     match read_loose(&event, &SHAPE) {
         Loose::Error(message) => {
+            close_answer(ctx, stream);
             stream.last_error = message;
             ctx.emit("agent.message", json!({ "text": format!("Error: {}", stream.last_error) }));
         }
-        Loose::Thinking(text) => ctx.emit("agent.thinking", json!({ "text": text })),
+        Loose::Thinking(text) => stream.thought = accumulate(&stream.thought, &text),
         Loose::Text(text) => {
-            stream.last_text = text.clone();
-            ctx.emit("agent.message", json!({ "text": text }));
+            close_thought(ctx, stream);
+            stream.message = accumulate(&stream.message, &text);
+            emit_message(ctx, stream, true);
         }
-        Loose::Tool => stream.tools.observe(ctx, &event),
+        Loose::Tool => {
+            close_answer(ctx, stream);
+            stream.tools.observe(ctx, &event);
+        }
         Loose::Other => {}
     }
+}
+
+fn accumulate(current: &str, chunk: &str) -> String {
+    if chunk.len() > current.len() && chunk.starts_with(current) {
+        return chunk.to_owned();
+    }
+    let mut combined = String::with_capacity(current.len() + chunk.len());
+    combined.push_str(current);
+    combined.push_str(chunk);
+    combined
+}
+
+fn stream_piece(event: &Value) -> Option<String> {
+    for key in ["data", "text", "content"] {
+        if let Some(text) = event.get(key).and_then(Value::as_str) {
+            return Some(text.to_owned());
+        }
+    }
+    event.pointer("/delta/text").or_else(|| event.pointer("/message/text")).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn emit_message(ctx: &AdapterContext, stream: &mut Stream, partial: bool) {
+    if stream.message.is_empty() {
+        stream.message_open = false;
+        return;
+    }
+    stream.last_text = stream.message.clone();
+    ctx.emit("agent.message", json!({ "text": stream.message, "partial": partial }));
+    stream.message_open = partial;
+    if !partial {
+        stream.message.clear();
+    }
+}
+
+fn close_message(ctx: &AdapterContext, stream: &mut Stream) {
+    if stream.message_open || !stream.message.is_empty() {
+        emit_message(ctx, stream, false);
+    }
+}
+
+fn close_thought(ctx: &AdapterContext, stream: &mut Stream) {
+    if stream.thought.trim().is_empty() {
+        stream.thought.clear();
+        return;
+    }
+    ctx.emit("agent.thinking", json!({ "text": stream.thought }));
+    stream.thought.clear();
+}
+
+fn close_answer(ctx: &AdapterContext, stream: &mut Stream) {
+    close_thought(ctx, stream);
+    close_message(ctx, stream);
+}
+
+pub(crate) fn finish_stream(ctx: &AdapterContext, stream: &mut Stream) {
+    close_answer(ctx, stream);
 }
 
 /// The text of ACP content blocks (`{"type":"content","content":{"type":"text","text":…}}`).
@@ -386,5 +477,77 @@ mod tests {
         assert_eq!(ids, ["grok-4.6", "grok-4.5"]);
         assert_eq!(models[0].default, Some(true));
         assert_eq!(models[1].default, None);
+    }
+
+    fn play(lines: &[Value]) -> (String, Vec<(String, serde_json::Map<String, Value>)>) {
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let mut stream = Stream::new(ToolCalls::new());
+        for line in lines {
+            handle_line(&ctx, &mut stream, &line.to_string());
+        }
+        let events = sink.events.lock().unwrap().clone();
+        (stream.last_text, events)
+    }
+
+    fn text_chunks(chunks: &[&str]) -> Vec<Value> {
+        chunks.iter().map(|chunk| json!({ "type": "text", "data": chunk })).collect()
+    }
+
+    fn closed_texts(events: &[(String, serde_json::Map<String, Value>)]) -> Vec<&str> {
+        events
+            .iter()
+            .filter(|(kind, payload)| kind == "agent.message" && payload.get("partial") == Some(&Value::Bool(false)))
+            .filter_map(|(_, payload)| payload.get("text").and_then(Value::as_str))
+            .collect()
+    }
+
+    #[test]
+    fn fragmented_text_deltas_combine_into_one_message() {
+        let expected = "Here's a `std::io` path";
+        for chunks in [vec!["Here", "'s ", "a ", "`", "std", "::", "io", "`", " path"], vec!["Here's a `", "std::io` path"]] {
+            let mut lines = text_chunks(&chunks);
+            lines.push(json!({ "type": "usage", "messageId": "m1", "stopReason": "end_turn" }));
+            let (last_text, events) = play(&lines);
+            let messages: Vec<&str> = events.iter().filter(|(kind, _)| kind == "agent.message").filter_map(|(_, payload)| payload.get("text").and_then(Value::as_str)).collect();
+            assert!(messages.iter().all(|text| expected.starts_with(text)), "{messages:?}");
+            assert_eq!(closed_texts(&events), [expected]);
+            assert_eq!(last_text, expected);
+        }
+
+        let (last_text, events) = play(&[json!({ "type": "text", "data": "A" }), json!({ "type": "text", "data": " " }), json!({ "type": "text", "data": "B" }), json!({ "type": "usage", "messageId": "m-space", "stopReason": "end_turn" })]);
+        assert_eq!(last_text, "A B");
+        assert_eq!(closed_texts(&events), ["A B"]);
+
+        let (last_text, events) = play(&[json!({ "type": "text", "data": "Hel" }), json!({ "type": "text", "data": "Hello" }), json!({ "type": "usage", "messageId": "m-snap", "stopReason": "end_turn" })]);
+        assert_eq!(last_text, "Hello");
+        assert_eq!(closed_texts(&events), ["Hello"]);
+
+        let (last_text, events) = play(&[json!({ "type": "text", "data": "Ha" }), json!({ "type": "text", "data": "Ha" }), json!({ "type": "usage", "messageId": "m-delta", "stopReason": "end_turn" })]);
+        assert_eq!(last_text, "HaHa");
+        assert_eq!(closed_texts(&events), ["HaHa"]);
+
+        let (last_text, events) = play(&[
+            json!({ "type": "thought", "data": "look " }),
+            json!({ "type": "thought", "data": "around" }),
+            json!({ "type": "text", "data": "Before" }),
+            json!({ "type": "tool_call", "toolCallId": "c1", "toolName": "read_file", "rawInput": { "path": "a.rs" } }),
+            json!({ "type": "text", "data": "After " }),
+            json!({ "type": "text", "data": "the call" }),
+            json!({ "type": "end", "stopReason": "end_turn" }),
+        ]);
+        assert_eq!(closed_texts(&events), ["Before", "After the call"]);
+        assert_eq!(last_text, "After the call");
+        let thoughts: Vec<&str> = events.iter().filter(|(kind, _)| kind == "agent.thinking").filter_map(|(_, payload)| payload.get("text").and_then(Value::as_str)).collect();
+        assert_eq!(thoughts, ["look around"]);
+
+        let sink = Arc::new(autopilot_worker_kit::testing::Recorded::default());
+        let ctx = autopilot_worker_kit::testing::context_with(std::path::Path::new("/repo"), sink.clone());
+        let mut stream = Stream::new(ToolCalls::new());
+        handle_line(&ctx, &mut stream, &json!({ "type": "text", "data": "Done" }).to_string());
+        finish_stream(&ctx, &mut stream);
+        let events = sink.events.lock().unwrap().clone();
+        assert_eq!(closed_texts(&events), ["Done"]);
+        assert_eq!(stream.last_text, "Done");
     }
 }
