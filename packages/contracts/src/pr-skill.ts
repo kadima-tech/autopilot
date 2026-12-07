@@ -63,13 +63,20 @@ Codex, OpenCode, Grok, Antigravity and DSH all receive it in their prompt.
 
 ## The one rule
 
-The platform owns git. You own the change, the evidence and the pull request
-text.
+Your branch is yours; the base branch and the hand-off are the platform's. You
+own the change, the evidence and the pull request text.
 
-Do not run git commit, git push, git rebase, git reset or any other history
-rewrite. Do not open or merge a pull request with gh, glab or the provider API.
-Do not force-push. The platform commits the worktree, pushes the branch, opens
-the pull request and reports its URL when the run finishes.
+Use standard git on your workstream branch: commit, fetch, merge the latest
+base into it (a real merge commit), rebase, reset, resolve conflicts, move its
+head. The platform keeps only what must go through it, each for a reason:
+
+- Pushing: the platform pushes your branch when the run finishes, leased on
+  the head it fetched, and records what it pushed. Do not git push.
+- The base branch and other branches: every change to main (or the base
+  branch) goes through the pull request, and other branches belong to other
+  workstreams. Do not commit to, move or push them, and stay on your branch.
+- The pull request: do not open or merge it with gh, glab or the provider API.
+  The platform opens it and reports its URL when the run finishes.
 
 ## 1. Start from the latest base
 
@@ -80,7 +87,7 @@ Treat that checkout as the only starting point:
 - Never start from a stale local main, the primary checkout, or another agent's
   worktree.
 - Do not switch branches. Your branch is the review unit.
-- If you need to inspect the base, fetch it read-only: git fetch origin <base>.
+- To see or bring in the latest base, fetch it: git fetch origin <base>.
   If origin/<base> is missing, say so instead of guessing.
 
 One workstream produces one branch and one pull request. Do not open a second
@@ -97,9 +104,8 @@ Git refuses two checkouts of one branch. If you delegate to subagents:
       printf '\\n.autopilot/\\n' >> "$(git rev-parse --path-format=absolute --git-path info/exclude)"
   It is scratch and is never committed. The platform also excludes it from the
   commit defensively.
-- A sub-worktree is scratch: bring the result back as a diff and apply it to
-  your worktree. Do not merge or cherry-pick it into your run branch, because
-  the platform makes the only commit there.
+- A sub-worktree is scratch: bring its result into your branch by merging,
+  cherry-picking or applying it as a diff, whichever reads best.
 - Remove every sub-worktree and scratch branch before you finish, and leave no
   subagent work behind.
 - Never let two agents share one worktree or one branch. If work cannot be
@@ -109,8 +115,9 @@ Independent tasks get their own workstream and worktree, not a sub-worktree.
 
 ## 3. Keep the diff reviewable
 
-- Work only inside the current worktree. Do not edit .git, remotes or other
-  agents' files.
+- Work only inside the current worktree. Do not edit .git by hand, remotes or
+  other agents' files. Do not use git stash: the stash is shared by every
+  worktree of the repository; make a temporary commit instead.
 - Change only what the task needs. Do not revert or reformat unrelated code.
 - Never add secrets, tokens, credentials, build output or editor state.
 - Keep generated files out of the diff unless the repository tracks them.
@@ -129,9 +136,9 @@ Independent tasks get their own workstream and worktree, not a sub-worktree.
       git merge-tree --write-tree HEAD origin/<base>
   Exit 1 means the pull request would conflict; any other non-zero exit means
   the check could not run, so report that instead of guessing. Resolve a real
-  overlap in your working tree, rerun the affected checks and repeat. Do not
-  rewrite history. If the conflict cannot be resolved without touching commits
-  you do not own, stop and report the exact files.
+  overlap by merging the base into your branch (git merge origin/<base>),
+  rerun the affected checks and repeat. If the conflict cannot be resolved
+  without touching commits you do not own, stop and report the exact files.
 
 ## 5. Write the pull request
 
@@ -189,10 +196,10 @@ check to make a pull request look green.
 
 ## 7. When something is blocked
 
-- Conflicts: fetch the base, resolve the overlap in your worktree, rerun the
-  affected checks and re-check with merge-tree.
-- Base moved: repeat the same check; do not rebase a branch someone may have
-  reviewed.
+- Conflicts: fetch the base, merge it into your branch, resolve the overlap,
+  rerun the affected checks and re-check with merge-tree.
+- Base moved: repeat the same check. Prefer merging the base to rebasing once
+  someone may have reviewed the branch, so their review still applies.
 - Red check: fix it, or report the exact failing command and output. Do not call
   it flaky without evidence.
 - No remote or no credentials: stop and report the blocker. Do not invent a

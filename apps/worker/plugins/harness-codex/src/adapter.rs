@@ -13,7 +13,7 @@ use autopilot_contracts::credential_broker::BROKER_REFRESH_BUDGET_MS;
 use autopilot_worker_kit::binaries::harness_binary;
 use autopilot_worker_kit::broker::mint_access_token;
 use autopilot_worker_kit::env::{merged, process_env};
-use autopilot_worker_kit::git::finalize_run;
+use autopilot_worker_kit::git::{finalize_run, writable_git_dirs};
 use autopilot_worker_kit::homes::{isolated_home, link_into, remove_path, Link};
 use autopilot_worker_kit::json::str_of;
 use autopilot_worker_kit::openshell::openshell_enabled;
@@ -46,9 +46,17 @@ pub fn sandbox_config(sandbox: &str, writable_roots: &[String]) -> Vec<String> {
     config
 }
 
-/// The directories a run may write besides its worktree.
-pub fn writable_roots_for(env: &autopilot_worker_kit::Env) -> Vec<String> {
-    env.get(TOOLCHAIN_HOME_ENV).cloned().into_iter().collect()
+/// The directories a run may write besides its worktree: the toolchain home
+/// and the git directories (`writable_git_dirs`) a linked worktree keeps its
+/// index, objects and refs in, so standard git works on the run's branch.
+pub fn writable_roots_for(env: &autopilot_worker_kit::Env, git_dirs: &[PathBuf]) -> Vec<String> {
+    let mut roots: Vec<String> = env.get(TOOLCHAIN_HOME_ENV).cloned().into_iter().collect();
+    for dir in git_dirs.iter().map(|dir| dir.display().to_string()) {
+        if !roots.contains(&dir) {
+            roots.push(dir);
+        }
+    }
+    roots
 }
 
 pub struct CodexArgs<'a> {
@@ -139,7 +147,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         None => Default::default(),
     };
     let tool_env = agent_tool_env(ctx).await?;
-    let writable_roots = writable_roots_for(&tool_env);
+    let writable_roots = writable_roots_for(&tool_env, &writable_git_dirs(&ctx.worktree).await);
     // The project's servers granted to this agent, leased afresh for every
     // turn, so a grant reaches the next turn of the same session.
     let mcp_config = ctx.mcp.as_ref().map(|mcp| mcp.codex_args()).unwrap_or_default();
@@ -448,6 +456,14 @@ mod tests {
         assert!(crate::app_server::app_server_args("workspace-write", &roots, &[]).contains(&config));
         assert!(!codex_args(&CodexArgs { writable_roots: &roots, ..base(None, "danger-full-access") }).contains(&config));
         assert!(!codex_args(&base(None, "workspace-write")).iter().any(|arg| arg.contains("writable_roots")));
+    }
+
+    #[test]
+    fn the_git_directories_are_writable_roots_so_git_works_on_the_run_s_branch() {
+        let env: autopilot_worker_kit::Env = [(TOOLCHAIN_HOME_ENV.to_owned(), "/toolchains".to_owned())].into_iter().collect();
+        let git_dirs = [PathBuf::from("/repo.git/worktrees/home"), PathBuf::from("/repo.git/objects"), PathBuf::from("/repo.git/refs"), PathBuf::from("/repo.git/objects")];
+        assert_eq!(writable_roots_for(&env, &git_dirs), ["/toolchains", "/repo.git/worktrees/home", "/repo.git/objects", "/repo.git/refs"]);
+        assert!(writable_roots_for(&Default::default(), &[]).is_empty(), "a scratch directory has no git directories");
     }
 }
 

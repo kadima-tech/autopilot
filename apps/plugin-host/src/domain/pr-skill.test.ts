@@ -38,7 +38,9 @@ test("the prompt pins the run to its own worktree and the latest base", () => {
 
 test("the contract names the non-negotiables", () => {
   for (const phrase of [
-    "The platform owns git",
+    "Your branch is yours",
+    "Do not git push",
+    "every change to main",
     "git merge-tree",
     "merge conflicts",
     "autopilot pr open",

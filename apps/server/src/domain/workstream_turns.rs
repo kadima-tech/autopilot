@@ -23,7 +23,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::domain::ids::new_id;
 use crate::domain::lease_fence::{note_resumed, Lease};
 use crate::domain::project_mcps::{mcp_reports_from, record_project_mcp_report};
-use crate::domain::repo_manager::{delete_ref, home_path, merge_fast_forward, mirror_path, rev_parse};
+use crate::domain::repo_manager::{adopt_run_head, delete_ref, home_path, mirror_path, rev_parse};
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
 use crate::stream::publish_hint;
@@ -146,7 +146,7 @@ pub async fn integrate_pushed(data_dir: &Path, lease: &Lease, git: &Value, head_
                 short(reported)
             ));
         }
-        match merge_fast_forward(&home_path(data_dir, &lease.workstream_id), reported).await {
+        match adopt_run_head(&home_path(data_dir, &lease.workstream_id), reported).await {
             Ok(_) => None,
             Err(err) => Some(format!("Could not integrate the pushed commit into {branch}: {err}")),
         }
