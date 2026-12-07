@@ -140,6 +140,13 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     };
     let tool_env = agent_tool_env(ctx).await?;
     let writable_roots = writable_roots_for(&tool_env);
+    // The project's servers granted to this agent, leased afresh for every
+    // turn, so a grant reaches the next turn of the same session.
+    let mcp_config = ctx.mcp.as_ref().map(|mcp| mcp.codex_args()).unwrap_or_default();
+    if let Some(mcp) = ctx.mcp.as_ref() {
+        ctx.progress(mcp.summary());
+    }
+    let extra = [mcp_config.clone(), extra_args(ctx)].concat();
     let args = codex_args(&CodexArgs {
         resume_session_id: ctx.resume_session_id.as_deref(),
         worktree: &worktree,
@@ -147,7 +154,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         writable_roots: &writable_roots,
         model: model.as_deref(),
         images: &images,
-        extra: &extra_args(ctx),
+        extra: &extra,
         prompt: &prompt,
     });
     // A settings-only profile supplies an empty directory; the login still comes from the machine.
@@ -170,6 +177,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
     }
 
     let mut env = merged(merged(merged(process_env(), profile_env), tool_env), if using_broker { Default::default() } else { credential_env(ctx, "codex") });
+    env.extend(ctx.mcp.as_ref().map(|mcp| mcp.codex_env()).unwrap_or_default());
     env.insert("CODEX_HOME".into(), codex_home.display().to_string());
     env.insert("XDG_CACHE_HOME".into(), cache_home(&home));
     env.insert("NO_COLOR".into(), "1".into());
@@ -177,7 +185,7 @@ pub async fn run(ctx: &AdapterContext) -> anyhow::Result<AdapterResult> {
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] {
             env.remove(key);
         }
-        return run_subscription(ctx, binary, env, &sandbox, writable_roots, model, prompt, images, &codex_home).await;
+        return run_subscription(ctx, binary, env, &sandbox, writable_roots, mcp_config, model, prompt, images, &codex_home).await;
     }
 
     ctx.step(format!("Starting Codex (sandbox: {sandbox})"), 1, 3);
@@ -218,6 +226,7 @@ async fn run_subscription(
     env: autopilot_worker_kit::Env,
     sandbox: &str,
     writable_roots: Vec<String>,
+    config: Vec<String>,
     model: Option<String>,
     prompt: String,
     images: Vec<String>,
@@ -249,6 +258,7 @@ async fn run_subscription(
         model,
         sandbox: sandbox.to_owned(),
         writable_roots,
+        config,
         prompt,
         images,
         resume_session_id: ctx.resume_session_id.clone(),
@@ -420,13 +430,13 @@ mod tests {
 
     #[test]
     fn only_the_workspace_sandbox_gets_network_access() {
-        for args in [codex_args(&base(None, "workspace-write")), codex_args(&base(Some("t"), "workspace-write")), crate::app_server::app_server_args("workspace-write", &[])] {
+        for args in [codex_args(&base(None, "workspace-write")), codex_args(&base(Some("t"), "workspace-write")), crate::app_server::app_server_args("workspace-write", &[], &[])] {
             let index = args.iter().position(|arg| arg == NETWORK).unwrap();
             assert_eq!(args[index - 1], "-c");
         }
         for sandbox in ["read-only", "danger-full-access"] {
             assert!(!codex_args(&base(None, sandbox)).contains(&NETWORK.to_owned()));
-            assert_eq!(crate::app_server::app_server_args(sandbox, &[]), ["app-server", "--listen", "stdio://"]);
+            assert_eq!(crate::app_server::app_server_args(sandbox, &[], &[]), ["app-server", "--listen", "stdio://"]);
         }
     }
 
@@ -435,7 +445,7 @@ mod tests {
         let roots = vec!["/repo/.git/autopilot/toolchains".to_owned()];
         let config = format!("sandbox_workspace_write.writable_roots={}", serde_json::to_string(&roots).unwrap());
         assert!(codex_args(&CodexArgs { writable_roots: &roots, ..base(None, "workspace-write") }).contains(&config));
-        assert!(crate::app_server::app_server_args("workspace-write", &roots).contains(&config));
+        assert!(crate::app_server::app_server_args("workspace-write", &roots, &[]).contains(&config));
         assert!(!codex_args(&CodexArgs { writable_roots: &roots, ..base(None, "danger-full-access") }).contains(&config));
         assert!(!codex_args(&base(None, "workspace-write")).iter().any(|arg| arg.contains("writable_roots")));
     }

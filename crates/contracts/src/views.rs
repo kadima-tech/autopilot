@@ -20,6 +20,7 @@ use crate::harness_settings::{HarnessSettingKey, HarnessSettingSource, HarnessSe
 use crate::project_vault::RepositoryLocalSource;
 use crate::runtime_identity::RuntimeApprovalState;
 use crate::visual_evidence::VisualEvidence;
+use crate::workspace::{PluginProvides, PluginServerStatus};
 use crate::view;
 
 #[crate::contract]
@@ -253,6 +254,15 @@ pub enum ImportSource {
     Conductor,
 }
 
+/// What a workstream is for: `work` ends in a change request; an
+/// `investigation` only reads and reports its findings to the PM that started it.
+#[crate::contract(derive(Default))]
+pub enum WorkstreamKind {
+    #[default]
+    Work,
+    Investigation,
+}
+
 #[view]
 pub struct WorkstreamView {
     pub id: String,
@@ -264,6 +274,8 @@ pub struct WorkstreamView {
     pub status: WorkstreamStatus,
     pub branch: String,
     pub base_branch: String,
+    #[contract(default)]
+    pub kind: WorkstreamKind,
     pub repo_id: Option<String>,
     #[contract(optional)]
     pub repo_name: Option<Option<String>>,
@@ -771,6 +783,19 @@ pub struct PluginsInEffect {
     pub trackers: Vec<TrackerInEffect>,
     #[contract(default)]
     pub forges: Vec<ForgeInEffect>,
+    /// Each installed plugin's server status and what it provides, by plugin id.
+    #[contract(default)]
+    pub plugins: IndexMap<String, PluginInEffect>,
+}
+
+/// How one plugin's server half is doing after the last reload, and what it registered.
+#[view]
+#[derive(Default)]
+pub struct PluginInEffect {
+    #[contract(optional)]
+    pub server: Option<PluginServerStatus>,
+    #[contract(optional)]
+    pub provides: Option<PluginProvides>,
 }
 
 fn tracker_usable(integration: &ProjectIntegrationView) -> bool {

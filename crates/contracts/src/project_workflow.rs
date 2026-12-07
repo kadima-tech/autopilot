@@ -244,10 +244,38 @@ pub fn project_workflow(configuration: &Value) -> ProjectWorkflowView {
     }
 }
 
+/// `keepProjectWorkflow`: a configuration saved through `project.update`
+/// keeps the stored workflow, which only its own route changes.
+pub fn keep_project_workflow(previous: &Value, next: Map<String, Value>) -> Map<String, Value> {
+    let previous = match previous {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let mut out = next;
+    match previous.get(PROJECT_WORKFLOW_KEY) {
+        Some(stored) => {
+            out.insert(PROJECT_WORKFLOW_KEY.into(), stored.clone());
+        }
+        None => {
+            out.shift_remove(PROJECT_WORKFLOW_KEY);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::schema::PathSegment;
+
+    #[test]
+    fn a_saved_configuration_keeps_the_stored_workflow() {
+        let next = |value: Value| value.as_object().cloned().unwrap();
+        let kept = keep_project_workflow(&serde_json::json!({ "workflow": { "version": 2 } }), next(serde_json::json!({ "a": 1, "workflow": { "version": 9 } })));
+        assert_eq!(Value::Object(kept), serde_json::json!({ "a": 1, "workflow": { "version": 2 } }));
+        let dropped = keep_project_workflow(&Value::String("{}".into()), next(serde_json::json!({ "workflow": 1, "b": 2 })));
+        assert_eq!(Value::Object(dropped), serde_json::json!({ "b": 2 }));
+    }
     use serde_json::json;
 
     fn node(id: &str, order: i64, lead: bool) -> Value {

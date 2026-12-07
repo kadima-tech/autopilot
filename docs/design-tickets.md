@@ -70,7 +70,7 @@ is visibly incomplete.
    transcript shows it once at the time it was sent. Stage artifacts and gate
    decisions still project from the immutable review record.
 4. The worker writes `design-artifact.json` from a stage-specific JSON template
-   in the objective (`design-artifact-contract.ts`; a test keeps it valid
+   in the objective (`apps/server/src/domain/design_artifact_contract.rs`; a test keeps it valid
    against the schema). Unambiguous shape slips — annotations keyed by section,
    a single-string `tradeoffs`, an `impact` missing a list, an echoed
    `grounding`/`currentState` — are repaired before validation; missing

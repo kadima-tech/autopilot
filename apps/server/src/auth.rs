@@ -2,8 +2,7 @@
 //!
 //! With no `AUTOPILOT_API_TOKEN` the control plane is open and must bind to
 //! loopback. With one, every `/api` route outside the public list needs the
-//! token as a bearer or the session cookie derived from it. Routes forwarded
-//! to the TypeScript API are checked there, with the same configuration.
+//! token as a bearer or the session cookie derived from it.
 
 use std::time::Duration;
 
@@ -12,7 +11,7 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use autopilot_contracts::profiles::DEFAULT_PROFILE_ID;
+use autopilot_contracts::profiles::{DEFAULT_PROFILE_ID, PROFILE_HEADER};
 use axum::Router;
 use base64::Engine;
 use hmac::{Hmac, Mac};
@@ -88,10 +87,26 @@ pub fn assert_safe_bind(host: &str, config: &AuthConfig) -> anyhow::Result<()> {
     )
 }
 
+/// A fresh 256-bit secret, URL-safe, for a link between this server and a process it starts.
+pub fn random_secret() -> String {
+    let mut secret = [0u8; 32];
+    getrandom::getrandom(&mut secret).expect("the OS random source is available");
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, secret)
+}
+
 /// Constant time for equal lengths, like `crypto.timingSafeEqual`.
 pub fn safe_equal(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Whether a worker's hello token is accepted: the shared enrollment secret
+/// when auth is on, otherwise the runtime row's own token.
+pub fn worker_authorized(config: &AuthConfig, presented: &str, stored_token: Option<&str>) -> bool {
+    if config.api_token.is_some() {
+        return config.worker_token.as_deref().is_some_and(|token| safe_equal(presented, token));
+    }
+    stored_token.is_some_and(|token| safe_equal(presented, token))
 }
 
 /// Rotating the API token invalidates every session derived from it.
@@ -102,7 +117,7 @@ pub fn session_value(api_token: &str) -> String {
 }
 
 /// `decodeURIComponent`, or `None` where JavaScript would throw.
-fn decode_uri_component(value: &str) -> Option<String> {
+pub fn decode_uri_component(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -221,24 +236,6 @@ pub fn authorize(method: &Method, uri: &str, headers: &HeaderMap, config: &AuthC
     AuthDecision::Denied
 }
 
-/// The profile a request acts as (`autopilot_contracts::profiles`). Handlers
-/// behind [`require_operator`] read it as an `Extension<ActingProfile>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ActingProfile(pub String);
-
-/// The profile a decision acts as, or `None` when the request is not let
-/// through. The operator token and its session are the default profile's; a
-/// route with its own scoped token acts as the default profile too until its
-/// token names one. Port of `actingProfile` in `domain/auth.ts`.
-pub fn acting_profile(decision: AuthDecision) -> Option<ActingProfile> {
-    match decision {
-        AuthDecision::Denied | AuthDecision::Forbidden => None,
-        AuthDecision::Public | AuthDecision::Bearer | AuthDecision::Session => {
-            Some(ActingProfile(DEFAULT_PROFILE_ID.to_string()))
-        }
-    }
-}
-
 fn is_https(headers: &HeaderMap) -> bool {
     header_str(headers, "x-forwarded-proto")
         .and_then(|value| value.split(',').next())
@@ -260,7 +257,7 @@ fn session_cookie(headers: &HeaderMap, value: &str, max_age: u64) -> String {
 }
 
 /// `encodeURIComponent`.
-fn encode_uri_component(value: &str) -> String {
+pub fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
@@ -272,13 +269,19 @@ fn encode_uri_component(value: &str) -> String {
     out
 }
 
-/// The check every route this server owns runs before its handler.
-pub async fn require_operator(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+/// The answer to a request the operator check refuses, or `None` when it may go on.
+pub fn operator_refusal(request: &Request, config: &AuthConfig) -> Option<Response> {
+    refusal(request_decision(request, config))
+}
+
+/// What `authorize` decides for a request.
+pub fn request_decision(request: &Request, config: &AuthConfig) -> AuthDecision {
     let uri = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |pq| pq.to_string());
-    let decision = authorize(request.method(), &uri, request.headers(), &state.config.auth);
-    if let Some(profile) = acting_profile(decision) {
-        request.extensions_mut().insert(profile);
-    }
+    authorize(request.method(), &uri, request.headers(), config)
+}
+
+/// The answer to a request the decision does not let through.
+fn refusal(decision: AuthDecision) -> Option<Response> {
     match decision {
         AuthDecision::Denied => {
             let mut response =
@@ -286,12 +289,58 @@ pub async fn require_operator(State(state): State<AppState>, mut request: Reques
             let headers = response.headers_mut();
             headers.insert(AUTH_REQUIRED_HEADER, "required".parse().expect("static header"));
             headers.insert(header::CACHE_CONTROL, "no-store".parse().expect("static header"));
-            response
+            Some(response)
         }
         AuthDecision::Forbidden => {
-            json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" }))
+            Some(json_response(StatusCode::FORBIDDEN, &json!({ "ok": false, "error": "cross-origin request refused" })))
         }
-        _ => next.run(request).await,
+        _ => None,
+    }
+}
+
+/// The profile a request acts as (`autopilot_contracts::profiles`). Handlers
+/// behind [`require_operator`] read it as an `Extension<ActingProfile>`; a
+/// request relayed to the plugin host carries it as [`PROFILE_HEADER`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActingProfile(pub String);
+
+/// The profile a decision acts as, or `None` when the request is not let
+/// through. The operator token and its session are the default profile's; a
+/// route with its own scoped token (an agent tool, MCP, git) acts as the
+/// default profile too until its token names one.
+pub fn acting_profile(decision: AuthDecision) -> Option<ActingProfile> {
+    match decision {
+        AuthDecision::Denied | AuthDecision::Forbidden => None,
+        AuthDecision::Public | AuthDecision::Bearer | AuthDecision::Session => {
+            Some(ActingProfile(DEFAULT_PROFILE_ID.to_string()))
+        }
+    }
+}
+
+/// Check a request and, when it is let through, record the profile it acts
+/// as: the `ActingProfile` extension and [`PROFILE_HEADER`], replacing any
+/// value the caller sent, so nothing downstream trusts a client's claim.
+/// Answers the refusal when it is not let through.
+pub fn admit(request: &mut Request, config: &AuthConfig) -> Option<Response> {
+    let decision = request_decision(request, config);
+    if let Some(refused) = refusal(decision) {
+        return Some(refused);
+    }
+    request.headers_mut().remove(PROFILE_HEADER);
+    if let Some(profile) = acting_profile(decision) {
+        if let Ok(value) = profile.0.parse() {
+            request.headers_mut().insert(PROFILE_HEADER, value);
+        }
+        request.extensions_mut().insert(profile);
+    }
+    None
+}
+
+/// The check every route this server owns runs before its handler.
+pub async fn require_operator(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    match admit(&mut request, &state.config.auth) {
+        Some(refusal) => refusal,
+        None => next.run(request).await,
     }
 }
 
@@ -413,6 +462,27 @@ mod tests {
         }
         assert_eq!(acting_profile(AuthDecision::Denied), None);
         assert_eq!(acting_profile(AuthDecision::Forbidden), None);
+    }
+
+    #[test]
+    fn an_admitted_request_carries_its_profile_and_never_the_callers_claim() {
+        let c = config();
+        let request = |auth: Option<&str>| {
+            let mut builder = http::Request::get("/api/projects").header(PROFILE_HEADER, "profile_someone_else");
+            if let Some(auth) = auth {
+                builder = builder.header("authorization", auth);
+            }
+            builder.body(axum::body::Body::empty()).unwrap()
+        };
+        let mut admitted = request(Some(&format!("Bearer {TOKEN}")));
+        assert!(admit(&mut admitted, &c).is_none());
+        assert_eq!(admitted.headers().get(PROFILE_HEADER).unwrap(), DEFAULT_PROFILE_ID);
+        assert_eq!(admitted.extensions().get::<ActingProfile>(), Some(&ActingProfile(DEFAULT_PROFILE_ID.into())));
+
+        let mut refused = request(None);
+        let answer = admit(&mut refused, &c).expect("refused");
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        assert!(refused.extensions().get::<ActingProfile>().is_none());
     }
 
     #[test]

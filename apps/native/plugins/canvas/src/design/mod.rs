@@ -1,5 +1,5 @@
 //! A design frame's screen as elements: the lenient read side of the element
-//! tree in `plugins/canvas/design.ts`, the design tokens the server sends,
+//! tree in `autopilot_contracts::canvas_design`, the design tokens the server sends,
 //! the operations that change one element, and the properties the inspector
 //! edits. Laying a tree out is `layout`, checking it against the design rules
 //! is `rules`. No GPUI here, so all of it is tested.
@@ -7,6 +7,7 @@
 pub mod layout;
 pub mod rules;
 
+use autopilot_shared::canvas_design;
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -763,12 +764,12 @@ const fn prop(key: &'static str, label: &'static str, kind: PropKind) -> Prop {
     Prop { key, label, kind }
 }
 
-pub const LAYOUTS: &[&str] = &["column", "row", "free"];
-pub const ALIGNS: &[&str] = &["start", "center", "end"];
-pub const JUSTIFIES: &[&str] = &["start", "center", "end", "between"];
-pub const SHADOWS: &[&str] = &["none", "sm", "md", "lg"];
+pub const LAYOUTS: &[&str] = &canvas_design::LAYOUTS;
+pub const ALIGNS: &[&str] = &canvas_design::ALIGNS;
+pub const JUSTIFIES: &[&str] = &canvas_design::JUSTIFIES;
+pub const SHADOWS: &[&str] = &canvas_design::SHADOWS;
 /// `strokeSides`: every edge, one, or a pair (`x` left and right, `y` top and bottom).
-pub const STROKE_SIDES: &[&str] = &["all", "top", "right", "bottom", "left", "x", "y"];
+pub const STROKE_SIDES: &[&str] = &canvas_design::STROKE_SIDES;
 
 /// The edges a `strokeSides` value draws, as top, right, bottom, left; all of
 /// them when it is missing or unknown.

@@ -1,0 +1,3725 @@
+[
+  {
+    "step": "GET /api/chat/planning/pconv_plan",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "refinement-nrs_done",
+          "kind": "widget",
+          "role": "agent",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "actions": [],
+              "session": {
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "nrs_done",
+                "notes": [
+                  {
+                    "noteId": "pnote_two",
+                    "noteStatus": "promoted",
+                    "producedTickets": [
+                      {
+                        "id": "ptask_c",
+                        "status": "backlog",
+                        "title": "Ticket C"
+                      }
+                    ],
+                    "proposals": [],
+                    "reason": "Done",
+                    "state": "promoted",
+                    "title": "Logout"
+                  }
+                ],
+                "projectId": "proj_plan",
+                "status": "completed",
+                "updatedAt": "<generated>"
+              },
+              "workingSession": false
+            },
+            "type": "planning.refinement"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-19",
+          "kind": "text",
+          "role": "user",
+          "seq": 19.0,
+          "text": "Plan the login work",
+          "turnId": "pturn_plan"
+        },
+        {
+          "activity": {
+            "duration": "4m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.progress",
+                "key": "event-20",
+                "kind": "widget",
+                "role": "system",
+                "seq": 20.0,
+                "turnId": "pturn_plan",
+                "widget": {
+                  "data": {
+                    "message": "Reading the board"
+                  },
+                  "type": "run.progress"
+                }
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-21",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 21.0,
+                "turnId": "pturn_plan",
+                "widget": {
+                  "data": {
+                    "content": "withheld",
+                    "name": "context",
+                    "ok": true,
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              }
+            ],
+            "events": 2.0,
+            "label": "2 actions",
+            "latest": "context",
+            "live": false,
+            "summary": "2 actions"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:pturn_plan:20",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 20.0,
+          "turnId": "pturn_plan"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "action.proposed",
+          "key": "event-24-pact_create",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 24.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "action": {
+                "action": {
+                  "kind": "create_task",
+                  "objective": "",
+                  "status": "backlog",
+                  "title": "A new ticket"
+                },
+                "actor": {
+                  "id": "mcpc_1",
+                  "kind": "mcp",
+                  "name": "mcpc_1"
+                },
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "pact_create",
+                "reason": "Add it",
+                "result": null,
+                "status": "pending"
+              },
+              "kind": "proposal"
+            },
+            "type": "planning.action"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "action.result",
+          "key": "event-25",
+          "kind": "widget",
+          "role": "system",
+          "seq": 25.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "action": {
+                "action": {
+                  "kind": "update_task",
+                  "taskId": "ptask_a",
+                  "title": "A, renamed"
+                },
+                "actor": null,
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "pact_done",
+                "reason": "Rename",
+                "result": {
+                  "ok": true,
+                  "taskId": "ptask_a"
+                },
+                "status": "applied"
+              },
+              "actionId": "pact_done",
+              "kind": "outcome",
+              "payload": {
+                "actionId": "pact_done",
+                "ok": true
+              }
+            },
+            "type": "planning.action"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "panel.focus",
+          "key": "event-26",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 26.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "focus": {
+                "actionId": "pact_create",
+                "panel": "decision"
+              }
+            },
+            "type": "planning.focus"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "config.requested",
+          "key": "config-cfgr_1",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 27.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "request": {
+                "id": "cfgr_1",
+                "name": "STRIPE_KEY",
+                "setAt": "<generated>",
+                "setBy": "local-user",
+                "status": "set",
+                "valueScope": "project"
+              }
+            },
+            "type": "config.request"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "refinement.started",
+          "key": "event-29",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 29.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "actions": [
+                {
+                  "action": {
+                    "acceptanceCriteria": "No loop.",
+                    "boundaries": "Login only.",
+                    "designDecision": "not_required",
+                    "designReason": "Small change.",
+                    "intent": "create",
+                    "kind": "refine_note",
+                    "noteId": "pnote_one",
+                    "outcome": "Users stay signed in.",
+                    "sessionId": "nrs_open",
+                    "status": "backlog",
+                    "title": "Ticket from the note"
+                  },
+                  "actor": null,
+                  "conversationId": "pconv_plan",
+                  "createdAt": "<generated>",
+                  "id": "pact_refine",
+                  "reason": "From the note",
+                  "result": null,
+                  "status": "pending"
+                }
+              ],
+              "session": {
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "nrs_open",
+                "notes": [
+                  {
+                    "noteId": "pnote_one",
+                    "noteStatus": "shaping",
+                    "producedTickets": [],
+                    "proposals": [
+                      {
+                        "actionId": "pact_refine",
+                        "intent": "create",
+                        "revisions": [
+                          {
+                            "createdAt": "<generated>",
+                            "fields": [
+                              "boundaries"
+                            ],
+                            "kind": "revised",
+                            "reason": "Tighter scope",
+                            "relatedActionIds": []
+                          }
+                        ],
+                        "status": "pending",
+                        "taskId": null,
+                        "title": "Ticket from the note"
+                      }
+                    ],
+                    "reason": "",
+                    "state": "proposed",
+                    "title": "Login loops"
+                  }
+                ],
+                "projectId": "proj_plan",
+                "status": "open",
+                "updatedAt": "<generated>"
+              },
+              "workingSession": false
+            },
+            "type": "planning.refinement"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "breakout.opened",
+          "key": "event-31",
+          "kind": "widget",
+          "role": "system",
+          "seq": 31.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "breakout": {
+                "actionIds": [],
+                "conversationId": "pconv_brk2",
+                "createdAt": "<generated>",
+                "id": "brk_closed",
+                "noteIds": [],
+                "parentConversationId": "pconv_plan",
+                "parentConversationTitle": "Planning PM",
+                "problem": "Refine notes",
+                "projectId": "proj_plan",
+                "returnedAt": null,
+                "status": "closed",
+                "summary": null,
+                "title": "Closed breakout",
+                "updatedAt": "<generated>"
+              },
+              "breakoutId": "brk_closed",
+              "payload": {
+                "breakoutId": "brk_closed",
+                "title": "Closed breakout"
+              }
+            },
+            "type": "planning.breakout"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "breakout.returned",
+          "key": "event-32",
+          "kind": "widget",
+          "role": "system",
+          "seq": 32.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "breakout": {
+                "actionIds": [
+                  "pact_done"
+                ],
+                "conversationId": "pconv_brk",
+                "createdAt": "<generated>",
+                "id": "brk_ret",
+                "noteIds": [
+                  "pnote_one"
+                ],
+                "parentConversationId": "pconv_plan",
+                "parentConversationTitle": "Planning PM",
+                "problem": "Why the loop?",
+                "projectId": "proj_plan",
+                "returnedAt": "<generated>",
+                "status": "returned",
+                "summary": "It was the cookie.",
+                "title": "Returned breakout",
+                "updatedAt": "<generated>"
+              },
+              "breakoutId": "brk_ret",
+              "payload": {
+                "breakoutId": "brk_ret",
+                "summary": "It was the cookie."
+              }
+            },
+            "type": "planning.breakout"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "pm.report",
+          "key": "event-33",
+          "kind": "widget",
+          "role": "system",
+          "seq": 33.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "report": {
+                "attentionKey": null,
+                "dedupeKey": "rep_x",
+                "disposition": "informational",
+                "happened": "Something happened.",
+                "kind": "completed",
+                "means": "It means something.",
+                "occurredAt": "<generated>",
+                "sourceSeq": 1.0,
+                "text": "B is done",
+                "title": "completed report",
+                "unknownKey": "dropped",
+                "userAction": null,
+                "workstreamId": "ws_b",
+                "workstreamTitle": "Work ws_b"
+              }
+            },
+            "type": "pm.report"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.thread",
+          "key": "event-34",
+          "kind": "widget",
+          "role": "system",
+          "seq": 34.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "answerer": {
+                "kind": "workstream",
+                "name": "Worker: Login loop"
+              },
+              "asker": {
+                "kind": "pm",
+                "name": "Chats PM"
+              },
+              "exchangeId": "aex_chat",
+              "messages": [
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "What is the status?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": "Tests pass."
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "And the deploy?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": true,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": ""
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_wait",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "Anything else?"
+                }
+              ],
+              "status": "answered",
+              "threadId": "athr_chat"
+            },
+            "type": "agent.thread"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "memory.created",
+          "key": "event-35",
+          "kind": "widget",
+          "role": "system",
+          "seq": 35.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "kind": "created",
+              "memory": {
+                "id": "mem_1",
+                "statement": "Use cookies."
+              }
+            },
+            "type": "planning.memory"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.message",
+          "key": "event-37",
+          "kind": "text",
+          "role": "agent",
+          "seq": 37.0,
+          "text": "Here is the plan.",
+          "turnId": "pturn_plan"
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "action-pact_a_new",
+          "kind": "widget",
+          "role": "agent",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "action": {
+                "action": {
+                  "constraints": [],
+                  "kind": "delegate",
+                  "objective": "Work on ptask_a",
+                  "risk": "low",
+                  "taskId": "ptask_a"
+                },
+                "actor": null,
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "pact_a_new",
+                "reason": "Start A again",
+                "result": null,
+                "status": "pending"
+              },
+              "kind": "proposal"
+            },
+            "type": "planning.action"
+          }
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "pconv_plan",
+        "surface": "planning"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the project manager",
+            "locked": "This conversation records external proposals",
+            "running": "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.pm",
+          "tool.planning.pm",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "planning",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.plan",
+          "planning.refine",
+          "planning.note",
+          "planning.config",
+          "planning.memory",
+          "planning.initiative",
+          "planning.ask"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.refinement",
+          "planning.breakout",
+          "planning.focus",
+          "config.request",
+          "pm.report",
+          "agent.thread",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "pturn_plan",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "step": "announced after the first read",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "event": {
+          "actorId": "local-user",
+          "chatId": "pconv_mcp",
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_c",
+              "risk": "low",
+              "taskId": "ptask_c"
+            },
+            "actionId": "pact_c",
+            "message": "This task changed after the proposal. Ask the PM to refresh its plan before applying it.",
+            "reason": "Start C",
+            "supersededBy": null
+          },
+          "seq": 61.0,
+          "surface": "planning",
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        },
+        "id": "pconv_mcp",
+        "kind": "chat",
+        "seq": 61.0,
+        "surface": "planning"
+      },
+      {
+        "conversationId": "pconv_mcp",
+        "kind": "planning",
+        "projectId": "proj_plan"
+      },
+      {
+        "event": {
+          "actorId": "local-user",
+          "chatId": "pconv_plan",
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_a",
+              "risk": "low",
+              "taskId": "ptask_a"
+            },
+            "actionId": "pact_a_old",
+            "message": "Replaced by a newer worker-start proposal for this ticket.",
+            "reason": "Start A",
+            "supersededBy": "pact_a_new"
+          },
+          "seq": 62.0,
+          "surface": "planning",
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        },
+        "id": "pconv_plan",
+        "kind": "chat",
+        "seq": 62.0,
+        "surface": "planning"
+      },
+      {
+        "conversationId": "pconv_plan",
+        "kind": "planning",
+        "projectId": "proj_plan"
+      },
+      {
+        "event": {
+          "actorId": "local-user",
+          "chatId": "pconv_plan",
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_b",
+              "risk": "low",
+              "taskId": "ptask_b"
+            },
+            "actionId": "pact_b",
+            "message": "This ticket already has an active worker, so this proposal can no longer start one.",
+            "reason": "Start B",
+            "supersededBy": null
+          },
+          "seq": 63.0,
+          "surface": "planning",
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        },
+        "id": "pconv_plan",
+        "kind": "chat",
+        "seq": 63.0,
+        "surface": "planning"
+      },
+      {
+        "conversationId": "pconv_plan",
+        "kind": "planning",
+        "projectId": "proj_plan"
+      }
+    ]
+  },
+  {
+    "step": "the actions after the first read",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "id": "pact_a_new",
+        "result": null,
+        "status": "pending"
+      },
+      {
+        "id": "pact_a_old",
+        "result": {
+          "error": "Replaced by a newer worker-start proposal for this ticket.",
+          "ok": false,
+          "supersededBy": "pact_a_new"
+        },
+        "status": "superseded"
+      },
+      {
+        "id": "pact_b",
+        "result": {
+          "error": "This ticket already has an active worker, so this proposal can no longer start one.",
+          "ok": false,
+          "supersededBy": null
+        },
+        "status": "superseded"
+      },
+      {
+        "id": "pact_c",
+        "result": {
+          "error": "This task changed after the proposal. Ask the PM to refresh its plan before applying it.",
+          "ok": false,
+          "supersededBy": null
+        },
+        "status": "superseded"
+      },
+      {
+        "id": "pact_create",
+        "result": null,
+        "status": "pending"
+      },
+      {
+        "id": "pact_done",
+        "result": {
+          "ok": true,
+          "taskId": "ptask_a"
+        },
+        "status": "applied"
+      },
+      {
+        "id": "pact_refine",
+        "result": null,
+        "status": "pending"
+      }
+    ]
+  },
+  {
+    "step": "the superseded events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "chat_id": "pconv_mcp",
+        "chat_surface": "planning",
+        "payload": {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_c",
+            "risk": "low",
+            "taskId": "ptask_c"
+          },
+          "actionId": "pact_c",
+          "message": "This task changed after the proposal. Ask the PM to refresh its plan before applying it.",
+          "reason": "Start C",
+          "supersededBy": null
+        },
+        "turn_id": "pturn_plan",
+        "type": "action.superseded"
+      },
+      {
+        "actor_id": "local-user",
+        "chat_id": "pconv_plan",
+        "chat_surface": "planning",
+        "payload": {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actionId": "pact_a_old",
+          "message": "Replaced by a newer worker-start proposal for this ticket.",
+          "reason": "Start A",
+          "supersededBy": "pact_a_new"
+        },
+        "turn_id": "pturn_plan",
+        "type": "action.superseded"
+      },
+      {
+        "actor_id": "local-user",
+        "chat_id": "pconv_plan",
+        "chat_surface": "planning",
+        "payload": {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_b",
+            "risk": "low",
+            "taskId": "ptask_b"
+          },
+          "actionId": "pact_b",
+          "message": "This ticket already has an active worker, so this proposal can no longer start one.",
+          "reason": "Start B",
+          "supersededBy": null
+        },
+        "turn_id": "pturn_plan",
+        "type": "action.superseded"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/chat/planning/pconv_plan",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "refinement-nrs_done",
+          "kind": "widget",
+          "role": "agent",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "actions": [],
+              "session": {
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "nrs_done",
+                "notes": [
+                  {
+                    "noteId": "pnote_two",
+                    "noteStatus": "promoted",
+                    "producedTickets": [
+                      {
+                        "id": "ptask_c",
+                        "status": "backlog",
+                        "title": "Ticket C"
+                      }
+                    ],
+                    "proposals": [],
+                    "reason": "Done",
+                    "state": "promoted",
+                    "title": "Logout"
+                  }
+                ],
+                "projectId": "proj_plan",
+                "status": "completed",
+                "updatedAt": "<generated>"
+              },
+              "workingSession": false
+            },
+            "type": "planning.refinement"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-19",
+          "kind": "text",
+          "role": "user",
+          "seq": 19.0,
+          "text": "Plan the login work",
+          "turnId": "pturn_plan"
+        },
+        {
+          "activity": {
+            "duration": "4m",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "agent.progress",
+                "key": "event-20",
+                "kind": "widget",
+                "role": "system",
+                "seq": 20.0,
+                "turnId": "pturn_plan",
+                "widget": {
+                  "data": {
+                    "message": "Reading the board"
+                  },
+                  "type": "run.progress"
+                }
+              },
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-21",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 21.0,
+                "turnId": "pturn_plan",
+                "widget": {
+                  "data": {
+                    "content": "withheld",
+                    "name": "context",
+                    "ok": true,
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              }
+            ],
+            "events": 2.0,
+            "label": "2 actions",
+            "latest": "context",
+            "live": false,
+            "summary": "2 actions"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:pturn_plan:20",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 20.0,
+          "turnId": "pturn_plan"
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "action.proposed",
+          "key": "event-24-pact_create",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 24.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "action": {
+                "action": {
+                  "kind": "create_task",
+                  "objective": "",
+                  "status": "backlog",
+                  "title": "A new ticket"
+                },
+                "actor": {
+                  "id": "mcpc_1",
+                  "kind": "mcp",
+                  "name": "mcpc_1"
+                },
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "pact_create",
+                "reason": "Add it",
+                "result": null,
+                "status": "pending"
+              },
+              "kind": "proposal"
+            },
+            "type": "planning.action"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "action.result",
+          "key": "event-25",
+          "kind": "widget",
+          "role": "system",
+          "seq": 25.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "action": {
+                "action": {
+                  "kind": "update_task",
+                  "taskId": "ptask_a",
+                  "title": "A, renamed"
+                },
+                "actor": null,
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "pact_done",
+                "reason": "Rename",
+                "result": {
+                  "ok": true,
+                  "taskId": "ptask_a"
+                },
+                "status": "applied"
+              },
+              "actionId": "pact_done",
+              "kind": "outcome",
+              "payload": {
+                "actionId": "pact_done",
+                "ok": true
+              }
+            },
+            "type": "planning.action"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "panel.focus",
+          "key": "event-26",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 26.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "focus": {
+                "actionId": "pact_create",
+                "panel": "decision"
+              }
+            },
+            "type": "planning.focus"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "config.requested",
+          "key": "config-cfgr_1",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 27.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "request": {
+                "id": "cfgr_1",
+                "name": "STRIPE_KEY",
+                "setAt": "<generated>",
+                "setBy": "local-user",
+                "status": "set",
+                "valueScope": "project"
+              }
+            },
+            "type": "config.request"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "refinement.started",
+          "key": "event-29",
+          "kind": "widget",
+          "role": "agent",
+          "seq": 29.0,
+          "turnId": "pturn_plan",
+          "widget": {
+            "data": {
+              "actions": [
+                {
+                  "action": {
+                    "acceptanceCriteria": "No loop.",
+                    "boundaries": "Login only.",
+                    "designDecision": "not_required",
+                    "designReason": "Small change.",
+                    "intent": "create",
+                    "kind": "refine_note",
+                    "noteId": "pnote_one",
+                    "outcome": "Users stay signed in.",
+                    "sessionId": "nrs_open",
+                    "status": "backlog",
+                    "title": "Ticket from the note"
+                  },
+                  "actor": null,
+                  "conversationId": "pconv_plan",
+                  "createdAt": "<generated>",
+                  "id": "pact_refine",
+                  "reason": "From the note",
+                  "result": null,
+                  "status": "pending"
+                }
+              ],
+              "session": {
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "nrs_open",
+                "notes": [
+                  {
+                    "noteId": "pnote_one",
+                    "noteStatus": "shaping",
+                    "producedTickets": [],
+                    "proposals": [
+                      {
+                        "actionId": "pact_refine",
+                        "intent": "create",
+                        "revisions": [
+                          {
+                            "createdAt": "<generated>",
+                            "fields": [
+                              "boundaries"
+                            ],
+                            "kind": "revised",
+                            "reason": "Tighter scope",
+                            "relatedActionIds": []
+                          }
+                        ],
+                        "status": "pending",
+                        "taskId": null,
+                        "title": "Ticket from the note"
+                      }
+                    ],
+                    "reason": "",
+                    "state": "proposed",
+                    "title": "Login loops"
+                  }
+                ],
+                "projectId": "proj_plan",
+                "status": "open",
+                "updatedAt": "<generated>"
+              },
+              "workingSession": false
+            },
+            "type": "planning.refinement"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "breakout.opened",
+          "key": "event-31",
+          "kind": "widget",
+          "role": "system",
+          "seq": 31.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "breakout": {
+                "actionIds": [],
+                "conversationId": "pconv_brk2",
+                "createdAt": "<generated>",
+                "id": "brk_closed",
+                "noteIds": [],
+                "parentConversationId": "pconv_plan",
+                "parentConversationTitle": "Planning PM",
+                "problem": "Refine notes",
+                "projectId": "proj_plan",
+                "returnedAt": null,
+                "status": "closed",
+                "summary": null,
+                "title": "Closed breakout",
+                "updatedAt": "<generated>"
+              },
+              "breakoutId": "brk_closed",
+              "payload": {
+                "breakoutId": "brk_closed",
+                "title": "Closed breakout"
+              }
+            },
+            "type": "planning.breakout"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "breakout.returned",
+          "key": "event-32",
+          "kind": "widget",
+          "role": "system",
+          "seq": 32.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "breakout": {
+                "actionIds": [
+                  "pact_done"
+                ],
+                "conversationId": "pconv_brk",
+                "createdAt": "<generated>",
+                "id": "brk_ret",
+                "noteIds": [
+                  "pnote_one"
+                ],
+                "parentConversationId": "pconv_plan",
+                "parentConversationTitle": "Planning PM",
+                "problem": "Why the loop?",
+                "projectId": "proj_plan",
+                "returnedAt": "<generated>",
+                "status": "returned",
+                "summary": "It was the cookie.",
+                "title": "Returned breakout",
+                "updatedAt": "<generated>"
+              },
+              "breakoutId": "brk_ret",
+              "payload": {
+                "breakoutId": "brk_ret",
+                "summary": "It was the cookie."
+              }
+            },
+            "type": "planning.breakout"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "pm.report",
+          "key": "event-33",
+          "kind": "widget",
+          "role": "system",
+          "seq": 33.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "report": {
+                "attentionKey": null,
+                "dedupeKey": "rep_x",
+                "disposition": "informational",
+                "happened": "Something happened.",
+                "kind": "completed",
+                "means": "It means something.",
+                "occurredAt": "<generated>",
+                "sourceSeq": 1.0,
+                "text": "B is done",
+                "title": "completed report",
+                "unknownKey": "dropped",
+                "userAction": null,
+                "workstreamId": "ws_b",
+                "workstreamTitle": "Work ws_b"
+              }
+            },
+            "type": "pm.report"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.thread",
+          "key": "event-34",
+          "kind": "widget",
+          "role": "system",
+          "seq": 34.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "answerer": {
+                "kind": "workstream",
+                "name": "Worker: Login loop"
+              },
+              "asker": {
+                "kind": "pm",
+                "name": "Chats PM"
+              },
+              "exchangeId": "aex_chat",
+              "messages": [
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "What is the status?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": "Tests pass."
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "And the deploy?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": true,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": ""
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_wait",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "Anything else?"
+                }
+              ],
+              "status": "answered",
+              "threadId": "athr_chat"
+            },
+            "type": "agent.thread"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "memory.created",
+          "key": "event-35",
+          "kind": "widget",
+          "role": "system",
+          "seq": 35.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "kind": "created",
+              "memory": {
+                "id": "mem_1",
+                "statement": "Use cookies."
+              }
+            },
+            "type": "planning.memory"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.message",
+          "key": "event-37",
+          "kind": "text",
+          "role": "agent",
+          "seq": 37.0,
+          "text": "Here is the plan.",
+          "turnId": "pturn_plan"
+        },
+        {
+          "createdAt": "<generated>",
+          "key": "action-pact_a_new",
+          "kind": "widget",
+          "role": "agent",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "action": {
+                "action": {
+                  "constraints": [],
+                  "kind": "delegate",
+                  "objective": "Work on ptask_a",
+                  "risk": "low",
+                  "taskId": "ptask_a"
+                },
+                "actor": null,
+                "conversationId": "pconv_plan",
+                "createdAt": "<generated>",
+                "id": "pact_a_new",
+                "reason": "Start A again",
+                "result": null,
+                "status": "pending"
+              },
+              "kind": "proposal"
+            },
+            "type": "planning.action"
+          }
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "pconv_plan",
+        "surface": "planning"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the project manager",
+            "locked": "This conversation records external proposals",
+            "running": "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.pm",
+          "tool.planning.pm",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "planning",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.plan",
+          "planning.refine",
+          "planning.note",
+          "planning.config",
+          "planning.memory",
+          "planning.initiative",
+          "planning.ask"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.refinement",
+          "planning.breakout",
+          "planning.focus",
+          "config.request",
+          "pm.report",
+          "agent.thread",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "pturn_plan",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/chat/planning/pconv_plan?before=37&limit=3",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "eventType": "agent.thread",
+          "key": "event-34",
+          "kind": "widget",
+          "role": "system",
+          "seq": 34.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "answerer": {
+                "kind": "workstream",
+                "name": "Worker: Login loop"
+              },
+              "asker": {
+                "kind": "pm",
+                "name": "Chats PM"
+              },
+              "exchangeId": "aex_chat",
+              "messages": [
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "What is the status?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_chat",
+                  "failed": false,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": "Tests pass."
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "And the deploy?"
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_fail",
+                  "failed": true,
+                  "from": {
+                    "kind": "workstream",
+                    "name": "Worker: Login loop"
+                  },
+                  "role": "reply",
+                  "text": ""
+                },
+                {
+                  "at": "<generated>",
+                  "exchangeId": "aex_wait",
+                  "failed": false,
+                  "from": {
+                    "kind": "pm",
+                    "name": "Chats PM"
+                  },
+                  "role": "question",
+                  "text": "Anything else?"
+                }
+              ],
+              "status": "answered",
+              "threadId": "athr_chat"
+            },
+            "type": "agent.thread"
+          }
+        },
+        {
+          "createdAt": "<generated>",
+          "eventType": "memory.created",
+          "key": "event-35",
+          "kind": "widget",
+          "role": "system",
+          "seq": 35.0,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "kind": "created",
+              "memory": {
+                "id": "mem_1",
+                "statement": "Use cookies."
+              }
+            },
+            "type": "planning.memory"
+          }
+        }
+      ],
+      "harness": null,
+      "hasOlder": true,
+      "pending": [],
+      "ref": {
+        "id": "pconv_plan",
+        "surface": "planning"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the project manager",
+            "locked": "This conversation records external proposals",
+            "running": "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.pm",
+          "tool.planning.pm",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "planning",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.plan",
+          "planning.refine",
+          "planning.note",
+          "planning.config",
+          "planning.memory",
+          "planning.initiative",
+          "planning.ask"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.refinement",
+          "planning.breakout",
+          "planning.focus",
+          "config.request",
+          "pm.report",
+          "agent.thread",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "pturn_plan",
+        "model": "gpt-5",
+        "profileId": null,
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/chat/breakout/pconv_brk",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "author": "Planning PM",
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-39",
+          "kind": "text",
+          "role": "user",
+          "seq": 39.0,
+          "text": "Why the loop?",
+          "turnId": null
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "pconv_brk",
+        "surface": "breakout"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the breakout",
+            "locked": "This breakout has returned",
+            "running": "Queued for when the breakout finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.breakout",
+          "tool.planning.breakout",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "breakout",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.refine",
+          "planning.note",
+          "planning.memory"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.breakout",
+          "planning.focus",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/breakout/pconv_brk2",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "key": "refinement-nrs_brk2",
+          "kind": "widget",
+          "role": "agent",
+          "seq": null,
+          "turnId": null,
+          "widget": {
+            "data": {
+              "actions": [],
+              "session": {
+                "conversationId": "pconv_brk2",
+                "createdAt": "<generated>",
+                "id": "nrs_brk2",
+                "notes": [
+                  {
+                    "noteId": "pnote_two",
+                    "noteStatus": "promoted",
+                    "producedTickets": [
+                      {
+                        "id": "ptask_c",
+                        "status": "backlog",
+                        "title": "Ticket C"
+                      }
+                    ],
+                    "proposals": [],
+                    "reason": "Elsewhere",
+                    "state": "dismissed",
+                    "title": "Logout"
+                  }
+                ],
+                "projectId": "proj_plan",
+                "status": "completed",
+                "updatedAt": "<generated>"
+              },
+              "workingSession": true
+            },
+            "type": "planning.refinement"
+          }
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "pconv_brk2",
+        "surface": "breakout"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the breakout",
+            "locked": "This breakout has returned",
+            "running": "Queued for when the breakout finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.breakout",
+          "tool.planning.breakout",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "breakout",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.refine",
+          "planning.note",
+          "planning.memory"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.breakout",
+          "planning.focus",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/canvas/pconv_canvas",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [
+        {
+          "createdAt": "<generated>",
+          "eventType": "user.message",
+          "key": "event-40",
+          "kind": "text",
+          "role": "user",
+          "seq": 40.0,
+          "text": "Make the hero calmer",
+          "turnId": "pturn_canvas"
+        },
+        {
+          "activity": {
+            "duration": "",
+            "entries": [
+              {
+                "createdAt": "<generated>",
+                "eventType": "tool.call",
+                "key": "event-41",
+                "kind": "widget",
+                "role": "agent",
+                "seq": 41.0,
+                "turnId": "pturn_canvas",
+                "widget": {
+                  "data": {
+                    "content": "withheld",
+                    "name": "write",
+                    "ok": true,
+                    "status": "completed"
+                  },
+                  "type": "tool.call"
+                }
+              }
+            ],
+            "events": 1.0,
+            "label": "write",
+            "latest": "write",
+            "live": true,
+            "summary": "1 action"
+          },
+          "createdAt": "<generated>",
+          "key": "activity:pturn_canvas:41",
+          "kind": "activity",
+          "role": "agent",
+          "seq": 41.0,
+          "turnId": "pturn_canvas"
+        }
+      ],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "pconv_canvas",
+        "surface": "canvas"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Ask the design agent",
+            "locked": "The design agent is unavailable",
+            "running": "Queued for when the design agent finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.canvas",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "canvas",
+        "tools": [],
+        "widgets": [
+          "approval",
+          "run.progress",
+          "tool.call",
+          "image",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": {
+        "adapter": "claude",
+        "error": null,
+        "id": "pturn_canvas",
+        "model": "",
+        "profileId": null,
+        "status": "running"
+      }
+    }
+  },
+  {
+    "step": "GET /api/chat/planning/pconv_mcp",
+    "request": null,
+    "status": 200,
+    "response": {
+      "entries": [],
+      "harness": null,
+      "hasOlder": false,
+      "pending": [],
+      "ref": {
+        "id": "pconv_mcp",
+        "surface": "planning"
+      },
+      "spec": {
+        "activity": "intent-only",
+        "composer": {
+          "attachments": true,
+          "harnessPicker": true,
+          "interrupt": true,
+          "placeholder": {
+            "idle": "Message the project manager",
+            "locked": "This conversation records external proposals",
+            "running": "Queued for when the PM finishes — Cmd/Ctrl+Enter steers it now"
+          },
+          "queueWhileRunning": true,
+          "stop": true
+        },
+        "harness": {
+          "allowOpenShell": false,
+          "allowPerTurnOverride": true,
+          "inheritFromPreviousTurn": false
+        },
+        "prompt": [
+          "role.pm",
+          "tool.planning.pm",
+          "ui.a2ui"
+        ],
+        "session": "harness-resume",
+        "surface": "planning",
+        "tools": [
+          "planning.context",
+          "planning.focus",
+          "planning.action",
+          "planning.plan",
+          "planning.refine",
+          "planning.note",
+          "planning.config",
+          "planning.memory",
+          "planning.initiative",
+          "planning.ask"
+        ],
+        "widgets": [
+          "planning.action",
+          "planning.refinement",
+          "planning.breakout",
+          "planning.focus",
+          "config.request",
+          "pm.report",
+          "agent.thread",
+          "approval",
+          "run.progress",
+          "tool.call",
+          "error"
+        ],
+        "workspace": "scratch"
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/chat/canvas/pconv_plan",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Conversation not found"
+    }
+  },
+  {
+    "step": "GET /api/chat/planning/pconv_brk",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Conversation not found"
+    }
+  },
+  {
+    "step": "GET /api/chat/planning/pconv_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Conversation not found"
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [
+        {
+          "action": {
+            "acceptanceCriteria": "No loop.",
+            "boundaries": "Login only.",
+            "designDecision": "not_required",
+            "designReason": "Small change.",
+            "intent": "create",
+            "kind": "refine_note",
+            "noteId": "pnote_one",
+            "outcome": "Users stay signed in.",
+            "sessionId": "nrs_open",
+            "status": "backlog",
+            "title": "Ticket from the note"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_refine",
+          "reason": "From the note",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "kind": "create_task",
+            "objective": "",
+            "status": "backlog",
+            "title": "A new ticket"
+          },
+          "actor": {
+            "id": "mcpc_1",
+            "kind": "mcp",
+            "name": "mcpc_1"
+          },
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_create",
+          "reason": "Add it",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_a_new",
+          "reason": "Start A again",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "kind": "update_task",
+            "taskId": "ptask_a",
+            "title": "A, renamed"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_done",
+          "reason": "Rename",
+          "result": {
+            "ok": true,
+            "taskId": "ptask_a"
+          },
+          "status": "applied"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_b",
+            "risk": "low",
+            "taskId": "ptask_b"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_b",
+          "reason": "Start B",
+          "result": {
+            "error": "This ticket already has an active worker, so this proposal can no longer start one.",
+            "ok": false,
+            "supersededBy": null
+          },
+          "status": "superseded"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_a_old",
+          "reason": "Start A",
+          "result": {
+            "error": "Replaced by a newer worker-start proposal for this ticket.",
+            "ok": false,
+            "supersededBy": "pact_a_new"
+          },
+          "status": "superseded"
+        }
+      ],
+      "breakout": null,
+      "breakouts": [
+        {
+          "actionIds": [
+            "pact_done"
+          ],
+          "conversationId": "pconv_brk",
+          "createdAt": "<generated>",
+          "id": "brk_ret",
+          "noteIds": [
+            "pnote_one"
+          ],
+          "parentConversationId": "pconv_plan",
+          "parentConversationTitle": "Planning PM",
+          "problem": "Why the loop?",
+          "projectId": "proj_plan",
+          "returnedAt": "<generated>",
+          "status": "returned",
+          "summary": "It was the cookie.",
+          "title": "Returned breakout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "actionIds": [],
+          "conversationId": "pconv_brk2",
+          "createdAt": "<generated>",
+          "id": "brk_closed",
+          "noteIds": [],
+          "parentConversationId": "pconv_plan",
+          "parentConversationTitle": "Planning PM",
+          "problem": "Refine notes",
+          "projectId": "proj_plan",
+          "returnedAt": null,
+          "status": "closed",
+          "summary": null,
+          "title": "Closed breakout",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "conversation": {
+        "id": "pconv_plan",
+        "kind": "pm",
+        "projectId": "proj_plan",
+        "title": "Planning PM",
+        "updatedAt": "<generated>"
+      },
+      "events": [
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "text": "Plan the login work"
+          },
+          "seq": 19.0,
+          "turnId": "pturn_plan",
+          "type": "user.message"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "Reading the board"
+          },
+          "seq": 20.0,
+          "turnId": "pturn_plan",
+          "type": "agent.progress"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_a_old",
+            "reason": "Start A"
+          },
+          "seq": 23.0,
+          "turnId": "pturn_plan",
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_create",
+            "reason": "Add it"
+          },
+          "seq": 24.0,
+          "turnId": "pturn_plan",
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_done",
+            "ok": true
+          },
+          "seq": 25.0,
+          "turnId": "pturn_plan",
+          "type": "action.result"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_create",
+            "panel": "decision"
+          },
+          "seq": 26.0,
+          "turnId": "pturn_plan",
+          "type": "panel.focus"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "request": {
+              "id": "cfgr_1",
+              "name": "STRIPE_KEY",
+              "status": "pending"
+            }
+          },
+          "seq": 27.0,
+          "turnId": "pturn_plan",
+          "type": "config.requested"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "requestId": "cfgr_1",
+            "scope": "project",
+            "setAt": "<generated>",
+            "setBy": "local-user",
+            "status": "set"
+          },
+          "seq": 28.0,
+          "turnId": null,
+          "type": "config.updated"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "sessionId": "nrs_open"
+          },
+          "seq": 29.0,
+          "turnId": "pturn_plan",
+          "type": "refinement.started"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "title": "Returned breakout"
+          },
+          "seq": 30.0,
+          "turnId": null,
+          "type": "breakout.opened"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_closed",
+            "title": "Closed breakout"
+          },
+          "seq": 31.0,
+          "turnId": null,
+          "type": "breakout.opened"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "summary": "It was the cookie."
+          },
+          "seq": 32.0,
+          "turnId": null,
+          "type": "breakout.returned"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "attentionKey": null,
+            "dedupeKey": "rep_x",
+            "disposition": "informational",
+            "happened": "Something happened.",
+            "kind": "completed",
+            "means": "It means something.",
+            "occurredAt": "<generated>",
+            "sourceSeq": 1.0,
+            "text": "B is done",
+            "title": "completed report",
+            "unknownKey": "dropped",
+            "userAction": null,
+            "workstreamId": "ws_b",
+            "workstreamTitle": "Work ws_b"
+          },
+          "seq": 33.0,
+          "turnId": null,
+          "type": "pm.report"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "exchangeId": "aex_chat",
+            "threadId": "athr_chat"
+          },
+          "seq": 34.0,
+          "turnId": null,
+          "type": "agent.thread"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "memory": {
+              "id": "mem_1",
+              "statement": "Use cookies."
+            }
+          },
+          "seq": 35.0,
+          "turnId": null,
+          "type": "memory.created"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "revision": 3.0,
+            "summary": "Hidden"
+          },
+          "seq": 36.0,
+          "turnId": null,
+          "type": "plan.updated"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "final": true,
+            "text": "Here is the plan."
+          },
+          "seq": 37.0,
+          "turnId": "pturn_plan",
+          "type": "agent.message"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_a",
+              "risk": "low",
+              "taskId": "ptask_a"
+            },
+            "actionId": "pact_a_old",
+            "message": "Replaced by a newer worker-start proposal for this ticket.",
+            "reason": "Start A",
+            "supersededBy": "pact_a_new"
+          },
+          "seq": 62.0,
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_b",
+              "risk": "low",
+              "taskId": "ptask_b"
+            },
+            "actionId": "pact_b",
+            "message": "This ticket already has an active worker, so this proposal can no longer start one.",
+            "reason": "Start B",
+            "supersededBy": null
+          },
+          "seq": 63.0,
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        }
+      ],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [
+        {
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "nrs_open",
+          "notes": [
+            {
+              "noteId": "pnote_one",
+              "noteStatus": "shaping",
+              "producedTickets": [],
+              "proposals": [
+                {
+                  "actionId": "pact_refine",
+                  "intent": "create",
+                  "revisions": [
+                    {
+                      "createdAt": "<generated>",
+                      "fields": [
+                        "boundaries"
+                      ],
+                      "kind": "revised",
+                      "reason": "Tighter scope",
+                      "relatedActionIds": []
+                    }
+                  ],
+                  "status": "pending",
+                  "taskId": null,
+                  "title": "Ticket from the note"
+                }
+              ],
+              "reason": "",
+              "state": "proposed",
+              "title": "Login loops"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "open",
+          "updatedAt": "<generated>"
+        },
+        {
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "nrs_done",
+          "notes": [
+            {
+              "noteId": "pnote_two",
+              "noteStatus": "promoted",
+              "producedTickets": [
+                {
+                  "id": "ptask_c",
+                  "status": "backlog",
+                  "title": "Ticket C"
+                }
+              ],
+              "proposals": [],
+              "reason": "Done",
+              "state": "promoted",
+              "title": "Logout"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "completed",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "pturn_plan",
+        "model": "gpt-5",
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan?before=37",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [
+        {
+          "action": {
+            "acceptanceCriteria": "No loop.",
+            "boundaries": "Login only.",
+            "designDecision": "not_required",
+            "designReason": "Small change.",
+            "intent": "create",
+            "kind": "refine_note",
+            "noteId": "pnote_one",
+            "outcome": "Users stay signed in.",
+            "sessionId": "nrs_open",
+            "status": "backlog",
+            "title": "Ticket from the note"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_refine",
+          "reason": "From the note",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "kind": "create_task",
+            "objective": "",
+            "status": "backlog",
+            "title": "A new ticket"
+          },
+          "actor": {
+            "id": "mcpc_1",
+            "kind": "mcp",
+            "name": "mcpc_1"
+          },
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_create",
+          "reason": "Add it",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_a_new",
+          "reason": "Start A again",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "kind": "update_task",
+            "taskId": "ptask_a",
+            "title": "A, renamed"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_done",
+          "reason": "Rename",
+          "result": {
+            "ok": true,
+            "taskId": "ptask_a"
+          },
+          "status": "applied"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_b",
+            "risk": "low",
+            "taskId": "ptask_b"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_b",
+          "reason": "Start B",
+          "result": {
+            "error": "This ticket already has an active worker, so this proposal can no longer start one.",
+            "ok": false,
+            "supersededBy": null
+          },
+          "status": "superseded"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_a_old",
+          "reason": "Start A",
+          "result": {
+            "error": "Replaced by a newer worker-start proposal for this ticket.",
+            "ok": false,
+            "supersededBy": "pact_a_new"
+          },
+          "status": "superseded"
+        }
+      ],
+      "breakout": null,
+      "breakouts": [
+        {
+          "actionIds": [
+            "pact_done"
+          ],
+          "conversationId": "pconv_brk",
+          "createdAt": "<generated>",
+          "id": "brk_ret",
+          "noteIds": [
+            "pnote_one"
+          ],
+          "parentConversationId": "pconv_plan",
+          "parentConversationTitle": "Planning PM",
+          "problem": "Why the loop?",
+          "projectId": "proj_plan",
+          "returnedAt": "<generated>",
+          "status": "returned",
+          "summary": "It was the cookie.",
+          "title": "Returned breakout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "actionIds": [],
+          "conversationId": "pconv_brk2",
+          "createdAt": "<generated>",
+          "id": "brk_closed",
+          "noteIds": [],
+          "parentConversationId": "pconv_plan",
+          "parentConversationTitle": "Planning PM",
+          "problem": "Refine notes",
+          "projectId": "proj_plan",
+          "returnedAt": null,
+          "status": "closed",
+          "summary": null,
+          "title": "Closed breakout",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "conversation": {
+        "id": "pconv_plan",
+        "kind": "pm",
+        "projectId": "proj_plan",
+        "title": "Planning PM",
+        "updatedAt": "<generated>"
+      },
+      "events": [
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "text": "Plan the login work"
+          },
+          "seq": 19.0,
+          "turnId": "pturn_plan",
+          "type": "user.message"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "Reading the board"
+          },
+          "seq": 20.0,
+          "turnId": "pturn_plan",
+          "type": "agent.progress"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_a_old",
+            "reason": "Start A"
+          },
+          "seq": 23.0,
+          "turnId": "pturn_plan",
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_create",
+            "reason": "Add it"
+          },
+          "seq": 24.0,
+          "turnId": "pturn_plan",
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_done",
+            "ok": true
+          },
+          "seq": 25.0,
+          "turnId": "pturn_plan",
+          "type": "action.result"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_create",
+            "panel": "decision"
+          },
+          "seq": 26.0,
+          "turnId": "pturn_plan",
+          "type": "panel.focus"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "request": {
+              "id": "cfgr_1",
+              "name": "STRIPE_KEY",
+              "status": "pending"
+            }
+          },
+          "seq": 27.0,
+          "turnId": "pturn_plan",
+          "type": "config.requested"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "requestId": "cfgr_1",
+            "scope": "project",
+            "setAt": "<generated>",
+            "setBy": "local-user",
+            "status": "set"
+          },
+          "seq": 28.0,
+          "turnId": null,
+          "type": "config.updated"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "sessionId": "nrs_open"
+          },
+          "seq": 29.0,
+          "turnId": "pturn_plan",
+          "type": "refinement.started"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "title": "Returned breakout"
+          },
+          "seq": 30.0,
+          "turnId": null,
+          "type": "breakout.opened"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_closed",
+            "title": "Closed breakout"
+          },
+          "seq": 31.0,
+          "turnId": null,
+          "type": "breakout.opened"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "summary": "It was the cookie."
+          },
+          "seq": 32.0,
+          "turnId": null,
+          "type": "breakout.returned"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "attentionKey": null,
+            "dedupeKey": "rep_x",
+            "disposition": "informational",
+            "happened": "Something happened.",
+            "kind": "completed",
+            "means": "It means something.",
+            "occurredAt": "<generated>",
+            "sourceSeq": 1.0,
+            "text": "B is done",
+            "title": "completed report",
+            "unknownKey": "dropped",
+            "userAction": null,
+            "workstreamId": "ws_b",
+            "workstreamTitle": "Work ws_b"
+          },
+          "seq": 33.0,
+          "turnId": null,
+          "type": "pm.report"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "exchangeId": "aex_chat",
+            "threadId": "athr_chat"
+          },
+          "seq": 34.0,
+          "turnId": null,
+          "type": "agent.thread"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "memory": {
+              "id": "mem_1",
+              "statement": "Use cookies."
+            }
+          },
+          "seq": 35.0,
+          "turnId": null,
+          "type": "memory.created"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "revision": 3.0,
+            "summary": "Hidden"
+          },
+          "seq": 36.0,
+          "turnId": null,
+          "type": "plan.updated"
+        }
+      ],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [
+        {
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "nrs_open",
+          "notes": [
+            {
+              "noteId": "pnote_one",
+              "noteStatus": "shaping",
+              "producedTickets": [],
+              "proposals": [
+                {
+                  "actionId": "pact_refine",
+                  "intent": "create",
+                  "revisions": [
+                    {
+                      "createdAt": "<generated>",
+                      "fields": [
+                        "boundaries"
+                      ],
+                      "kind": "revised",
+                      "reason": "Tighter scope",
+                      "relatedActionIds": []
+                    }
+                  ],
+                  "status": "pending",
+                  "taskId": null,
+                  "title": "Ticket from the note"
+                }
+              ],
+              "reason": "",
+              "state": "proposed",
+              "title": "Login loops"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "open",
+          "updatedAt": "<generated>"
+        },
+        {
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "nrs_done",
+          "notes": [
+            {
+              "noteId": "pnote_two",
+              "noteStatus": "promoted",
+              "producedTickets": [
+                {
+                  "id": "ptask_c",
+                  "status": "backlog",
+                  "title": "Ticket C"
+                }
+              ],
+              "proposals": [],
+              "reason": "Done",
+              "state": "promoted",
+              "title": "Logout"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "completed",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "pturn_plan",
+        "model": "gpt-5",
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_brk",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [],
+      "breakout": {
+        "actionIds": [
+          "pact_done"
+        ],
+        "conversationId": "pconv_brk",
+        "createdAt": "<generated>",
+        "id": "brk_ret",
+        "noteIds": [
+          "pnote_one"
+        ],
+        "parentConversationId": "pconv_plan",
+        "parentConversationTitle": "Planning PM",
+        "problem": "Why the loop?",
+        "projectId": "proj_plan",
+        "returnedAt": "<generated>",
+        "status": "returned",
+        "summary": "It was the cookie.",
+        "title": "Returned breakout",
+        "updatedAt": "<generated>"
+      },
+      "breakouts": [],
+      "conversation": {
+        "id": "pconv_brk",
+        "kind": "breakout",
+        "projectId": "proj_plan",
+        "title": "Returned breakout",
+        "updatedAt": "<generated>"
+      },
+      "events": [
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "summary": "It was the cookie."
+          },
+          "seq": 38.0,
+          "turnId": null,
+          "type": "breakout.returned"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "from": {
+              "kind": "agent",
+              "name": "Planning PM",
+              "role": "pm"
+            },
+            "text": "Why the loop?"
+          },
+          "seq": 39.0,
+          "turnId": null,
+          "type": "user.message"
+        }
+      ],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_brk2",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [],
+      "breakout": {
+        "actionIds": [],
+        "conversationId": "pconv_brk2",
+        "createdAt": "<generated>",
+        "id": "brk_closed",
+        "noteIds": [],
+        "parentConversationId": "pconv_plan",
+        "parentConversationTitle": "Planning PM",
+        "problem": "Refine notes",
+        "projectId": "proj_plan",
+        "returnedAt": null,
+        "status": "closed",
+        "summary": null,
+        "title": "Closed breakout",
+        "updatedAt": "<generated>"
+      },
+      "breakouts": [],
+      "conversation": {
+        "id": "pconv_brk2",
+        "kind": "breakout",
+        "projectId": "proj_plan",
+        "title": "Closed breakout",
+        "updatedAt": "<generated>"
+      },
+      "events": [],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [
+        {
+          "conversationId": "pconv_brk2",
+          "createdAt": "<generated>",
+          "id": "nrs_brk2",
+          "notes": [
+            {
+              "noteId": "pnote_two",
+              "noteStatus": "promoted",
+              "producedTickets": [
+                {
+                  "id": "ptask_c",
+                  "status": "backlog",
+                  "title": "Ticket C"
+                }
+              ],
+              "proposals": [],
+              "reason": "Elsewhere",
+              "state": "dismissed",
+              "title": "Logout"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "completed",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_canvas",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [],
+      "breakout": null,
+      "breakouts": [],
+      "conversation": {
+        "id": "pconv_canvas",
+        "kind": "canvas",
+        "projectId": "proj_plan",
+        "title": "Design canvas",
+        "updatedAt": "<generated>"
+      },
+      "events": [
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "text": "Make the hero calmer"
+          },
+          "seq": 40.0,
+          "turnId": "pturn_canvas",
+          "type": "user.message"
+        }
+      ],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": {
+        "adapter": "claude",
+        "error": null,
+        "id": "pturn_canvas",
+        "model": "",
+        "status": "running"
+      }
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_mcp",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_c",
+            "risk": "low",
+            "taskId": "ptask_c"
+          },
+          "actor": {
+            "id": "mcpc_1",
+            "kind": "mcp",
+            "name": "Cursor"
+          },
+          "conversationId": "pconv_mcp",
+          "createdAt": "<generated>",
+          "id": "pact_c",
+          "reason": "Start C",
+          "result": {
+            "error": "This task changed after the proposal. Ask the PM to refresh its plan before applying it.",
+            "ok": false,
+            "supersededBy": null
+          },
+          "status": "superseded"
+        }
+      ],
+      "breakout": null,
+      "breakouts": [],
+      "conversation": {
+        "id": "pconv_mcp",
+        "kind": "mcp",
+        "projectId": "proj_plan",
+        "title": "External agents",
+        "updatedAt": "<generated>"
+      },
+      "events": [
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_c",
+            "reason": "Start C"
+          },
+          "seq": 42.0,
+          "turnId": null,
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_c",
+              "risk": "low",
+              "taskId": "ptask_c"
+            },
+            "actionId": "pact_c",
+            "message": "This task changed after the proposal. Ask the PM to refresh its plan before applying it.",
+            "reason": "Start C",
+            "supersededBy": null
+          },
+          "seq": 61.0,
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        }
+      ],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": null
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_missing",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Conversation not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan?before=",
+    "request": null,
+    "status": 200,
+    "response": {
+      "actions": [
+        {
+          "action": {
+            "acceptanceCriteria": "No loop.",
+            "boundaries": "Login only.",
+            "designDecision": "not_required",
+            "designReason": "Small change.",
+            "intent": "create",
+            "kind": "refine_note",
+            "noteId": "pnote_one",
+            "outcome": "Users stay signed in.",
+            "sessionId": "nrs_open",
+            "status": "backlog",
+            "title": "Ticket from the note"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_refine",
+          "reason": "From the note",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "kind": "create_task",
+            "objective": "",
+            "status": "backlog",
+            "title": "A new ticket"
+          },
+          "actor": {
+            "id": "mcpc_1",
+            "kind": "mcp",
+            "name": "mcpc_1"
+          },
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_create",
+          "reason": "Add it",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_a_new",
+          "reason": "Start A again",
+          "result": null,
+          "status": "pending"
+        },
+        {
+          "action": {
+            "kind": "update_task",
+            "taskId": "ptask_a",
+            "title": "A, renamed"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_done",
+          "reason": "Rename",
+          "result": {
+            "ok": true,
+            "taskId": "ptask_a"
+          },
+          "status": "applied"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_b",
+            "risk": "low",
+            "taskId": "ptask_b"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_b",
+          "reason": "Start B",
+          "result": {
+            "error": "This ticket already has an active worker, so this proposal can no longer start one.",
+            "ok": false,
+            "supersededBy": null
+          },
+          "status": "superseded"
+        },
+        {
+          "action": {
+            "constraints": [],
+            "kind": "delegate",
+            "objective": "Work on ptask_a",
+            "risk": "low",
+            "taskId": "ptask_a"
+          },
+          "actor": null,
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "pact_a_old",
+          "reason": "Start A",
+          "result": {
+            "error": "Replaced by a newer worker-start proposal for this ticket.",
+            "ok": false,
+            "supersededBy": "pact_a_new"
+          },
+          "status": "superseded"
+        }
+      ],
+      "breakout": null,
+      "breakouts": [
+        {
+          "actionIds": [
+            "pact_done"
+          ],
+          "conversationId": "pconv_brk",
+          "createdAt": "<generated>",
+          "id": "brk_ret",
+          "noteIds": [
+            "pnote_one"
+          ],
+          "parentConversationId": "pconv_plan",
+          "parentConversationTitle": "Planning PM",
+          "problem": "Why the loop?",
+          "projectId": "proj_plan",
+          "returnedAt": "<generated>",
+          "status": "returned",
+          "summary": "It was the cookie.",
+          "title": "Returned breakout",
+          "updatedAt": "<generated>"
+        },
+        {
+          "actionIds": [],
+          "conversationId": "pconv_brk2",
+          "createdAt": "<generated>",
+          "id": "brk_closed",
+          "noteIds": [],
+          "parentConversationId": "pconv_plan",
+          "parentConversationTitle": "Planning PM",
+          "problem": "Refine notes",
+          "projectId": "proj_plan",
+          "returnedAt": null,
+          "status": "closed",
+          "summary": null,
+          "title": "Closed breakout",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "conversation": {
+        "id": "pconv_plan",
+        "kind": "pm",
+        "projectId": "proj_plan",
+        "title": "Planning PM",
+        "updatedAt": "<generated>"
+      },
+      "events": [
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "text": "Plan the login work"
+          },
+          "seq": 19.0,
+          "turnId": "pturn_plan",
+          "type": "user.message"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "message": "Reading the board"
+          },
+          "seq": 20.0,
+          "turnId": "pturn_plan",
+          "type": "agent.progress"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_a_old",
+            "reason": "Start A"
+          },
+          "seq": 23.0,
+          "turnId": "pturn_plan",
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_create",
+            "reason": "Add it"
+          },
+          "seq": 24.0,
+          "turnId": "pturn_plan",
+          "type": "action.proposed"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_done",
+            "ok": true
+          },
+          "seq": 25.0,
+          "turnId": "pturn_plan",
+          "type": "action.result"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "actionId": "pact_create",
+            "panel": "decision"
+          },
+          "seq": 26.0,
+          "turnId": "pturn_plan",
+          "type": "panel.focus"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "request": {
+              "id": "cfgr_1",
+              "name": "STRIPE_KEY",
+              "status": "pending"
+            }
+          },
+          "seq": 27.0,
+          "turnId": "pturn_plan",
+          "type": "config.requested"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "requestId": "cfgr_1",
+            "scope": "project",
+            "setAt": "<generated>",
+            "setBy": "local-user",
+            "status": "set"
+          },
+          "seq": 28.0,
+          "turnId": null,
+          "type": "config.updated"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "sessionId": "nrs_open"
+          },
+          "seq": 29.0,
+          "turnId": "pturn_plan",
+          "type": "refinement.started"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "title": "Returned breakout"
+          },
+          "seq": 30.0,
+          "turnId": null,
+          "type": "breakout.opened"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_closed",
+            "title": "Closed breakout"
+          },
+          "seq": 31.0,
+          "turnId": null,
+          "type": "breakout.opened"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "breakoutId": "brk_ret",
+            "summary": "It was the cookie."
+          },
+          "seq": 32.0,
+          "turnId": null,
+          "type": "breakout.returned"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "attentionKey": null,
+            "dedupeKey": "rep_x",
+            "disposition": "informational",
+            "happened": "Something happened.",
+            "kind": "completed",
+            "means": "It means something.",
+            "occurredAt": "<generated>",
+            "sourceSeq": 1.0,
+            "text": "B is done",
+            "title": "completed report",
+            "unknownKey": "dropped",
+            "userAction": null,
+            "workstreamId": "ws_b",
+            "workstreamTitle": "Work ws_b"
+          },
+          "seq": 33.0,
+          "turnId": null,
+          "type": "pm.report"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "exchangeId": "aex_chat",
+            "threadId": "athr_chat"
+          },
+          "seq": 34.0,
+          "turnId": null,
+          "type": "agent.thread"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "memory": {
+              "id": "mem_1",
+              "statement": "Use cookies."
+            }
+          },
+          "seq": 35.0,
+          "turnId": null,
+          "type": "memory.created"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "revision": 3.0,
+            "summary": "Hidden"
+          },
+          "seq": 36.0,
+          "turnId": null,
+          "type": "plan.updated"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "final": true,
+            "text": "Here is the plan."
+          },
+          "seq": 37.0,
+          "turnId": "pturn_plan",
+          "type": "agent.message"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_a",
+              "risk": "low",
+              "taskId": "ptask_a"
+            },
+            "actionId": "pact_a_old",
+            "message": "Replaced by a newer worker-start proposal for this ticket.",
+            "reason": "Start A",
+            "supersededBy": "pact_a_new"
+          },
+          "seq": 62.0,
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        },
+        {
+          "createdAt": "<generated>",
+          "payload": {
+            "action": {
+              "constraints": [],
+              "kind": "delegate",
+              "objective": "Work on ptask_b",
+              "risk": "low",
+              "taskId": "ptask_b"
+            },
+            "actionId": "pact_b",
+            "message": "This ticket already has an active worker, so this proposal can no longer start one.",
+            "reason": "Start B",
+            "supersededBy": null
+          },
+          "seq": 63.0,
+          "turnId": "pturn_plan",
+          "type": "action.superseded"
+        }
+      ],
+      "hasMoreEvents": false,
+      "plan": {
+        "body": "Ship the login fix.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "refinements": [
+        {
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "nrs_open",
+          "notes": [
+            {
+              "noteId": "pnote_one",
+              "noteStatus": "shaping",
+              "producedTickets": [],
+              "proposals": [
+                {
+                  "actionId": "pact_refine",
+                  "intent": "create",
+                  "revisions": [
+                    {
+                      "createdAt": "<generated>",
+                      "fields": [
+                        "boundaries"
+                      ],
+                      "kind": "revised",
+                      "reason": "Tighter scope",
+                      "relatedActionIds": []
+                    }
+                  ],
+                  "status": "pending",
+                  "taskId": null,
+                  "title": "Ticket from the note"
+                }
+              ],
+              "reason": "",
+              "state": "proposed",
+              "title": "Login loops"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "open",
+          "updatedAt": "<generated>"
+        },
+        {
+          "conversationId": "pconv_plan",
+          "createdAt": "<generated>",
+          "id": "nrs_done",
+          "notes": [
+            {
+              "noteId": "pnote_two",
+              "noteStatus": "promoted",
+              "producedTickets": [
+                {
+                  "id": "ptask_c",
+                  "status": "backlog",
+                  "title": "Ticket C"
+                }
+              ],
+              "proposals": [],
+              "reason": "Done",
+              "state": "promoted",
+              "title": "Logout"
+            }
+          ],
+          "projectId": "proj_plan",
+          "status": "completed",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      },
+      "turn": {
+        "adapter": "codex",
+        "error": null,
+        "id": "pturn_plan",
+        "model": "gpt-5",
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan?before=abc",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"expected\": \"number\",\n    \"code\": \"invalid_type\",\n    \"received\": \"NaN\",\n    \"path\": [],\n    \"message\": \"Invalid input: expected number, received NaN\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan?before=0",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_small\",\n    \"minimum\": 0,\n    \"inclusive\": false,\n    \"path\": [],\n    \"message\": \"Too small: expected number to be >0\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan?before=1.5",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"expected\": \"int\",\n    \"format\": \"safeint\",\n    \"code\": \"invalid_type\",\n    \"path\": [],\n    \"message\": \"Invalid input: expected int, received number\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/planning/conversations/pconv_plan?before=-3",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_small\",\n    \"minimum\": 0,\n    \"inclusive\": false,\n    \"path\": [],\n    \"message\": \"Too small: expected number to be >0\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "announced after the later reads",
+    "request": null,
+    "status": 200,
+    "response": []
+  }
+]

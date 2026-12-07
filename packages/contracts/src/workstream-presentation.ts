@@ -8,7 +8,7 @@
  * by `fixtures/presentation.json`.
  */
 
-import { changeRequestReadiness, type ChangeRequestStatus } from "./index";
+import { changeRequestReadiness, type ChangeRequestReadiness, type ChangeRequestStatus, type PushRefusalKind } from "./index";
 
 export const WORKSTREAM_STATES = [
   "archived",
@@ -26,6 +26,7 @@ export const WORKSTREAM_STATES = [
   "ready_to_merge",
   "in_review",
   "merged",
+  "reported",
 ] as const;
 export type WorkstreamState = (typeof WORKSTREAM_STATES)[number];
 
@@ -51,6 +52,7 @@ export const WORKSTREAM_STATE_LABELS: Record<WorkstreamState, { label: string; t
   ready_to_merge: { label: "Ready to merge", tone: "green" },
   in_review: { label: "In review", tone: "accent" },
   merged: { label: "Merged", tone: "green" },
+  reported: { label: "Findings reported", tone: "green" },
 };
 
 /** The workstream statuses that are still in play: not finished, not backlog. `in_progress` is the retired name of `running`. */
@@ -77,6 +79,8 @@ export interface PresentationInput {
   ci?: CiObservation | null;
   attentionCount: number;
   latestRunStatus: string | null;
+  /** An investigation: it has no branch or change request, and finishes by reporting its findings. */
+  investigation?: boolean;
 }
 
 export interface WorkstreamPresentation {
@@ -122,6 +126,10 @@ function sidebarGroup(input: PresentationInput): SidebarGroup {
 
 function workstreamState(input: PresentationInput): WorkstreamState {
   if (input.archived) return "archived";
+  if (input.investigation) {
+    if (input.status === "done") return "reported";
+    if (input.status === "queued") return "queued";
+  }
   switch (input.status) {
     case "done":
       return "merged";
@@ -162,4 +170,30 @@ export function workstreamPresentation(input: PresentationInput): WorkstreamPres
     needsAction: workstreamNeedsAction(input),
     stopped: !input.archived && (input.latestRunStatus === "failed" || input.latestRunStatus === "stalled"),
   };
+}
+
+/**
+ * A workstream's state as the platform recorded it, built by the Rust server
+ * from its projection (`apps/server/src/domain/workstream_brief.rs`). It is what a
+ * run is briefed with and what `autopilot status` returns, so an agent reads
+ * the same state the header and the sidebar show.
+ */
+export interface WorkstreamStateBrief {
+  workstreamId: string;
+  title: string;
+  branch: string;
+  baseBranch: string;
+  status: string;
+  /** The last event folded into this state. */
+  version: number;
+  presentation: WorkstreamPresentation;
+  /** The newest commit known to be on the forge. */
+  headSha: string | null;
+  /** Commits only one computer holds, and why the forge refused them when it did. */
+  unpushed: { computer: string; sha: string; refused: PushRefusalKind | null; fix: string | null } | null;
+  changeRequest: { url: string; number: number; state: string; readiness: ChangeRequestReadiness } | null;
+  ci: CiObservation | null;
+  /** How the run before this one ended; null on a first run. */
+  previousRun: { id: string; status: "completed" | "failed" | "cancelled"; error: string | null } | null;
+  attentions: Array<{ kind: string; severity: string; title: string }>;
 }

@@ -146,6 +146,26 @@ impl RunMcp {
         json!({ "mcpServers": servers })
     }
 
+    /// Claude Code's arguments for these servers and no others: the config is
+    /// written to a file in `dir` only the user can read, so no credential
+    /// value goes on the command line.
+    pub async fn claude_args(&self, dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
+        let file = dir.join("autopilot-mcp.json");
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut handle = options.open(&file).await?;
+        // A file left from an earlier run keeps its mode; make it private too.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).await?;
+        }
+        tokio::io::AsyncWriteExt::write_all(&mut handle, self.claude_config().to_string().as_bytes()).await?;
+        Ok(vec!["--mcp-config".into(), file.display().to_string(), "--strict-mcp-config".into()])
+    }
+
     /// Codex `-c` overrides: the servers table replaced by exactly these. No
     /// value goes on the command line; each credential is forwarded from the
     /// environment by name (`codex_env`).

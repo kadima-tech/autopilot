@@ -19,7 +19,7 @@ test("tests, typecheck and read-only commands are allowed by default", () => {
     "pnpm test",
     "pnpm typecheck",
     "pnpm typecheck >/dev/null 2>&1 || true",
-    "cd apps/api && pnpm test -- --grep approvals",
+    "cd apps/plugin-host && pnpm test -- --grep approvals",
     "cargo clippy --all-targets 2>&1 | tail -40",
     "git status && git diff --stat",
     "pnpm install --frozen-lockfile",
@@ -102,7 +102,7 @@ test("substitution is unsafe only where the shell expands it", () => {
 test("compound commands, comments and assignments are read as the commands they run", () => {
   assert.equal(allowedByDefault("for f in a b; do cat $f; done"), true);
   assert.equal(allowedByDefault("until grep -q ready log.txt; do sleep 5; done"), true);
-  assert.equal(allowedByDefault("# check first\ngit status\n(cd apps/api && pnpm test)"), true);
+  assert.equal(allowedByDefault("# check first\ngit status\n(cd apps/plugin-host && pnpm test)"), true);
   assert.equal(allowedByDefault("CI=1 pnpm test 2>&1 | tail -5"), true);
   assert.equal(bash("PORT=3055 DATA_DIR=.data-preview/x pnpm dev").rule, "bash:pnpm dev");
   assert.equal(allowedByDefault("for f in a b; do rm $f; done"), false);

@@ -1,9 +1,13 @@
 //! The built-in server plugins, and what the plugins in effect provide.
 //!
-//! Port of the parts of `apps/api/src/plugins` moved so far: the built-in
+//! Port of the parts of `apps/plugin-host/src/plugins` moved so far: the built-in
 //! plugin list (`builtins.ts`) and the harness definitions a reload puts in
 //! effect (`runtime.ts`). A built-in plugin's files are compiled in by
 //! `build.rs` from the repository's `plugins/` folder.
+//!
+//! A built-in whose manifest says `"server": { "runtime": "native" }` runs
+//! here only and the Node plugin host never loads it. So far that is the
+//! harness plugins, whose server half is their `definition.json`.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -17,6 +21,18 @@ use autopilot_contracts::workspace::{active_plugins, PluginManifest};
 use sqlx::PgPool;
 
 use crate::domain::workspace::list_plugins;
+
+pub mod ci_responder;
+pub mod discovery;
+pub mod discovery_assess;
+pub mod canvas;
+pub mod canvas_store;
+pub mod gitlab;
+pub mod linear;
+pub mod review;
+pub mod review_route;
+pub mod tech_debt;
+pub mod native;
 
 pub struct BuiltinSource {
     pub dir: &'static str,
@@ -110,9 +126,9 @@ fn node_contributions(installed: &[autopilot_contracts::workspace::InstalledPlug
 
 /// What the plugins in effect provide: their tool keys, trackers and forges.
 ///
-/// Plugins still run in the TypeScript API, which records what they provide
-/// in `plugin_runtime` after every reload; this reads that record. Before the
-/// first reload there is none, and no plugin provides anything.
+/// The plugin host records what they provide in `plugin_runtime`
+/// after every reload; this reads that record. Before the first reload there
+/// is none, and no plugin provides anything.
 pub async fn plugins_in_effect(db: &PgPool) -> sqlx::Result<PluginsInEffect> {
     let provides: Option<serde_json::Value> =
         sqlx::query_scalar("select provides from plugin_runtime where id = 'current'").fetch_optional(db).await?;

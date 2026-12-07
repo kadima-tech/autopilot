@@ -23,6 +23,7 @@ pub enum WorkstreamState {
     ReadyToMerge,
     InReview,
     Merged,
+    Reported,
 }
 
 impl WorkstreamState {
@@ -47,6 +48,7 @@ impl WorkstreamState {
             Self::ReadyToMerge => "Ready to merge",
             Self::InReview => "In review",
             Self::Merged => "Merged",
+            Self::Reported => "Findings reported",
         }
     }
 
@@ -56,7 +58,7 @@ impl WorkstreamState {
             Self::Working | Self::NeedsYou | Self::Conflict | Self::CiRunning | Self::Blocked => PresentationTone::Amber,
             Self::RunFailed | Self::CiFailing => PresentationTone::Red,
             Self::Draft => PresentationTone::Normal,
-            Self::ReadyToMerge | Self::Merged => PresentationTone::Green,
+            Self::ReadyToMerge | Self::Merged | Self::Reported => PresentationTone::Green,
             Self::InReview => PresentationTone::Accent,
         }
     }
@@ -108,6 +110,8 @@ pub struct PresentationInput {
     pub ci: Option<CiObservation>,
     pub attention_count: i64,
     pub latest_run_status: Option<String>,
+    /// An investigation: it has no branch or change request, and finishes by reporting its findings.
+    pub investigation: bool,
 }
 
 #[crate::view]
@@ -147,6 +151,13 @@ fn sidebar_group(input: &PresentationInput) -> SidebarGroup {
 fn workstream_state(input: &PresentationInput) -> WorkstreamState {
     if input.archived {
         return WorkstreamState::Archived;
+    }
+    if input.investigation {
+        match input.status.as_str() {
+            "done" => return WorkstreamState::Reported,
+            "queued" => return WorkstreamState::Queued,
+            _ => {}
+        }
     }
     match input.status.as_str() {
         "done" => return WorkstreamState::Merged,

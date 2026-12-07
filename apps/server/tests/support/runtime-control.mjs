@@ -35,7 +35,7 @@ ws.addEventListener("message", async ({ data }) => {
     ready = true;
     console.log("approved worker connected");
     timer = setTimeout(() => {
-      console.error(expect === "vault" ? "No vault push arrived" : "The removed runtime's socket stayed open after the bridge reconnected");
+      console.error(expect === "vault" ? "No vault push arrived" : "The removed runtime's socket stayed open");
       process.exit(1);
     }, expect === "vault" ? 15000 : 5000);
   }

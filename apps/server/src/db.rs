@@ -8,9 +8,10 @@
 //!
 //! The embedded engine is PostgreSQL 17 compiled natively. The WebAssembly
 //! PGlite the TypeScript API used writes PostgreSQL 18 files, which 17 cannot
-//! open, so the native files live beside them in `pgdata-native`. The first
-//! start over a WASM install copies it in (see `import_wasm_data`); the old
-//! `pgdata` is never written.
+//! open, so the native files live beside them in `pgdata-native`. Builds that
+//! still had the TypeScript API copied a WASM install in at its first start;
+//! this one refuses an install that was never copied. The old `pgdata` is
+//! never written.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -80,22 +81,6 @@ async fn stop_orphan_postmaster(dir: &Path) {
     eprintln!("[server] the old database process (pid {pid}) did not stop; starting may fail");
 }
 
-/// Run one of the TypeScript API's offline tools against the WASM install.
-async fn run_tool(config: &Config, file: &str, args: &[&str]) -> Result<()> {
-    let mut command = crate::legacy::typescript_command(config, file).context("the import needs the checkout")?;
-    let status = command
-        .args(args)
-        .env("DATA_DIR", &config.data_dir)
-        // These tools open the WASM database only when no URL is set.
-        .env_remove("DATABASE_URL")
-        .stdin(std::process::Stdio::null())
-        .status()
-        .await
-        .with_context(|| format!("running {file}"))?;
-    anyhow::ensure!(status.success(), "{file} failed ({status}); see its output above");
-    Ok(())
-}
-
 /// Start the engine on the native files; the caller holds the lock.
 async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     stop_orphan_postmaster(dir).await;
@@ -103,9 +88,8 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     let mut options = MultiProcessOptions {
         // Its own pool serves only the crate's direct API, which nothing here uses.
         max_connections: 1,
-        // Room for this server's pool, the TypeScript API's pool of 10 and a
-        // few tools (psql, the exporter) at once.
-        extra_connections: POOL_SIZE as usize + 10 + 6,
+        // Room for this server's pool, the plugin host's connections and a few tools at once.
+        extra_connections: POOL_SIZE as usize + 10 + 3 + 6,
         ..MultiProcessOptions::default()
     };
     // Recovery knobs for a database that will not start after an unclean
@@ -124,49 +108,16 @@ async fn start_engine(dir: &Path) -> Result<(PGlite, String)> {
     Ok((engine, url))
 }
 
-/// Copy a WASM install into the fresh native database, once: bring its
-/// schema up to this build (`maintenance.ts`), then copy every row
-/// (`export-to-postgres.ts`, the tool that moves an install to a cluster).
-/// The files beside the database stay where they are, so paths are unchanged.
-async fn import_wasm_data(config: &Config, lock: DataDirLock, url: &str) -> Result<DataDirLock> {
-    let data_dir = config.data_dir.display().to_string();
-    // Both tools take the data-directory lock themselves.
-    drop(lock);
-    run_tool(
-        config,
-        "export-to-postgres.ts",
-        &["--from", &data_dir, "--to", url, "--target-data-dir", &data_dir, "--skip-files", "--skip-worktree-check"],
-    )
-    .await?;
-    DataDirLock::acquire(&config.data_dir)
-}
-
 async fn open_embedded(config: &Config) -> Result<Database> {
     let data_dir = config.data_dir.as_path();
     let dir = native_dir(data_dir);
-    let importing = has_unmoved_wasm_data(data_dir);
-    if importing {
-        println!(
-            "[server] moving the database in {} to the native engine (once); the original is kept",
-            data_dir.join(WASM_DIR).display()
-        );
-        run_tool(config, "maintenance.ts", &[]).await?;
-    }
-    let mut lock = DataDirLock::acquire(data_dir)?;
+    anyhow::ensure!(
+        !has_unmoved_wasm_data(data_dir),
+        "{} holds a database the WebAssembly PGlite wrote, which only the TypeScript tools copied; start it once with a build from before the TypeScript API was removed",
+        data_dir.join(WASM_DIR).display()
+    );
+    let lock = DataDirLock::acquire(data_dir)?;
     let (engine, url) = start_engine(&dir).await?;
-    if importing {
-        match import_wasm_data(config, lock, &url).await {
-            Ok(held) => lock = held,
-            Err(err) => {
-                // Without its files the next start sees the WASM data as not
-                // moved yet and tries again, instead of opening an empty database.
-                let _ = engine.close().await;
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err(err.context("moving the WASM database failed; nothing was changed, and the next start retries"));
-            }
-        }
-        println!("[server] database moved to {}", dir.display());
-    }
     let pool = PgPoolOptions::new()
         .max_connections(POOL_SIZE)
         .connect(&url)
@@ -205,6 +156,89 @@ impl Database {
             }
         }
     }
+}
+
+/// `bootSchema`: the tables, then every migration, then the indexes (an index
+/// may name a column only a migration adds). Every statement is a no-op once
+/// applied.
+pub async fn apply_schema(pool: &PgPool) -> Result<()> {
+    use autopilot_contracts::database::{migrations, split_schema, SCHEMA};
+    let (tables, indexes) = split_schema(SCHEMA);
+    sqlx::raw_sql(&tables).execute(pool).await.context("applying the tables")?;
+    for (index, migration) in migrations().into_iter().enumerate() {
+        sqlx::raw_sql(migration).execute(pool).await.with_context(|| format!("applying migration {}", index + 1))?;
+    }
+    if !indexes.is_empty() {
+        sqlx::raw_sql(&indexes).execute(pool).await.context("applying the indexes")?;
+    }
+    Ok(())
+}
+
+const CHAT_STORE_BACKFILL_MARKER: &str = "chat_store.workstream_backfill";
+const BACKFILL_RANGE: i64 = 5000;
+/// Tables an older build kept chats and turns in, moved by `migrateChatStore`
+/// and `migrateChatTurns` in the TypeScript API.
+const LEGACY_CHAT_TABLES: [&str; 3] = ["planning_events", "planning_turns", "design_executions"];
+
+/// The workstream half of `migrateChatStore`: give every workstream event its
+/// chat columns, in primary-key ranges, then record that it is done.
+async fn backfill_workstream_chat(pool: &PgPool) -> Result<()> {
+    let done: Option<i32> = sqlx::query_scalar("select 1 from schema_markers where id = $1").bind(CHAT_STORE_BACKFILL_MARKER).fetch_optional(pool).await?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let (lo, hi): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "select min(seq)::bigint, max(seq)::bigint from events where chat_surface is null and workstream_id is not null",
+    )
+    .fetch_one(pool)
+    .await?;
+    let mut total: i64 = 0;
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        let mut from = lo;
+        while from <= hi {
+            let updated = sqlx::query(
+                "update events set chat_surface = 'workstream', chat_id = workstream_id, turn_id = run_id
+                  where seq >= $1 and seq < $2 and chat_surface is null and workstream_id is not null",
+            )
+            .bind(from)
+            .bind(from + BACKFILL_RANGE)
+            .execute(pool)
+            .await?;
+            total += updated.rows_affected() as i64;
+            from += BACKFILL_RANGE;
+        }
+    }
+    sqlx::query("insert into schema_markers (id, detail) values ($1, $2::jsonb) on conflict (id) do nothing")
+        .bind(CHAT_STORE_BACKFILL_MARKER)
+        .bind(serde_json::json!({ "rows": total }))
+        .execute(pool)
+        .await?;
+    if total > 0 {
+        println!("[db] chat store: backfilled {total} workstream event(s)");
+    }
+    Ok(())
+}
+
+/// The legacy chat tables still in this database, which only the TypeScript API moves.
+pub async fn unmoved_chat_tables(pool: &PgPool) -> Result<Vec<&'static str>> {
+    let mut found = Vec::new();
+    for table in LEGACY_CHAT_TABLES {
+        let exists: Option<String> = sqlx::query_scalar("select to_regclass($1)::text").bind(table).fetch_one(pool).await?;
+        if exists.is_some() {
+            found.push(table);
+        }
+    }
+    Ok(found)
+}
+
+/// `bootDatabase`: the schema, the workstream chat backfill and the tool
+/// catalog's seed. Moving an older build's planning chats and turns
+/// (`unmoved_chat_tables`) stays with the TypeScript API.
+pub async fn boot_database(pool: &PgPool) -> Result<()> {
+    apply_schema(pool).await?;
+    backfill_workstream_chat(pool).await.context("backfilling the workstream chat columns")?;
+    crate::domain::tools::seed_tool_catalog(pool).await.context("seeding the tool catalog")?;
+    Ok(())
 }
 
 /// Timestamps as JavaScript's `Date#toISOString` writes them: milliseconds,

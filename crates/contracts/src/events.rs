@@ -26,8 +26,9 @@ pub struct WorkstreamCreated {
     pub goal: String,
     pub branch: String,
     pub base_branch: String,
+    /// Absent for an investigation, which has no repository.
     #[contract(id)]
-    pub repo_id: String,
+    pub repo_id: Option<String>,
 }
 
 #[contract]
@@ -298,6 +299,7 @@ pub struct AgentMessage {
     pub text: String,
     #[contract(default)]
     pub r#final: bool,
+    pub partial: Option<bool>,
 }
 
 /// A screenshot the agent published while it worked: a reference only.

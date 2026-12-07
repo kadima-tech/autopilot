@@ -1,4 +1,4 @@
-//! Port of `apps/api/src/domain/runtime-capabilities.ts`.
+//! Port of `apps/plugin-host/src/domain/runtime-capabilities.ts`.
 
 use std::collections::HashSet;
 

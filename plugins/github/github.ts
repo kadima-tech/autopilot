@@ -1,7 +1,7 @@
-import { unchangedLocalGuard, type TrackerDriver } from "../../apps/api/src/domain/trackers";
+import { unchangedLocalGuard, type TrackerDriver } from "../../apps/plugin-host/src/domain/trackers";
 import type { ProjectTaskStatus } from "@autopilot/contracts";
-import type { Db } from "../../apps/api/src/db";
-import { deliveryClosingPhrase } from "../../apps/api/src/domain/delivery";
+import type { Db } from "../../apps/plugin-host/src/db";
+import { deliveryClosingPhrase } from "../../apps/plugin-host/src/domain/delivery";
 import {
   GITHUB_API_URL,
   GITHUB_SHARED_CREDENTIAL_MARKER,
@@ -12,21 +12,21 @@ import {
   withGithubAccount,
 } from "./github-account";
 import { missingGithubOAuthScopes, parseGithubOAuthSettings } from "./github-oauth-settings";
-import { newId } from "../../apps/api/src/domain/ids";
+import { newId } from "../../apps/plugin-host/src/domain/ids";
 import {
   mapProjectIntegrationView,
   markIntegrationStatus,
   parseJson,
   publishIntegrationViews,
   type ProjectIntegrationDriver,
-} from "../../apps/api/src/domain/project-integrations";
-import { slugify } from "../../apps/api/src/domain/slug";
+} from "../../apps/plugin-host/src/domain/project-integrations";
+import { slugify } from "../../apps/plugin-host/src/domain/slug";
 import {
   downloadTicketImages,
   ticketImageReferences,
   type TicketImage,
   type TicketImageFetch,
-} from "../../apps/api/src/domain/ticket-images";
+} from "../../apps/plugin-host/src/domain/ticket-images";
 
 type Row = Record<string, any>;
 

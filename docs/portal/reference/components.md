@@ -6,11 +6,11 @@ Every crate, package and plugin in the repository, with the description its own 
 
 ## Control plane
 
-The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers the routes ported so far; it supervises the TypeScript API and forwards everything else to it. See [The Rust control plane](../../server.md).
+The API every client, worker and MCP client talks to. `autopilot-server` (Rust) owns the port and the database and answers every route; plugin code runs in its plugin host (`apps/plugin-host`). See [The Rust control plane](../../server.md).
 
 | Component | Name | Kind | What it is |
 | --- | --- | --- | --- |
-| [`apps/api`](../../../apps/api/package.json) | `@autopilot/api` | npm package | The TypeScript control plane (Fastify): the routes and commands not yet ported to apps/server, the event store, the worker hub and the plugin runtime |
+| [`apps/plugin-host`](../../../apps/plugin-host/package.json) | `@autopilot/plugin-host` | npm package | The Node side of the Rust server's plugin host: the built-in plugins' process (src/plugins/host-process.ts), each installed plugin's process (src/plugins/plugin-process.mjs), and the TypeScript domain code the plugins call |
 | [`apps/server`](../../../apps/server/Cargo.toml) | `autopilot-server` | Rust crate | The Autopilot control plane in Rust. It owns the port and the database, serves the routes ported so far and forwards the rest to the TypeScript API it supervises until that is gone |
 
 ## Worker

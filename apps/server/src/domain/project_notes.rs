@@ -1,19 +1,19 @@
 //! A project's rough notes: the collection, one note with its moves between
 //! projects, and the lifecycle commands (`projectNote.create`, `update`,
-//! `shape`, `archive`, `restore`, `transfer`). The excerpt and title rules
+//! `shape`, `archive`, `restore`, `transfer`, `promote`). The excerpt and title rules
 //! are the contracts' (`note_text`), shared with the TypeScript code that
 //! still writes notes from the PM chat, the MCP endpoint and global capture.
 
 use autopilot_contracts::domain::{
     ProjectNoteStatus, ProjectNoteTransfer, ProjectTaskStatus, MAX_PROJECT_NOTE_BODY, MAX_PROJECT_NOTE_TITLE,
 };
-use autopilot_contracts::commands::{ProjectNoteCreate, ProjectNoteTransfer as ProjectNoteTransferInput};
+use autopilot_contracts::commands::{ProjectNoteCreate, ProjectNotePromote, ProjectNoteTransfer as ProjectNoteTransferInput};
 use autopilot_contracts::js;
 use autopilot_contracts::note_text::{project_note_excerpt, project_note_title};
 use autopilot_contracts::stream::{hint, StreamHintKind};
 use autopilot_contracts::parse_opt;
 use autopilot_contracts::views::{
-    NoteRestoreState, ProjectNoteCapturedVia, ProjectNoteSummary, ProjectNoteTicketLink, ProjectNoteView,
+    NoteRestoreState, ProjectNoteCapturedVia, ProjectNoteSummary, ProjectNoteTicketLink, ProjectNoteView, ProjectTaskOriginNote,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -24,7 +24,8 @@ use std::collections::HashMap;
 use crate::db::{iso, iso_opt};
 use crate::domain::ids::new_id;
 use crate::domain::note_capture::routing_info;
-use crate::domain::projects;
+use crate::domain::design_tickets::next_order;
+use crate::domain::{project_tasks, projects};
 use crate::stream;
 
 /// The origin join is project-matched: a corrupted pointer that crossed
@@ -111,8 +112,40 @@ fn restore_state(value: Option<&str>) -> Option<NoteRestoreState> {
     known(value)
 }
 
+/// The note a ticket was promoted from: its link, else the legacy pointer on the note.
+pub async fn project_task_origin_note(db: &PgPool, task_id: &str, project_id: &str) -> sqlx::Result<Option<ProjectTaskOriginNote>> {
+    let linked = sqlx::query(
+        "select n.id, n.title, n.status
+           from project_note_tickets l
+           join project_notes n on n.id = l.note_id and n.project_id = l.project_id
+          where l.task_id = $1 and l.project_id = $2",
+    )
+    .bind(task_id)
+    .bind(project_id)
+    .fetch_optional(db)
+    .await?;
+    let row = match linked {
+        Some(row) => Some(row),
+        None => {
+            sqlx::query("select id, title, status from project_notes where promoted_task_id = $1 and project_id = $2")
+                .bind(task_id)
+                .bind(project_id)
+                .fetch_optional(db)
+                .await?
+        }
+    };
+    row.map(|row| {
+        Ok(ProjectTaskOriginNote {
+            id: row.try_get("id")?,
+            title: row.try_get::<Option<String>, _>("title")?.unwrap_or_default(),
+            status: note_status(&row.try_get::<String, _>("status")?),
+        })
+    })
+    .transpose()
+}
+
 /// Tickets produced by these notes, grouped by note, in the order produced.
-async fn ticket_links(db: &PgPool, project_id: &str, note_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<ProjectNoteTicketLink>>> {
+pub async fn ticket_links(db: &PgPool, project_id: &str, note_ids: &[String]) -> sqlx::Result<HashMap<String, Vec<ProjectNoteTicketLink>>> {
     let mut grouped: HashMap<String, Vec<ProjectNoteTicketLink>> = HashMap::new();
     if note_ids.is_empty() {
         return Ok(grouped);
@@ -257,7 +290,7 @@ pub async fn detail(db: &PgPool, project_id: &str, note_id: &str) -> sqlx::Resul
 
 /// One note; with `with_moves` false its `transfers` are left empty, as a
 /// lifecycle command answers.
-async fn view_of(db: &PgPool, project_id: &str, note_id: &str, with_moves: bool) -> sqlx::Result<Option<ProjectNoteView>> {
+pub(crate) async fn view_of(db: &PgPool, project_id: &str, note_id: &str, with_moves: bool) -> sqlx::Result<Option<ProjectNoteView>> {
     let row = sqlx::query(&format!("{NOTE_SELECT} where n.project_id = $1 and n.id = $2"))
         .bind(project_id)
         .bind(note_id)
@@ -300,7 +333,8 @@ fn too_long(title: &str, body: &str) -> Option<String> {
     None
 }
 
-async fn announce(tx: &mut sqlx::PgConnection, project_id: &str) -> sqlx::Result<()> {
+/// Tell open clients a project's notes changed (the `notes` hint).
+pub async fn announce(tx: &mut sqlx::PgConnection, project_id: &str) -> sqlx::Result<()> {
     let mut fields = serde_json::Map::new();
     fields.insert("projectId".into(), json!(project_id));
     stream::publish(tx, &hint(StreamHintKind::Notes, fields)).await
@@ -554,4 +588,89 @@ pub async fn transfer(db: &PgPool, input: &ProjectNoteTransferInput, actor: &str
         return Ok(Err("The note moved but could not be read back.".into()));
     };
     Ok(Ok(json!({ "ok": true, "note": view, "fromProjectId": input.project_id, "targetProjectId": input.target_project_id })))
+}
+
+/// `projectNote.promote`: one shaping note becomes one new ticket, and the note is archived pointing at it.
+pub async fn promote(db: &PgPool, input: &ProjectNotePromote) -> anyhow::Result<Result<Value, String>> {
+    let (project_id, note_id) = (&input.project_id, &input.note_id);
+    let mut tx = db.begin().await?;
+    let Some(note) = sqlx::query("select status, revision, promoted_at, title, body from project_notes where id = $1 and project_id = $2 for update")
+        .bind(note_id)
+        .bind(project_id)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Err("Unknown note".into()));
+    };
+    let status: String = note.try_get("status")?;
+    let revision: i32 = note.try_get("revision")?;
+    if input.expected_revision.is_some_and(|expected| expected != i64::from(revision)) {
+        return Ok(Err(REVISION_CONFLICT.into()));
+    }
+    let linked: Option<String> =
+        sqlx::query_scalar("select id from project_note_tickets where note_id = $1 limit 1").bind(note_id).fetch_optional(&mut *tx).await?;
+    let promoted_at: Option<DateTime<Utc>> = note.try_get("promoted_at")?;
+    if status == "promoted" || (status == "archived" && promoted_at.is_some()) || linked.is_some() {
+        return Ok(Err("This note has already been promoted.".into()));
+    }
+    if status != "shaping" {
+        return Ok(Err(if status == "dismissed" {
+            "This note was dismissed from a refinement session. Restore it before promoting it.".into()
+        } else {
+            "Only a shaping note can be promoted to a ticket.".into()
+        }));
+    }
+    if js::trim(&note.try_get::<Option<String>, _>("title")?.unwrap_or_default()).is_empty() {
+        return Ok(Err("Give the note a title before promoting it.".into()));
+    }
+    let objective = match &input.objective {
+        Some(objective) => objective.clone(),
+        None => note.try_get::<Option<String>, _>("body")?.unwrap_or_default(),
+    };
+    if js::length(&objective) > MAX_PROJECT_NOTE_BODY {
+        return Ok(Err(format!("A ticket objective can be at most {MAX_PROJECT_NOTE_BODY} characters.")));
+    }
+    let task_status = input.status.as_str();
+    let task_id = new_id("ptask");
+    sqlx::query(
+        "insert into project_tasks (id, project_id, title, objective, status, sort_order, kind, needs_design)
+         values ($1,$2,$3,$4,$5,$6,'feature',false)",
+    )
+    .bind(&task_id)
+    .bind(project_id)
+    .bind(&input.title)
+    .bind(&objective)
+    .bind(task_status)
+    .bind(next_order(&mut *tx, task_status).await?)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("insert into project_note_tickets(id, project_id, note_id, task_id) values ($1,$2,$3,$4)")
+        .bind(new_id("pnt"))
+        .bind(project_id)
+        .bind(note_id)
+        .bind(&task_id)
+        .execute(&mut *tx)
+        .await?;
+    let archived = sqlx::query(
+        "update project_notes
+            set status = 'archived', promoted_task_id = $3, promoted_at = now(),
+                archived_at = now(), archived_from = null,
+                dismissed_at = null, dismissed_reason = null, dismissed_from = null,
+                revision = revision + 1, updated_at = now()
+          where id = $1 and project_id = $2 and status = 'shaping'",
+    )
+    .bind(note_id)
+    .bind(project_id)
+    .bind(&task_id)
+    .execute(&mut *tx)
+    .await?;
+    if archived.rows_affected() == 0 {
+        return Ok(Err("The note changed while it was being promoted.".into()));
+    }
+    announce(&mut tx, project_id).await?;
+    stream::publish_hint(&mut tx, StreamHintKind::Board).await?;
+    tx.commit().await?;
+    let note = view_of(db, project_id, note_id, false).await?;
+    let task = project_tasks::get_project_task_view(db, &task_id).await?;
+    Ok(Ok(json!({ "projectId": project_id, "noteId": note_id, "taskId": task_id, "note": note, "task": task })))
 }

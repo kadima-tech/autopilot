@@ -7,7 +7,7 @@
 
 use super::bench::{Probe, Step};
 use super::design;
-use super::model::{self, connectors, Canvas, Segment, FRAME_H, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
+use super::model::{self, connectors, Canvas, Segment, FRAME_W, TAG_H, ZOOM_IN, ZOOM_OUT};
 use super::sheet::{self, palette, Mode, Pick, SheetArt, SheetSpec};
 use super::tickets::{self, Ticket};
 use super::{CanvasScreen, Drag, Overlay};

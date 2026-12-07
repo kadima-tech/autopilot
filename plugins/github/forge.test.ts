@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { openMemoryDb } from "../../apps/api/src/db/testing";
-import type { SentRequest } from "../../apps/api/src/plugins/testing";
+import { openMemoryDb } from "../../apps/plugin-host/src/db/testing";
+import type { SentRequest } from "../../apps/plugin-host/src/plugins/testing";
 import { github, mergeMethodsFor, refusesMergeMethod } from "./forge";
 
 const REMOTE = "git@github.com:acme/app.git";

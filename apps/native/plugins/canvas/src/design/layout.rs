@@ -18,7 +18,7 @@ pub trait Measure {
 }
 
 /// The screen size of a design whose root gives none: the app's window.
-pub const SCREEN: (f64, f64) = (1280., 960.);
+pub const SCREEN: (f64, f64) = (autopilot_shared::canvas_design::DESIGN_WIDTH, autopilot_shared::canvas_design::DESIGN_HEIGHT);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {

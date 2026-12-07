@@ -1,0 +1,563 @@
+[
+  {
+    "answer": {
+      "an expired lease": false,
+      "another repository": false,
+      "fetch another branch": false,
+      "fetch the branch": true,
+      "push": {
+        "forbidden": true,
+        "ok": false,
+        "out": ""
+      },
+      "refs": {
+        "forbidden": false,
+        "ok": true,
+        "out": "4a4c7bb511045ed0b481308fe74bd962fd088c8b\trefs/heads/agent/verify"
+      }
+    },
+    "step": "a checkout lease's token on /api/git",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "state": "idle"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "idle",
+    "worker": []
+  },
+  {
+    "answer": {
+      "during": {
+        "progressed": {
+          "body": {
+            "action": "test",
+            "detail": "Prepared agent/verify at abc1234",
+            "runtimeName": "Parity worker",
+            "since": "<generated>",
+            "state": "running"
+          },
+          "cache": null,
+          "status": 200.0,
+          "type": "application/json"
+        },
+        "second": {
+          "body": {
+            "error": "A Verify step is already running for this work. Wait for it to finish.",
+            "ok": false,
+            "result": {
+              "action": "test",
+              "detail": "A Verify step is already running for this work. Wait for it to finish.",
+              "imageUrl": null,
+              "output": "",
+              "state": "skipped"
+            }
+          },
+          "cache": null,
+          "status": 400.0,
+          "type": "application/json"
+        },
+        "started": {
+          "body": {
+            "action": "test",
+            "runtimeName": "Parity worker",
+            "since": "<generated>",
+            "state": "running"
+          },
+          "cache": null,
+          "status": 200.0,
+          "type": "application/json"
+        }
+      },
+      "finished": {
+        "body": {
+          "ok": true,
+          "result": {
+            "action": "test",
+            "detail": "Finished successfully.",
+            "imageUrl": null,
+            "output": "12 passing",
+            "runtimeId": "rt_parity",
+            "runtimeName": "Parity worker",
+            "state": "existing"
+          }
+        },
+        "cache": null,
+        "status": 200.0,
+        "type": "application/json"
+      }
+    },
+    "step": "a Verify step runs on the computer that ran the work",
+    "worker": [
+      {
+        "action": "test",
+        "command": "sh -c \"echo seven; exit 3\"",
+        "detached": false,
+        "requestId": "<generated>",
+        "type": "workspace.exec",
+        "workspace": "<data>/worktrees/ws_verify/home",
+        "workstreamId": "ws_verify"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "state": "idle"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "idle again",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "Suspended",
+        "state": "suspended"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "its state",
+    "worker": [
+      {
+        "args": {},
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "state",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 20000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "Opened",
+        "state": "none"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "resumed, with a state the viewer does not know",
+    "worker": [
+      {
+        "args": {},
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "resume",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 180000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "Sent",
+        "state": "running"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "input",
+    "worker": [
+      {
+        "args": {
+          "events": [
+            {
+              "buttons": 1.0,
+              "type": "pointer",
+              "x": 4.0,
+              "y": 2.0
+            },
+            {
+              "text": "hi",
+              "type": "text"
+            }
+          ]
+        },
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "input",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 30000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "Send `events`: 1 to 200 pointer, scroll, key or text events."
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "input refused: no events",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "Send `events`: 1 to 200 pointer, scroll, key or text events."
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "input refused: an unknown event",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "png": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg=="
+      },
+      "cache": "no-store",
+      "status": 200.0,
+      "type": "image/png"
+    },
+    "step": "a frame",
+    "worker": [
+      {
+        "args": {},
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "frame",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 30000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "The computer sent no picture."
+      },
+      "cache": null,
+      "status": 502.0,
+      "type": "application/json"
+    },
+    "step": "a frame with no picture",
+    "worker": [
+      {
+        "args": {},
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "frame",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 30000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "The desktop could not be suspended"
+      },
+      "cache": null,
+      "status": 409.0,
+      "type": "application/json"
+    },
+    "step": "a refused suspend",
+    "worker": [
+      {
+        "args": {},
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "suspend",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 120000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "No run has used a virtual desktop in this workstream.",
+        "state": "none"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "no run used one",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "Unknown workstream"
+      },
+      "cache": null,
+      "status": 404.0,
+      "type": "application/json"
+    },
+    "step": "an unknown workstream",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "detail": "Captured",
+          "exitCode": 0.0,
+          "output": "Captured",
+          "screenshot": {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAE0lEQVR4nGP49evXf3yYYWQoAACTt/tBUlHWlgAAAABJRU5ErkJggg==",
+            "mimeType": "image/png",
+            "name": "s.png"
+          }
+        }
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "the agent takes a screenshot",
+    "worker": [
+      {
+        "args": {},
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "screenshot",
+        "requestId": "<generated>",
+        "runId": "run_desktop",
+        "timeoutMs": 120000.0,
+        "type": "desktop.exec",
+        "workstreamId": ""
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "exit 2",
+        "ok": false
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "the agent's command fails",
+    "worker": [
+      {
+        "args": {
+          "command": "ls -la"
+        },
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "exec",
+        "requestId": "<generated>",
+        "runId": "run_desktop",
+        "timeoutMs": 5000.0,
+        "type": "desktop.exec",
+        "workstreamId": ""
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "ok": true,
+        "result": {
+          "detail": "Clicked",
+          "output": "Clicked"
+        }
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "the agent clicks",
+    "worker": [
+      {
+        "args": {
+          "double": null,
+          "x": 10.0,
+          "y": 20.0
+        },
+        "image": "autopilot-desktop-linux",
+        "kind": "container",
+        "op": "click",
+        "requestId": "<generated>",
+        "runId": "run_desktop",
+        "timeoutMs": 120000.0,
+        "type": "desktop.exec",
+        "workstreamId": ""
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "Unknown desktop operation: teleport. Use start, status, screenshot, click, type, key, exec, open, stop.",
+        "ok": false
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "the agent is refused: an unknown operation",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "Unknown desktop operation: frame. Use start, status, screenshot, click, type, key, exec, open, stop.",
+        "ok": false
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "the agent is refused: a viewer operation",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "Missing run token",
+        "ok": false
+      },
+      "cache": null,
+      "status": 401.0,
+      "type": "application/json"
+    },
+    "step": "the agent is refused: no token",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "This run token is invalid or expired",
+        "ok": false
+      },
+      "cache": null,
+      "status": 401.0,
+      "type": "application/json"
+    },
+    "step": "the agent is refused: an unknown token",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "The worker on rt_parity is too old to run a macos virtual desktop; it updates itself to the latest main, or the user updates it. Nothing was started on the user's own screen.",
+        "ok": false
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "a kind the worker does not run",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "Running",
+        "state": "running"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "a kept desktop opens whatever kind the project asks for now",
+    "worker": [
+      {
+        "args": {},
+        "image": "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest",
+        "kind": "macos",
+        "op": "state",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 20000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "error": "The virtual desktop is turned off for this project. The user turns it on in the project's settings.",
+        "ok": false
+      },
+      "cache": null,
+      "status": 400.0,
+      "type": "application/json"
+    },
+    "step": "turned off",
+    "worker": []
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "The runtime disconnected while running desktop state.",
+        "state": "unavailable"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "the computer disconnects while it is asked",
+    "worker": [
+      {
+        "args": {},
+        "image": "ghcr.io/cirruslabs/macos-sequoia-vanilla:latest",
+        "kind": "macos",
+        "op": "state",
+        "requestId": "<generated>",
+        "runId": "",
+        "timeoutMs": 20000.0,
+        "type": "desktop.exec",
+        "workstreamId": "ws_desktop"
+      }
+    ]
+  },
+  {
+    "answer": {
+      "body": {
+        "detail": "The computer rt_parity this run is on is not connected, so no virtual desktop can start.",
+        "state": "unavailable"
+      },
+      "cache": null,
+      "status": 200.0,
+      "type": "application/json"
+    },
+    "step": "the computer is offline",
+    "worker": []
+  }
+]

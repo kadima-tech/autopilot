@@ -1,0 +1,2766 @@
+{
+  "records": [
+    {
+      "case": "proceed",
+      "raw": {
+        "recommendation": "proceed",
+        "summary": "The retry guard covers replays.",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "risks": [
+          "Bounded retries"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [
+            "Bounded retries"
+          ],
+          "summary": "The retry guard covers replays.",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\nThe retry guard covers replays.\nInspected: Webhook dispatcher; Retry tests\nRisks: Bounded retries",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "proceed, trimmed with defaults",
+      "raw": {
+        "recommendation": "proceed",
+        "summary": "  padded  ",
+        "inspected": [
+          "  Code  "
+        ],
+        "token": "ignored",
+        "extra": 1
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Code"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "padded",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\npadded\nInspected: Code",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "proceed, Unicode",
+      "raw": {
+        "recommendation": "proceed",
+        "summary": "Ünïcode — 🚀 数字",
+        "inspected": [
+          "Wörk 🚀"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Wörk 🚀"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "Ünïcode — 🚀 数字",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\nÜnïcode — 🚀 数字\nInspected: Wörk 🚀",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "proceed, nothing inspected",
+      "raw": {
+        "recommendation": "proceed"
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Say what you inspected before recommending anything."
+      }
+    },
+    {
+      "case": "proceed, could not inspect",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "couldNotInspect": [
+          "Staging queue"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "You listed something you could not inspect, so there is no verified picture to recommend on. Record recommendation \"blocked\" and name the missing access."
+      }
+    },
+    {
+      "case": "proceed, extra fields of other recommendations dropped",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "packages": [
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Route delivery through the queue",
+            "risk": "Gives operators a rollback path."
+          }
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "No database operations by hand"
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ],
+        "missingAccess": "x",
+        "unrequestable": "y"
+      },
+      "context": {
+        "constraints": [
+          "No database operations by hand",
+          "Keep the API stable"
+        ],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [
+            "No database operations by hand",
+            "Keep the API stable"
+          ],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\nInspected: Webhook dispatcher; Retry tests",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "split",
+      "raw": {
+        "recommendation": "split",
+        "summary": "Two risks.",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "risks": [
+          "Duplicates",
+          "Rollback"
+        ],
+        "packages": [
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Route delivery through the queue",
+            "risk": "Gives operators a rollback path."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "split_proposed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [
+            "Duplicates",
+            "Rollback"
+          ],
+          "summary": "Two risks.",
+          "recommendation": "split",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [
+            {
+              "title": "Make delivery idempotent",
+              "risk": "Prevents duplicate webhooks."
+            },
+            {
+              "title": "Route delivery through the queue",
+              "risk": "Gives operators a rollback path."
+            }
+          ],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Decide how to proceed",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Decide how to proceed\nTwo risks.\nInspected: Webhook dispatcher; Retry tests\nRisks: Duplicates; Rollback\nRecommendation: split into work packages. Implementation is paused.\n1. Make delivery idempotent — removes: Prevents duplicate webhooks.\n2. Route delivery through the queue — removes: Gives operators a rollback path.\nOpen the ticket to split as suggested, adjust the split, or accept the risk and proceed.",
+        "next": "Recorded. The user decides whether to split. Stop now and do not implement anything.",
+        "request": null
+      }
+    },
+    {
+      "case": "split, one package",
+      "raw": {
+        "recommendation": "split",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "packages": [
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "A split recommendation needs at least two work packages, each with the risk it removes."
+      }
+    },
+    {
+      "case": "blocked, no access named",
+      "raw": {
+        "recommendation": "blocked",
+        "couldNotInspect": [
+          "Staging queue"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "A blocked discovery must name the missing access (missingAccess)."
+      }
+    },
+    {
+      "case": "blocked, never asked",
+      "raw": {
+        "recommendation": "blocked",
+        "couldNotInspect": [
+          "Staging queue"
+        ],
+        "missingAccess": "Read access to the staging queue"
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "You have not asked for this access, so it is not missing yet. Ask for it first with `autopilot investigate request`; the user approves it and the command waits for their answer:\n- an app or a computer: --target \"<app>\" --computer <name> --scope \"<what and why>\" (also when the computer is offline now)\n- Autopilot's own runs, checkouts and tool errors: --kind control-plane --scope \"<why>\"\n- a database, API or deployment: --kind system --target \"<name>\" --grant <environment> --scope \"<why>\"\n- an environment no grant covers yet (a cloud project, a database, an API): autopilot investigate propose --environment \"<org / project / environment>\" --kind \"<a database, an API, a cloud project>\" --identity \"<agent identity to create>\" --setup <manual|pull_request|both> [--step \"<owner>: <what they do>\"]... [--found \"<how access is managed today>\"]\n- one of the user's logins: --kind login --login <gcloud|aws|…> --scope \"<why>\"\nRecord blocked once the user declined, or the access they approved still cannot reach what you need (for example the computer is still offline). If no request can give this access, say why in unrequestable."
+      }
+    },
+    {
+      "case": "blocked, never asked but cannot ask",
+      "raw": {
+        "recommendation": "blocked",
+        "missingAccess": "Read access"
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": false
+      },
+      "answer": {
+        "discovery": {
+          "status": "blocked",
+          "inspected": [],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": null,
+          "missingAccess": "Read access",
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Missing access",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Missing access\nMissing access: Read access\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.",
+        "next": "Recorded. The user is asked for this access.",
+        "request": {
+          "action": "discovery_access",
+          "title": "The agent needs access to continue",
+          "detail": "The agent needs: Read access\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "missingAccess": "Read access",
+            "approveLabel": "I've given the access, continue",
+            "answerLabel": "Answer",
+            "declineLabel": "Decline"
+          }
+        }
+      }
+    },
+    {
+      "case": "blocked, unrequestable",
+      "raw": {
+        "recommendation": "blocked",
+        "missingAccess": "The vendor's status page",
+        "unrequestable": "  Behind the vendor's login  "
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "blocked",
+          "inspected": [],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": null,
+          "missingAccess": "The vendor's status page",
+          "asked": [],
+          "unrequestable": "Behind the vendor's login",
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Missing access",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Missing access\nMissing access: The vendor's status page\nNo access request can give it: Behind the vendor's login\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.",
+        "next": "Recorded. The user is asked for this access.",
+        "request": {
+          "action": "discovery_access",
+          "title": "The agent needs access to continue",
+          "detail": "The agent needs: The vendor's status page\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "missingAccess": "The vendor's status page",
+            "approveLabel": "I've given the access, continue",
+            "answerLabel": "Answer",
+            "declineLabel": "Decline"
+          }
+        }
+      }
+    },
+    {
+      "case": "blocked after asking",
+      "raw": {
+        "recommendation": "blocked",
+        "summary": "Cannot see staging.",
+        "inspected": [
+          "Dispatcher"
+        ],
+        "couldNotInspect": [
+          "Queue config",
+          "Dead letters"
+        ],
+        "missingAccess": "Read access to staging",
+        "packages": [
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Route delivery through the queue",
+            "risk": "Gives operators a rollback path."
+          }
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "No database operations by hand"
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "blocked",
+          "inspected": [
+            "Dispatcher"
+          ],
+          "couldNotInspect": [
+            "Queue config",
+            "Dead letters"
+          ],
+          "risks": [],
+          "summary": "Cannot see staging.",
+          "recommendation": null,
+          "missingAccess": "Read access to staging",
+          "asked": [
+            "Autopilot control plane · asked the user"
+          ],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Missing access",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Missing access\nCannot see staging.\nMissing access: Read access to staging\nAsked for: Autopilot control plane · asked the user\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.\nInspected: Dispatcher\nCould not inspect: Queue config; Dead letters",
+        "next": "Recorded. The user is asked for this access.",
+        "request": {
+          "action": "discovery_access",
+          "title": "The agent needs access to continue",
+          "detail": "The agent needs: Read access to staging\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.\nIt could not inspect: Queue config; Dead letters",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "missingAccess": "Read access to staging",
+            "approveLabel": "I've given the access, continue",
+            "answerLabel": "Answer",
+            "declineLabel": "Decline"
+          }
+        }
+      }
+    },
+    {
+      "case": "blocked, bug not reproduced",
+      "raw": {
+        "recommendation": "blocked",
+        "missingAccess": "A target for MyApp"
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "blocked",
+          "inspected": [],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": null,
+          "missingAccess": "A target for MyApp",
+          "asked": [
+            "Autopilot control plane · asked the user"
+          ],
+          "unrequestable": null,
+          "packages": [],
+          "bug": true,
+          "reproduction": null,
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Missing access",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Missing access\nMissing access: A target for MyApp\nAsked for: Autopilot control plane · asked the user\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.\nThe failure could not be reproduced without that access.",
+        "next": "Recorded. The user is asked for this access.",
+        "request": {
+          "action": "discovery_access",
+          "title": "The agent needs access to continue",
+          "detail": "The agent needs: A target for MyApp\nThe run waits for you: give the access and continue, or answer with what it should know or do instead.",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "missingAccess": "A target for MyApp",
+            "approveLabel": "I've given the access, continue",
+            "answerLabel": "Answer",
+            "declineLabel": "Decline"
+          }
+        }
+      }
+    },
+    {
+      "case": "options",
+      "raw": {
+        "recommendation": "options",
+        "summary": "P3009 blocks deploys.",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "No database operations by hand"
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [
+          "No database operations by hand",
+          "Keep the API stable"
+        ],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "options_proposed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "P3009 blocks deploys.",
+          "recommendation": "options",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [
+            {
+              "title": "No-op migration plus a runbook",
+              "changes": "Marks P3009 as applied.",
+              "manualSteps": [
+                "Run `prisma migrate resolve` against dev",
+                "Re-run the deploy"
+              ],
+              "repositories": [
+                "iam-service"
+              ],
+              "size": "small",
+              "risk": "",
+              "violates": [
+                "No database operations by hand"
+              ]
+            },
+            {
+              "title": "Resolve mode in the migration runner",
+              "changes": "Adds a resolve mode the deploy runs first.",
+              "manualSteps": [],
+              "repositories": [
+                "iam-service",
+                "migration-runner"
+              ],
+              "size": "medium",
+              "risk": "Touches the shared runner.",
+              "violates": []
+            }
+          ],
+          "constraints": [
+            "No database operations by hand",
+            "Keep the API stable"
+          ],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Choose an approach",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Choose an approach\nP3009 blocks deploys.\nInspected: Webhook dispatcher; Retry tests\nYour constraints: \"No database operations by hand\"; \"Keep the API stable\"\nApproaches to choose from. Implementation is paused until you choose.\n1. No-op migration plus a runbook (Small)\n   Changes: Marks P3009 as applied.\n   You would still do by hand: Run `prisma migrate resolve` against dev; Re-run the deploy\n   Repositories: iam-service\n   Breaks your constraint: \"No database operations by hand\"\n2. Resolve mode in the migration runner (Medium)\n   Changes: Adds a resolve mode the deploy runs first.\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: iam-service, migration-runner\n   Risk: Touches the shared runner.",
+        "next": "Recorded. The user is asked to choose an approach.",
+        "request": {
+          "action": "discovery_choice",
+          "title": "Choose how to solve this ticket",
+          "detail": "P3009 blocks deploys.\nThe run waits for you: choose an approach, or write your own.",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "options": [
+              {
+                "number": 1,
+                "title": "No-op migration plus a runbook",
+                "size": "Small",
+                "changes": "Changes: Marks P3009 as applied.",
+                "manual": "You would still do by hand: Run `prisma migrate resolve` against dev; Re-run the deploy",
+                "hasManualSteps": true,
+                "repositories": "Repositories: iam-service",
+                "risk": null,
+                "breaks": "Breaks your constraint: \"No database operations by hand\""
+              },
+              {
+                "number": 2,
+                "title": "Resolve mode in the migration runner",
+                "size": "Medium",
+                "changes": "Changes: Adds a resolve mode the deploy runs first.",
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "hasManualSteps": false,
+                "repositories": "Repositories: iam-service, migration-runner",
+                "risk": "Risk: Touches the shared runner.",
+                "breaks": null
+              }
+            ],
+            "constraints": [
+              "No database operations by hand",
+              "Keep the API stable"
+            ],
+            "answerLabel": "Write your own",
+            "approveLabel": "Choose",
+            "declineLabel": null
+          }
+        }
+      }
+    },
+    {
+      "case": "options, no summary",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": []
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "options_proposed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": "options",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [
+            {
+              "title": "No-op migration plus a runbook",
+              "changes": "Marks P3009 as applied.",
+              "manualSteps": [
+                "Run `prisma migrate resolve` against dev",
+                "Re-run the deploy"
+              ],
+              "repositories": [
+                "iam-service"
+              ],
+              "size": "small",
+              "risk": "",
+              "violates": []
+            },
+            {
+              "title": "Resolve mode in the migration runner",
+              "changes": "Adds a resolve mode the deploy runs first.",
+              "manualSteps": [],
+              "repositories": [
+                "iam-service",
+                "migration-runner"
+              ],
+              "size": "medium",
+              "risk": "Touches the shared runner.",
+              "violates": []
+            }
+          ],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Choose an approach",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Choose an approach\nInspected: Webhook dispatcher; Retry tests\nApproaches to choose from. Implementation is paused until you choose.\n1. No-op migration plus a runbook (Small)\n   Changes: Marks P3009 as applied.\n   You would still do by hand: Run `prisma migrate resolve` against dev; Re-run the deploy\n   Repositories: iam-service\n2. Resolve mode in the migration runner (Medium)\n   Changes: Adds a resolve mode the deploy runs first.\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: iam-service, migration-runner\n   Risk: Touches the shared runner.",
+        "next": "Recorded. The user is asked to choose an approach.",
+        "request": {
+          "action": "discovery_choice",
+          "title": "Choose how to solve this ticket",
+          "detail": "Discovery found materially different ways to solve this ticket.\nThe run waits for you: choose an approach, or write your own.",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "options": [
+              {
+                "number": 1,
+                "title": "No-op migration plus a runbook",
+                "size": "Small",
+                "changes": "Changes: Marks P3009 as applied.",
+                "manual": "You would still do by hand: Run `prisma migrate resolve` against dev; Re-run the deploy",
+                "hasManualSteps": true,
+                "repositories": "Repositories: iam-service",
+                "risk": null,
+                "breaks": null
+              },
+              {
+                "number": 2,
+                "title": "Resolve mode in the migration runner",
+                "size": "Medium",
+                "changes": "Changes: Adds a resolve mode the deploy runs first.",
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "hasManualSteps": false,
+                "repositories": "Repositories: iam-service, migration-runner",
+                "risk": "Risk: Touches the shared runner.",
+                "breaks": null
+              }
+            ],
+            "constraints": [],
+            "answerLabel": "Write your own",
+            "approveLabel": "Choose",
+            "declineLabel": null
+          }
+        }
+      }
+    },
+    {
+      "case": "options, one approach",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [
+          "No database operations by hand",
+          "Keep the API stable"
+        ],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Options need at least two materially different approaches. With one clear approach, record proceed."
+      }
+    },
+    {
+      "case": "options, unstated constraint",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "No downtime"
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [
+          "No database operations by hand",
+          "Keep the API stable"
+        ],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Option 1 says it breaks \"No downtime\", which is not one of the user's constraints. Quote the constraint exactly as the brief states it: \"No database operations by hand\"; \"Keep the API stable\"."
+      }
+    },
+    {
+      "case": "options, no constraints stated",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "No database operations by hand"
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Option 1 says it breaks \"No database operations by hand\", but the brief states no constraints. Leave violates empty and say it in risk instead."
+      }
+    },
+    {
+      "case": "options, constraint quoted loosely",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "\"no database operations by hand\"",
+              " KEEP THE API STABLE "
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [
+          "No database operations by hand",
+          "Keep the API stable"
+        ],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "options_proposed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": "options",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": null,
+          "decision": null,
+          "options": [
+            {
+              "title": "No-op migration plus a runbook",
+              "changes": "Marks P3009 as applied.",
+              "manualSteps": [
+                "Run `prisma migrate resolve` against dev",
+                "Re-run the deploy"
+              ],
+              "repositories": [
+                "iam-service"
+              ],
+              "size": "small",
+              "risk": "",
+              "violates": [
+                "No database operations by hand",
+                "Keep the API stable"
+              ]
+            },
+            {
+              "title": "Resolve mode in the migration runner",
+              "changes": "Adds a resolve mode the deploy runs first.",
+              "manualSteps": [],
+              "repositories": [
+                "iam-service",
+                "migration-runner"
+              ],
+              "size": "medium",
+              "risk": "Touches the shared runner.",
+              "violates": []
+            }
+          ],
+          "constraints": [
+            "No database operations by hand",
+            "Keep the API stable"
+          ],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Needs you · Choose an approach",
+          "open": true
+        },
+        "message": "Discovery · Needs you · Choose an approach\nInspected: Webhook dispatcher; Retry tests\nYour constraints: \"No database operations by hand\"; \"Keep the API stable\"\nApproaches to choose from. Implementation is paused until you choose.\n1. No-op migration plus a runbook (Small)\n   Changes: Marks P3009 as applied.\n   You would still do by hand: Run `prisma migrate resolve` against dev; Re-run the deploy\n   Repositories: iam-service\n   Breaks your constraint: \"No database operations by hand\"; \"Keep the API stable\"\n2. Resolve mode in the migration runner (Medium)\n   Changes: Adds a resolve mode the deploy runs first.\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: iam-service, migration-runner\n   Risk: Touches the shared runner.",
+        "next": "Recorded. The user is asked to choose an approach.",
+        "request": {
+          "action": "discovery_choice",
+          "title": "Choose how to solve this ticket",
+          "detail": "Discovery found materially different ways to solve this ticket.\nThe run waits for you: choose an approach, or write your own.",
+          "scope": {
+            "projectTaskId": "ptask_1",
+            "options": [
+              {
+                "number": 1,
+                "title": "No-op migration plus a runbook",
+                "size": "Small",
+                "changes": "Changes: Marks P3009 as applied.",
+                "manual": "You would still do by hand: Run `prisma migrate resolve` against dev; Re-run the deploy",
+                "hasManualSteps": true,
+                "repositories": "Repositories: iam-service",
+                "risk": null,
+                "breaks": "Breaks your constraint: \"No database operations by hand\"; \"Keep the API stable\""
+              },
+              {
+                "number": 2,
+                "title": "Resolve mode in the migration runner",
+                "size": "Medium",
+                "changes": "Changes: Adds a resolve mode the deploy runs first.",
+                "manual": "No manual steps: nothing is left for a person to do by hand.",
+                "hasManualSteps": false,
+                "repositories": "Repositories: iam-service, migration-runner",
+                "risk": "Risk: Touches the shared runner.",
+                "breaks": null
+              }
+            ],
+            "constraints": [
+              "No database operations by hand",
+              "Keep the API stable"
+            ],
+            "answerLabel": "Write your own",
+            "approveLabel": "Choose",
+            "declineLabel": null
+          }
+        }
+      }
+    },
+    {
+      "case": "options, could not inspect",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "couldNotInspect": [
+          "Dev database"
+        ],
+        "options": [
+          {
+            "title": "No-op migration plus a runbook",
+            "changes": "Marks P3009 as applied.",
+            "manualSteps": [
+              "Run `prisma migrate resolve` against dev",
+              "Re-run the deploy"
+            ],
+            "repositories": [
+              "iam-service"
+            ],
+            "size": "small",
+            "violates": [
+              "No database operations by hand"
+            ]
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [
+          "No database operations by hand",
+          "Keep the API stable"
+        ],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "You listed something you could not inspect, so there is no verified picture to recommend on. Record recommendation \"blocked\" and name the missing access."
+      }
+    },
+    {
+      "case": "bug, no reproduction",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "This ticket is a bug: reproduce the failure before recommending anything. Add reproduction {how, target?, command, observed} with the output that shows it (an investigate run, a tool call, or a test that fails before the change). If you cannot reproduce it, record recommendation \"blocked\" and name in missingAccess the access you need to."
+      }
+    },
+    {
+      "case": "bug, split without reproduction",
+      "raw": {
+        "recommendation": "split",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "packages": [
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Route delivery through the queue",
+            "risk": "Gives operators a rollback path."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "This ticket is a bug: reproduce the failure before recommending anything. Add reproduction {how, target?, command, observed} with the output that shows it (an investigate run, a tool call, or a test that fails before the change). If you cannot reproduce it, record recommendation \"blocked\" and name in missingAccess the access you need to."
+      }
+    },
+    {
+      "case": "bug, reproduced",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "reproduction": {
+          "how": "investigate",
+          "target": "MyApp on Mac Studio",
+          "command": "tail -n 3 app.log",
+          "observed": "capture failed: no checkout"
+        }
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [
+            "Autopilot control plane · asked the user"
+          ],
+          "unrequestable": null,
+          "packages": [],
+          "bug": true,
+          "reproduction": {
+            "how": "investigate",
+            "target": "MyApp on Mac Studio",
+            "command": "tail -n 3 app.log",
+            "before": "capture failed: no checkout",
+            "after": null,
+            "provedAt": null
+          },
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\nReproduced with an investigate run on MyApp on Mac Studio: tail -n 3 app.log\nInspected: Webhook dispatcher; Retry tests",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "bug, reproduced by a test, blank target",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "reproduction": {
+          "how": "test",
+          "target": "   ",
+          "command": "pnpm test",
+          "observed": "1 failing"
+        }
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [
+            "Autopilot control plane · asked the user"
+          ],
+          "unrequestable": null,
+          "packages": [],
+          "bug": true,
+          "reproduction": {
+            "how": "test",
+            "target": null,
+            "command": "pnpm test",
+            "before": "1 failing",
+            "after": null,
+            "provedAt": null
+          },
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\nReproduced with a test that fails before the change: pnpm test\nInspected: Webhook dispatcher; Retry tests",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "reproduction on a ticket that is no bug",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "reproduction": {
+          "how": "tool",
+          "command": "autopilot tool x",
+          "observed": "error"
+        }
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "discovery": {
+          "status": "proceed",
+          "inspected": [
+            "Webhook dispatcher",
+            "Retry tests"
+          ],
+          "couldNotInspect": [],
+          "risks": [],
+          "summary": "",
+          "recommendation": "proceed",
+          "missingAccess": null,
+          "asked": [],
+          "unrequestable": null,
+          "packages": [],
+          "bug": false,
+          "reproduction": {
+            "how": "tool",
+            "target": null,
+            "command": "autopilot tool x",
+            "before": "error",
+            "after": null,
+            "provedAt": null
+          },
+          "decision": null,
+          "options": [],
+          "constraints": [],
+          "choice": null,
+          "workstreamId": "ws_1",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "failed": false,
+          "label": "Implementing",
+          "open": false
+        },
+        "message": "Discovery · Implementing\nReproduced with a tool call: autopilot tool x\nInspected: Webhook dispatcher; Retry tests",
+        "next": "Recorded. Continue into implementation.",
+        "request": null
+      }
+    },
+    {
+      "case": "invalid: no recommendation",
+      "raw": {},
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: recommendation Invalid option: expected one of \"proceed\"|\"split\"|\"options\"|\"blocked\""
+      }
+    },
+    {
+      "case": "invalid: unknown recommendation",
+      "raw": {
+        "recommendation": "merge"
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: recommendation Invalid option: expected one of \"proceed\"|\"split\"|\"options\"|\"blocked\""
+      }
+    },
+    {
+      "case": "invalid: array",
+      "raw": [
+        1
+      ],
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: input Invalid input: expected object, received array"
+      }
+    },
+    {
+      "case": "invalid: text",
+      "raw": "proceed",
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: input Invalid input: expected object, received string"
+      }
+    },
+    {
+      "case": "invalid: null",
+      "raw": null,
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: input Invalid input: expected object, received null"
+      }
+    },
+    {
+      "case": "invalid: long summary",
+      "raw": {
+        "recommendation": "proceed",
+        "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: summary Too big: expected string to have <=4000 characters"
+      }
+    },
+    {
+      "case": "invalid: blank inspected item",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "  "
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: inspected.0 Too small: expected string to have >=1 characters"
+      }
+    },
+    {
+      "case": "invalid: too many risks",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "risks": [
+          "Risk 0",
+          "Risk 1",
+          "Risk 2",
+          "Risk 3",
+          "Risk 4",
+          "Risk 5",
+          "Risk 6",
+          "Risk 7",
+          "Risk 8",
+          "Risk 9",
+          "Risk 10",
+          "Risk 11",
+          "Risk 12",
+          "Risk 13",
+          "Risk 14",
+          "Risk 15",
+          "Risk 16",
+          "Risk 17",
+          "Risk 18",
+          "Risk 19",
+          "Risk 20"
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: risks Too big: expected array to have <=20 items"
+      }
+    },
+    {
+      "case": "invalid: too many packages",
+      "raw": {
+        "recommendation": "split",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "packages": [
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          },
+          {
+            "title": "Make delivery idempotent",
+            "risk": "Prevents duplicate webhooks."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: packages Too big: expected array to have <=8 items"
+      }
+    },
+    {
+      "case": "invalid: package without risk",
+      "raw": {
+        "recommendation": "split",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "packages": [
+          {
+            "title": "A"
+          },
+          {
+            "title": "Route delivery through the queue",
+            "risk": "Gives operators a rollback path."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: packages.0.risk Invalid input: expected string, received undefined"
+      }
+    },
+    {
+      "case": "invalid: option size",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "huge",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: options.0.size Invalid option: expected one of \"small\"|\"medium\"|\"large\""
+      }
+    },
+    {
+      "case": "invalid: option title too long",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: options.0.title Too big: expected string to have <=200 characters"
+      }
+    },
+    {
+      "case": "invalid: too many repositories",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "repo-0",
+              "repo-1",
+              "repo-2",
+              "repo-3",
+              "repo-4",
+              "repo-5",
+              "repo-6",
+              "repo-7",
+              "repo-8",
+              "repo-9",
+              "repo-10"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: options.0.repositories Too big: expected array to have <=10 items"
+      }
+    },
+    {
+      "case": "invalid: too many options",
+      "raw": {
+        "recommendation": "options",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "options": [
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          },
+          {
+            "title": "Resolve mode in the migration runner",
+            "changes": "Adds a resolve mode the deploy runs first.",
+            "repositories": [
+              "iam-service",
+              "migration-runner"
+            ],
+            "size": "medium",
+            "risk": "Touches the shared runner."
+          }
+        ]
+      },
+      "context": {
+        "constraints": [],
+        "asked": [],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: options Too big: expected array to have <=6 items"
+      }
+    },
+    {
+      "case": "invalid: reproduction without output",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "reproduction": {
+          "how": "test",
+          "command": "x"
+        }
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: reproduction.observed Invalid input: expected string, received undefined"
+      }
+    },
+    {
+      "case": "invalid: reproduction how",
+      "raw": {
+        "recommendation": "proceed",
+        "inspected": [
+          "Webhook dispatcher",
+          "Retry tests"
+        ],
+        "reproduction": {
+          "how": "guess",
+          "target": "MyApp on Mac Studio",
+          "command": "tail -n 3 app.log",
+          "observed": "capture failed: no checkout"
+        }
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": true,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: reproduction.how Invalid option: expected one of \"investigate\"|\"tool\"|\"test\""
+      }
+    },
+    {
+      "case": "invalid: missing access not text",
+      "raw": {
+        "recommendation": "blocked",
+        "missingAccess": 5
+      },
+      "context": {
+        "constraints": [],
+        "asked": [
+          "Autopilot control plane · asked the user"
+        ],
+        "bug": false,
+        "canAsk": true
+      },
+      "answer": {
+        "error": "Invalid discovery record: missingAccess Invalid input: expected string, received number"
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "applies": false,
+      "current": null,
+      "block": "Discovery applies to engineering tickets only; this run is not on one."
+    },
+    {
+      "applies": false,
+      "current": {
+        "status": "discovering",
+        "label": "Discovering"
+      },
+      "block": "Discovery applies to engineering tickets only; this run is not on one."
+    },
+    {
+      "applies": true,
+      "current": null,
+      "block": "Discovery has not started on this ticket."
+    },
+    {
+      "applies": true,
+      "current": {
+        "status": "discovering",
+        "label": "Discovering"
+      },
+      "block": null
+    },
+    {
+      "applies": true,
+      "current": {
+        "status": "proceed",
+        "label": "Implementing"
+      },
+      "block": "Discovery is already recorded (Implementing). It is recorded once per run."
+    },
+    {
+      "applies": true,
+      "current": {
+        "status": "options_proposed",
+        "label": "Needs you · Choose an approach"
+      },
+      "block": "Discovery is already recorded (Needs you · Choose an approach). It is recorded once per run."
+    }
+  ],
+  "waiting": [
+    {
+      "action": "discovery_access",
+      "approvalId": "apv_0123456789",
+      "waiting": "Nobody has answered the access request yet. Keep the run open: run `autopilot discovery wait apv_0123456789` to keep waiting."
+    },
+    {
+      "action": "discovery_choice",
+      "approvalId": "apv_0123456789",
+      "waiting": "Nobody has chosen an approach yet. Keep the run open: run `autopilot discovery wait apv_0123456789` to keep waiting."
+    }
+  ],
+  "messages": [
+    {
+      "discovery": {
+        "status": "option_chosen",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [],
+        "summary": "Two approaches.",
+        "recommendation": null,
+        "missingAccess": null,
+        "asked": [],
+        "unrequestable": null,
+        "packages": [],
+        "bug": false,
+        "reproduction": null,
+        "decision": null,
+        "options": [
+          {
+            "title": "A",
+            "changes": "a",
+            "manualSteps": [],
+            "repositories": [],
+            "size": "small",
+            "risk": "",
+            "violates": []
+          },
+          {
+            "title": "B",
+            "changes": "b",
+            "manualSteps": [
+              "merge"
+            ],
+            "repositories": [
+              "web"
+            ],
+            "size": "large",
+            "risk": "slow",
+            "violates": [
+              "No downtime"
+            ]
+          }
+        ],
+        "constraints": [
+          "No downtime"
+        ],
+        "choice": {
+          "option": 2,
+          "title": "B",
+          "text": "carefully",
+          "decidedBy": "Sam",
+          "decidedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Implementing · Approach chosen",
+        "open": false
+      },
+      "message": "Discovery · Implementing · Approach chosen\nTwo approaches.\nYour constraints: \"No downtime\"\nApproaches discovery found:\n1. A (Small)\n   Changes: a\n   No manual steps: nothing is left for a person to do by hand.\n   Repositories: this repository only\n2. B (Large)\n   Changes: b\n   You would still do by hand: merge\n   Repositories: web\n   Risk: slow\n   Breaks your constraint: \"No downtime\"\nChosen: 2. B — carefully"
+    },
+    {
+      "discovery": {
+        "status": "option_chosen",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [],
+        "summary": "",
+        "recommendation": null,
+        "missingAccess": null,
+        "asked": [],
+        "unrequestable": null,
+        "packages": [],
+        "bug": false,
+        "reproduction": null,
+        "decision": null,
+        "options": [],
+        "constraints": [],
+        "choice": {
+          "option": null,
+          "title": "Your own approach",
+          "text": "Mine",
+          "decidedBy": "Sam",
+          "decidedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Implementing · Approach chosen",
+        "open": false
+      },
+      "message": "Discovery · Implementing · Approach chosen\nChosen: Your own approach: Mine"
+    },
+    {
+      "discovery": {
+        "status": "risk_accepted",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [
+          "r"
+        ],
+        "summary": "",
+        "recommendation": null,
+        "missingAccess": null,
+        "asked": [],
+        "unrequestable": null,
+        "packages": [
+          {
+            "title": "P",
+            "risk": "p",
+            "repoId": "repo_1",
+            "repoName": "api"
+          }
+        ],
+        "bug": false,
+        "reproduction": {
+          "how": "tool",
+          "target": null,
+          "command": "x",
+          "before": "bad",
+          "after": "good",
+          "provedAt": "2026-01-01T00:00:00.000Z"
+        },
+        "decision": null,
+        "options": [],
+        "constraints": [],
+        "choice": null,
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Implementing · Risk accepted",
+        "open": false
+      },
+      "message": "Discovery · Implementing · Risk accepted\nReproduced with a tool call: x\nRisks: r"
+    },
+    {
+      "discovery": {
+        "status": "blocked",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [],
+        "summary": "",
+        "recommendation": null,
+        "missingAccess": null,
+        "asked": [
+          "one",
+          "two"
+        ],
+        "unrequestable": "Nobody can grant it",
+        "packages": [],
+        "bug": false,
+        "reproduction": null,
+        "decision": null,
+        "options": [],
+        "constraints": [],
+        "choice": null,
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Needs you · Missing access",
+        "open": true
+      },
+      "message": "Discovery · Needs you · Missing access\nMissing access: not named\nAsked for: one; two\nNo access request can give it: Nobody can grant it\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect."
+    },
+    {
+      "discovery": {
+        "status": "blocked",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [],
+        "summary": "",
+        "recommendation": null,
+        "missingAccess": "Logs",
+        "asked": [],
+        "unrequestable": null,
+        "packages": [],
+        "bug": true,
+        "reproduction": null,
+        "decision": null,
+        "options": [],
+        "constraints": [],
+        "choice": null,
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Needs you · Missing access",
+        "open": true
+      },
+      "message": "Discovery · Needs you · Missing access\nMissing access: Logs\nThe run waits for your answer. No recommendation is recorded and nothing is implemented until it can inspect.\nThe failure could not be reproduced without that access."
+    },
+    {
+      "discovery": {
+        "status": "needs_human",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [],
+        "summary": "Which repository?",
+        "recommendation": null,
+        "missingAccess": null,
+        "asked": [],
+        "unrequestable": null,
+        "packages": [],
+        "bug": false,
+        "reproduction": null,
+        "decision": null,
+        "options": [],
+        "constraints": [],
+        "choice": null,
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Needs you · A person decides",
+        "open": true
+      },
+      "message": "Discovery · Needs you · A person decides\nWhich repository?"
+    },
+    {
+      "discovery": {
+        "status": "split_proposed",
+        "inspected": [],
+        "couldNotInspect": [],
+        "risks": [],
+        "summary": "",
+        "recommendation": null,
+        "missingAccess": null,
+        "asked": [],
+        "unrequestable": null,
+        "packages": [],
+        "bug": false,
+        "reproduction": null,
+        "decision": null,
+        "options": [],
+        "constraints": [],
+        "choice": null,
+        "workstreamId": "ws_1",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "failed": false,
+        "label": "Needs you · Decide how to proceed",
+        "open": true
+      },
+      "message": "Discovery · Needs you · Decide how to proceed\nRecommendation: split into work packages. Implementation is paused.\nOpen the ticket to split as suggested, adjust the split, or accept the risk and proceed."
+    }
+  ],
+  "bugs": [
+    {
+      "ticket": {
+        "labels": [
+          "bug"
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "labels": [
+          "Bug"
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "labels": [
+          "type: bug"
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "labels": [
+          "kind/bug"
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "labels": [
+          {
+            "name": "regression"
+          }
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "labels": [
+          "defect",
+          "ui"
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "labels": []
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "labels": [
+          "enhancement"
+        ]
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "labels": [
+          "debugger"
+        ]
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "labels": [
+          {
+            "name": "bugfix-later"
+          }
+        ]
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "labels": [
+          {
+            "name": 5
+          },
+          7,
+          null
+        ]
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "labels": "bug"
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "labels": null
+      },
+      "bug": false
+    },
+    {
+      "ticket": {
+        "objective": "<!-- autopilot:bug-report v1 -->\n\nCapture fails"
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "objective": "Add a capture button",
+        "labels": [
+          "Ünïcode-BUG"
+        ]
+      },
+      "bug": true
+    },
+    {
+      "ticket": {
+        "objective": 5
+      },
+      "bug": false
+    }
+  ],
+  "handoffs": [
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": null,
+      "problem": "Discovery reproduced the failure with `autopilot tool capture '{}'`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "",
+      "problem": "Discovery reproduced the failure with `autopilot tool capture '{}'`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  ",
+      "problem": "Discovery reproduced the failure with `autopilot tool capture '{}'`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": " error: no checkout\n",
+      "problem": "The reproduction's output is the same as when it failed, so it does not show the failure gone. Fix it, run the reproduction again and pass the new output.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "captured 1 frame",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a tool call:\n\n```\nautopilot tool capture '{}'\n```\n\n**Before the change**\n\n```\nerror: no checkout\n```\n\n**After the change**\n\n```\ncaptured 1 frame\n```"
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "fine ```` ok",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a tool call:\n\n```\nautopilot tool capture '{}'\n```\n\n**Before the change**\n\n```\nerror: no checkout\n```\n\n**After the change**\n\n`````\nfine ```` ok\n`````"
+    },
+    {
+      "reproduction": {
+        "how": "tool",
+        "target": null,
+        "command": "autopilot tool capture '{}'",
+        "before": "error: no checkout",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  Ünïcode 🚀  ",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a tool call:\n\n```\nautopilot tool capture '{}'\n```\n\n**Before the change**\n\n```\nerror: no checkout\n```\n\n**After the change**\n\n```\nÜnïcode 🚀\n```"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": null,
+      "problem": "Discovery reproduced the failure with `cat out.md`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "",
+      "problem": "Discovery reproduced the failure with `cat out.md`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  ",
+      "problem": "Discovery reproduced the failure with `cat out.md`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": " error: no checkout\n",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n```\nerror: no checkout\n```"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "captured 1 frame",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n```\ncaptured 1 frame\n```"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "fine ```` ok",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n`````\nfine ```` ok\n`````"
+    },
+    {
+      "reproduction": {
+        "how": "investigate",
+        "target": "MyApp",
+        "command": "cat out.md",
+        "before": "```\nboom\n```",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  Ünïcode 🚀  ",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with an investigate run on MyApp:\n\n```\ncat out.md\n```\n\n**Before the change**\n\n````\n```\nboom\n```\n````\n\n**After the change**\n\n```\nÜnïcode 🚀\n```"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": null,
+      "problem": "Discovery reproduced the failure with `pnpm test`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "",
+      "problem": "Discovery reproduced the failure with `pnpm test`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  ",
+      "problem": "Discovery reproduced the failure with `pnpm test`. Run that same reproduction again and pass its output with --reproduced (or --reproduced-file), so the pull request shows it passing.",
+      "section": null
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": " error: no checkout\n",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n```\nerror: no checkout\n```"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "captured 1 frame",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n```\ncaptured 1 frame\n```"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "fine ```` ok",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n`````\nfine ```` ok\n`````"
+    },
+    {
+      "reproduction": {
+        "how": "test",
+        "target": "",
+        "command": "pnpm test",
+        "before": "1 failing `x`",
+        "after": null,
+        "provedAt": null
+      },
+      "after": "  Ünïcode 🚀  ",
+      "problem": null,
+      "section": "## Reproduction\n\nReproduced with a test that fails before the change:\n\n```\npnpm test\n```\n\n**Before the change**\n\n```\n1 failing `x`\n```\n\n**After the change**\n\n```\nÜnïcode 🚀\n```"
+    }
+  ]
+}

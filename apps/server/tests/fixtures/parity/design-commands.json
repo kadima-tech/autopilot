@@ -1,0 +1,2054 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "count": 3.0,
+        "reviewId": "dreview_ghost"
+      },
+      "type": "design.count.set"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown design review",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "count": 3.0,
+        "reviewId": "dreview_handoff"
+      },
+      "type": "design.count.set"
+    },
+    "status": 400,
+    "response": {
+      "error": "This design is handed off; the requested count is closed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "count": 3.0,
+        "reviewId": "dreview_busy"
+      },
+      "type": "design.count.set"
+    },
+    "status": 400,
+    "response": {
+      "error": "Wait for the current design iteration before changing the count.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "count": 0.0,
+        "reviewId": "dreview_select"
+      },
+      "type": "design.count.set"
+    },
+    "status": 400,
+    "response": {
+      "error": "Too small: expected number to be >=1",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "count": 2.5,
+        "reviewId": "dreview_select"
+      },
+      "type": "design.count.set"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid input: expected int, received number",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "count": 7.0,
+        "reviewId": "dreview_select"
+      },
+      "type": "design.count.set"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "review": {
+          "awaitingGate": "g2",
+          "brief": "Pick.",
+          "chosenDirectionId": null,
+          "chosenDirectionVersionId": null,
+          "conversation": [
+            {
+              "body": "Pick.",
+              "createdAt": "<generated>",
+              "id": "brief",
+              "kind": "brief",
+              "role": "user",
+              "stage": null,
+              "versionId": null
+            },
+            {
+              "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_brief",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "G1 approved.",
+              "createdAt": "<generated>",
+              "id": "gate-dgate_sel_g1",
+              "kind": "gate",
+              "role": "system",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "Critique. Fine.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_crit",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "critique",
+              "versionId": "dver_sel_crit"
+            },
+            {
+              "body": "I worked out 2 designs: Alpha, Beta. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir1",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir1"
+            },
+            {
+              "body": "I worked out 3 designs: Alpha, Beta, Gamma. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir2",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir2"
+            }
+          ],
+          "createdAt": "<generated>",
+          "designCount": 7.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "executions": [],
+          "gates": [
+            {
+              "actorId": "local-user",
+              "createdAt": "<generated>",
+              "decision": "approved",
+              "directionId": null,
+              "gate": "g1",
+              "id": "dgate_sel_g1",
+              "note": "",
+              "reviewId": "dreview_select",
+              "versionId": "dver_sel_brief"
+            }
+          ],
+          "grounding": null,
+          "handoffProjectTaskId": null,
+          "handoffVersionId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "lastError": null,
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "nextStage": "directions",
+          "packId": null,
+          "packName": null,
+          "pinnedSpec": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 7.0,
+            "selections": [],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "stageVersions": {
+            "brief": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "## Questions\n",
+                  "format": "markdown",
+                  "kind": "brief",
+                  "title": "Brief"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_brief",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "brief",
+                "status": "approved",
+                "version": 1.0
+              }
+            ],
+            "critique": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Fine.",
+                  "format": "markdown",
+                  "kind": "critique",
+                  "title": "Critique"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_crit",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "critique",
+                "status": "draft",
+                "version": 1.0
+              }
+            ],
+            "directions": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "First set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir1",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 1.0
+              },
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "c",
+                      "name": "Gamma",
+                      "summary": "Gamma layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "Second set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir2",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 2.0
+              }
+            ],
+            "handoff": [],
+            "spec": []
+          },
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "## Questions\n",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Fine.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "First set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir1",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "c",
+                    "name": "Gamma",
+                    "summary": "Gamma layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Second set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 2.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "a",
+        "reviewId": "dreview_ghost"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown design review",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "only",
+        "reviewId": "dreview_handoff"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "This design is handed off; its directions are closed.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "x",
+        "reviewId": "dreview_busy"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "Wait for the current design iteration before selecting directions.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "calm",
+        "reviewId": "dreview_html"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "G2 has already chosen a direction; its carry-forward decisions are locked.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "a",
+        "reviewId": "dreview_none"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "There are no designs to select yet.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "a",
+        "reviewId": "dreview_select",
+        "versionId": "dver_sel_dir1"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only the latest directions iteration can be selected; earlier sets remain in History.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "zzz",
+        "reviewId": "dreview_select"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"zzz\" is not a direction in the latest set.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "maybe",
+        "directionId": "a",
+        "reviewId": "dreview_select"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 400,
+    "response": {
+      "error": "Invalid option: expected one of \"keep\"|\"discard\"",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "keep",
+        "directionId": "  c ",
+        "note": "  pick  ",
+        "reviewId": "dreview_select"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "review": {
+          "awaitingGate": "g2",
+          "brief": "Pick.",
+          "chosenDirectionId": null,
+          "chosenDirectionVersionId": null,
+          "conversation": [
+            {
+              "body": "Pick.",
+              "createdAt": "<generated>",
+              "id": "brief",
+              "kind": "brief",
+              "role": "user",
+              "stage": null,
+              "versionId": null
+            },
+            {
+              "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_brief",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "G1 approved.",
+              "createdAt": "<generated>",
+              "id": "gate-dgate_sel_g1",
+              "kind": "gate",
+              "role": "system",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "Critique. Fine.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_crit",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "critique",
+              "versionId": "dver_sel_crit"
+            },
+            {
+              "body": "I worked out 2 designs: Alpha, Beta. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir1",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir1"
+            },
+            {
+              "body": "I worked out 3 designs: Alpha, Beta, Gamma. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir2",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir2"
+            }
+          ],
+          "createdAt": "<generated>",
+          "designCount": 7.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "executions": [],
+          "gates": [
+            {
+              "actorId": "local-user",
+              "createdAt": "<generated>",
+              "decision": "approved",
+              "directionId": null,
+              "gate": "g1",
+              "id": "dgate_sel_g1",
+              "note": "",
+              "reviewId": "dreview_select",
+              "versionId": "dver_sel_brief"
+            }
+          ],
+          "grounding": null,
+          "handoffProjectTaskId": null,
+          "handoffVersionId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "lastError": null,
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "nextStage": "directions",
+          "packId": null,
+          "packName": null,
+          "pinnedSpec": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "c",
+                "directionName": "Gamma",
+                "note": "pick",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 7.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "c",
+                "directionName": "Gamma",
+                "note": "pick",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              }
+            ],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "stageVersions": {
+            "brief": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "## Questions\n",
+                  "format": "markdown",
+                  "kind": "brief",
+                  "title": "Brief"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_brief",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "brief",
+                "status": "approved",
+                "version": 1.0
+              }
+            ],
+            "critique": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Fine.",
+                  "format": "markdown",
+                  "kind": "critique",
+                  "title": "Critique"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_crit",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "critique",
+                "status": "draft",
+                "version": 1.0
+              }
+            ],
+            "directions": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "First set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir1",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 1.0
+              },
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "c",
+                      "name": "Gamma",
+                      "summary": "Gamma layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "Second set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir2",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 2.0
+              }
+            ],
+            "handoff": [],
+            "spec": []
+          },
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "## Questions\n",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Fine.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "First set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir1",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "c",
+                    "name": "Gamma",
+                    "summary": "Gamma layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Second set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 2.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "discard",
+        "directionId": "a",
+        "reviewId": "dreview_select",
+        "versionId": "dver_sel_dir2"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "review": {
+          "awaitingGate": "g2",
+          "brief": "Pick.",
+          "chosenDirectionId": null,
+          "chosenDirectionVersionId": null,
+          "conversation": [
+            {
+              "body": "Pick.",
+              "createdAt": "<generated>",
+              "id": "brief",
+              "kind": "brief",
+              "role": "user",
+              "stage": null,
+              "versionId": null
+            },
+            {
+              "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_brief",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "G1 approved.",
+              "createdAt": "<generated>",
+              "id": "gate-dgate_sel_g1",
+              "kind": "gate",
+              "role": "system",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "Critique. Fine.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_crit",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "critique",
+              "versionId": "dver_sel_crit"
+            },
+            {
+              "body": "I worked out 2 designs: Alpha, Beta. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir1",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir1"
+            },
+            {
+              "body": "I worked out 3 designs: Alpha, Beta, Gamma. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir2",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir2"
+            }
+          ],
+          "createdAt": "<generated>",
+          "designCount": 7.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "executions": [],
+          "gates": [
+            {
+              "actorId": "local-user",
+              "createdAt": "<generated>",
+              "decision": "approved",
+              "directionId": null,
+              "gate": "g1",
+              "id": "dgate_sel_g1",
+              "note": "",
+              "reviewId": "dreview_select",
+              "versionId": "dver_sel_brief"
+            }
+          ],
+          "grounding": null,
+          "handoffProjectTaskId": null,
+          "handoffVersionId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "lastError": null,
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "nextStage": "directions",
+          "packId": null,
+          "packName": null,
+          "pinnedSpec": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "c",
+                "directionName": "Gamma",
+                "note": "pick",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              }
+            ],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 7.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "keep",
+                "directionId": "c",
+                "directionName": "Gamma",
+                "note": "pick",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "a",
+                "directionName": "Alpha",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              }
+            ],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "stageVersions": {
+            "brief": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "## Questions\n",
+                  "format": "markdown",
+                  "kind": "brief",
+                  "title": "Brief"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_brief",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "brief",
+                "status": "approved",
+                "version": 1.0
+              }
+            ],
+            "critique": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Fine.",
+                  "format": "markdown",
+                  "kind": "critique",
+                  "title": "Critique"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_crit",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "critique",
+                "status": "draft",
+                "version": 1.0
+              }
+            ],
+            "directions": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "First set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir1",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 1.0
+              },
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "c",
+                      "name": "Gamma",
+                      "summary": "Gamma layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "Second set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir2",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 2.0
+              }
+            ],
+            "handoff": [],
+            "spec": []
+          },
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "## Questions\n",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Fine.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "First set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir1",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "c",
+                    "name": "Gamma",
+                    "summary": "Gamma layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Second set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 2.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "decision": "discard",
+        "directionId": "c",
+        "note": "changed my mind",
+        "reviewId": "dreview_select"
+      },
+      "type": "design.direction.decide"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "review": {
+          "awaitingGate": "g2",
+          "brief": "Pick.",
+          "chosenDirectionId": null,
+          "chosenDirectionVersionId": null,
+          "conversation": [
+            {
+              "body": "Pick.",
+              "createdAt": "<generated>",
+              "id": "brief",
+              "kind": "brief",
+              "role": "user",
+              "stage": null,
+              "versionId": null
+            },
+            {
+              "body": "I wrote the discovery brief and listed the questions I need answered before drawing designs.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_brief",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "G1 approved.",
+              "createdAt": "<generated>",
+              "id": "gate-dgate_sel_g1",
+              "kind": "gate",
+              "role": "system",
+              "stage": "brief",
+              "versionId": "dver_sel_brief"
+            },
+            {
+              "body": "Critique. Fine.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_crit",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "critique",
+              "versionId": "dver_sel_crit"
+            },
+            {
+              "body": "I worked out 2 designs: Alpha, Beta. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir1",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir1"
+            },
+            {
+              "body": "I worked out 3 designs: Alpha, Beta, Gamma. The design canvas has the previews; pick one there.",
+              "createdAt": "<generated>",
+              "id": "stage-dver_sel_dir2",
+              "kind": "stage",
+              "role": "agent",
+              "stage": "directions",
+              "versionId": "dver_sel_dir2"
+            }
+          ],
+          "createdAt": "<generated>",
+          "designCount": 7.0,
+          "designForTaskId": "ptask_feat_search",
+          "designForTaskTitle": "Search",
+          "executions": [],
+          "gates": [
+            {
+              "actorId": "local-user",
+              "createdAt": "<generated>",
+              "decision": "approved",
+              "directionId": null,
+              "gate": "g1",
+              "id": "dgate_sel_g1",
+              "note": "",
+              "reviewId": "dreview_select",
+              "versionId": "dver_sel_brief"
+            }
+          ],
+          "grounding": null,
+          "handoffProjectTaskId": null,
+          "handoffVersionId": null,
+          "id": "dreview_select",
+          "intent": "new_feature",
+          "lastError": null,
+          "mode": "html-prototype",
+          "modeLabel": "Interactive HTML prototype",
+          "nextStage": "directions",
+          "packId": null,
+          "packName": null,
+          "pinnedSpec": null,
+          "pinnedSpecVersionId": null,
+          "projectId": "proj_dr",
+          "projectTaskId": "ptask_d_select",
+          "projectTaskTitle": "Design: select",
+          "session": {
+            "carriedForward": [],
+            "iteration": 2.0,
+            "producedCount": 3.0,
+            "prototype": {
+              "clickable": false,
+              "directionId": null,
+              "directionName": null,
+              "format": null,
+              "iteration": null,
+              "label": "Prototype",
+              "reason": "No prototype yet. Keep a direction and build one; only an interactive HTML artifact is marked clickable.",
+              "sourceVersion": null,
+              "sourceVersionId": null,
+              "state": "none",
+              "title": null,
+              "version": null,
+              "versionId": null
+            },
+            "requestedCount": 7.0,
+            "selections": [
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "a",
+                "directionName": "Alpha",
+                "note": "",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              },
+              {
+                "decidedAt": "<generated>",
+                "decision": "discard",
+                "directionId": "c",
+                "directionName": "Gamma",
+                "note": "changed my mind",
+                "version": 2.0,
+                "versionId": "dver_sel_dir2"
+              }
+            ],
+            "stage": "select"
+          },
+          "stage": "directions",
+          "stageVersions": {
+            "brief": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "## Questions\n",
+                  "format": "markdown",
+                  "kind": "brief",
+                  "title": "Brief"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_brief",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "brief",
+                "status": "approved",
+                "version": 1.0
+              }
+            ],
+            "critique": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Fine.",
+                  "format": "markdown",
+                  "kind": "critique",
+                  "title": "Critique"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_crit",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "critique",
+                "status": "draft",
+                "version": 1.0
+              }
+            ],
+            "directions": [
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "First set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir1",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 1.0
+              },
+              {
+                "approvedAt": null,
+                "approvedBy": null,
+                "artifact": {
+                  "body": "Directions.",
+                  "directions": [
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "a",
+                      "name": "Alpha",
+                      "summary": "Alpha layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "b",
+                      "name": "Beta",
+                      "summary": "Beta layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    },
+                    {
+                      "bestFor": "Returning shoppers",
+                      "id": "c",
+                      "name": "Gamma",
+                      "summary": "Gamma layout.",
+                      "tradeoffs": [
+                        "Slower"
+                      ]
+                    }
+                  ],
+                  "format": "markdown",
+                  "kind": "directions",
+                  "title": "Second set"
+                },
+                "createdAt": "<generated>",
+                "generator": "builtin-v1",
+                "harness": "claude",
+                "harnessReason": "Ready.",
+                "id": "dver_sel_dir2",
+                "mode": "html-prototype",
+                "notes": "",
+                "packId": null,
+                "prompt": "",
+                "reviewId": "dreview_select",
+                "stage": "directions",
+                "status": "draft",
+                "version": 2.0
+              }
+            ],
+            "handoff": [],
+            "spec": []
+          },
+          "status": "in_progress",
+          "title": "Select",
+          "updatedAt": "<generated>",
+          "versions": [
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "## Questions\n",
+                "format": "markdown",
+                "kind": "brief",
+                "title": "Brief"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_brief",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "brief",
+              "status": "approved",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Fine.",
+                "format": "markdown",
+                "kind": "critique",
+                "title": "Critique"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_crit",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "critique",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "First set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir1",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 1.0
+            },
+            {
+              "approvedAt": null,
+              "approvedBy": null,
+              "artifact": {
+                "body": "Directions.",
+                "directions": [
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "a",
+                    "name": "Alpha",
+                    "summary": "Alpha layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "b",
+                    "name": "Beta",
+                    "summary": "Beta layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  },
+                  {
+                    "bestFor": "Returning shoppers",
+                    "id": "c",
+                    "name": "Gamma",
+                    "summary": "Gamma layout.",
+                    "tradeoffs": [
+                      "Slower"
+                    ]
+                  }
+                ],
+                "format": "markdown",
+                "kind": "directions",
+                "title": "Second set"
+              },
+              "createdAt": "<generated>",
+              "generator": "builtin-v1",
+              "harness": "claude",
+              "harnessReason": "Ready.",
+              "id": "dver_sel_dir2",
+              "mode": "html-prototype",
+              "notes": "",
+              "packId": null,
+              "prompt": "",
+              "reviewId": "dreview_select",
+              "stage": "directions",
+              "status": "draft",
+              "version": 2.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "the stored decisions",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "local-user",
+        "decision": "discard",
+        "direction_id": "a",
+        "note": "",
+        "review_id": "dreview_select",
+        "version_id": "dver_sel_dir2"
+      },
+      {
+        "actor_id": "local-user",
+        "decision": "discard",
+        "direction_id": "c",
+        "note": "changed my mind",
+        "review_id": "dreview_select",
+        "version_id": "dver_sel_dir2"
+      }
+    ]
+  },
+  {
+    "step": "the stored counts",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "design_count": 4.0,
+        "id": "dreview_busy"
+      },
+      {
+        "design_count": 4.0,
+        "id": "dreview_handoff"
+      },
+      {
+        "design_count": 7.0,
+        "id": "dreview_select"
+      }
+    ]
+  }
+]

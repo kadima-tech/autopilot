@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { Db } from "../../apps/api/src/db";
-import type { EventStore } from "../../apps/api/src/domain/store";
+import type { Db } from "../../apps/plugin-host/src/db";
+import type { EventStore } from "../../apps/plugin-host/src/domain/store";
 import { GithubOAuthService, parseGithubOAuthSettings } from "./github-oauth";
 
 /** The GitHub connection's own routes: OAuth device flow and the repository picker. */
@@ -108,8 +108,8 @@ export function registerGithubRoutes(app: FastifyInstance, db: Db, store: EventS
         if (result.state === "complete") {
           // The project tab and the board both read the connection, so refresh
           // clients once the token has been stored.
-          store.bus.emit("message", { kind: "projects" });
-          store.bus.emit("message", { kind: "board" });
+          store.publish({ kind: "projects" });
+          store.publish({ kind: "board" });
         }
         return result;
       } catch (err) {

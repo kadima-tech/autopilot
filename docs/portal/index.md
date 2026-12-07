@@ -23,7 +23,7 @@ build on Autopilot, extend it or work on it.
  MCP clients ─────────────── POST /api/mcp ──────────────┤
                                                          ▼
                          control plane: autopilot-server (apps/server, Rust)
-                          └─ forwards unported routes to the TypeScript API (apps/api)
+                          └─ runs the plugins in its plugin host (apps/plugin-host, Node)
                                      │                         │
                               PGlite or Postgres        WebSocket /api/worker
                                                                │

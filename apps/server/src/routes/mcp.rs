@@ -1,10 +1,12 @@
-//! MCP client and grant settings, and the endpoint's self-description.
-//! `POST /api/mcp`, the protocol itself, is still answered by the TypeScript
-//! API: this server forwards a method it has no handler for.
+//! MCP client and grant settings, and the endpoint's self-description. `POST
+//! /api/mcp`, the protocol itself, is `domain/mcp.rs`.
 
 use std::collections::HashMap;
 
-use axum::extract::{Path, Query, State};
+use axum::body::to_bytes;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderValue};
+use axum::response::IntoResponse;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post, put};
@@ -14,7 +16,9 @@ use serde_json::{json, Value};
 use autopilot_contracts::mcp::{McpClientCreateInput, McpGrantInput, MCP_SCOPES};
 
 use crate::domain::mcp_access::{self, McpRefusal};
-use crate::http::{json_response, ok, ApiError, ApiResult, JsonBody};
+use crate::domain::mcp;
+use crate::domain::planning_actions::Planning;
+use crate::http::{json_response, ok, ApiError, ApiResult, JsonBody, BODY_LIMIT};
 use crate::state::AppState;
 
 /// A refusal or invalid input is a 400; anything else is a failure, a 500.
@@ -71,7 +75,7 @@ async fn set_grant(
     JsonBody(body): JsonBody,
 ) -> ApiResult {
     let input: McpGrantInput = parse(&body)?;
-    let grant = mcp_access::set_mcp_grant(&state.db, &id, &project_id, &input.scopes).await.map_err(failed)?;
+    let grant = mcp_access::set_mcp_grant(&state.db, &id, &project_id, &input.scopes, mcp_access::ACTOR).await.map_err(failed)?;
     Ok(ok(&json!({ "ok": true, "grant": grant })))
 }
 
@@ -96,10 +100,40 @@ async fn list_calls(State(state): State<AppState>, Query(query): Query<HashMap<S
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/mcp", get(describe))
+        .route("/api/mcp", get(describe).post(protocol))
         .route("/api/mcp/clients", get(list_clients).post(create_client))
         .route("/api/mcp/clients/{id}/revoke", post(revoke_client))
         .route("/api/mcp/clients/{id}/rotate", post(rotate_client))
         .route("/api/mcp/clients/{id}/grants/{project_id}", put(set_grant).delete(revoke_grant))
         .route("/api/mcp/calls", get(list_calls))
+}
+
+/// `POST /api/mcp`, the protocol (`domain/mcp.rs`).
+async fn protocol(State(state): State<AppState>, request: Request) -> Response {
+    let hub = state.hub.clone();
+    let (parts, body) = request.into_parts();
+    let bytes = match to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => bytes,
+        Err(err) => return crate::http::error(StatusCode::PAYLOAD_TOO_LARGE, &format!("could not read the request: {err}")),
+    };
+    let body = if bytes.is_empty() { Some(Value::Null) } else { serde_json::from_slice(&bytes).ok() };
+    let authorization = parts.headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
+    let answered = async {
+        let planning = Planning::new(&hub)?;
+        mcp::handle_mcp_request(&planning, authorization, body).await
+    };
+    match answered.await {
+        Ok(answer) => {
+            let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK);
+            let mut response = match &answer.body {
+                Some(body) => json_response(status, body),
+                None => status.into_response(),
+            };
+            if answer.challenge {
+                response.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            }
+            response
+        }
+        Err(err) => ApiError::from(err).into_response(),
+    }
 }

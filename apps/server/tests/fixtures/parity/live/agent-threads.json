@@ -1,0 +1,84 @@
+[
+  {
+    "answer": {
+      "status": 200,
+      "answer": {
+        "ok": true
+      }
+    },
+    "threads": [
+      {
+        "id": "aex_asked",
+        "status": "failed",
+        "answer": null,
+        "error": "Its run was stopped before it answered.",
+        "unanswered": false
+      },
+      {
+        "id": "aex_waiting",
+        "status": "failed",
+        "answer": null,
+        "error": "\"claude\" has no account set up. Add one in Settings → Accounts, then try again.",
+        "unanswered": true
+      }
+    ],
+    "replies": [
+      {
+        "chat_surface": "planning",
+        "chat_id": "pconv_pm",
+        "type": "agent.reply",
+        "payload": {
+          "ok": false,
+          "from": "Worker: Login fix",
+          "text": "Worker: Login fix could not answer your question \"Is the fix pushed?\": Its run was stopped before it answered.",
+          "threadId": "athread_ws",
+          "exchangeId": "aex_asked",
+          "projectIds": [
+            "proj_pm"
+          ]
+        }
+      },
+      {
+        "chat_surface": "workstream",
+        "chat_id": "ws_login",
+        "type": "user.message",
+        "payload": {
+          "from": {
+            "kind": "agent",
+            "name": "Head of Product",
+            "role": "head_of_product"
+          },
+          "text": "Autopilot: the project manager (an agent, not the user) asks you a question in an agent-to-agent thread. Answer it from the work you have already done. Do not change files, commit or open a change request for it. Your final message is sent back to the project manager as your answer.\n\nWhat did you change?",
+          "runId": "run_login",
+          "agentThread": {
+            "threadId": "athread_ws2",
+            "exchangeId": "aex_waiting"
+          },
+          "attachments": []
+        }
+      },
+      {
+        "chat_surface": "supervisor",
+        "chat_id": "head-of-product",
+        "type": "agent.reply",
+        "payload": {
+          "ok": false,
+          "from": "Worker: Login fix",
+          "text": "Worker: Login fix could not answer your question \"What did you change?\": \"claude\" has no account set up. Add one in Settings → Accounts, then try again.",
+          "threadId": "athread_ws2",
+          "exchangeId": "aex_waiting",
+          "projectIds": [
+            "proj_pm"
+          ]
+        }
+      }
+    ],
+    "runs": [
+      {
+        "workstream_id": "ws_login",
+        "status": "cancelled"
+      }
+    ],
+    "turns": []
+  }
+]

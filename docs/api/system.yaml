@@ -244,39 +244,6 @@ paths:
                 items: { $ref: "#/components/schemas/SystemLeaseRow" }
               example: []
 
-  /api/debug/memory:
-    get:
-      summary: Read the API's memory use
-      description: |
-        The API process's Node memory usage in bytes, its uptime and the number
-        of listeners on the event bus. Every open event stream holds one
-        listener, so a count that keeps climbing while no client is open points
-        at a leaked stream.
-      responses:
-        "200":
-          description: The figures.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  rss: { type: integer, description: Resident set size. }
-                  heapTotal: { type: integer }
-                  heapUsed: { type: integer }
-                  external: { type: integer }
-                  arrayBuffers: { type: integer }
-                  uptimeSeconds: { type: integer }
-                  busListeners: { type: integer, description: Listeners on the event bus. }
-                required: [rss, heapTotal, heapUsed, external, arrayBuffers, uptimeSeconds, busListeners]
-              example:
-                rss: 580694016
-                heapTotal: 90230784
-                heapUsed: 63993112
-                external: 218159827
-                arrayBuffers: 53353598
-                uptimeSeconds: 6
-                busListeners: 2
-
   /api/debug/projection/{id}:
     get:
       summary: Read a workstream's projection
@@ -556,9 +523,9 @@ paths:
     get:
       summary: Read the running build
       description: |
-        The commit the API process started from, its branch and when it
-        started. `sha` falls back to `AUTOPILOT_COMMIT` in a container image
-        without git, and both are empty when neither is known.
+        The commit the control plane (`autopilot-server`) started from, its
+        branch and when it started. `sha` falls back to `AUTOPILOT_COMMIT` in a
+        container image without git, and both are empty when neither is known.
       responses:
         "200":
           description: The running build.
@@ -625,7 +592,7 @@ components:
         commits:
           type: array
           description: The commits the build is behind, newest first, at most 20.
-          items: { $ref: "#/components/schemas/UpdateCommit" }
+          items: { $ref: "#/components/schemas/SystemUpdateCommit" }
         error: { type: string, description: "Why origin could not be compared, such as a failed fetch: the last three lines of git's error output." }
         autoUpdate: { type: boolean, description: Whether automatic updates are on. }
         activeRuns: { type: integer, description: Chat turns queued, leased, running or recovering, which hold an update back. }
@@ -633,6 +600,13 @@ components:
         applied: { type: boolean, description: This poll applied the update; the process restarts. }
         autoUpdateError: { type: string, description: Why the automatic update this poll tried failed. }
       required: [behind, currentSha, remoteSha, commits, autoUpdate, activeRuns, waitingForRun, applied]
+    SystemUpdateCommit:
+      type: object
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+        date: { type: string, description: The committer date, ISO 8601 with its offset. }
+      required: [sha, subject, date]
     SystemLeaseRow:
       type: object
       description: A stored `leases` row. Further columns may appear as the schema grows.

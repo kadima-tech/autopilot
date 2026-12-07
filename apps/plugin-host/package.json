@@ -1,0 +1,23 @@
+{
+  "name": "@autopilot/plugin-host",
+  "version": "0.0.0",
+  "description": "The Node side of the Rust server's plugin host: the built-in plugins' process (src/plugins/host-process.ts), each installed plugin's process (src/plugins/plugin-process.mjs), and the TypeScript domain code the plugins call",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import tsx --import ./src/plugins/test-setup.ts --test --test-concurrency=4 ${TEST_SHARD:+--test-shard=$TEST_SHARD} src/domain/*.test.ts src/domain/chat/*.test.ts src/plugins/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.15",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1",
+    "ws": "^8.22.1",
+    "@autopilot/contracts": "workspace:*",
+    "@autopilot/plugin-api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2"
+  }
+}

@@ -18,7 +18,7 @@ async fn list(State(state): State<AppState>) -> ApiResult {
 }
 
 async fn decide(state: &AppState, id: &str, decision: Decision) -> ApiResult {
-    if !approvals::decide(&state.db, Subject::Device, id, decision, SETTINGS_ACTOR, None).await? {
+    if !approvals::decide(&state.db, Subject::Device, id, decision, SETTINGS_ACTOR).await? {
         return Err(ApiError::not_found("Unknown client device"));
     }
     Ok(ok(&json!({ "ok": true, "devices": client_devices::list(&state.db).await? })))

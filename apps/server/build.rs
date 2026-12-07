@@ -1,7 +1,7 @@
 //! Embed the built-in server plugins.
 //!
 //! The repository's `plugins/` folder is the one list: each folder with a
-//! `plugin.json` is a built-in plugin, as `apps/api/src/plugins/builtins.ts`
+//! `plugin.json` is a built-in plugin, as `apps/plugin-host/src/plugins/builtins.ts`
 //! reads it, and a `definition.json` beside it declares its harnesses. The
 //! files are compiled in, so the binary needs no checkout to know them.
 

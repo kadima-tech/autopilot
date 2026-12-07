@@ -2,16 +2,22 @@
 
 A canvas the user and the design agent edit together, with one toolset.
 
+Its server half is native in the server: the document model and operations in
+`crates/contracts/src/canvas.rs` (the element tree in `canvas_design.rs`), the
+store, tools and agent instructions in `apps/server/src/plugins/canvas.rs` and
+`canvas_store.rs`, and the routes in `apps/server/src/routes/canvas.rs`. The
+Canvas view is `apps/native/plugins/canvas`.
+
 - **Document.** One per project, in the plugin's storage: rooms and frames.
   The `app` room is the product as it is; `proposal` rooms are design-shotgun
   directions for a feature (lettered A, B, …, one of them current). A frame is
   a screen (heading, detail, one action whose `next` link is the flow). Its
-  look is a design: an element tree (`design.ts`: boxes with auto-layout,
+  look is a design: an element tree (`canvas_design.rs`: boxes with auto-layout,
   text, images and icons, each with a role such as button or input, coloured
   with the design tokens) that the app draws natively and the user selects
   and edits element by element. Older frames hold a full HTML page or an
   image instead.
-- **One set of operations** (`canvas.ts`): `room.add|update|remove|current|merge`,
+- **One set of operations** (`canvas.rs`): `room.add|update|remove|current|merge`,
   `rooms.combine`, `frame.add|update|remove`, `node.add|update|move|remove` for a design's
   elements. The Canvas view sends them to
   `POST /api/canvas/:projectId/ops`; agents send them with
@@ -33,7 +39,7 @@ A canvas the user and the design agent edit together, with one toolset.
   as a design frame from canvas elements, so every part is selectable; the
   agent is refused a screenshot or HTML frame in the app room.
   `autopilot.canvas.capture` screenshots one screen with the project's
-  playbook `capture` command (run in a checkout on a connected computer: the agent's own workstream's, one recorded for the repository, or one an online computer prepares from the base branch; see `docs/design-grounding.md`) and
+  playbook `capture` command (run in the checkout this server sees, else one recorded for the repository on a connected computer, else one an online computer prepares from the base branch; see `docs/design-grounding.md`) and
   returns it to the agent as a reference file (`files: [{name, data}]`,
   which the `autopilot tool` command writes under `.autopilot/tool-files`);
   it never changes the canvas. A render that outlasts the call is kept for
@@ -70,8 +76,8 @@ A canvas the user and the design agent edit together, with one toolset.
   workflow does not carry `design.approved` from the Canvas node to an
   engineering node (the default workflow links Canvas → Engineering), and
   nothing is written, so the user can fix it and approve again. Otherwise
-  the proposal becomes the design ticket's approved spec (`approveDesignProposal`
-  in `apps/api/src/domain/design-review.ts`, the same pin as the studio's
+  the proposal becomes the design ticket's approved spec (`approve_design_proposal`
+  in `apps/server/src/domain/design_stage.rs`, the same pin as the studio's
   G3): the feature ticket gets the pinned design, the design ticket is done,
   and the ticket's canvas is closed to further choices and resets.
 - **Storage.** A plugin value is at most 256 KB; the document is kept in

@@ -6,7 +6,7 @@ import ts from "typescript";
 import { code, table } from "./markdown";
 import { flat, jsDoc, parse, propertyName } from "./tsdoc";
 
-export const STREAM_SOURCE = "apps/api/src/domain/store.ts";
+export const STREAM_SOURCE = "apps/plugin-host/src/domain/store.ts";
 
 interface StreamKind {
   kind: string;

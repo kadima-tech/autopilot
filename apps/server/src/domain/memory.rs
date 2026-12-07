@@ -1,15 +1,19 @@
 //! Durable project memory: search, detail, the index state, the candidate
 //! inbox, the context a run was given, sharing, corrections and index
-//! rebuilds. Port of `MemoryService` in `apps/api/src/domain/memory.ts`.
+//! rebuilds, a run's candidate proposals, and the selection a run starts
+//! with and its immutable injection (`selectForTask`,
+//! `getOrCreateInjection`). Port of `MemoryService` in
+//! `apps/api/src/domain/memory.ts`.
 //!
-//! Still in the TypeScript API: assessing (the PM's write) and a run's
-//! candidate proposals, which authenticate a lease. Both use the same content
-//! filter and search-vector SQL from `autopilot_contracts::memory_content`.
+//! Still in the TypeScript API: assessing (the PM's write), which uses the
+//! same content filter and search-vector SQL from
+//! `autopilot_contracts::memory_content`.
 
 use anyhow::{bail, Result};
 use autopilot_contracts::js;
 use autopilot_contracts::memory::{
-    memory_citation, memory_limits, MemoryAuthor, MEMORY_MAX_QUERY_TERMS, MEMORY_QUERY_STOP_WORDS, MemoryCandidate, MemoryDetail, MemoryEmbeddingState,
+    estimate_memory_tokens, memory_citation, memory_limits, memory_selection_limits, render_memory_selection, MemoryAudience,
+    MemorySelection, MemoryStatusFilter, MemoryAuthor, MEMORY_MAX_QUERY_TERMS, MEMORY_QUERY_STOP_WORDS, MemoryCandidate, MemoryDetail, MemoryEmbeddingState,
     MemoryEmbeddingStatus, MemoryIndexState, MemoryIndexStatus, MemoryItem, MemoryQuery, MemorySearchResponse,
     MemorySearchState, MemoryShareView, MemorySourceRef, MemoryVersion,
 };
@@ -21,15 +25,14 @@ use sqlx::{PgPool, Row};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use autopilot_contracts::chat::ChatSurface;
-use autopilot_contracts::memory::MemoryCorrection;
+use autopilot_contracts::memory::{MemoryCandidateInput, MemoryCorrection};
 use autopilot_contracts::memory_content::{sanitize_memory_statement, MEMORY_SEARCH_VECTOR_SQL};
-use autopilot_contracts::stream::{hint, StreamHintKind};
 
 use crate::db::{iso, iso_opt};
+use crate::domain::chat::planning_surface;
 use crate::domain::ids::new_id;
 use crate::domain::store::append_chat;
-use crate::stream::publish;
+use crate::stream;
 
 const VISIBILITY: &str = "(m.project_id = $1 or exists (
   select 1 from memory_shares s where s.memory_id = m.id and s.to_project_id = $1
@@ -430,6 +433,66 @@ pub async fn list_candidates(db: &PgPool, project_id: &str, status: &str, limit:
     Ok(rows.iter().map(candidate_from_row).collect())
 }
 
+/// A worker's candidate learning, proposed with its run token. Not a durable
+/// memory write. `MemoryCandidate` and whether the same claim was already
+/// proposed by this run.
+pub async fn propose_candidate(db: &PgPool, token: &str, input: &MemoryCandidateInput) -> Result<(MemoryCandidate, bool)> {
+    // `r.*` shadows the lease's columns: `id` is the run's, as in the TypeScript query.
+    let lease = sqlx::query(
+        "select l.run_id, l.status as lease_status, r.*, w.project_id, w.project_task_id
+           from leases l
+           join runs r on r.id = l.run_id
+           join workstreams w on w.id = r.workstream_id
+          where l.tool_token = $1 and l.status = 'active' and l.expires_at > now()
+          order by l.created_at desc limit 1",
+    )
+    .bind(token)
+    .fetch_optional(db)
+    .await?;
+    let Some(lease) = lease.map(|row| crate::db::node_row(&row)) else { bail!("This run token is invalid or expired") };
+    if !matches!(lease.get("status").and_then(Value::as_str), Some("leased" | "running")) {
+        bail!("The run has already finished; it cannot propose a learning");
+    }
+    let field = |key: &str| js::to_string(lease.get(key)).unwrap_or_default();
+    let (run_id, project_id) = (field("id"), field("project_id"));
+    if crate::domain::tools::lease_has_pinned_tools(db, &run_id).await? {
+        if let Some(error) = crate::domain::tools::check_tool_access(db, &run_id, &project_id, "engineering", "memory.propose").await? {
+            bail!(error);
+        }
+    }
+    let clean = sanitize_memory_statement(Some(&json!(input.statement)), None, Some(&json!(input.evidence)), Some(&json!(input.tags)))?;
+    let total: i64 = sqlx::query_scalar("select count(*) from memory_candidates where run_id=$1").bind(&run_id).fetch_one(db).await?;
+    if total >= 5 {
+        bail!("A run can propose at most 5 candidate learnings");
+    }
+    let hash = crate::domain::attachments::digest(clean.statement.to_lowercase().as_bytes());
+    let id = new_id("memcand");
+    let author = js::to_string(lease.get("adapter")).unwrap_or_else(|| "worker".into());
+    sqlx::query(
+        "insert into memory_candidates(id,project_id,session_kind,session_id,task_id,run_id,author_kind,author_id,statement,evidence,tags,content_hash)
+         values($1,$2,'worker_run',$3,$4,$3,'worker',$5,$6,$7,$8::jsonb,$9) on conflict (session_kind,session_id,content_hash) do nothing",
+    )
+    .bind(&id)
+    .bind(&project_id)
+    .bind(&run_id)
+    .bind(lease.get("project_task_id").and_then(Value::as_str))
+    .bind(&author)
+    .bind(&clean.statement)
+    .bind(&clean.evidence)
+    .bind(json!(clean.tags))
+    .bind(&hash)
+    .execute(db)
+    .await?;
+    let row = sqlx::query("select * from memory_candidates where session_kind='worker_run' and session_id=$1 and content_hash=$2")
+        .bind(&run_id)
+        .bind(&hash)
+        .fetch_one(db)
+        .await?;
+    let candidate = candidate_from_row(&row);
+    let duplicate = candidate.id != id;
+    Ok((candidate, duplicate))
+}
+
 /// Make a memory visible to another project. Only its owner can share it.
 pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_project_id: &str) -> Result<MemoryDetail> {
     assert_project(db, project_id).await?;
@@ -459,15 +522,6 @@ pub async fn share(db: &PgPool, project_id: &str, memory_id: &str, target_projec
     get(db, project_id, memory_id).await
 }
 
-/// The chat a planning conversation's turns are written to.
-fn planning_surface(kind: Option<&str>) -> ChatSurface {
-    match kind {
-        Some("breakout") => ChatSurface::Breakout,
-        Some("canvas") => ChatSurface::Canvas,
-        _ => ChatSurface::Planning,
-    }
-}
-
 /// Note a change to a memory in the conversation whose turn created it, and
 /// tell open clients that conversation changed. Nothing when the memory has no
 /// source turn, or the turn is not a planning conversation's.
@@ -486,8 +540,7 @@ async fn append_memory_event(db: &PgPool, memory: &MemoryDetail, kind: &str, ext
     let mut tx = db.begin().await?;
     let surface = planning_surface(conversation_kind.as_deref());
     append_chat(&mut tx, surface, &conversation_id, Some(&session_id), kind, &payload, "local-user").await?;
-    let fields = json!({ "projectId": memory.item.owner_project_id, "conversationId": conversation_id });
-    publish(&mut tx, &hint(StreamHintKind::Planning, fields.as_object().cloned().unwrap_or_default())).await?;
+    stream::publish_planning(&mut tx, &memory.item.owner_project_id, &conversation_id).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -621,6 +674,298 @@ pub async fn start_rebuild(db: &PgPool, rebuilding: &Arc<Mutex<HashSet<String>>>
         });
     }
     Ok(state)
+}
+
+/// `selectForTask`: the bounded memory note a PM turn or worker run starts
+/// with. A query with nothing distinguishing selects nothing.
+pub async fn select_for_task(db: &PgPool, project_id: &str, query: &str, audience: MemoryAudience) -> Result<MemorySelection> {
+    let limits = memory_selection_limits(audience).clone();
+    let query = js::truncate(query, 400);
+    let found: Vec<MemoryItem> = if query_terms(&query).is_empty() {
+        Vec::new()
+    } else {
+        let search_query = MemoryQuery {
+            query: Some(query.clone()),
+            tag: None,
+            author: None,
+            status: Some(MemoryStatusFilter::Active),
+            limit: Some(memory_limits().search.max_results as i64),
+            offset: None,
+        };
+        search(db, project_id, &search_query).await?.items
+    };
+    let clip = |text: &str, units: usize| format!("{}…", js::slice(text, 0, units).trim_end_matches(js::is_whitespace));
+    let mut items: Vec<MemoryItem> = Vec::new();
+    let mut note = render_memory_selection(&[], audience, None, None);
+    for item in &found {
+        if items.len() >= limits.max_items {
+            break;
+        }
+        let mut candidate = item.clone();
+        if js::length(&candidate.statement) > limits.max_item_chars {
+            candidate.statement = clip(&candidate.statement, limits.max_item_chars.saturating_sub(1));
+        }
+        let mut trial = items.clone();
+        trial.push(candidate.clone());
+        let next = render_memory_selection(&trial, audience, None, None);
+        if js::length(&next) > limits.max_chars || estimate_memory_tokens(&next) > limits.max_tokens {
+            continue;
+        }
+        items.push(candidate);
+        note = next;
+    }
+    if items.is_empty() {
+        if let Some(first) = found.first() {
+            // A single oversized memory must not silently empty the selection.
+            let mut clipped = first.clone();
+            clipped.statement = clip(&first.statement, limits.max_item_chars.min(limits.max_chars.saturating_sub(160)));
+            let next = render_memory_selection(std::slice::from_ref(&clipped), audience, None, None);
+            if js::length(&next) <= limits.max_chars && estimate_memory_tokens(&next) <= limits.max_tokens {
+                items.push(clipped);
+                note = next;
+            }
+        }
+    }
+    Ok(MemorySelection {
+        memory_ids: items.iter().map(|item| item.id.clone()).collect(),
+        items,
+        query,
+        token_estimate: estimate_memory_tokens(&note) as i64,
+        char_count: js::length(&note) as i64,
+        limits,
+        note,
+    })
+}
+
+/// The subject one injection belongs to and the selection it records.
+pub struct InjectionInput<'a> {
+    pub project_id: &'a str,
+    pub subject_kind: &'a str,
+    pub subject_id: &'a str,
+    pub surface: &'a str,
+    pub query: &'a str,
+    pub selection: &'a MemorySelection,
+}
+
+/// `injection`: the selection a PM turn or worker run started with, as stored.
+pub async fn injection(db: &PgPool, subject_kind: &str, subject_id: &str) -> sqlx::Result<Option<Value>> {
+    let snapshot: Option<Value> = sqlx::query_scalar("select snapshot from memory_injections where subject_kind=$1 and subject_id=$2")
+        .bind(subject_kind)
+        .bind(subject_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(snapshot.map(parsed).and_then(|snapshot| snapshot.get("selection").filter(|selection| js::truthy(Some(selection))).cloned()))
+}
+
+/// `getOrCreateInjection`: the one immutable injection for a subject, so a
+/// re-leased run keeps the note it started with. Answers the stored selection as JSON.
+pub async fn get_or_create_injection(db: &PgPool, input: &InjectionInput<'_>) -> Result<Value> {
+    if let Some(existing) = injection(db, input.subject_kind, input.subject_id).await? {
+        return Ok(existing);
+    }
+    let selection = serde_json::to_value(input.selection)?;
+    sqlx::query(
+        "insert into memory_injections(id,project_id,subject_kind,subject_id,surface,query,memory_ids,snapshot,token_estimate)
+         values($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9)
+         on conflict (subject_kind,subject_id) do nothing",
+    )
+    .bind(new_id("meminj"))
+    .bind(input.project_id)
+    .bind(input.subject_kind)
+    .bind(input.subject_id)
+    .bind(input.surface)
+    .bind(input.query)
+    .bind(json!(input.selection.memory_ids))
+    .bind(json!({ "selection": selection }))
+    .bind(input.selection.token_estimate as i32)
+    .execute(db)
+    .await?;
+    Ok(injection(db, input.subject_kind, input.subject_id).await?.unwrap_or(selection))
+}
+/// One PM session's assessment, as `MemoryService.assess` answers it.
+pub struct Assessed {
+    pub assessment_id: String,
+    pub memories: Vec<MemoryItem>,
+    pub duplicate: bool,
+}
+
+async fn session_memories(db: &PgPool, project_id: &str, session_id: &str) -> sqlx::Result<Vec<MemoryItem>> {
+    let rows = sqlx::query(&format!("select m.*, {SHARED_COLUMNS} from memories m where m.source_session_id=$2 and m.project_id=$1 order by m.created_at asc"))
+        .bind(project_id)
+        .bind(session_id)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.iter().map(|row| memory_item(row, project_id)).collect())
+}
+
+/// The only durable memory write: a PM session's learnings, once per session
+/// (the unique assessment row makes a retry idempotent). Port of `MemoryService.assess`.
+pub async fn assess(db: &PgPool, project_id: &str, session_id: &str, session_surface: &str, assessed_by: &str, input: &autopilot_contracts::memory::MemoryAssess) -> Result<Assessed> {
+    assert_project(db, project_id).await?;
+    let mut sanitized = Vec::new();
+    for (index, learning) in input.learnings.iter().enumerate() {
+        let clean = sanitize_memory_statement(Some(&json!(learning.statement)), Some(&json!(learning.title)), None, Some(&json!(learning.tags)))
+            .map_err(|err| anyhow::anyhow!("Learning {} was not stored: {}", index + 1, err.0))?;
+        sanitized.push((clean, learning));
+    }
+    let existing: Option<String> = sqlx::query_scalar("select id from memory_assessments where project_id=$1 and session_surface=$2 and session_id=$3")
+        .bind(project_id)
+        .bind(session_surface)
+        .bind(session_id)
+        .fetch_optional(db)
+        .await?;
+    if let Some(existing) = existing {
+        return Ok(Assessed { assessment_id: existing, memories: session_memories(db, project_id, session_id).await?, duplicate: true });
+    }
+    let assessment_id = new_id("memassess");
+    let mut decisions = Vec::new();
+    let mut accepted: Vec<String> = input.candidate_ids.clone();
+    let mut tx = db.begin().await?;
+    let inserted: Option<String> = sqlx::query_scalar(
+        "insert into memory_assessments(id,project_id,session_surface,session_id,assessed_by,summary,decisions) values($1,$2,$3,$4,$5,$6,'[]'::jsonb) on conflict do nothing returning id",
+    )
+    .bind(&assessment_id)
+    .bind(project_id)
+    .bind(session_surface)
+    .bind(session_id)
+    .bind(assessed_by)
+    .bind(&input.summary)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if inserted.is_some() {
+        for (clean, learning) in &sanitized {
+            let supersedes = learning.supersedes_id.as_deref();
+            if let Some(old) = supersedes {
+                let live: Option<String> = sqlx::query_scalar("select id from memories where id=$1 and project_id=$2 and status='active'")
+                    .bind(old)
+                    .bind(project_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                if live.is_none() {
+                    bail!("The memory to supersede ({old}) is not an active memory in this project.");
+                }
+            }
+            let id = new_id("mem");
+            sqlx::query(
+                "insert into memories(id,project_id,title,statement,tags,importance,status,revision,supersedes_id,source_session_surface,source_session_id,source_ref,author_kind,author_id,assessed_by,assessed_at,search_vector)
+                 values($1,$2,$3,$4,$5::jsonb,$6,'active',1,$7,$8,$9,$10,'pm','pm',$11,now(),to_tsvector('english',$3 || ' ' || $4 || ' ' || $5::text))",
+            )
+            .bind(&id)
+            .bind(project_id)
+            .bind(&clean.title)
+            .bind(&clean.statement)
+            .bind(json!(clean.tags))
+            .bind(learning.importance as i32)
+            .bind(supersedes)
+            .bind(session_surface)
+            .bind(session_id)
+            .bind(&learning.source_ref)
+            .bind(assessed_by)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "insert into memory_versions(id,memory_id,project_id,revision,title,statement,tags,importance,status,correction_reason,corrected_by)
+                 values($1,$2,$3,1,$4,$5,$6::jsonb,$7,'active','',$8)",
+            )
+            .bind(new_id("memver"))
+            .bind(&id)
+            .bind(project_id)
+            .bind(&clean.title)
+            .bind(&clean.statement)
+            .bind(json!(clean.tags))
+            .bind(learning.importance as i32)
+            .bind(assessed_by)
+            .execute(&mut *tx)
+            .await?;
+            if let Some(old) = supersedes {
+                sqlx::query("update memories set status='superseded', superseded_by_id=$2, revision=revision+1, updated_at=now() where id=$1")
+                    .bind(old)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "insert into memory_versions(id,memory_id,project_id,revision,title,statement,tags,importance,status,correction_reason,corrected_by)
+                     select $1, id, project_id, revision, title, statement, tags, importance, 'superseded', $2, $3 from memories where id=$4",
+                )
+                .bind(new_id("memver"))
+                .bind(format!("Superseded by {id}"))
+                .bind(assessed_by)
+                .bind(old)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if let Some(candidate) = &learning.candidate_id {
+                if !accepted.contains(candidate) {
+                    accepted.push(candidate.clone());
+                }
+            }
+            decisions.push(json!({ "memoryId": id, "supersedesId": supersedes, "candidateId": learning.candidate_id, "statement": clean.statement }));
+        }
+        for candidate in &accepted {
+            let pending: Option<String> = sqlx::query_scalar("select id from memory_candidates where id=$1 and project_id=$2 and status='pending'")
+                .bind(candidate)
+                .bind(project_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if pending.is_none() {
+                continue;
+            }
+            let linked = sanitized.iter().find(|(_, learning)| learning.candidate_id.as_ref() == Some(candidate)).map(|(clean, _)| clean.statement.clone());
+            let memory: Option<String> = match linked {
+                Some(statement) => sqlx::query_scalar("select id from memories where source_session_id=$1 and statement=$2 order by created_at desc limit 1")
+                    .bind(session_id)
+                    .bind(statement)
+                    .fetch_optional(&mut *tx)
+                    .await?,
+                None => None,
+            };
+            sqlx::query("update memory_candidates set status='accepted', memory_id=$2, assessed_by=$3, assessed_at=now() where id=$1")
+                .bind(candidate)
+                .bind(memory)
+                .bind(assessed_by)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for candidate in &input.rejected_candidate_ids {
+            sqlx::query("update memory_candidates set status='rejected', assessed_by=$2, assessed_at=now() where id=$1 and project_id=$3 and status='pending'")
+                .bind(candidate)
+                .bind(assessed_by)
+                .bind(project_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("update memory_assessments set decisions=$2::jsonb where id=$1").bind(&assessment_id).bind(Value::Array(decisions)).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let stored: Option<String> = sqlx::query_scalar("select id from memory_assessments where id=$1").bind(&assessment_id).fetch_optional(db).await?;
+    if stored.is_none() {
+        let raced: Option<String> = sqlx::query_scalar("select id from memory_assessments where project_id=$1 and session_surface=$2 and session_id=$3")
+            .bind(project_id)
+            .bind(session_surface)
+            .bind(session_id)
+            .fetch_optional(db)
+            .await?;
+        return Ok(Assessed { assessment_id: raced.unwrap_or_default(), memories: Vec::new(), duplicate: true });
+    }
+    let memories = session_memories(db, project_id, session_id).await?;
+    for memory in &memories {
+        announce_created(db, memory, session_id).await?;
+    }
+    Ok(Assessed { assessment_id, memories, duplicate: false })
+}
+
+/// `appendMemoryEvent(…, "memory.created")` for a memory a PM turn wrote.
+async fn announce_created(db: &PgPool, memory: &MemoryItem, session_id: &str) -> Result<()> {
+    let conversation: Option<Option<String>> = sqlx::query_scalar("select conversation_id from chat_turns where id=$1").bind(session_id).fetch_optional(db).await?;
+    let Some(conversation_id) = conversation.flatten().filter(|id| !id.is_empty()) else { return Ok(()) };
+    let kind: Option<String> = sqlx::query_scalar("select kind from planning_conversations where id=$1").bind(&conversation_id).fetch_optional(db).await?;
+    let mut payload = Map::new();
+    payload.insert("memory".into(), serde_json::to_value(memory)?);
+    let mut tx = db.begin().await?;
+    append_chat(&mut tx, planning_surface(kind.as_deref()), &conversation_id, Some(session_id), "memory.created", &payload, "local-user").await?;
+    stream::publish_planning(&mut tx, &memory.owner_project_id, &conversation_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

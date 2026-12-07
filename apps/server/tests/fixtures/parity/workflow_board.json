@@ -1,0 +1,2137 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "projectId": "proj_nope",
+        "title": "Nowhere"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown project",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "kind": "design",
+        "projectId": "proj_board",
+        "title": "A design"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "Design tickets are created from a feature ticket's Needs design flag so they always record the feature they serve.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "mobile",
+        "projectId": "proj_board",
+        "title": "Wrong app"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"mobile\" is not one of this project's applications.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "designPackId": "nope",
+        "needsDesign": true,
+        "projectId": "proj_board",
+        "title": "Bad pack"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "The design skill pack \"nope\" is not registered.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "designMode": "html-prototype",
+        "designPackId": "image-explorations",
+        "needsDesign": true,
+        "projectId": "proj_board",
+        "title": "Images only"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"Image explorations (reference)\" cannot produce html-prototype. It supports generated-image.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "applicationId": "web-app",
+        "assigneeName": " Ada ",
+        "externalNumber": 12.0,
+        "externalSource": " linear ",
+        "objective": "Do it.",
+        "projectId": "proj_board",
+        "status": "planned",
+        "title": "  Plain ticket "
+      },
+      "type": "projectTask.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": "web-app",
+          "assignee": {
+            "email": null,
+            "id": null,
+            "name": "Ada"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": "No Linear connection is configured for this project; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": 12.0,
+          "externalSource": "linear",
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "planned",
+          "sync": {
+            "error": null,
+            "lastSyncedAt": null,
+            "pending": false,
+            "provider": "linear"
+          },
+          "title": "Plain ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "needsDesign": true,
+        "objective": "A settings screen.",
+        "projectId": "proj_board",
+        "title": "New screen"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: New screen",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "backlog",
+            "title": "Design: New screen"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 2.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "New screen",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "designContext": {
+          "components": [
+            "List",
+            " "
+          ],
+          "evidence": "Users scroll.",
+          "patterns": [
+            "Cards"
+          ],
+          "route": " /items ",
+          "screens": []
+        },
+        "designCount": 3.0,
+        "designIntent": "iteration",
+        "designMode": "html-prototype",
+        "designPackId": "design-shotgun",
+        "needsDesign": true,
+        "projectId": "proj_board",
+        "title": "Iterate list"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Iterate list",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "iteration",
+            "mode": "html-prototype",
+            "stage": "brief",
+            "status": "backlog",
+            "title": "Design: Iterate list"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 4.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Iterate list",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "needsDesign": true,
+        "projectId": "proj_canvas",
+        "title": "Canvas feature"
+      },
+      "type": "projectTask.create"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "projectId": "proj_canvas",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Canvas feature",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "backlog",
+            "title": "Design: Canvas feature"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_canvas",
+          "sortOrder": 6.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Canvas feature",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the tickets after creating",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": "copy only",
+        "design_skipped_by": "local-user",
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "Was skipped.",
+        "project_id": "proj_board",
+        "sort_order": 0.0,
+        "status": "backlog",
+        "title": "Skipped design"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "",
+        "project_id": "proj_board",
+        "sort_order": 1.0,
+        "status": "backlog",
+        "title": "Not skipped"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "A settings screen.",
+        "project_id": "proj_board",
+        "sort_order": 2.0,
+        "status": "backlog",
+        "title": "New screen"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "New screen",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — New screen\n\n## Intent\n\nNew feature.\n\n## The idea\n\nA settings screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_board",
+        "sort_order": 3.0,
+        "status": "backlog",
+        "title": "Design: New screen"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "",
+        "project_id": "proj_board",
+        "sort_order": 4.0,
+        "status": "backlog",
+        "title": "Iterate list"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Iterate list",
+        "design_intent": "iteration",
+        "design_mode": "html-prototype",
+        "design_pack_id": "design-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Iterate list\n\n## Intent\n\nIteration of the built surface. State what changes and what stays.\n\n## Current route / screen\n\n- /items\n\n## Components in scope\n\n- List\n\n## Screens and states today\n\n- Screens not supplied yet.\n\n## Evidence from the built UI\n\nUsers scroll.\n\n## What should change\n\nIterate list\n\n## Existing patterns to keep\n\n- Cards\n\n## What must stay\n\n- Existing routes and deep links keep working.\n- Current permissions and keyboard behaviour are not regressed.",
+        "project_id": "proj_board",
+        "sort_order": 5.0,
+        "status": "backlog",
+        "title": "Design: Iterate list"
+      },
+      {
+        "application_id": "web-app",
+        "assignee_name": "Ada",
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": 12.0,
+        "external_source": "linear",
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "Do it.",
+        "project_id": "proj_board",
+        "sort_order": 0.0,
+        "status": "planned",
+        "title": "Plain ticket"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "",
+        "project_id": "proj_canvas",
+        "sort_order": 6.0,
+        "status": "backlog",
+        "title": "Canvas feature"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Canvas feature",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Canvas feature\n\n## Intent\n\nNew feature.\n\n## The idea\n\nCanvas feature\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_canvas",
+        "sort_order": 7.0,
+        "status": "backlog",
+        "title": "Design: Canvas feature"
+      }
+    ]
+  },
+  {
+    "step": "the design reviews",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "brief": "# Design brief — Canvas feature\n\n## Intent\n\nNew feature.\n\n## The idea\n\nCanvas feature\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "Canvas feature",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Canvas feature",
+        "title": "Design: Canvas feature"
+      },
+      {
+        "brief": "# Design brief — Iterate list\n\n## Intent\n\nIteration of the built surface. State what changes and what stays.\n\n## Current route / screen\n\n- /items\n\n## Components in scope\n\n- List\n\n## Screens and states today\n\n- Screens not supplied yet.\n\n## Evidence from the built UI\n\nUsers scroll.\n\n## What should change\n\nIterate list\n\n## Existing patterns to keep\n\n- Cards\n\n## What must stay\n\n- Existing routes and deep links keep working.\n- Current permissions and keyboard behaviour are not regressed.",
+        "context": {
+          "components": [
+            "List"
+          ],
+          "evidence": "Users scroll.",
+          "patterns": [
+            "Cards"
+          ],
+          "route": "/items",
+          "screens": []
+        },
+        "design_count": 3.0,
+        "feature": "Iterate list",
+        "intent": "iteration",
+        "mode": "html-prototype",
+        "pack_id": "design-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Iterate list",
+        "title": "Design: Iterate list"
+      },
+      {
+        "brief": "# Design brief — New screen\n\n## Intent\n\nNew feature.\n\n## The idea\n\nA settings screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "New screen",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: New screen",
+        "title": "Design: New screen"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_nope"
+      },
+      "type": "projectTask.reenableDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_unskipped"
+      },
+      "type": "projectTask.reenableDesign"
+    },
+    "status": 400,
+    "response": {
+      "error": "The design pass is not skipped.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_skipped"
+      },
+      "type": "projectTask.reenableDesign"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "taskId": "ptask_skipped"
+      }
+    }
+  },
+  {
+    "step": "the tickets after turning design back on",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "Was skipped.",
+        "project_id": "proj_board",
+        "sort_order": 0.0,
+        "status": "backlog",
+        "title": "Skipped design"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "",
+        "project_id": "proj_board",
+        "sort_order": 1.0,
+        "status": "backlog",
+        "title": "Not skipped"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "A settings screen.",
+        "project_id": "proj_board",
+        "sort_order": 2.0,
+        "status": "backlog",
+        "title": "New screen"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "New screen",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — New screen\n\n## Intent\n\nNew feature.\n\n## The idea\n\nA settings screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_board",
+        "sort_order": 3.0,
+        "status": "backlog",
+        "title": "Design: New screen"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "",
+        "project_id": "proj_board",
+        "sort_order": 4.0,
+        "status": "backlog",
+        "title": "Iterate list"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Iterate list",
+        "design_intent": "iteration",
+        "design_mode": "html-prototype",
+        "design_pack_id": "design-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Iterate list\n\n## Intent\n\nIteration of the built surface. State what changes and what stays.\n\n## Current route / screen\n\n- /items\n\n## Components in scope\n\n- List\n\n## Screens and states today\n\n- Screens not supplied yet.\n\n## Evidence from the built UI\n\nUsers scroll.\n\n## What should change\n\nIterate list\n\n## Existing patterns to keep\n\n- Cards\n\n## What must stay\n\n- Existing routes and deep links keep working.\n- Current permissions and keyboard behaviour are not regressed.",
+        "project_id": "proj_board",
+        "sort_order": 5.0,
+        "status": "backlog",
+        "title": "Design: Iterate list"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Skipped design",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Skipped design\n\n## Intent\n\nNew feature.\n\n## The idea\n\nWas skipped.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_board",
+        "sort_order": 8.0,
+        "status": "backlog",
+        "title": "Design: Skipped design"
+      },
+      {
+        "application_id": "web-app",
+        "assignee_name": "Ada",
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": 12.0,
+        "external_source": "linear",
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "Do it.",
+        "project_id": "proj_board",
+        "sort_order": 0.0,
+        "status": "planned",
+        "title": "Plain ticket"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "",
+        "project_id": "proj_canvas",
+        "sort_order": 6.0,
+        "status": "backlog",
+        "title": "Canvas feature"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Canvas feature",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Canvas feature\n\n## Intent\n\nNew feature.\n\n## The idea\n\nCanvas feature\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_canvas",
+        "sort_order": 7.0,
+        "status": "backlog",
+        "title": "Design: Canvas feature"
+      }
+    ]
+  },
+  {
+    "step": "the design reviews",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "brief": "# Design brief — Canvas feature\n\n## Intent\n\nNew feature.\n\n## The idea\n\nCanvas feature\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "Canvas feature",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Canvas feature",
+        "title": "Design: Canvas feature"
+      },
+      {
+        "brief": "# Design brief — Iterate list\n\n## Intent\n\nIteration of the built surface. State what changes and what stays.\n\n## Current route / screen\n\n- /items\n\n## Components in scope\n\n- List\n\n## Screens and states today\n\n- Screens not supplied yet.\n\n## Evidence from the built UI\n\nUsers scroll.\n\n## What should change\n\nIterate list\n\n## Existing patterns to keep\n\n- Cards\n\n## What must stay\n\n- Existing routes and deep links keep working.\n- Current permissions and keyboard behaviour are not regressed.",
+        "context": {
+          "components": [
+            "List"
+          ],
+          "evidence": "Users scroll.",
+          "patterns": [
+            "Cards"
+          ],
+          "route": "/items",
+          "screens": []
+        },
+        "design_count": 3.0,
+        "feature": "Iterate list",
+        "intent": "iteration",
+        "mode": "html-prototype",
+        "pack_id": "design-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Iterate list",
+        "title": "Design: Iterate list"
+      },
+      {
+        "brief": "# Design brief — New screen\n\n## Intent\n\nNew feature.\n\n## The idea\n\nA settings screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "New screen",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: New screen",
+        "title": "Design: New screen"
+      },
+      {
+        "brief": "# Design brief — Skipped design\n\n## Intent\n\nNew feature.\n\n## The idea\n\nWas skipped.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "Skipped design",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Skipped design",
+        "title": "Design: Skipped design"
+      }
+    ]
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "a",
+        "boundaries": "b",
+        "designDecision": "not_required",
+        "designReason": "r",
+        "noteId": "note_dismissed",
+        "outcome": "o",
+        "projectId": "proj_board",
+        "proposalId": "prop_x",
+        "title": "No"
+      },
+      "type": "projectNote.refineCreate"
+    },
+    "status": 400,
+    "response": {
+      "error": "This note was dismissed from the refinement session, so it cannot create a ticket.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "a",
+        "boundaries": "b",
+        "designDecision": "not_required",
+        "designReason": "r",
+        "noteId": "note_nope",
+        "outcome": "o",
+        "projectId": "proj_board",
+        "proposalId": "prop_y",
+        "title": "No"
+      },
+      "type": "projectNote.refineCreate"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown note",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "A file downloads.",
+        "boundaries": "CSV only.",
+        "designDecision": "required",
+        "designReason": "It has a new screen.",
+        "noteId": "note_refine",
+        "outcome": "Users can export.",
+        "projectId": "proj_board",
+        "proposalId": "prop_1",
+        "status": "planned",
+        "title": " Refined ticket "
+      },
+      "type": "projectNote.refineCreate"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": null,
+          "body": "An idea.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "An idea.",
+          "id": "note_refine",
+          "producedTickets": [
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined ticket"
+            }
+          ],
+          "projectId": "proj_board",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "<generated>",
+            "status": "planned",
+            "title": "Refined ticket"
+          },
+          "revision": 2.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Refine me",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "note_refine",
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Refined ticket",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpec": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "backlog",
+            "title": "Design: Refined ticket"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "objective": "## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nRequired — It has a new screen.",
+          "originNote": {
+            "id": "note_refine",
+            "status": "archived",
+            "title": "Refine me"
+          },
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "planned",
+          "sync": null,
+          "title": "Refined ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "A file downloads.",
+        "boundaries": "CSV only.",
+        "designDecision": "not_required",
+        "designReason": "It has a new screen.",
+        "noteId": "note_refine",
+        "outcome": "Users can export.",
+        "projectId": "proj_board",
+        "proposalId": "prop_1",
+        "status": "planned",
+        "title": " Refined ticket "
+      },
+      "type": "projectNote.refineCreate"
+    },
+    "status": 400,
+    "response": {
+      "error": "This proposal already created a ticket.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "A file downloads.",
+        "boundaries": "CSV only.",
+        "designDecision": "not_required",
+        "designReason": "It has a new screen.",
+        "noteId": "note_refine",
+        "outcome": "Users can export.",
+        "projectId": "proj_board",
+        "proposalId": "prop_2",
+        "status": "planned",
+        "title": " Refined ticket "
+      },
+      "type": "projectNote.refineCreate"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": null,
+          "body": "An idea.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "An idea.",
+          "id": "note_refine",
+          "producedTickets": [
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined ticket"
+            },
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined ticket"
+            }
+          ],
+          "projectId": "proj_board",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "<generated>",
+            "status": "planned",
+            "title": "Refined ticket"
+          },
+          "revision": 3.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Refine me",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "note_refine",
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpec": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "objective": "## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nNot required — It has a new screen.",
+          "originNote": {
+            "id": "note_refine",
+            "status": "archived",
+            "title": "Refine me"
+          },
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 2.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "planned",
+          "sync": null,
+          "title": "Refined ticket",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "Two files.",
+        "boundaries": "CSV and JSON.",
+        "designDecision": "required",
+        "designReason": "Still a new screen.",
+        "noteId": "note_refine",
+        "outcome": "Users can export twice.",
+        "projectId": "proj_board",
+        "taskId": "ptask_unskipped",
+        "title": "Refined again"
+      },
+      "type": "projectNote.refineUpdate"
+    },
+    "status": 400,
+    "response": {
+      "error": "This ticket is not linked to the note, so the proposal cannot update it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "Two files.",
+        "boundaries": "CSV and JSON.",
+        "designDecision": "required",
+        "designReason": "Still a new screen.",
+        "noteId": "note_refine",
+        "outcome": "Users can export twice.",
+        "projectId": "proj_board",
+        "taskId": "<generated>",
+        "title": "Refined again"
+      },
+      "type": "projectNote.refineUpdate"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": null,
+          "body": "An idea.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "An idea.",
+          "id": "note_refine",
+          "producedTickets": [
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined again"
+            },
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined ticket"
+            }
+          ],
+          "projectId": "proj_board",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "<generated>",
+            "status": "planned",
+            "title": "Refined again"
+          },
+          "revision": 3.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Refine me",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "note_refine",
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Refined again",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpec": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "backlog",
+            "title": "Design: Refined again"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "objective": "## Outcome\nUsers can export twice.\n\n## Boundaries\nCSV and JSON.\n\n## Acceptance criteria\nTwo files.\n\n## Design decision\n\nRequired — Still a new screen.",
+          "originNote": {
+            "id": "note_refine",
+            "status": "archived",
+            "title": "Refine me"
+          },
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "planned",
+          "sync": null,
+          "title": "Refined again",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "acceptanceCriteria": "Two files.",
+        "boundaries": "CSV and JSON.",
+        "designDecision": "not_required",
+        "designReason": "Still a new screen.",
+        "noteId": "note_refine",
+        "outcome": "Users can export twice.",
+        "projectId": "proj_board",
+        "taskId": "<generated>",
+        "title": "Refined again"
+      },
+      "type": "projectNote.refineUpdate"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "note": {
+          "archivedAt": "<generated>",
+          "archivedFrom": null,
+          "body": "An idea.",
+          "capturedVia": null,
+          "createdAt": "<generated>",
+          "createdBy": "local-user",
+          "dismissedAt": null,
+          "dismissedFrom": null,
+          "dismissedReason": null,
+          "excerpt": "An idea.",
+          "id": "note_refine",
+          "producedTickets": [
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined again"
+            },
+            {
+              "id": "<generated>",
+              "status": "planned",
+              "title": "Refined ticket"
+            }
+          ],
+          "projectId": "proj_board",
+          "promotedAt": "<generated>",
+          "promotedTask": {
+            "id": "<generated>",
+            "status": "planned",
+            "title": "Refined again"
+          },
+          "revision": 3.0,
+          "routing": null,
+          "status": "archived",
+          "title": "Refine me",
+          "transfers": [],
+          "updatedAt": "<generated>",
+          "updatedBy": "local-user"
+        },
+        "noteId": "note_refine",
+        "projectId": "proj_board",
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Refined again",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpec": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "backlog",
+            "title": "Design: Refined again"
+          },
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "<generated>",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "objective": "## Outcome\nUsers can export twice.\n\n## Boundaries\nCSV and JSON.\n\n## Acceptance criteria\nTwo files.\n\n## Design decision\n\nNot required — Still a new screen.",
+          "originNote": {
+            "id": "note_refine",
+            "status": "archived",
+            "title": "Refine me"
+          },
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_board",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "planned",
+          "sync": null,
+          "title": "Refined again",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "<generated>"
+      }
+    }
+  },
+  {
+    "step": "the tickets after refining",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "Was skipped.",
+        "project_id": "proj_board",
+        "sort_order": 0.0,
+        "status": "backlog",
+        "title": "Skipped design"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "",
+        "project_id": "proj_board",
+        "sort_order": 1.0,
+        "status": "backlog",
+        "title": "Not skipped"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "A settings screen.",
+        "project_id": "proj_board",
+        "sort_order": 2.0,
+        "status": "backlog",
+        "title": "New screen"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "New screen",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — New screen\n\n## Intent\n\nNew feature.\n\n## The idea\n\nA settings screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_board",
+        "sort_order": 3.0,
+        "status": "backlog",
+        "title": "Design: New screen"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "",
+        "project_id": "proj_board",
+        "sort_order": 4.0,
+        "status": "backlog",
+        "title": "Iterate list"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Iterate list",
+        "design_intent": "iteration",
+        "design_mode": "html-prototype",
+        "design_pack_id": "design-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Iterate list\n\n## Intent\n\nIteration of the built surface. State what changes and what stays.\n\n## Current route / screen\n\n- /items\n\n## Components in scope\n\n- List\n\n## Screens and states today\n\n- Screens not supplied yet.\n\n## Evidence from the built UI\n\nUsers scroll.\n\n## What should change\n\nIterate list\n\n## Existing patterns to keep\n\n- Cards\n\n## What must stay\n\n- Existing routes and deep links keep working.\n- Current permissions and keyboard behaviour are not regressed.",
+        "project_id": "proj_board",
+        "sort_order": 5.0,
+        "status": "backlog",
+        "title": "Design: Iterate list"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Skipped design",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Skipped design\n\n## Intent\n\nNew feature.\n\n## The idea\n\nWas skipped.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_board",
+        "sort_order": 8.0,
+        "status": "backlog",
+        "title": "Design: Skipped design"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Refined again",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Refined ticket\n\n## Intent\n\nNew feature.\n\n## The idea\n\n## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nRequired — It has a new screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_board",
+        "sort_order": 9.0,
+        "status": "backlog",
+        "title": "Design: Refined again"
+      },
+      {
+        "application_id": "web-app",
+        "assignee_name": "Ada",
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": 12.0,
+        "external_source": "linear",
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "Do it.",
+        "project_id": "proj_board",
+        "sort_order": 0.0,
+        "status": "planned",
+        "title": "Plain ticket"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "## Outcome\nUsers can export twice.\n\n## Boundaries\nCSV and JSON.\n\n## Acceptance criteria\nTwo files.\n\n## Design decision\n\nNot required — Still a new screen.",
+        "project_id": "proj_board",
+        "sort_order": 1.0,
+        "status": "planned",
+        "title": "Refined again"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": false,
+        "objective": "## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nNot required — It has a new screen.",
+        "project_id": "proj_board",
+        "sort_order": 2.0,
+        "status": "planned",
+        "title": "Refined ticket"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": null,
+        "design_intent": null,
+        "design_mode": null,
+        "design_pack_id": null,
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "feature",
+        "needs_design": true,
+        "objective": "",
+        "project_id": "proj_canvas",
+        "sort_order": 6.0,
+        "status": "backlog",
+        "title": "Canvas feature"
+      },
+      {
+        "application_id": null,
+        "assignee_name": null,
+        "design_for": "Canvas feature",
+        "design_intent": "new_feature",
+        "design_mode": "annotated-spec",
+        "design_pack_id": "discovery-shotgun",
+        "design_skip_reason": null,
+        "design_skipped_by": null,
+        "external_number": null,
+        "external_source": null,
+        "kind": "design",
+        "needs_design": false,
+        "objective": "# Design brief — Canvas feature\n\n## Intent\n\nNew feature.\n\n## The idea\n\nCanvas feature\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "project_id": "proj_canvas",
+        "sort_order": 7.0,
+        "status": "backlog",
+        "title": "Design: Canvas feature"
+      }
+    ]
+  },
+  {
+    "step": "the design reviews",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "brief": "# Design brief — Canvas feature\n\n## Intent\n\nNew feature.\n\n## The idea\n\nCanvas feature\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "Canvas feature",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Canvas feature",
+        "title": "Design: Canvas feature"
+      },
+      {
+        "brief": "# Design brief — Iterate list\n\n## Intent\n\nIteration of the built surface. State what changes and what stays.\n\n## Current route / screen\n\n- /items\n\n## Components in scope\n\n- List\n\n## Screens and states today\n\n- Screens not supplied yet.\n\n## Evidence from the built UI\n\nUsers scroll.\n\n## What should change\n\nIterate list\n\n## Existing patterns to keep\n\n- Cards\n\n## What must stay\n\n- Existing routes and deep links keep working.\n- Current permissions and keyboard behaviour are not regressed.",
+        "context": {
+          "components": [
+            "List"
+          ],
+          "evidence": "Users scroll.",
+          "patterns": [
+            "Cards"
+          ],
+          "route": "/items",
+          "screens": []
+        },
+        "design_count": 3.0,
+        "feature": "Iterate list",
+        "intent": "iteration",
+        "mode": "html-prototype",
+        "pack_id": "design-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Iterate list",
+        "title": "Design: Iterate list"
+      },
+      {
+        "brief": "# Design brief — New screen\n\n## Intent\n\nNew feature.\n\n## The idea\n\nA settings screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "New screen",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: New screen",
+        "title": "Design: New screen"
+      },
+      {
+        "brief": "# Design brief — Refined ticket\n\n## Intent\n\nNew feature.\n\n## The idea\n\n## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nRequired — It has a new screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "Refined again",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Refined again",
+        "title": "Design: Refined ticket"
+      },
+      {
+        "brief": "# Design brief — Skipped design\n\n## Intent\n\nNew feature.\n\n## The idea\n\nWas skipped.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
+        "context": {
+          "components": [],
+          "evidence": "",
+          "patterns": [],
+          "route": "",
+          "screens": []
+        },
+        "design_count": 4.0,
+        "feature": "Skipped design",
+        "intent": "new_feature",
+        "mode": "annotated-spec",
+        "pack_id": "discovery-shotgun",
+        "stage": "brief",
+        "status": "in_progress",
+        "ticket": "Design: Skipped design",
+        "title": "Design: Skipped design"
+      }
+    ]
+  },
+  {
+    "step": "the note",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "archived_from": null,
+        "promoted": true,
+        "revision": 3.0,
+        "status": "archived"
+      }
+    ]
+  },
+  {
+    "step": "the note's tickets",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "proposal_id": "prop_1",
+        "title": "Refined again"
+      },
+      {
+        "proposal_id": "prop_2",
+        "title": "Refined ticket"
+      }
+    ]
+  }
+]

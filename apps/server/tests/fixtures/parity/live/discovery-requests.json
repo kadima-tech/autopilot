@@ -1,0 +1,126 @@
+[
+  {
+    "step": "a blocked verdict asks for what it lacks",
+    "answer": null,
+    "received": [],
+    "rows": {
+      "actions": [],
+      "events": [
+        {
+          "chat_id": "pconv_disc",
+          "chat_surface": "planning",
+          "payload": {},
+          "requested": "Stripe API key",
+          "type": "config.requested"
+        }
+      ],
+      "requests": [
+        {
+          "conversation_id": "pconv_disc",
+          "destination": "Stripe API key",
+          "name": "Stripe API key",
+          "project_task_id": "ptask_disc",
+          "purpose": "To charge cards",
+          "request_key": "STRIPE_API_KEY",
+          "requested_scope": "project",
+          "required": true,
+          "secret": true,
+          "status": "pending",
+          "turn_id": null
+        }
+      ],
+      "ticket": [
+        {
+          "asked": [
+            "Value requested: Stripe API key",
+            "Could not ask for acme/billing: Connect GitHub before choosing or creating a repository."
+          ],
+          "missing": "Add a repository to the project. Provide it Link it",
+          "status": "backlog",
+          "verdict": "blocked"
+        }
+      ]
+    }
+  },
+  {
+    "step": "the value is saved; the ticket still waits for its repository",
+    "answer": {
+      "answer": {
+        "ok": true,
+        "result": {
+          "request": {
+            "conversationId": "pconv_disc",
+            "createdAt": "<generated>",
+            "destination": "Stripe API key",
+            "id": "<generated>",
+            "key": "STRIPE_API_KEY",
+            "name": "Stripe API key",
+            "projectId": "proj_disc",
+            "purpose": "To charge cards",
+            "requestedScope": "project",
+            "required": true,
+            "secret": true,
+            "setAt": "<generated>",
+            "setBy": "local-user",
+            "status": "set",
+            "updatedAt": "<generated>",
+            "valueScope": "project"
+          }
+        }
+      },
+      "status": 200.0
+    },
+    "received": [],
+    "rows": {
+      "actions": [],
+      "events": [
+        {
+          "chat_id": "pconv_disc",
+          "chat_surface": "planning",
+          "payload": {},
+          "requested": "Stripe API key",
+          "type": "config.requested"
+        },
+        {
+          "chat_id": "pconv_disc",
+          "chat_surface": "planning",
+          "payload": {
+            "requestId": "<generated>",
+            "scope": "project",
+            "setAt": "<generated>",
+            "setBy": "local-user",
+            "status": "set"
+          },
+          "requested": null,
+          "type": "config.updated"
+        }
+      ],
+      "requests": [
+        {
+          "conversation_id": "pconv_disc",
+          "destination": "Stripe API key",
+          "name": "Stripe API key",
+          "project_task_id": null,
+          "purpose": "To charge cards",
+          "request_key": "STRIPE_API_KEY",
+          "requested_scope": "project",
+          "required": true,
+          "secret": true,
+          "status": "set",
+          "turn_id": null
+        }
+      ],
+      "ticket": [
+        {
+          "asked": [
+            "Value requested: Stripe API key",
+            "Could not ask for acme/billing: Connect GitHub before choosing or creating a repository."
+          ],
+          "missing": "Add a repository to the project. Provide it Link it",
+          "status": "in_progress",
+          "verdict": "blocked"
+        }
+      ]
+    }
+  }
+]

@@ -1,4 +1,4 @@
-import { defineTrustedPlugin } from "../../apps/api/src/plugins/trusted";
+import { defineTrustedPlugin } from "../../apps/plugin-host/src/plugins/trusted";
 import { appReleaseOptionsFromEnv, registerAppReleaseRoutes } from "./app-releases";
 import { bugReportOptionsFromEnv } from "./bug-report";
 import { registerBugReportRoutes } from "./bug-report-routes";

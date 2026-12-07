@@ -1,0 +1,1091 @@
+[
+  {
+    "step": "GET /api/workstreams/ws_lab/change",
+    "request": null,
+    "status": 200,
+    "response": {
+      "change": {
+        "baseSha": "base000",
+        "draft": false,
+        "headBranch": "feature",
+        "headSha": "abc123",
+        "mergeCommitSha": null,
+        "mergeable": true,
+        "mergeableState": "mergeable",
+        "merged": false,
+        "number": 7.0,
+        "provider": "gitlab",
+        "state": "opened",
+        "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_gone/change",
+    "request": null,
+    "status": 502,
+    "response": {
+      "error": "GitLab could not read merge request !8: 404 Not found"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_nolink/change",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "no change request linked"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_badnum/change",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "The change request number is missing; re-open the change request."
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_hub/change",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "GitHub is unavailable: no credentials — connect GitHub in Settings, set GITHUB_TOKEN, or run `gh auth login`"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_local/change",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "Local mirror does not support change requests"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_norepo/change",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown repository"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_unknown/change",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "not found"
+    }
+  },
+  {
+    "step": "change events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "system",
+        "payload": {
+          "status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "feature",
+            "headSha": "abc123",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 7.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+          }
+        },
+        "type": "change.observed",
+        "workstream_id": "ws_lab"
+      }
+    ]
+  },
+  {
+    "step": "projected change",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "pr_status": {
+          "baseSha": "base000",
+          "draft": false,
+          "headBranch": "feature",
+          "headSha": "abc123",
+          "mergeCommitSha": null,
+          "mergeable": true,
+          "mergeableState": "mergeable",
+          "merged": false,
+          "number": 7.0,
+          "provider": "gitlab",
+          "state": "opened",
+          "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+        },
+        "pr_url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/workstreams/ws_lab/change",
+    "request": null,
+    "status": 200,
+    "response": {
+      "change": {
+        "baseSha": "base000",
+        "draft": false,
+        "headBranch": "feature",
+        "headSha": "abc123",
+        "mergeCommitSha": null,
+        "mergeable": true,
+        "mergeableState": "mergeable",
+        "merged": false,
+        "number": 7.0,
+        "provider": "gitlab",
+        "state": "opened",
+        "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_lab/change",
+    "request": null,
+    "status": 200,
+    "response": {
+      "change": {
+        "baseSha": "base000",
+        "draft": false,
+        "headBranch": "feature",
+        "headSha": "abc123",
+        "mergeCommitSha": null,
+        "mergeable": true,
+        "mergeableState": "mergeable",
+        "merged": false,
+        "number": 7.0,
+        "provider": "gitlab",
+        "state": "opened",
+        "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+      }
+    }
+  },
+  {
+    "step": "change events after rereading",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "system",
+        "payload": {
+          "status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "feature",
+            "headSha": "abc123",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 7.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+          }
+        },
+        "type": "change.observed",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "feature",
+            "headSha": "abc123",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 7.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+          }
+        },
+        "type": "change.observed",
+        "workstream_id": "ws_lab"
+      }
+    ]
+  },
+  {
+    "step": "change readings",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "checked": false,
+        "error": "The change request number is missing; re-open the change request.",
+        "kind": "change_request",
+        "workstream_id": "ws_badnum"
+      },
+      {
+        "checked": false,
+        "error": "GitLab could not read merge request !8: 404 Not found",
+        "kind": "change_request",
+        "workstream_id": "ws_gone"
+      },
+      {
+        "checked": false,
+        "error": "GitHub is unavailable: no credentials — connect GitHub in Settings, set GITHUB_TOKEN, or run `gh auth login`",
+        "kind": "change_request",
+        "workstream_id": "ws_hub"
+      },
+      {
+        "checked": true,
+        "error": null,
+        "kind": "change_request",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "checked": false,
+        "error": "Local mirror does not support change requests",
+        "kind": "change_request",
+        "workstream_id": "ws_local"
+      }
+    ]
+  },
+  {
+    "step": "GET /api/workstreams/ws_lab/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "feature",
+      "change": 7.0,
+      "commits": [
+        "abc123"
+      ],
+      "host": "GitLab",
+      "message": null,
+      "providers": [
+        {
+          "defaultTarget": "acme/app",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "acme/app",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "app",
+      "runs": [
+        {
+          "conclusion": "failed",
+          "durationSeconds": 61.0,
+          "id": "102",
+          "name": "Pipeline",
+          "number": 2.0,
+          "sha": "abc123",
+          "startedAt": "<generated>",
+          "status": "failed",
+          "trigger": "change",
+          "url": "https://gitlab.example.test/acme/app/-/pipelines/102"
+        },
+        {
+          "conclusion": null,
+          "durationSeconds": 61.0,
+          "id": "101",
+          "name": "Pipeline",
+          "number": 1.0,
+          "sha": "abc123",
+          "startedAt": "<generated>",
+          "status": "passed",
+          "trigger": "branch",
+          "url": "https://gitlab.example.test/acme/app/-/pipelines/101"
+        },
+        {
+          "conclusion": "canceled",
+          "durationSeconds": 61.0,
+          "id": "103",
+          "name": "Pipeline",
+          "number": 3.0,
+          "sha": "abc123",
+          "startedAt": "<generated>",
+          "status": "cancelled",
+          "trigger": "branch",
+          "url": "https://gitlab.example.test/acme/app/-/pipelines/103"
+        }
+      ],
+      "source": {
+        "assigned": false,
+        "label": "GitLab CI",
+        "provider": "gitlab",
+        "target": "acme/app"
+      },
+      "state": "ok",
+      "verifiedAt": "<generated>"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_hub/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "hub",
+      "change": 3.0,
+      "commits": [],
+      "host": "GitHub",
+      "message": "GitHub is not connected. Connect it in Provider connections.",
+      "providers": [
+        {
+          "defaultTarget": "acme/hub",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "acme/hub",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "hub",
+      "runs": [],
+      "source": {
+        "assigned": false,
+        "label": "GitHub Actions",
+        "provider": "github",
+        "target": "acme/hub"
+      },
+      "state": "connection_required",
+      "verifiedAt": null
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_local/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "local",
+      "change": 4.0,
+      "commits": [],
+      "host": null,
+      "message": "CI is not configured for this repository. Choose a provider and target in CI source.",
+      "providers": [
+        {
+          "defaultTarget": "",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "local",
+      "runs": [],
+      "source": null,
+      "state": "unconfigured",
+      "verifiedAt": null
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_denied/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "denied",
+      "change": null,
+      "commits": [],
+      "host": "GitLab",
+      "message": "GitLab did not allow reading pipelines for this project.",
+      "providers": [
+        {
+          "defaultTarget": "acme/denied",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "acme/denied",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "denied",
+      "runs": [],
+      "source": {
+        "assigned": false,
+        "label": "GitLab CI",
+        "provider": "gitlab",
+        "target": "acme/denied"
+      },
+      "state": "denied",
+      "verifiedAt": null
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_fresh/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "branch": "",
+      "change": null,
+      "commits": [],
+      "host": "GitLab",
+      "message": null,
+      "providers": [
+        {
+          "defaultTarget": "acme/app",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "acme/app",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "app",
+      "runs": [],
+      "source": {
+        "assigned": false,
+        "label": "GitLab CI",
+        "provider": "gitlab",
+        "target": "acme/app"
+      },
+      "state": "ok",
+      "verifiedAt": "<generated>"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_norepo/ci",
+    "request": null,
+    "status": 400,
+    "response": {
+      "error": "This workstream has no repository."
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_unknown/ci",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown workstream"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_lab/ci/runs/101",
+    "request": null,
+    "status": 200,
+    "response": {
+      "jobs": [
+        {
+          "completedAt": "<generated>",
+          "conclusion": null,
+          "id": "5",
+          "log": "ok 1 - it works\n",
+          "logState": "ok",
+          "name": "test / unit",
+          "startedAt": "<generated>",
+          "status": "passed",
+          "steps": [],
+          "url": "https://gitlab.example.test/acme/app/-/jobs/5"
+        },
+        {
+          "completedAt": "<generated>",
+          "conclusion": "failed",
+          "id": "6",
+          "log": null,
+          "logState": "expired",
+          "name": "test / lint",
+          "startedAt": "<generated>",
+          "status": "failed",
+          "steps": [],
+          "url": "https://gitlab.example.test/acme/app/-/jobs/6"
+        }
+      ],
+      "run": {
+        "conclusion": null,
+        "durationSeconds": 61.0,
+        "id": "101",
+        "name": "Pipeline",
+        "number": 1.0,
+        "sha": "abc123",
+        "startedAt": "<generated>",
+        "status": "passed",
+        "trigger": "branch",
+        "url": "https://gitlab.example.test/acme/app/-/pipelines/101"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_lab/ci/runs/101",
+    "request": null,
+    "status": 200,
+    "response": {
+      "jobs": [
+        {
+          "completedAt": "<generated>",
+          "conclusion": null,
+          "id": "5",
+          "log": "ok 1 - it works\n",
+          "logState": "ok",
+          "name": "test / unit",
+          "startedAt": "<generated>",
+          "status": "passed",
+          "steps": [],
+          "url": "https://gitlab.example.test/acme/app/-/jobs/5"
+        },
+        {
+          "completedAt": "<generated>",
+          "conclusion": "failed",
+          "id": "6",
+          "log": null,
+          "logState": "expired",
+          "name": "test / lint",
+          "startedAt": "<generated>",
+          "status": "failed",
+          "steps": [],
+          "url": "https://gitlab.example.test/acme/app/-/jobs/6"
+        }
+      ],
+      "run": {
+        "conclusion": null,
+        "durationSeconds": 61.0,
+        "id": "101",
+        "name": "Pipeline",
+        "number": 1.0,
+        "sha": "abc123",
+        "startedAt": "<generated>",
+        "status": "passed",
+        "trigger": "branch",
+        "url": "https://gitlab.example.test/acme/app/-/pipelines/101"
+      }
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_lab/ci/runs/999",
+    "request": null,
+    "status": 403,
+    "response": {
+      "error": "GitLab did not allow reading pipelines for this project.",
+      "failure": "denied"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_hub/ci/runs/1",
+    "request": null,
+    "status": 409,
+    "response": {
+      "error": "GitHub is not connected. Connect it in Provider connections.",
+      "failure": "no_connection"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_local/ci/runs/1",
+    "request": null,
+    "status": 502,
+    "response": {
+      "error": "No CI source is assigned.",
+      "failure": "refused"
+    }
+  },
+  {
+    "step": "GET /api/workstreams/ws_unknown/ci/runs/1",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "unknown workstream"
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_forge/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "repositories": [
+        {
+          "branch": "main",
+          "host": "GitLab",
+          "message": null,
+          "repository": "app",
+          "repositoryId": "repo_lab",
+          "scope": {
+            "branch": "main",
+            "checks": [
+              {
+                "durationSeconds": 60.0,
+                "name": "test / unit",
+                "runId": "5",
+                "startedAt": "<generated>",
+                "status": "passed",
+                "url": "https://gitlab.example.test/acme/app/-/jobs/5"
+              },
+              {
+                "durationSeconds": 60.0,
+                "name": "test / lint",
+                "runId": "6",
+                "startedAt": "<generated>",
+                "status": "failed",
+                "url": "https://gitlab.example.test/acme/app/-/jobs/6"
+              }
+            ],
+            "sha": "main000",
+            "status": "failed"
+          },
+          "source": {
+            "assigned": false,
+            "label": "GitLab CI",
+            "provider": "gitlab",
+            "target": "acme/app"
+          },
+          "state": "ok",
+          "verifiedAt": "<generated>"
+        },
+        {
+          "branch": "main",
+          "host": "GitHub",
+          "message": "GitHub is not connected. Connect it in Provider connections.",
+          "repository": "hub",
+          "repositoryId": "repo_hub",
+          "scope": null,
+          "source": {
+            "assigned": false,
+            "label": "GitHub Actions",
+            "provider": "github",
+            "target": "acme/hub"
+          },
+          "state": "connection_required",
+          "verifiedAt": null
+        },
+        {
+          "branch": "trunk",
+          "host": null,
+          "message": "CI is not configured for this repository. Choose a provider and target in CI source.",
+          "repository": "local",
+          "repositoryId": "repo_local",
+          "scope": null,
+          "source": null,
+          "state": "unconfigured",
+          "verifiedAt": null
+        },
+        {
+          "branch": "main",
+          "host": "GitLab",
+          "message": "GitLab did not allow reading pipelines for this project.",
+          "repository": "denied",
+          "repositoryId": "repo_denied",
+          "scope": null,
+          "source": {
+            "assigned": false,
+            "label": "GitLab CI",
+            "provider": "gitlab",
+            "target": "acme/denied"
+          },
+          "state": "denied",
+          "verifiedAt": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_none/ci",
+    "request": null,
+    "status": 200,
+    "response": {
+      "repositories": []
+    }
+  },
+  {
+    "step": "PUT /api/workstreams/ws_local/ci-source",
+    "request": {
+      "provider": "nope",
+      "target": "x"
+    },
+    "status": 400,
+    "response": {
+      "error": "That provider does not report CI."
+    }
+  },
+  {
+    "step": "CI source",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ci_provider": null,
+        "ci_target": null
+      }
+    ]
+  },
+  {
+    "step": "PUT /api/workstreams/ws_local/ci-source",
+    "request": {
+      "provider": "gitlab",
+      "target": "  "
+    },
+    "status": 400,
+    "response": {
+      "error": "Enter the CI target for that provider."
+    }
+  },
+  {
+    "step": "CI source",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ci_provider": null,
+        "ci_target": null
+      }
+    ]
+  },
+  {
+    "step": "PUT /api/workstreams/ws_local/ci-source",
+    "request": {
+      "provider": "gitlab",
+      "target": " acme/app "
+    },
+    "status": 200,
+    "response": {
+      "branch": "local",
+      "change": 4.0,
+      "commits": [],
+      "host": null,
+      "message": "GitLab did not allow reading pipelines for this project.",
+      "providers": [
+        {
+          "defaultTarget": "",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "local",
+      "runs": [],
+      "source": {
+        "assigned": true,
+        "label": "GitLab CI",
+        "provider": "gitlab",
+        "target": "acme/app"
+      },
+      "state": "denied",
+      "verifiedAt": null
+    }
+  },
+  {
+    "step": "CI source",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ci_provider": "gitlab",
+        "ci_target": "acme/app"
+      }
+    ]
+  },
+  {
+    "step": "PUT /api/workstreams/ws_local/ci-source",
+    "request": {
+      "provider": null
+    },
+    "status": 200,
+    "response": {
+      "branch": "local",
+      "change": 4.0,
+      "commits": [],
+      "host": null,
+      "message": "CI is not configured for this repository. Choose a provider and target in CI source.",
+      "providers": [
+        {
+          "defaultTarget": "",
+          "id": "github",
+          "label": "GitHub Actions"
+        },
+        {
+          "defaultTarget": "",
+          "id": "gitlab",
+          "label": "GitLab CI"
+        }
+      ],
+      "repository": "local",
+      "runs": [],
+      "source": null,
+      "state": "unconfigured",
+      "verifiedAt": null
+    }
+  },
+  {
+    "step": "CI source",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ci_provider": null,
+        "ci_target": null
+      }
+    ]
+  },
+  {
+    "step": "PUT /api/workstreams/ws_unknown/ci-source",
+    "request": {
+      "provider": null
+    },
+    "status": 404,
+    "response": {
+      "error": "unknown workstream"
+    }
+  },
+  {
+    "step": "CI events",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "actor_id": "system",
+        "payload": {
+          "status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "feature",
+            "headSha": "abc123",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 7.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+          }
+        },
+        "type": "change.observed",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "status": {
+            "baseSha": "base000",
+            "draft": false,
+            "headBranch": "feature",
+            "headSha": "abc123",
+            "mergeCommitSha": null,
+            "mergeable": true,
+            "mergeableState": "mergeable",
+            "merged": false,
+            "number": 7.0,
+            "provider": "gitlab",
+            "state": "opened",
+            "url": "https://gitlab.example.test/acme/app/-/merge_requests/7"
+          }
+        },
+        "type": "change.observed",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": "failed",
+          "state": "ok",
+          "status": "failed",
+          "verifiedAt": "<generated>"
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": null,
+          "state": "connection_required",
+          "status": null,
+          "verifiedAt": null
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_hub"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": null,
+          "state": "unconfigured",
+          "status": null,
+          "verifiedAt": null
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_local"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": null,
+          "state": "denied",
+          "status": null,
+          "verifiedAt": null
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_denied"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": null,
+          "state": "ok",
+          "status": null,
+          "verifiedAt": "<generated>"
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_fresh"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": null,
+          "state": "denied",
+          "status": null,
+          "verifiedAt": null
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_local"
+      },
+      {
+        "actor_id": "system",
+        "payload": {
+          "conclusion": null,
+          "state": "unconfigured",
+          "status": null,
+          "verifiedAt": null
+        },
+        "type": "ci.observed",
+        "workstream_id": "ws_local"
+      }
+    ]
+  },
+  {
+    "step": "CI readings",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "checked": false,
+        "error": "The change request number is missing; re-open the change request.",
+        "kind": "change_request",
+        "workstream_id": "ws_badnum"
+      },
+      {
+        "checked": false,
+        "error": "GitLab did not allow reading pipelines for this project.",
+        "kind": "ci",
+        "workstream_id": "ws_denied"
+      },
+      {
+        "checked": true,
+        "error": null,
+        "kind": "ci",
+        "workstream_id": "ws_fresh"
+      },
+      {
+        "checked": false,
+        "error": "GitLab could not read merge request !8: 404 Not found",
+        "kind": "change_request",
+        "workstream_id": "ws_gone"
+      },
+      {
+        "checked": false,
+        "error": "GitHub is unavailable: no credentials — connect GitHub in Settings, set GITHUB_TOKEN, or run `gh auth login`",
+        "kind": "change_request",
+        "workstream_id": "ws_hub"
+      },
+      {
+        "checked": false,
+        "error": "GitHub is not connected. Connect it in Provider connections.",
+        "kind": "ci",
+        "workstream_id": "ws_hub"
+      },
+      {
+        "checked": true,
+        "error": null,
+        "kind": "change_request",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "checked": true,
+        "error": null,
+        "kind": "ci",
+        "workstream_id": "ws_lab"
+      },
+      {
+        "checked": false,
+        "error": "Local mirror does not support change requests",
+        "kind": "change_request",
+        "workstream_id": "ws_local"
+      },
+      {
+        "checked": true,
+        "error": null,
+        "kind": "ci",
+        "workstream_id": "ws_local"
+      }
+    ]
+  },
+  {
+    "step": "projected CI",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "ci_status": {
+          "conclusion": null,
+          "state": "denied",
+          "status": null,
+          "verifiedAt": null
+        },
+        "id": "ws_denied"
+      },
+      {
+        "ci_status": {
+          "conclusion": null,
+          "state": "ok",
+          "status": null,
+          "verifiedAt": "<generated>"
+        },
+        "id": "ws_fresh"
+      },
+      {
+        "ci_status": {
+          "conclusion": null,
+          "state": "connection_required",
+          "status": null,
+          "verifiedAt": null
+        },
+        "id": "ws_hub"
+      },
+      {
+        "ci_status": {
+          "conclusion": "failed",
+          "state": "ok",
+          "status": "failed",
+          "verifiedAt": "<generated>"
+        },
+        "id": "ws_lab"
+      },
+      {
+        "ci_status": {
+          "conclusion": null,
+          "state": "unconfigured",
+          "status": null,
+          "verifiedAt": null
+        },
+        "id": "ws_local"
+      }
+    ]
+  }
+]

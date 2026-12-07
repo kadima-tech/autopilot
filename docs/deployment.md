@@ -359,8 +359,8 @@ docker buildx build -f deploy/docker/Dockerfile --target worker --platform linux
 The harness CLIs sit in a layer that doesn't depend on the source, so code changes reuse it. Pass `--build-arg HARNESS_CLI_REFRESH=$(date -u +%F)` to re-resolve `latest` (CI does this daily). Pin harness versions with `--build-arg CLAUDE_CODE_VERSION=…`,
 `CODEX_VERSION=…`, `OPENCODE_VERSION=…` (default `latest`). Add
 `--platform linux/arm64,linux/amd64` for a multi-arch image. The API image
-runs `autopilot-server`, which owns the port and starts the TypeScript API
-behind it (`docs/server.md`), and serves only the API; run the native app against its URL. In-app updates
+runs `autopilot-server`, which owns the port and runs the plugins in its
+plugin host (`docs/server.md`), and serves only the API; run the native app against its URL. In-app updates
 (`git pull`) do not apply to containers; update by pushing a new image and
 redeploying.
 
@@ -411,97 +411,12 @@ redeploying.
 
 ## Move an existing install to the server
 
-`db:export-to-postgres` copies a local install's embedded database into the
-server's Postgres and packs the files the server's API still reads from disk. Do this
-before the stack's API has run against the new database, or pass
-`--force-empty-target` to replace whatever it created.
-
-What it does:
-
-- Refuses to run while an API holds the data directory (`autopilot.lock`), and
-  reads a private copy of `pgdata`, so the install is never written.
-- Boots the target with the normal schema and migrations, refuses a target that
-  already holds rows, then copies every table in foreign-key order in **one
-  transaction**. An interrupted or failed export rolls back to an empty target;
-  run it again. Primary keys, jsonb, timestamps (to the microsecond) and
-  `events.seq` are kept; every sequence continues after both the highest copied
-  value and the source sequence.
-- Checks each table's row count and fingerprint against the source before
-  committing, and again after the path rewrite.
-- Rewrites paths under the local data directory to the target's (`/data`):
-  `repos.mirror_path`, `repos.remote_url` (the demo project's seed),
-  `runs.worktree_path`, `worktrees.path`, the `worktree` of `run.leased` events,
-  and any other text column whose whole value sits under the data directory.
-  Mentions in agent transcripts are reported and left as written.
-- Flags paths outside the data directory that will not exist on the server:
-  `repos.source_path` (your checkouts; the server seeds mirrors from
-  `remote_url`), `repo_local_sources.path` (a checkout on someone's computer,
-  read only by a worker on that computer), `harness_profiles.source_path` (local harness config dirs:
-  re-create those profiles on the server) and `workstreams.external_path`
-  (Conductor workspaces, display only).
-- Skips the `*_legacy` tables. They are rollback archives whose rows were
-  merged into `events` and `chat_turns` at upgrade, and nothing reads them.
-- Writes a tarball with `attachments/`, `repos/` (without each mirror's
-  `worktrees/` bookkeeping) and `seed/`, with mirror configs that named the old
-  path rewritten. It leaves out `pgdata`, `worktrees/` (recreated from the
-  mirrors' branches on the next turn), the `design/`, `planning/` and
-  `breakouts/` scratch space, the desktop caches, and `install-id`: the server's
-  API keeps its own id, which is what its runtimes check.
-
-Steps:
-
-1. **Stop the app** (quit the desktop app, stop `pnpm dev`). Wait for running
-   turns to finish first: uncommitted worktree changes do not move, and the
-   dry run lists any worktree that has them.
-2. **Back up** `cp -Rp .data/pgdata .data/pgdata.pre-server`.
-3. **Prepare the target.** Create the role and database (step 2 of *Deploy*).
-   When Postgres is only on the `shared` overlay network, reach it from your
-   computer through a relay on a manager, bound to the manager's loopback, and
-   an SSH tunnel:
-   ```sh
-   ssh <manager> docker run --rm -d --name autopilot-pg-relay --network shared \
-     -p 127.0.0.1:55432:5432 alpine/socat tcp-listen:5432,fork,reuseaddr tcp-connect:db:5432
-   ssh -N -L 55432:127.0.0.1:55432 <manager>     # leave running during the export
-   ```
-   This needs `shared` to be attachable; if it is not, publish a port for the
-   duration instead (`docker service update --publish-add 55432:5432 postgres_db`,
-   and `--publish-rm 55432` afterwards). Stop the relay when done
-   (`ssh <manager> docker stop autopilot-pg-relay`). Below, `$TARGET` is
-   `postgres://autopilot:<db password>@127.0.0.1:55432/autopilot`.
-4. **Dry run** and read the report (tables and counts, rewrites, flagged paths,
-   file set, target emptiness):
-   ```sh
-   pnpm --filter @autopilot/api db:export-to-postgres --dry-run --to "$TARGET"
-   ```
-   `--from` defaults to `DATA_DIR`, else `<repo>/.data`. If the report warns
-   that `repos.mirror_path` is outside the data directory, the install was moved
-   once; pass the old location with `--source-prefix`.
-5. **Export:**
-   ```sh
-   pnpm --filter @autopilot/api db:export-to-postgres --to "$TARGET" --files-out ~/autopilot-data.tgz
-   ```
-6. **Load the files** into the `autopilot_data` volume on the node labelled
-   `autopilot=true` (the volume is local to that node, which need not be a
-   manager). With the stack not yet deployed, or its API and worker scaled to
-   0:
-   ```sh
-   scp ~/autopilot-data.tgz <autopilot node>:/tmp/
-   ssh <autopilot node>
-   docker volume create autopilot_autopilot_data   # no-op if the stack created it
-   docker run --rm -v autopilot_autopilot_data:/data -v /tmp/autopilot-data.tgz:/in.tgz:ro alpine \
-     sh -c 'tar xzf /in.tgz -C /data && chown 1000:1000 /data && chown -R 1000:1000 /data/attachments /data/repos /data/seed'
-   ```
-   The images run as `node` (uid 1000). The volume root must be theirs too: a
-   volume populated before the stack first mounts it keeps `root` ownership, and
-   the API then fails at boot with `EACCES … mkdir '/data/git-hooks'`.
-   If the node has no `sftp-server`, `scp` fails; stream the file instead:
-   `cat autopilot-data.tgz | ssh <node> 'cat > /path/autopilot-data.tgz'`.
-7. **Deploy** the stack (or scale the services back to 1).
-8. **Verify:** the API logs `reconciled N workstream projection(s)` with the
-   local install's workstream count, `/api/snapshot` lists the same projects
-   and workstreams, an attachment and a run diff open in the native app, and
-   `select max(seq) from events` matches the export report. Keep the local
-   `pgdata` backup until you have used the server for a while.
+There is no tool for this at the moment. `db:export-to-postgres`, which
+copied a local install's database into the server's Postgres and packed its
+files, read the WebAssembly database the TypeScript API wrote. It cannot read
+the native engine's data directory, and it was removed with the TypeScript API. A
+data directory last written by the WebAssembly database can still be moved
+with a build from before the TypeScript API was removed.
 
 ## Connect from a Mac
 
@@ -546,19 +461,18 @@ the swarm, set `AUTOPILOT_PORT` and use that port in the URLs.
 ## Operations
 
 - **Logs:** `docker service logs -f autopilot_autopilot-api` (or Portainer). `[server]` lines
-  come from the Rust server, `[api]` lines from the TypeScript API behind it,
-  and each response's `x-autopilot-served-by` header says which one answered.
+  come from the Rust server and `[plugin <id>]` lines from a plugin;
+  a response a plugin answered carries `x-autopilot-served-by: plugins`.
 - **Update:** push a new image and redeploy the stack with the image pulled
   again (`docker service update --image … --force`, or *Pull and redeploy* in
   Portainer). `stop-first` briefly stops the API; in-flight runs are marked
   stalled and can be retried.
 - **Backups:** the database with the rest of your Postgres backups; the
-  `autopilot_autopilot_data` volume (git mirrors, worktrees, attachments) with
+  stack's `autopilot_data` volume (git mirrors, worktrees, attachments) with
   `docker run --rm -v autopilot_autopilot_data:/data -v $PWD:/out alpine tar czf /out/autopilot-data.tgz -C /data .`
   on the labelled node.
 - **Rotate a token:** change it in the stack's environment and redeploy. A new API token signs
   out every session; a new worker token must also be given to every worker.
-- **Move a local install here:** see *Move an existing install to the server*.
 - **Idle connections:** Cloudflare drops idle streams after about 100 s. The
   native app's event stream and a remote worker reconnect on their own and
   resume from their cursor.

@@ -1,0 +1,1149 @@
+[
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_missing"
+      },
+      "type": "projectTask.ignore"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_default"
+      },
+      "type": "projectTask.ignore"
+    },
+    "status": 400,
+    "response": {
+      "error": "Only tickets imported from an external tracker can be ignored.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ignored": false,
+        "taskId": "ptask_default"
+      },
+      "type": "projectTask.ignore"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": null,
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_default"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_lin"
+      },
+      "type": "projectTask.ignore"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": {
+            "email": "ada@example.com",
+            "id": "u1",
+            "name": "Ada"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": true,
+            "label": "Linear",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": null,
+            "source": "linear"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "choiceLine": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "label": "Needs you · Missing access",
+            "missingAccess": "prod logs",
+            "open": true,
+            "optionCards": [],
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "",
+            "workstreamId": null
+          },
+          "externalId": "lin-uuid",
+          "externalIdentifier": "LIN-7",
+          "externalNumber": 7.0,
+          "externalSource": "linear",
+          "externalState": {
+            "id": "st_1",
+            "name": "Todo",
+            "type": "unstarted"
+          },
+          "externalUrl": "https://linear.app/x/LIN-7",
+          "id": "ptask_lin",
+          "ignored": true,
+          "investigation": {
+            "earlier": [
+              "Earlier: #1 Crash"
+            ],
+            "evidence": [],
+            "label": "Needs you · Missing access to investigate",
+            "missingAccess": "logs",
+            "open": true,
+            "status": "blocked",
+            "updatedAt": "",
+            "whyEarlierFixesDidNotHold": "",
+            "workstreamId": null
+          },
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 1.0,
+            "running": 0.0,
+            "total": 1.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": "start failed",
+            "lastSyncedAt": "<generated>",
+            "pending": true,
+            "provider": "linear"
+          },
+          "title": "From Linear",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "claude",
+            "blocking": "The requested model cannot be used: \"gpt-9\" is not a model claude currently reports. Choose one of: sonnet, opus. Choose a supported model in the harness settings.",
+            "explicit": true,
+            "label": "Claude Code · gpt-9",
+            "model": "gpt-9",
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "lin/1",
+              "changeRequest": null,
+              "ci": null,
+              "id": "ws_b3",
+              "latestRun": {
+                "adapter": "claude",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "run_b3",
+                "model": null,
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "completed",
+                "summary": null,
+                "taskId": "task_b3",
+                "usage": null,
+                "workstreamId": "ws_b3",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "needs_action",
+              "title": "Needs me",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        "taskId": "ptask_lin"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "ignored": false,
+        "taskId": "ptask_jira"
+      },
+      "type": "projectTask.ignore"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": {
+            "email": "x@y.z",
+            "id": null,
+            "name": "x@y.z"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "\"jira\" is not a supported tracker; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": "J-1",
+          "externalIdentifier": "J-1",
+          "externalNumber": 1.5,
+          "externalSource": "jira",
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_jira",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 5.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": null,
+            "lastSyncedAt": null,
+            "pending": false,
+            "provider": "jira"
+          },
+          "title": "From Jira",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "opencode",
+            "blocking": "\"opencode\" is not assigned to this project (allowed: claude, codex)",
+            "explicit": true,
+            "label": "OpenCode · harness default",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_jira"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "taskId": "ptask_design"
+      },
+      "type": "projectTask.worker"
+    },
+    "status": 400,
+    "response": {
+      "error": "Design tickets run the design loop; a worker harness does not apply to them.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": " codex ",
+        "model": "gpt-5",
+        "profileId": "prof_x",
+        "taskId": "ptask_default"
+      },
+      "type": "projectTask.worker"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": "\"codex\" has no account set up. Add one in Settings → Accounts, then try again.",
+            "explicit": true,
+            "label": "Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": "prof_x",
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_default"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": null,
+        "model": "ignored",
+        "taskId": "ptask_gh"
+      },
+      "type": "projectTask.worker"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": null,
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": "github",
+            "reason": "No GitHub Issues connection is configured for this project; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": {
+            "awaitingGate": null,
+            "designTaskId": "<generated>",
+            "designTaskTitle": "Design: Handed off",
+            "stage": "brief"
+          },
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": {
+            "awaitingGate": null,
+            "id": "<generated>",
+            "intent": "new_feature",
+            "mode": "annotated-spec",
+            "stage": "brief",
+            "status": "in_progress",
+            "title": "Design: Handed off"
+          },
+          "discovery": null,
+          "externalId": "55",
+          "externalIdentifier": "acme/web#5",
+          "externalNumber": 5.0,
+          "externalSource": "github",
+          "externalState": {
+            "id": "",
+            "name": "Open",
+            "type": ""
+          },
+          "externalUrl": null,
+          "id": "ptask_gh",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": true,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": null,
+            "lastSyncedAt": null,
+            "pending": false,
+            "provider": "github"
+          },
+          "title": "From GitHub",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": null,
+            "blocking": null,
+            "explicit": false,
+            "label": "Project default · automatic routing",
+            "model": null,
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_gh"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "adapter": "claude",
+        "taskId": "ptask_missing"
+      },
+      "type": "projectTask.worker"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "assigneeId": " u9 ",
+        "assigneeName": "Bo",
+        "taskId": "ptask_default"
+      },
+      "type": "projectTask.assign"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": {
+            "email": null,
+            "id": "u9",
+            "name": "Bo"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": "\"codex\" has no account set up. Add one in Settings → Accounts, then try again.",
+            "explicit": true,
+            "label": "Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": "prof_x",
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_default"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "assigneeEmail": "bo@example.com",
+        "taskId": "ptask_default"
+      },
+      "type": "projectTask.assign"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": {
+            "email": "bo@example.com",
+            "id": "u9",
+            "name": "Bo"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": false,
+            "label": "Platform",
+            "needsReauthorization": false,
+            "provider": null,
+            "reason": "No issue tracker is configured; the Autopilot board is the source of truth.",
+            "source": "platform"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": null,
+          "externalId": null,
+          "externalIdentifier": null,
+          "externalNumber": null,
+          "externalSource": null,
+          "externalState": null,
+          "externalUrl": null,
+          "id": "ptask_default",
+          "ignored": false,
+          "investigation": null,
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 0.0,
+            "running": 0.0,
+            "total": 0.0
+          },
+          "projectId": "proj_other",
+          "sortOrder": 0.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": null,
+          "title": "Project default",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "codex",
+            "blocking": "\"codex\" has no account set up. Add one in Settings → Accounts, then try again.",
+            "explicit": true,
+            "label": "Codex CLI · gpt-5",
+            "model": "gpt-5",
+            "profileId": "prof_x",
+            "project": {
+              "adapter": "codex",
+              "label": "Codex CLI · gpt-5",
+              "model": "gpt-5",
+              "profileId": null
+            }
+          },
+          "workstreams": []
+        },
+        "taskId": "ptask_default"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "assigneeId": null,
+        "assigneeName": "  ",
+        "taskId": "ptask_lin"
+      },
+      "type": "projectTask.assign"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "task": {
+          "applicationId": null,
+          "assignee": {
+            "email": "ada@example.com",
+            "id": null,
+            "name": "ada@example.com"
+          },
+          "createdAt": "<generated>",
+          "delivery": {
+            "active": true,
+            "label": "Linear",
+            "needsReauthorization": false,
+            "provider": "linear",
+            "reason": null,
+            "source": "linear"
+          },
+          "design": null,
+          "designBlock": null,
+          "designForTaskId": null,
+          "designForTaskTitle": null,
+          "designSkip": null,
+          "designSpecSummary": null,
+          "designTicket": null,
+          "discovery": {
+            "asked": [],
+            "bug": false,
+            "choice": null,
+            "choiceLine": null,
+            "constraints": [],
+            "couldNotInspect": [],
+            "decision": null,
+            "failed": false,
+            "inspected": [],
+            "label": "Needs you · Missing access",
+            "missingAccess": "prod logs",
+            "open": true,
+            "optionCards": [],
+            "options": [],
+            "packages": [],
+            "recommendation": null,
+            "reproduction": null,
+            "risks": [],
+            "status": "blocked",
+            "summary": "",
+            "unrequestable": null,
+            "updatedAt": "",
+            "workstreamId": null
+          },
+          "externalId": "lin-uuid",
+          "externalIdentifier": "LIN-7",
+          "externalNumber": 7.0,
+          "externalSource": "linear",
+          "externalState": {
+            "id": "st_1",
+            "name": "Todo",
+            "type": "unstarted"
+          },
+          "externalUrl": "https://linear.app/x/LIN-7",
+          "id": "ptask_lin",
+          "ignored": true,
+          "investigation": {
+            "earlier": [
+              "Earlier: #1 Crash"
+            ],
+            "evidence": [],
+            "label": "Needs you · Missing access to investigate",
+            "missingAccess": "logs",
+            "open": true,
+            "status": "blocked",
+            "updatedAt": "",
+            "whyEarlierFixesDidNotHold": "",
+            "workstreamId": null
+          },
+          "kind": "feature",
+          "needsDesign": false,
+          "progress": {
+            "done": 0.0,
+            "needsAction": 1.0,
+            "running": 0.0,
+            "total": 1.0
+          },
+          "projectId": "proj_notes",
+          "sortOrder": 1.0,
+          "stats": {
+            "additions": 0.0,
+            "commits": 0.0,
+            "deletions": 0.0,
+            "filesChanged": 0.0,
+            "testsFailed": 0.0,
+            "testsPassed": 0.0
+          },
+          "status": "backlog",
+          "sync": {
+            "error": "start failed",
+            "lastSyncedAt": "<generated>",
+            "pending": true,
+            "provider": "linear"
+          },
+          "title": "From Linear",
+          "updatedAt": "<generated>",
+          "worker": {
+            "adapter": "claude",
+            "blocking": "The requested model cannot be used: \"gpt-9\" is not a model claude currently reports. Choose one of: sonnet, opus. Choose a supported model in the harness settings.",
+            "explicit": true,
+            "label": "Claude Code · gpt-9",
+            "model": "gpt-9",
+            "profileId": null,
+            "project": {
+              "adapter": null,
+              "label": "automatic routing",
+              "model": null,
+              "profileId": null
+            }
+          },
+          "workstreams": [
+            {
+              "branch": "lin/1",
+              "changeRequest": null,
+              "ci": null,
+              "id": "ws_b3",
+              "latestRun": {
+                "adapter": "claude",
+                "attempt": 1.0,
+                "baseSha": null,
+                "billing": null,
+                "branch": null,
+                "createdAt": "<generated>",
+                "error": null,
+                "finishedAt": null,
+                "id": "run_b3",
+                "model": null,
+                "profileId": null,
+                "runtimeId": null,
+                "startedAt": null,
+                "status": "completed",
+                "summary": null,
+                "taskId": "task_b3",
+                "usage": null,
+                "workstreamId": "ws_b3",
+                "worktreePath": null
+              },
+              "prNumber": null,
+              "prProvider": null,
+              "prUrl": null,
+              "resultDiffstat": null,
+              "resultFollowUps": [],
+              "resultImages": [],
+              "resultSummary": null,
+              "resultVisualEvidence": null,
+              "runCount": 1.0,
+              "stats": {
+                "additions": 0.0,
+                "commits": 0.0,
+                "deletions": 0.0,
+                "filesChanged": 0.0,
+                "stepsDone": 0.0,
+                "stepsTotal": 0.0,
+                "testsFailed": 0.0,
+                "testsPassed": 0.0
+              },
+              "status": "needs_action",
+              "title": "Needs me",
+              "updatedAt": "<generated>"
+            }
+          ]
+        },
+        "taskId": "ptask_lin"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_missing"
+      },
+      "type": "projectTask.assign"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_missing"
+      },
+      "type": "projectTask.delete"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown planning task",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_gh"
+      },
+      "type": "projectTask.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "detachedWorkstreams": 0.0,
+        "taskId": "ptask_gh"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_feat"
+      },
+      "type": "projectTask.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "detachedWorkstreams": 3.0,
+        "noteProjectId": "proj_notes",
+        "revertedNoteId": "pnote_linked",
+        "taskId": "ptask_feat"
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands",
+    "request": {
+      "payload": {
+        "taskId": "ptask_jira"
+      },
+      "type": "projectTask.delete"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "detachedWorkstreams": 0.0,
+        "noteProjectId": "proj_notes",
+        "revertedNoteId": "pnote_shared",
+        "taskId": "ptask_jira"
+      }
+    }
+  },
+  {
+    "step": "the tickets left",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "assignee_email": "bo@example.com",
+        "assignee_id": "u9",
+        "assignee_name": "Bo",
+        "id": "ptask_default",
+        "ignored": false,
+        "worker_adapter": "codex",
+        "worker_model": "gpt-5",
+        "worker_profile_id": "prof_x"
+      },
+      {
+        "assignee_email": null,
+        "assignee_id": null,
+        "assignee_name": null,
+        "id": "ptask_design",
+        "ignored": false,
+        "worker_adapter": "claude",
+        "worker_model": null,
+        "worker_profile_id": null
+      },
+      {
+        "assignee_email": "ada@example.com",
+        "assignee_id": null,
+        "assignee_name": null,
+        "id": "ptask_lin",
+        "ignored": true,
+        "worker_adapter": "claude",
+        "worker_model": "gpt-9",
+        "worker_profile_id": null
+      }
+    ]
+  },
+  {
+    "step": "workstreams and notes after the deletes",
+    "request": null,
+    "status": 200,
+    "response": {
+      "links": [],
+      "notes": [
+        {
+          "archived": false,
+          "id": "pnote_legacy",
+          "promoted": false,
+          "promoted_task_id": "ptask_lin",
+          "revision": 1.0,
+          "status": "promoted"
+        },
+        {
+          "archived": false,
+          "id": "pnote_linked",
+          "promoted": false,
+          "promoted_task_id": null,
+          "revision": 2.0,
+          "status": "shaping"
+        },
+        {
+          "archived": false,
+          "id": "pnote_shared",
+          "promoted": false,
+          "promoted_task_id": null,
+          "revision": 3.0,
+          "status": "shaping"
+        }
+      ],
+      "workstreams": [
+        {
+          "id": "ws_b1",
+          "project_task_id": null
+        },
+        {
+          "id": "ws_b2",
+          "project_task_id": null
+        },
+        {
+          "id": "ws_b3",
+          "project_task_id": "ptask_lin"
+        },
+        {
+          "id": "ws_b4",
+          "project_task_id": "ptask_spec"
+        },
+        {
+          "id": "ws_gone",
+          "project_task_id": null
+        }
+      ]
+    }
+  }
+]

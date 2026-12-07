@@ -26,6 +26,7 @@ named! {
     "schema:SealedBoxEnvelopeSchema" => crate::harness_credentials::SealedBoxEnvelope,
     "schema:RecoveryWrapSchema" => crate::harness_credentials::RecoveryWrap,
     "schema:VaultRecipientSchema" => crate::harness_credentials::VaultRecipient,
+    "schema:DiscoveryRecordSchema" => crate::discovery::DiscoveryRecordInput,
     "schema:DesignArtifactSchema" => crate::design_review::DesignArtifact,
     "schema:DesignCurrentStateSchema" => crate::design_review::DesignCurrentState,
     "schema:DesignDirectionDecision" => crate::design_review::DesignDirectionDecision,
@@ -135,6 +136,7 @@ named! {
     "schema:PluginContribution" => crate::workspace::PluginContribution,
     "schema:PluginManifest" => crate::workspace::PluginManifest,
     "schema:PluginServer" => crate::workspace::PluginServer,
+    "schema:PluginServerRuntime" => crate::workspace::PluginServerRuntime,
     "schema:PluginSource" => crate::workspace::PluginSource,
     "schema:PluginWorker" => crate::workspace::PluginWorker,
 }
@@ -209,6 +211,8 @@ use crate::*;
 constants! {
     "DEFAULT_PROFILE_ID" => profiles::DEFAULT_PROFILE_ID,
     "DEFAULT_PROFILE_NAME" => profiles::DEFAULT_PROFILE_NAME,
+    "PROFILE_HEADER" => profiles::PROFILE_HEADER,
+    "PROFILE_OWNED_TABLES" => profiles::PROFILE_OWNED_TABLES,
     "AGENT_REPLY_EVENT" => agent_threads::AGENT_REPLY_EVENT,
     "AGENT_THREAD_EVENT" => agent_threads::AGENT_THREAD_EVENT,
     "DISCOVERY_ACCESS_ACTION" => discovery::DISCOVERY_ACCESS_ACTION,
@@ -236,6 +240,7 @@ constants! {
     "INVESTIGATION_LOGINS" => investigate::investigation_logins(),
     "INVESTIGATION_CREDENTIAL_ENV" => investigate::INVESTIGATION_CREDENTIAL_ENV,
     "CONTROL_PLANE_TARGET_NAME" => investigate::CONTROL_PLANE_TARGET_NAME,
+    "PROPOSE_ACCESS_COMMAND" => investigate::PROPOSE_ACCESS_COMMAND,
     "CONTROL_PLANE_VIEWS" => investigate::CONTROL_PLANE_VIEWS,
     "CONTROL_PLANE_VIEW_LABELS" => investigate::control_plane_view_labels(),
     "LIVE_READ_VERBS" => investigate::live_read_verbs(),
@@ -321,6 +326,8 @@ constants! {
     "DESIGN_INTENT_LABELS" => labels(design_review::DesignIntent::ALL, design_review::DesignIntent::as_str, |v| v.label().into()),
     "DESIGN_MAX_COUNT" => design_review::DESIGN_MAX_COUNT,
     "DESIGN_MOCK_RULE" => crate::constants::text("DESIGN_MOCK_RULE"),
+    "GIT_PRE_RECEIVE_HOOK" => git_access::git_pre_receive_hook(),
+    "MIRROR_LOCK_KEY" => git_access::MIRROR_LOCK_KEY,
     "DESIGN_MAX_QUESTIONS" => design_review::DESIGN_MAX_QUESTIONS,
     "DESIGN_MIN_COUNT" => design_review::DESIGN_MIN_COUNT,
     "DESIGN_MODE_DEFINITIONS" => design_review::design_mode_definitions(),
@@ -392,6 +399,7 @@ constants! {
     "MAX_RUN_IMAGES" => attachments::MAX_RUN_IMAGES,
     "MCP_DEFAULT_SCOPES" => mcp::MCP_DEFAULT_SCOPES,
     "MCP_SCOPES" => mcp::MCP_SCOPES,
+    "MCP_TOOLS" => mcp::mcp_tools(),
     "PROJECT_MCP_ACCESS_MAX" => project_mcps::PROJECT_MCP_ACCESS_MAX,
     "PROJECT_MCP_ARGS_MAX" => project_mcps::PROJECT_MCP_ARGS_MAX,
     "PROJECT_MCP_AUTHS" => project_mcps::PROJECT_MCP_AUTHS,
@@ -474,12 +482,28 @@ constants! {
     "RUNTIME_PUBLIC_KEY_PREFIX" => runtime_identity::RUNTIME_PUBLIC_KEY_PREFIX,
     "SEALED_BOX_ALGORITHM" => harness_credentials::SEALED_BOX_ALGORITHM,
     "SELECT_JEV" => routing::SELECT_JEV,
+    "STREAM_API_NOTIFY_CHANNEL" => stream::STREAM_API_NOTIFY_CHANNEL,
     "STREAM_HINT_KINDS" => stream::STREAM_HINT_KINDS,
     "STREAM_NOTIFY_CHANNEL" => stream::STREAM_NOTIFY_CHANNEL,
+    "STREAM_NOTIFY_MAX_BYTES" => stream::STREAM_NOTIFY_MAX_BYTES,
     "SUPERVISOR_ID" => supervisor::SUPERVISOR_ID,
     "SUPERVISOR_INITIATIVE_SUMMARY_MAX" => supervisor::SUPERVISOR_INITIATIVE_SUMMARY_MAX,
     "SUPERVISOR_LIMITS" => supervisor::SUPERVISOR_LIMITS,
     "SUPERVISOR_RULES" => prompt_parts::supervisor_rules(),
+    "SUPERVISOR_CHAT_TOOLS" => [voice::VOICE_CHAT_ID, supervisor::SUPERVISOR_ID]
+        .into_iter()
+        .filter_map(|chat| voice::supervisor_chat_tools(chat).map(|(prefix, tools)| (chat, serde_json::json!({ "prefix": prefix, "tools": tools }))))
+        .collect::<indexmap::IndexMap<_, _>>(),
+    "SUPERVISOR_TOOL_USAGE" => voice::VOICE_TOOLS
+        .iter()
+        .chain(voice::HEAD_OF_PRODUCT_TOOLS)
+        .map(|tool| (*tool, voice::supervisor_tool_usage(tool)))
+        .collect::<indexmap::IndexMap<_, _>>(),
+    "HEAD_OF_PRODUCT_TOOLS" => voice::HEAD_OF_PRODUCT_TOOLS,
+    "VOICE_TOOLS" => voice::VOICE_TOOLS,
+    "VOICE_OBJECTIVE" => voice::voice_objective(),
+    "VOICE_SYSTEM_NOTICE" => voice::voice_system_notice(),
+    "VOICE_LIKELY_NOTE" => voice::voice_likely_note(),
     "TERMINAL_REFRESH_ERROR_CODES" => credential_broker::TERMINAL_REFRESH_ERROR_CODES,
     "TOOL_ENV_SECRET_NAMES" => tools::TOOL_ENV_SECRET_NAMES,
     "TOOL_INTEGRATION_SECRET_FIELDS" => tools::TOOL_INTEGRATION_SECRET_FIELDS,

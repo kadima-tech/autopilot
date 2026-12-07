@@ -1,14 +1,15 @@
 //! Settings › Access: the investigation targets agents asked for, the rules
 //! that decide what they may run or read, and each project's mode. Every
-//! change is audited. The agent's own tool, the approvals and the watches a
-//! run holds open are still the TypeScript API's
-//! (`apps/api/src/domain/investigate.ts`): they run commands on a worker
-//! through its live connection.
+//! change is audited. The run brief's section on the tool
+//! (`investigatePrompt`) is here too, and deciding an investigation approval
+//! (`resolve_approval`). The agent's own tool and the watches a run holds
+//! open are `investigate.rs`, since they run commands on a worker through
+//! this server's hub.
 
 use std::collections::HashMap;
 
 use autopilot_contracts::investigate::{
-    investigation_reach, investigation_target_kind, parse_investigation_rule, project_investigation_mode,
+    investigation_reach, investigation_target_kind, parse_investigation_rule, project_investigation_mode, InvestigationReach,
     InvestigationMode, InvestigationRuleLevel, InvestigationRuleView, InvestigationTargetView, INVESTIGATION_BEHAVIORS,
     INVESTIGATION_MODES, INVESTIGATION_MODE_KEY, INVESTIGATION_REACHES, INVESTIGATION_RULE_LEVELS,
 };
@@ -26,11 +27,11 @@ use crate::domain::settings_audit::{self, AuditInput};
 pub type Outcome = Result<Value, String>;
 
 /// A trimmed string field cut to `max` UTF-16 units; anything else is empty.
-fn text(value: Option<&Value>, max: usize) -> String {
+pub(crate) fn text(value: Option<&Value>, max: usize) -> String {
     value.and_then(Value::as_str).map(|text| js::truncate(js::trim(text), max)).unwrap_or_default()
 }
 
-async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashMap<String, String>> {
+pub(crate) async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashMap<String, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -40,7 +41,7 @@ async fn names(db: &PgPool, table: &str, ids: Vec<String>) -> sqlx::Result<HashM
 }
 
 /// Where relative paths resolve: what the agent named, else the first log's folder, else the data folder.
-fn target_cwd(cwd: Option<String>, logs: &[String], data_dir: Option<String>) -> Option<String> {
+pub(crate) fn target_cwd(cwd: Option<String>, logs: &[String], data_dir: Option<String>) -> Option<String> {
     if cwd.is_some() {
         return cwd;
     }
@@ -100,7 +101,7 @@ fn target(row: &PgRow, projects: &HashMap<String, String>, computers: &HashMap<S
     })
 }
 
-async fn targets(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationTargetView>> {
+pub(crate) async fn targets(db: &PgPool, rows: &[PgRow]) -> sqlx::Result<Vec<InvestigationTargetView>> {
     let mut runtime_ids: Vec<String> = Vec::new();
     let mut project_ids: Vec<String> = Vec::new();
     for row in rows {
@@ -178,7 +179,7 @@ pub async fn overview(db: &PgPool) -> sqlx::Result<Value> {
 }
 
 /// Appended without failing the change it records, as the TypeScript side did.
-async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
+pub(crate) async fn audit(db: &PgPool, action: &str, subject_kind: &str, subject_id: &str, label: &str, actor: &str, detail: Value) {
     let _ = settings_audit::record(db, AuditInput { action, subject_kind, subject_id, subject_label: label, actor_id: actor, detail }).await;
 }
 
@@ -295,6 +296,112 @@ pub async fn set_mode(db: &PgPool, project_id: &str, mode: Option<&Value>, actor
     sqlx::query("update projects set configuration = $2, updated_at = now() where id = $1").bind(project_id).bind(Value::Object(next)).execute(db).await?;
     audit(db, "investigation.mode", "project", project_id, &name, actor, json!({ "mode": mode.as_str() })).await;
     Ok(Ok(done()))
+}
+
+/// `investigatePrompt`: the brief section that tells an engineering run how to
+/// look where the user's problem happens, offered only when the run holds the tool.
+pub fn investigate_prompt() -> String {
+    use autopilot_contracts::investigate::{investigation_logins, CONTROL_PLANE_TARGET_NAME, CONTROL_PLANE_VIEWS, INVESTIGATION_CREDENTIAL_ENV, PROPOSE_ACCESS_COMMAND};
+    format!(
+        r#"
+
+## Investigate where it happens
+
+When the problem shows up on the user's computer or in their running app, look there instead of guessing. `autopilot investigate` runs through the worker on that computer, outside any checkout:
+
+    autopilot investigate targets
+    autopilot investigate request --target "<app or computer>" --computer <id or name> --scope "<what and why>" [--log <path>]... [--data-dir <path>] [--process <name>] [--port <n>]
+    autopilot investigate read --target "<target>" <file, folder or http://localhost URL>
+    autopilot investigate run --target "<target>" -- <command>
+    autopilot investigate watch --target "<target>" --log <path> --label "<what you watch>"
+    autopilot investigate output <watchId>   ·   autopilot investigate stop <watchId>
+
+"The user's computer" or "my computer" is the computer the user is working from: `targets` marks it `user: true` (and names it in `userComputer`), and a request that names no `--computer` goes there. The computer this run is on (`current: true`) is usually a different machine; use it only when the user means that one.
+
+Find out where the app logs, keeps its data and listens before you request a target; the user approves it once. Reads inside an approved target never ask. Any other command asks the user beside it in this conversation unless a rule allows it, and a deny rule always wins: when you are told no, follow the user's instructions instead. To catch a failure as it happens, start a watch, ask the user to reproduce it now, then read the output.
+
+Live systems. A database, an API or a deployment is a target through an approved environment grant: `autopilot investigate request --kind system --target "<name>" --grant <grant id or environment> [--env DATABASE_URL] --scope "<what and why>"`. The grant's credential is put in that variable (default `{a0}`) for each command, e.g. `autopilot investigate run --target "<name>" -- psql "$DATABASE_URL" -c "select …"`. Read-only queries (`select`, `show`, `explain`, a GET) run without asking; anything else is a write, which the user approves each time. Commands that use the user's own logins on a computer ({a1}) ask the first time each login is used there; afterwards reads through it don't ask and writes always do. The Autopilot control plane is a target too: `autopilot investigate request --kind control-plane --scope "<why>"`, then `autopilot investigate read --target "{a2}" <{a3}>` lists the computers with their capabilities and worker version, where this project's repositories are checked out, and recent failed tool calls.
+
+When no grant covers the environment yet, propose an agent identity for it; the user approves it and finishes the setup, and the grant is kept for later runs. The user's own login is never used for a grant:
+
+    {a4}
+
+### When you lack access, ask for it
+
+Whenever something you need is out of reach (a computer or a file on it, a network address, an app's logs or data, a database, a cloud environment, a login, Autopilot's own runs), request it with the commands above instead of working around it. Do not substitute synthetic data, a guess or a different system for the real thing, and do not bypass authentication. Ask even when the computer is offline now: the request waits for the user. While an answer is pending, keep working on what does not depend on it, and say in your summary what you asked for and what still waits on it. Work without it only once the user declines or no request can reach it, and then say so."#,
+        a0 = INVESTIGATION_CREDENTIAL_ENV,
+        a1 = investigation_logins().join(", "),
+        a2 = CONTROL_PLANE_TARGET_NAME,
+        a3 = CONTROL_PLANE_VIEWS.join("|"),
+        a4 = PROPOSE_ACCESS_COMMAND,
+    )
+}
+
+/// `Investigations.resolveApproval`: a target's approval records its reach;
+/// a command approved with "don't ask again" becomes the user's rule at that
+/// reach. Answers the rule it stored.
+pub async fn resolve_approval(
+    db: &PgPool,
+    approval: &serde_json::Map<String, Value>,
+    approved: bool,
+    actor: &str,
+    reach: Option<&str>,
+    remember: bool,
+) -> sqlx::Result<Result<Option<String>, String>> {
+    let scope = object(approval.get("scope").cloned());
+    let reach = investigation_reach(reach);
+    let field = |key: &str| scope.get(key).filter(|value| !value.is_null()).and_then(|value| js::to_string(Some(value))).unwrap_or_default();
+    if approval.get("action").and_then(Value::as_str) == Some("investigate_target") {
+        let target_id = field("targetId");
+        let target: Option<(String, String)> = sqlx::query_as("select kind, name from investigation_targets where id = $1").bind(&target_id).fetch_optional(db).await?;
+        let Some((kind, name)) = target else { return Ok(Err("The target no longer exists".into())) };
+        // The control plane runs on no computer: its approval covers the project.
+        let target_reach = if kind == "control_plane" || kind == "system" { "project" } else { reach.as_str() };
+        if approved {
+            sqlx::query("update investigation_targets set state = 'approved', reach = $2, approved_by = $3, approved_at = now(), revoked_at = null where id = $1")
+                .bind(&target_id)
+                .bind(target_reach)
+                .bind(actor)
+                .execute(db)
+                .await?;
+        } else {
+            sqlx::query("update investigation_targets set state = 'declined' where id = $1").bind(&target_id).execute(db).await?;
+        }
+        let action = if approved { "investigation.target.approve" } else { "investigation.target.decline" };
+        audit(db, action, "investigation_target", &target_id, &name, actor, json!({ "reach": target_reach })).await;
+        return Ok(Ok(None));
+    }
+    if !remember || !approved {
+        return Ok(Ok(None));
+    }
+    if scope.get("write") == Some(&Value::Bool(true)) {
+        return Ok(Err("A write to a live system is approved once and never remembered".into()));
+    }
+    let prefix = scope.get("prefix").and_then(Value::as_str).unwrap_or_default().to_string();
+    if prefix.is_empty() || parse_investigation_rule(&prefix).is_none() {
+        return Ok(Err("This approval cannot be remembered".into()));
+    }
+    let workstream_id = approval.get("workstream_id").and_then(Value::as_str).unwrap_or_default();
+    let project: Option<Option<String>> = sqlx::query_scalar("select project_id from workstreams where id = $1").bind(workstream_id).fetch_optional(db).await?;
+    let Some(project_id) = project.flatten().filter(|id| !id.is_empty()) else { return Ok(Err("Unknown workstream".into())) };
+    let runtime_id = Some(field("computerId")).filter(|id| !id.is_empty());
+    let approval_id = approval.get("id").and_then(Value::as_str).unwrap_or_default();
+    let id = new_id("irl");
+    sqlx::query(
+        "insert into investigation_rules (id, level, behavior, pattern, project_id, runtime_id, origin_runtime_id, source, created_by)
+         values ($1, 'user', 'allow', $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(&id)
+    .bind(&prefix)
+    .bind(&project_id)
+    .bind(if reach == InvestigationReach::Computer { runtime_id.clone() } else { None })
+    .bind(&runtime_id)
+    .bind(approval_id)
+    .bind(actor)
+    .execute(db)
+    .await?;
+    audit(db, "investigation.rule.add", "investigation_rule", &id, &format!("allow {prefix}"), actor, json!({ "reach": reach.as_str(), "from": approval_id })).await;
+    Ok(Ok(Some(prefix)))
 }
 
 #[cfg(test)]

@@ -34,10 +34,10 @@ export * from "./virtual-desktop";
 import { VisualEvidence } from "./visual-evidence";
 import { APPLICATION_NAME_MAX, applicationIdSchema, type ProjectApplication } from "./applications";
 import { DISCOVERY_OPTIONS_MAX, DiscoveryChoiceSchema, DiscoveryDecisionSchema, type ProjectTaskDiscoveryView } from "./discovery";
-export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION } from "./discovery";
+export { DISCOVERY_ACCESS_ACTION, DISCOVERY_CHOICE_ACTION, DiscoveryRecordSchema } from "./discovery";
 import type { ProjectTaskInvestigation } from "./repeat-report";
 import type { VirtualDesktopKind, VirtualDesktopOp, VirtualDesktopViewerOp } from "./virtual-desktop";
-import { Layout, PluginManifest, PluginSource, type WorkerPluginPackage } from "./workspace";
+import { Layout, PluginManifest, PluginSource, type PluginProvides, type PluginServerStatus, type WorkerPluginPackage } from "./workspace";
 import type { AccountState } from "./accounts";
 import { AttachmentRef, Id, ImageOutput, MAX_ATTACHMENTS, type AttachmentData } from "./attachments";
 export * from "./attachments";
@@ -579,7 +579,8 @@ export const EventPayloads = {
     goal: z.string().default(""),
     branch: z.string(),
     baseBranch: z.string(),
-    repoId: Id,
+    /** Absent for an investigation, which has no repository. */
+    repoId: Id.optional(),
   }),
   // Recorded when an existing external workspace becomes an Autopilot
   // workstream. It is the workstream's history: the source state at adoption
@@ -754,6 +755,7 @@ export const EventPayloads = {
     runId: Id.optional(),
     text: z.string(),
     final: z.boolean().default(false),
+    partial: z.boolean().optional(),
   }),
   // A screenshot the agent published while it worked. The bytes live in the
   // attachments table; this event only carries the reference, so replaying the
@@ -1223,6 +1225,14 @@ export const CommandPayloads = {
      * rename of the workstream.
      */
     projectTaskId: Id.optional(),
+    /**
+     * A read-only investigation: no repository, branch or change request. The
+     * run reports its findings in its final message. Started for a PM's
+     * question, so it takes no planning task.
+     */
+    investigation: z.boolean().default(false),
+    /** Limit the workstream's runs to this computer. */
+    runtimeId: Id.optional(),
   }),
   "task.retry": z.object({ runId: Id }),
   "run.cancel": z.object({ runId: Id }),
@@ -2426,6 +2436,12 @@ export interface WorkstreamView {
   status: WorkstreamStatus;
   branch: string;
   baseBranch: string;
+  /**
+   * `investigation` reads and reports findings to the PM that started it: no
+   * branch, checkout or change request. Absent from an older control plane
+   * means `work`.
+   */
+  kind?: "work" | "investigation";
   repoId: string | null;
   /** Repository name inside the project, when the workstream is linked. */
   repoName?: string | null;
@@ -3294,6 +3310,8 @@ export interface PluginsInEffect {
   trackers: { provider: string; label: string }[];
   /** The forges in effect, in registration order; the local fallback is implied. */
   forges: { id: string; label: string; remoteHostsContaining: string[] }[];
+  /** Each installed plugin's server status after the last reload and what it registered, by plugin id. */
+  plugins: Record<string, { server?: PluginServerStatus; provides?: PluginProvides }>;
 }
 
 /**
@@ -4814,6 +4832,13 @@ export type ControlToWorker =
       error?: string;
     }
   | { type: "error"; message: string };
+
+/** The build the server runs (`GET /api/version`, `apps/server/src/domain/app_update.rs`). */
+export interface AppVersion {
+  sha: string;
+  branch: string;
+  startedAt: string;
+}
 
 export * from "./planning";
 

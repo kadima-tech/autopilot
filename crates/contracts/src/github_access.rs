@@ -246,6 +246,21 @@ pub fn github_intercept(segments: &[Vec<String>], command: &str, unsafe_: bool) 
     platform.or(if found.is_empty() { None } else { Some(0) }).map(|index| found[index].clone())
 }
 
+/// What the run is told when a platform-tracked operation is refused.
+pub fn github_platform_message(found: &GithubInterceptMatch) -> String {
+    let instead = found.instead.as_deref().filter(|instead| !instead.is_empty()).map(|instead| format!("Instead: {instead}."));
+    [Some(format!("Autopilot does not let a run perform `{}`: {}", found.operation, found.why)), instead, Some("Do not retry it another way.".to_string())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The reach line on an approval-gated GitHub operation's approval.
+pub fn github_approval_reach(found: &GithubInterceptMatch) -> String {
+    format!("This GitHub operation always asks ({}) Approve allows this one call; Always allow and auto-approve do not apply.", found.why)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

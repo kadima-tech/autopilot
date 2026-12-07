@@ -857,6 +857,21 @@ pub fn note_listing<'a>(
     }
 }
 
+pub fn notes_should_reload(
+    showing_notes: bool,
+    has_project: bool,
+    list_for_project: bool,
+    notes_hint: bool,
+) -> bool {
+    if !has_project {
+        return false;
+    }
+    if notes_hint {
+        return showing_notes || list_for_project;
+    }
+    showing_notes
+}
+
 /// `CHAT_SPECS.planning.composer`: Stop and a harness picker; a message sent
 /// while the PM works queues, and ⌘↵ steers the running turn.
 pub fn planning_composer() -> ComposerSpec {
@@ -1189,6 +1204,7 @@ pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
     match text_at(input, "kind").as_str() {
         "delegate" => "Approve worker start",
+        "start_investigation" => "Approve investigation",
         "archive_workstream" => "Archive workstream",
         "unarchive_workstream" => "Unarchive workstream",
         "stop_workstream" => "Stop run",
@@ -1213,6 +1229,7 @@ fn action_label(input: &Value, target: &str) -> String {
         "update_task" if text_at(input, "status") == "cancelled" => format!("Cancel task: {target}"),
         "update_task" => format!("Update task: {target}"),
         "delegate" => format!("Start worker for {target}"),
+        "start_investigation" => format!("Investigate (read-only, no PR): {target}"),
         "archive_workstream" => format!("Archive workstream: {target}"),
         "unarchive_workstream" => format!("Unarchive workstream: {target}"),
         "stop_workstream" => format!("Stop the run in workstream: {target}"),
@@ -1857,6 +1874,9 @@ mod tests {
         let delegate = json!({ "action": { "kind": "delegate", "taskId": "t1" } });
         assert_eq!(action_title(&delegate), "t1");
         assert_eq!(apply_label(&delegate), "Approve worker start");
+        let investigate = json!({ "action": { "kind": "start_investigation", "title": "Render errors" } });
+        assert_eq!(apply_label(&investigate), "Approve investigation");
+        assert_eq!(action_title(&investigate), "Render errors");
         let create = json!({ "action": { "kind": "create_task", "title": "Ship it" } });
         assert_eq!(action_title(&create), "Ship it");
         assert_eq!(action_kind(&create), "create task");
@@ -2171,6 +2191,23 @@ mod tests {
         for filter in NoteFilter::ALL {
             assert_eq!(NoteFilter::from_index(filter.index()), filter);
         }
+    }
+
+    #[test]
+    fn a_held_notes_list_is_reread_after_promotion_or_refinement() {
+        assert!(
+            notes_should_reload(true, true, true, false),
+            "reopening Notes must read again; a held list still shows archived notes as open"
+        );
+        assert!(
+            notes_should_reload(false, true, true, true),
+            "a notes hint must refresh a held list even from another tab"
+        );
+        assert!(notes_should_reload(true, true, false, false));
+        assert!(notes_should_reload(true, true, false, true));
+        assert!(!notes_should_reload(false, true, false, true));
+        assert!(!notes_should_reload(true, false, false, false));
+        assert!(!notes_should_reload(false, false, true, true));
     }
 
     #[test]

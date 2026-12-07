@@ -5,7 +5,7 @@ project, a database, a third-party API) holds an *agent identity* for that
 environment. The product names no provider: the agent discovers how the
 environment's access is managed and proposes the setup as text.
 
-Two approvals, never one (`apps/api/src/domain/access-grants.ts`):
+Two approvals, never one (`apps/server/src/domain/access_grants.rs`):
 
 | Approval | When | Retained |
 | --- | --- | --- |

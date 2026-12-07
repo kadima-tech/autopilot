@@ -1,0 +1,253 @@
+[
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "nope",
+        "path": "<scratch>/claude-work"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown harness: nope",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/missing"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "No such file or directory: <scratch>/missing",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/empty"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "No configuration files found in <scratch>/empty — expected one of settings.json, settings.local.json, CLAUDE.md, AGENTS.md, keybindings.json",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/api-key.txt"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "api-key.txt looks like a credential file and is not imported",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/.credentials.json"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "Claude keychain logins and Codex auth.json hold refresh tokens that a headless run cannot renew. Enter CLAUDE_CODE_OAUTH_TOKEN or an API key instead.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/big.json"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "<scratch>/big.json is too large to import",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/claude-work",
+        "settings": {
+          "unknownSetting": true
+        }
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown setting \"unknownSetting\" for this harness (known: model, extraArgs, openshell, openshellImage, openshellPolicy, openshellAllowHosts, permissionMode, allowedTools, disallowedTools)",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/claude-work"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 3.0,
+          "harnessId": "claude",
+          "id": "prof_<generated>",
+          "name": "claude-work",
+          "settings": {
+            "openshell": false,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": "<scratch>/claude-work"
+        },
+        "skipped": 1.0,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "path": "<scratch>/empty/../claude-work/",
+        "settings": {
+          "permissionMode": "manual"
+        }
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 3.0,
+          "harnessId": "claude",
+          "id": "prof_<generated>",
+          "name": "claude-work",
+          "settings": {
+            "openshell": false,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": "<scratch>/claude-work"
+        },
+        "skipped": 1.0,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "step": "POST /api/commands harness.profile.import",
+    "request": {
+      "payload": {
+        "harnessId": "claude",
+        "name": "  One file  ",
+        "path": "<scratch>/CLAUDE.md"
+      },
+      "type": "harness.profile.import"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "profile": {
+          "configDirEnv": "CLAUDE_CONFIG_DIR",
+          "createdAt": "<generated>",
+          "credentials": [],
+          "fileCount": 1.0,
+          "harnessId": "claude",
+          "id": "prof_<generated>",
+          "name": "One file",
+          "settings": {
+            "openshell": false,
+            "permissionMode": "acceptEdits"
+          },
+          "sourcePath": "<scratch>/CLAUDE.md"
+        },
+        "skipped": 0.0,
+        "truncated": false
+      }
+    }
+  },
+  {
+    "step": "the imported profiles",
+    "request": null,
+    "status": 200,
+    "response": [
+      {
+        "config": {
+          "files": {
+            "CLAUDE.md": "# House rules\n",
+            "agents/reviewer.md": "Review carefully.",
+            "settings.json": "{\"model\": \"opus\"}"
+          },
+          "skipped": 1.0,
+          "subdir": null
+        },
+        "config_dir_env": "CLAUDE_CONFIG_DIR",
+        "harness_id": "claude",
+        "name": "claude-work",
+        "settings": {
+          "openshell": false,
+          "permissionMode": "acceptEdits"
+        },
+        "source_path": "<scratch>/claude-work"
+      },
+      {
+        "config": {
+          "files": {
+            "CLAUDE.md": "# One file\n"
+          },
+          "skipped": 0.0,
+          "subdir": null
+        },
+        "config_dir_env": "CLAUDE_CONFIG_DIR",
+        "harness_id": "claude",
+        "name": "One file",
+        "settings": {
+          "openshell": false,
+          "permissionMode": "acceptEdits"
+        },
+        "source_path": "<scratch>/CLAUDE.md"
+      }
+    ]
+  }
+]

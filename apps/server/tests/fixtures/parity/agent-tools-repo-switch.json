@@ -1,0 +1,88 @@
+[
+  {
+    "step": "POST /api/agent/tools/repo-switch as tok-live-run",
+    "request": {},
+    "status": 400,
+    "response": {
+      "error": "Name the repository to move to.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/repo-switch as tok-live-run",
+    "request": {
+      "repo": "mobile"
+    },
+    "status": 400,
+    "response": {
+      "error": "\"mobile\" is not a repository of this project (it has: api, Web). If the ticket needs a repository the project does not have, record discovery as blocked and name it.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/repo-switch as tok-live-run",
+    "request": {
+      "repo": "api"
+    },
+    "status": 400,
+    "response": {
+      "error": "This run is already in api.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/repo-switch as tok-live-run",
+    "request": {
+      "reason": "  the ticket is about the web app  ",
+      "repo": " web "
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "message": "Recorded. When this run ends the ticket starts again in Web. Stop now: change nothing here, and do not open a pull request or record discovery.",
+        "repoId": "repo_web"
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/repo-switch as tok-live-run",
+    "request": {
+      "repo": "web"
+    },
+    "status": 400,
+    "response": {
+      "error": "This run already asked to switch repository. Stop now.",
+      "ok": false
+    }
+  },
+  {
+    "step": "repo switch",
+    "request": null,
+    "status": 200,
+    "response": {
+      "events": [
+        {
+          "actor_id": "worker",
+          "payload": {
+            "message": "Switching repository from api to Web when this run ends. Reason: the ticket is about the web app",
+            "runId": "run_live"
+          },
+          "run_id": "run_live",
+          "type": "run.progress"
+        }
+      ],
+      "run": [
+        {
+          "repo_switch": {
+            "fromRepoId": "repo_api",
+            "fromRepoName": "api",
+            "reason": "the ticket is about the web app",
+            "repoId": "repo_web",
+            "repoName": "Web"
+          }
+        }
+      ]
+    }
+  }
+]

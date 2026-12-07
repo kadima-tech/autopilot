@@ -1,0 +1,110 @@
+[
+  {
+    "step": "POST /api/agent/tools/playbook as tok-live-run",
+    "request": {
+      "command": "cargo test",
+      "field": "test",
+      "note": "needs Postgres"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "field": "test",
+        "message": "Replaced the playbook's test entry. Every later run of this project starts with it, and the user sees that this run recorded it."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/playbook as tok-live-run",
+    "request": {
+      "command": "pnpm dev",
+      "field": "run"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "result": {
+        "field": "run",
+        "message": "Recorded the playbook's run entry. Every later run of this project starts with it, and the user sees that this run recorded it."
+      }
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/playbook as tok-live-run",
+    "request": {
+      "command": "be kind",
+      "field": "rules"
+    },
+    "status": 400,
+    "response": {
+      "error": "Unknown playbook entry \"rules\". An agent can record: toolchains, setup, run, runFake, runReal, build, test, capture.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/playbook as tok-live-run",
+    "request": {
+      "command": "shot",
+      "field": "capture"
+    },
+    "status": 400,
+    "response": {
+      "error": "A capture command must contain {out}, the PNG it writes ({route} is the screen to show).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/playbook as tok-live-run",
+    "request": {
+      "field": "build"
+    },
+    "status": 400,
+    "response": {
+      "error": "Give the command to record (--command).",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/agent/tools/playbook as tok-live-run",
+    "request": {
+      "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "field": "build"
+    },
+    "status": 400,
+    "response": {
+      "error": "The command is longer than 2000 characters.",
+      "ok": false
+    }
+  },
+  {
+    "step": "playbook",
+    "request": null,
+    "status": 200,
+    "response": {
+      "project": [
+        {
+          "configuration": {
+            "playbook": {
+              "recorded": {
+                "run": {
+                  "by": "agent",
+                  "runId": "run_live",
+                  "workstreamId": "ws_tools"
+                },
+                "test": {
+                  "by": "agent",
+                  "note": "needs Postgres",
+                  "runId": "run_live",
+                  "workstreamId": "ws_tools"
+                }
+              },
+              "run": "pnpm dev",
+              "test": "cargo test"
+            }
+          }
+        }
+      ]
+    }
+  }
+]

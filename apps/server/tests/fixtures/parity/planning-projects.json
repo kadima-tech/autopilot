@@ -1,0 +1,705 @@
+[
+  {
+    "step": "GET /api/projects/proj_missing/planning",
+    "request": null,
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_pm/planning",
+    "request": null,
+    "status": 200,
+    "response": {
+      "breakouts": [
+        {
+          "actionIds": [],
+          "conversationId": "pconv_breakout",
+          "createdAt": "<generated>",
+          "id": "pbreakout_docs",
+          "noteIds": [],
+          "parentConversationId": "pconv_pm",
+          "parentConversationTitle": "Project manager",
+          "problem": "Write the docs",
+          "projectId": "proj_pm",
+          "returnedAt": null,
+          "status": "open",
+          "summary": null,
+          "title": "Docs",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "conversations": [
+        {
+          "id": "pconv_pm",
+          "kind": "pm",
+          "projectId": "proj_pm",
+          "title": "Project manager",
+          "updatedAt": "<generated>"
+        },
+        {
+          "id": "pconv_breakout",
+          "kind": "breakout",
+          "projectId": "proj_pm",
+          "title": "Docs",
+          "updatedAt": "<generated>"
+        },
+        {
+          "id": "pconv_mcp",
+          "kind": "mcp",
+          "projectId": "proj_pm",
+          "title": "External agents",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "initiatives": [],
+      "plan": {
+        "body": "Ship the changelog, then the build.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      }
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning",
+    "request": {},
+    "status": 200,
+    "response": {
+      "conversation": {
+        "id": "<generated>",
+        "projectId": "proj_pm",
+        "title": "Project manager",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning",
+    "request": {
+      "title": "  Launch  "
+    },
+    "status": 200,
+    "response": {
+      "conversation": {
+        "id": "<generated>",
+        "projectId": "proj_pm",
+        "title": "Launch",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning",
+    "request": {
+      "title": "   "
+    },
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"title\"\n    ],\n    \"message\": \"Too small: expected string to have >=1 characters\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning",
+    "request": {
+      "title": 5.0
+    },
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"title\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning",
+    "request": {
+      "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 160,\n    \"inclusive\": true,\n    \"path\": [\n      \"title\"\n    ],\n    \"message\": \"Too big: expected string to have <=160 characters\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_missing/planning",
+    "request": {},
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "rows after the PM threads",
+    "request": null,
+    "status": 200,
+    "response": {
+      "conversations": [
+        {
+          "design_task_id": null,
+          "id": "pconv_billing",
+          "kind": "pm",
+          "project_id": "proj_other",
+          "title": "Project manager"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_agent",
+          "kind": "agent",
+          "project_id": "proj_pm",
+          "title": "Head of Product ↔ Release PM"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_breakout",
+          "kind": "breakout",
+          "project_id": "proj_pm",
+          "title": "Docs"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_mcp",
+          "kind": "mcp",
+          "project_id": "proj_pm",
+          "title": "External agents"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Launch"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Project manager"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_pm",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Project manager"
+        }
+      ],
+      "planning": [
+        {
+          "id": "proj_other",
+          "planning": null
+        },
+        {
+          "id": "proj_pm",
+          "planning": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {},
+    "status": 200,
+    "response": {
+      "conversation": {
+        "designTaskId": null,
+        "id": "<generated>",
+        "kind": "canvas",
+        "projectId": "proj_pm",
+        "title": "Design canvas",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "title": "Another title"
+    },
+    "status": 200,
+    "response": {
+      "conversation": {
+        "designTaskId": null,
+        "id": "<generated>",
+        "kind": "canvas",
+        "projectId": "proj_pm",
+        "title": "Design canvas",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": "ptask_screens",
+      "title": "Release page agent"
+    },
+    "status": 200,
+    "response": {
+      "conversation": {
+        "designTaskId": "ptask_screens",
+        "id": "<generated>",
+        "kind": "canvas",
+        "projectId": "proj_pm",
+        "title": "Release page agent",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": "ptask_screens"
+    },
+    "status": 200,
+    "response": {
+      "conversation": {
+        "designTaskId": "ptask_screens",
+        "id": "<generated>",
+        "kind": "canvas",
+        "projectId": "proj_pm",
+        "title": "Release page agent",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": "ptask_screens",
+      "fresh": true,
+      "title": "Fresh agent"
+    },
+    "status": 200,
+    "response": {
+      "conversation": {
+        "designTaskId": "ptask_screens",
+        "id": "<generated>",
+        "kind": "canvas",
+        "projectId": "proj_pm",
+        "title": "Fresh agent",
+        "updatedAt": "<generated>"
+      },
+      "ok": true
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "fresh": true
+    },
+    "status": 400,
+    "response": {
+      "error": "Only a design ticket's agent conversation can be started fresh.",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": "ptask_log"
+    },
+    "status": 404,
+    "response": {
+      "error": "Design ticket not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": "ptask_elsewhere"
+    },
+    "status": 404,
+    "response": {
+      "error": "Design ticket not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": " "
+    },
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_small\",\n    \"minimum\": 1,\n    \"inclusive\": true,\n    \"path\": [\n      \"designTaskId\"\n    ],\n    \"message\": \"Too small: expected string to have >=1 characters\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_pm/planning/canvas",
+    "request": {
+      "designTaskId": 7.0,
+      "fresh": "yes"
+    },
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"designTaskId\"\n    ],\n    \"message\": \"Invalid input: expected string, received number\"\n  },\n  {\n    \"expected\": \"boolean\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"fresh\"\n    ],\n    \"message\": \"Invalid input: expected boolean, received string\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "POST /api/projects/proj_missing/planning/canvas",
+    "request": {},
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "rows after the canvas conversations",
+    "request": null,
+    "status": 200,
+    "response": {
+      "conversations": [
+        {
+          "design_task_id": null,
+          "id": "pconv_billing",
+          "kind": "pm",
+          "project_id": "proj_other",
+          "title": "Project manager"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_agent",
+          "kind": "agent",
+          "project_id": "proj_pm",
+          "title": "Head of Product ↔ Release PM"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_breakout",
+          "kind": "breakout",
+          "project_id": "proj_pm",
+          "title": "Docs"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "canvas",
+          "project_id": "proj_pm",
+          "title": "Design canvas"
+        },
+        {
+          "design_task_id": "ptask_screens",
+          "id": "<generated>",
+          "kind": "canvas",
+          "project_id": "proj_pm",
+          "title": "Fresh agent"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_mcp",
+          "kind": "mcp",
+          "project_id": "proj_pm",
+          "title": "External agents"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Launch"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Project manager"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_pm",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Project manager"
+        }
+      ],
+      "planning": [
+        {
+          "id": "proj_other",
+          "planning": null
+        },
+        {
+          "id": "proj_pm",
+          "planning": null
+        }
+      ]
+    }
+  },
+  {
+    "step": "PUT /api/projects/proj_pm/planning/settings",
+    "request": {
+      "adapter": "claude",
+      "autoContinue": false,
+      "autonomy": "board",
+      "instructions": "Keep tickets small.",
+      "maxWorkers": 3.0,
+      "model": "sonnet"
+    },
+    "status": 200,
+    "response": {
+      "ok": true,
+      "settings": {
+        "adapter": "claude",
+        "autoContinue": false,
+        "autonomy": "board",
+        "instructions": "Keep tickets small.",
+        "maxWorkers": 3.0,
+        "model": "sonnet"
+      }
+    }
+  },
+  {
+    "step": "PUT /api/projects/proj_other/planning/settings",
+    "request": {},
+    "status": 200,
+    "response": {
+      "ok": true,
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      }
+    }
+  },
+  {
+    "step": "PUT /api/projects/proj_pm/planning/settings",
+    "request": {
+      "autonomy": "wild",
+      "maxWorkers": 9.0
+    },
+    "status": 400,
+    "response": {
+      "error": "[\n  {\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"review\",\n      \"board\",\n      \"delegate\"\n    ],\n    \"path\": [\n      \"autonomy\"\n    ],\n    \"message\": \"Invalid option: expected one of \\\"review\\\"|\\\"board\\\"|\\\"delegate\\\"\"\n  },\n  {\n    \"origin\": \"number\",\n    \"code\": \"too_big\",\n    \"maximum\": 8,\n    \"inclusive\": true,\n    \"path\": [\n      \"maxWorkers\"\n    ],\n    \"message\": \"Too big: expected number to be <=8\"\n  }\n]",
+      "ok": false
+    }
+  },
+  {
+    "step": "PUT /api/projects/proj_missing/planning/settings",
+    "request": {
+      "adapter": "claude",
+      "autoContinue": false,
+      "autonomy": "board",
+      "instructions": "Keep tickets small.",
+      "maxWorkers": 3.0,
+      "model": "sonnet"
+    },
+    "status": 404,
+    "response": {
+      "error": "Project not found",
+      "ok": false
+    }
+  },
+  {
+    "step": "rows after the settings",
+    "request": null,
+    "status": 200,
+    "response": {
+      "conversations": [
+        {
+          "design_task_id": null,
+          "id": "pconv_billing",
+          "kind": "pm",
+          "project_id": "proj_other",
+          "title": "Project manager"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_agent",
+          "kind": "agent",
+          "project_id": "proj_pm",
+          "title": "Head of Product ↔ Release PM"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_breakout",
+          "kind": "breakout",
+          "project_id": "proj_pm",
+          "title": "Docs"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "canvas",
+          "project_id": "proj_pm",
+          "title": "Design canvas"
+        },
+        {
+          "design_task_id": "ptask_screens",
+          "id": "<generated>",
+          "kind": "canvas",
+          "project_id": "proj_pm",
+          "title": "Fresh agent"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_mcp",
+          "kind": "mcp",
+          "project_id": "proj_pm",
+          "title": "External agents"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Launch"
+        },
+        {
+          "design_task_id": null,
+          "id": "<generated>",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Project manager"
+        },
+        {
+          "design_task_id": null,
+          "id": "pconv_pm",
+          "kind": "pm",
+          "project_id": "proj_pm",
+          "title": "Project manager"
+        }
+      ],
+      "planning": [
+        {
+          "id": "proj_other",
+          "planning": {
+            "autoContinue": true,
+            "autonomy": "review",
+            "maxWorkers": 2.0
+          }
+        },
+        {
+          "id": "proj_pm",
+          "planning": {
+            "adapter": "claude",
+            "autoContinue": false,
+            "autonomy": "board",
+            "instructions": "Keep tickets small.",
+            "maxWorkers": 3.0,
+            "model": "sonnet"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_pm/planning",
+    "request": null,
+    "status": 200,
+    "response": {
+      "breakouts": [
+        {
+          "actionIds": [],
+          "conversationId": "pconv_breakout",
+          "createdAt": "<generated>",
+          "id": "pbreakout_docs",
+          "noteIds": [],
+          "parentConversationId": "pconv_pm",
+          "parentConversationTitle": "Project manager",
+          "problem": "Write the docs",
+          "projectId": "proj_pm",
+          "returnedAt": null,
+          "status": "open",
+          "summary": null,
+          "title": "Docs",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "conversations": [
+        {
+          "id": "<generated>",
+          "kind": "pm",
+          "projectId": "proj_pm",
+          "title": "Launch",
+          "updatedAt": "<generated>"
+        },
+        {
+          "id": "<generated>",
+          "kind": "pm",
+          "projectId": "proj_pm",
+          "title": "Project manager",
+          "updatedAt": "<generated>"
+        },
+        {
+          "id": "pconv_pm",
+          "kind": "pm",
+          "projectId": "proj_pm",
+          "title": "Project manager",
+          "updatedAt": "<generated>"
+        },
+        {
+          "id": "pconv_breakout",
+          "kind": "breakout",
+          "projectId": "proj_pm",
+          "title": "Docs",
+          "updatedAt": "<generated>"
+        },
+        {
+          "id": "pconv_mcp",
+          "kind": "mcp",
+          "projectId": "proj_pm",
+          "title": "External agents",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "initiatives": [],
+      "plan": {
+        "body": "Ship the changelog, then the build.",
+        "revision": 3.0,
+        "updatedAt": "<generated>"
+      },
+      "settings": {
+        "adapter": "claude",
+        "autoContinue": false,
+        "autonomy": "board",
+        "instructions": "Keep tickets small.",
+        "maxWorkers": 3.0,
+        "model": "sonnet"
+      }
+    }
+  },
+  {
+    "step": "GET /api/projects/proj_other/planning",
+    "request": null,
+    "status": 200,
+    "response": {
+      "breakouts": [],
+      "conversations": [
+        {
+          "id": "pconv_billing",
+          "kind": "pm",
+          "projectId": "proj_other",
+          "title": "Project manager",
+          "updatedAt": "<generated>"
+        }
+      ],
+      "initiatives": [],
+      "plan": null,
+      "settings": {
+        "autoContinue": true,
+        "autonomy": "review",
+        "maxWorkers": 2.0
+      }
+    }
+  }
+]

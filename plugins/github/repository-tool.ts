@@ -3,7 +3,7 @@ import {
   RepositoryCatalogError,
   type RepositoryCatalog,
   type RepositoryChoice,
-} from "../../apps/api/src/domain/providers/types";
+} from "../../apps/plugin-host/src/domain/providers/types";
 
 /** What the search tool answers: a named state, never a thrown error the agent has to parse. */
 export type RepositorySearchResult =

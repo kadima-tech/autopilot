@@ -1,0 +1,37 @@
+{
+  "project": {
+    "id": "proj_notes",
+    "name": "Notes API",
+    "slug": "notes-api"
+  },
+  "repo": {
+    "id": "repo_notes",
+    "name": "notes-api",
+    "defaultBranch": "main",
+    "commitMessage": "Initial notes API"
+  },
+  "runtime": {
+    "id": "rt_local",
+    "name": "local-runtime",
+    "host": "localhost",
+    "token": "dev-local-token",
+    "capabilities": {
+      "adapters": [
+        "scripted",
+        "opencode"
+      ],
+      "models": [
+        "scripted/deterministic",
+        "deepseek/deepseek-chat"
+      ],
+      "cwdWorktrees": true
+    }
+  },
+  "files": {
+    "package.json": "{\n  \"name\": \"notes-api\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"scripts\": {\n    \"test\": \"node --test\",\n    \"start\": \"node src/server.js\"\n  }\n}",
+    "README.md": "# notes-api\n\nSmall demo service used to exercise the agent execution pipeline.\n\n## Layout\n\n```\nsrc/store.js   in-memory note store\nsrc/api.js     request handlers\ntest/          node:test suites\n```\n\n## Tests\n\n```sh\nnode --test test/\n```\n",
+    "src/store.js": "export class NoteStore {\n  #notes = new Map();\n  #nextId = 1;\n\n  create({ title, body = \"\" }) {\n    if (!title || !title.trim()) throw new Error(\"title is required\");\n    const id = String(this.#nextId++);\n    const note = { id, title: title.trim(), body, createdAt: new Date().toISOString() };\n    this.#notes.set(id, note);\n    return note;\n  }\n\n  get(id) {\n    return this.#notes.get(String(id)) ?? null;\n  }\n\n  list() {\n    return [...this.#notes.values()];\n  }\n\n  remove(id) {\n    return this.#notes.delete(String(id));\n  }\n}\n",
+    "src/api.js": "import { NoteStore } from \"./store.js\";\n\nexport function createApi(store = new NoteStore()) {\n  return {\n    store,\n    createNote(input) {\n      return { status: 201, body: store.create(input) };\n    },\n    getNote(id) {\n      const note = store.get(id);\n      return note ? { status: 200, body: note } : { status: 404, body: { error: \"not found\" } };\n    },\n    listNotes() {\n      return { status: 200, body: store.list() };\n    },\n  };\n}\n",
+    "test/store.test.js": "import test from \"node:test\";\nimport assert from \"node:assert/strict\";\nimport { NoteStore } from \"../src/store.js\";\n\ntest(\"creates a note with an id\", () => {\n  const store = new NoteStore();\n  const note = store.create({ title: \"first\" });\n  assert.equal(note.title, \"first\");\n  assert.ok(note.id);\n});\n\ntest(\"rejects a blank title\", () => {\n  const store = new NoteStore();\n  assert.throws(() => store.create({ title: \"  \" }));\n});\n\ntest(\"lists and removes notes\", () => {\n  const store = new NoteStore();\n  const a = store.create({ title: \"a\" });\n  store.create({ title: \"b\" });\n  assert.equal(store.list().length, 2);\n  assert.equal(store.remove(a.id), true);\n  assert.equal(store.list().length, 1);\n});\n"
+  }
+}

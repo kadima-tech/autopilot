@@ -4,7 +4,7 @@ tag:
   description: |
     Design reviews, and the design canvas the user and the design agent edit
     together. The canvas routes belong to the built-in `autopilot.canvas`
-    plugin (`plugins/canvas/routes.ts`): while it is turned off every one of
+    plugin (`apps/server/src/routes/canvas.rs`): while it is turned off every one of
     them answers 404. How the canvas works is in `plugins/canvas/README.md`.
 
 paths:
@@ -672,3 +672,1524 @@ components:
         ok: { type: boolean, const: true }
         canvas: { $ref: "#/components/schemas/CanvasDoc" }
       required: [ok, canvas]
+    # The canvas document and its operations: the shapes `crates/contracts/src/canvas.rs`
+    # and `canvas_design.rs` write. Kept by hand now that the canvas is native.
+    CanvasDoc:
+      type: object
+      properties:
+        projectId:
+          type: string
+        revision:
+          type: number
+        rooms:
+          type: array
+          items:
+            $ref: "#/components/schemas/CanvasRoom"
+        frames:
+          type: array
+          items:
+            $ref: "#/components/schemas/CanvasFrame"
+        pending:
+          anyOf:
+            - type: "null"
+            - $ref: "#/components/schemas/PendingChange"
+        updatedAt:
+          type: string
+      required:
+        - projectId
+        - revision
+        - rooms
+        - frames
+        - pending
+        - updatedAt
+    CanvasRoom:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        brief:
+          type: string
+          description: What the direction is about, in a sentence or two.
+        role:
+          type: string
+          enum:
+            - app
+            - proposal
+        feature:
+          type: string
+          description: The feature a proposal is a direction for; directions for one feature are alternatives.
+        app:
+          type: string
+          description: The app room a proposal is a direction for. Empty (and absent in older documents) means the project's first app, so a single-app project never names one.
+        application:
+          type: string
+          description: "For an app room: the project application (project-wide id) it shows. Empty: the project's first."
+        current:
+          type: boolean
+          description: The direction made current among its feature's alternatives.
+        merged:
+          type: boolean
+          description: The direction has been added to the app room.
+        author:
+          type: string
+          enum:
+            - user
+            - agent
+        stamp:
+          type: string
+          description: How the Canvas view labels the room, on reads only - "App", or the direction's letter among its feature's alternatives.
+      required:
+        - id
+        - title
+        - brief
+        - role
+        - feature
+        - current
+        - merged
+        - author
+    CanvasFrame:
+      type: object
+      properties:
+        id:
+          type: string
+        room:
+          type: string
+        name:
+          type: string
+          description: The screen's name, shown on the frame's tag.
+        heading:
+          type: string
+        detail:
+          type: string
+        action:
+          type: string
+          description: The frame's primary action label; its link is `next`.
+        next:
+          type:
+            - "null"
+            - string
+        x:
+          type: number
+        y:
+          type: number
+        note:
+          type: string
+        proposal:
+          type: string
+          description: "The proposal this frame belongs to, on a ticket's isolated canvas: frames of one round that share it are one proposal (screens and flow states of a single direction). Empty (or absent on older frames) means the frame is a proposal by itself."
+        style:
+          type: string
+          enum:
+            - project
+            - local
+        kind:
+          type: string
+          enum:
+            - design
+            - screen
+            - html
+            - image
+        html:
+          type: string
+          description: 'A full HTML page, for `kind: "html"`.'
+        image:
+          type: string
+          description: 'An image URL or data URI, for `kind: "image"`.'
+        design:
+          anyOf:
+            - type: "null"
+            - $ref: "#/components/schemas/DesignNode"
+          description: 'The screen as elements, for `kind: "design"`.'
+        author:
+          type: string
+          enum:
+            - user
+            - agent
+      required:
+        - id
+        - room
+        - name
+        - heading
+        - detail
+        - action
+        - next
+        - x
+        - y
+        - note
+        - style
+        - kind
+        - html
+        - image
+        - design
+        - author
+    DesignNode:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+            - image
+            - icon
+            - text
+            - box
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/DesignNode"
+      required:
+        - type
+      additionalProperties: {}
+    PendingChange:
+      type: object
+      properties:
+        id:
+          type: string
+        summary:
+          type: string
+        ops:
+          type: array
+          items:
+            anyOf:
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: room.add
+                  title:
+                    type: string
+                  id:
+                    type: string
+                  brief:
+                    type: string
+                  role:
+                    type: string
+                    enum:
+                      - app
+                      - proposal
+                  feature:
+                    type: string
+                  app:
+                    type: string
+                    description: "For a proposal: the id of the app room it is for; omit for the first app."
+                  application:
+                    type: string
+                    description: "For an app room: the project application it shows."
+                required:
+                  - op
+                  - title
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: room.update
+                  room:
+                    type: string
+                  title:
+                    type: string
+                  brief:
+                    type: string
+                  feature:
+                    type: string
+                  app:
+                    type: string
+                required:
+                  - op
+                  - room
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: room.remove
+                  room:
+                    type: string
+                required:
+                  - op
+                  - room
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: room.current
+                  room:
+                    type: string
+                required:
+                  - op
+                  - room
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: room.merge
+                  room:
+                    type: string
+                required:
+                  - op
+                  - room
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: rooms.combine
+                  title:
+                    type: string
+                  frames:
+                    type: array
+                    items:
+                      type: string
+                  id:
+                    type: string
+                  brief:
+                    type: string
+                  feature:
+                    type: string
+                  app:
+                    type: string
+                required:
+                  - op
+                  - title
+                  - frames
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: frame.add
+                  room:
+                    type: string
+                  name:
+                    type: string
+                  heading:
+                    type: string
+                  detail:
+                    type: string
+                  action:
+                    type: string
+                  next:
+                    type:
+                      - "null"
+                      - string
+                  x:
+                    type: number
+                  y:
+                    type: number
+                  note:
+                    type: string
+                  proposal:
+                    type:
+                      - "null"
+                      - string
+                  style:
+                    type: string
+                    enum:
+                      - project
+                      - local
+                  kind:
+                    type: string
+                    enum:
+                      - design
+                      - screen
+                      - html
+                      - image
+                  html:
+                    type: string
+                  image:
+                    type: string
+                  design:
+                    anyOf:
+                      - type: "null"
+                      - $ref: "#/components/schemas/DesignNode"
+                  id:
+                    type: string
+                required:
+                  - op
+                  - room
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: frame.update
+                  frame:
+                    type: string
+                  name:
+                    type: string
+                  heading:
+                    type: string
+                  detail:
+                    type: string
+                  action:
+                    type: string
+                  next:
+                    type:
+                      - "null"
+                      - string
+                  x:
+                    type: number
+                  y:
+                    type: number
+                  note:
+                    type: string
+                  proposal:
+                    type:
+                      - "null"
+                      - string
+                  style:
+                    type: string
+                    enum:
+                      - project
+                      - local
+                  kind:
+                    type: string
+                    enum:
+                      - design
+                      - screen
+                      - html
+                      - image
+                  html:
+                    type: string
+                  image:
+                    type: string
+                  design:
+                    anyOf:
+                      - type: "null"
+                      - $ref: "#/components/schemas/DesignNode"
+                  room:
+                    type: string
+                required:
+                  - op
+                  - frame
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: frame.remove
+                  frame:
+                    type: string
+                required:
+                  - op
+                  - frame
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: node.add
+                  frame:
+                    type: string
+                  parent:
+                    type: string
+                  node:
+                    $ref: "#/components/schemas/DesignNode"
+                  index:
+                    type: number
+                required:
+                  - op
+                  - frame
+                  - parent
+                  - node
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: node.update
+                  frame:
+                    type: string
+                  node:
+                    type: string
+                  set:
+                    type: object
+                    properties:
+                      name:
+                        type:
+                          - "null"
+                          - string
+                      role:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - input
+                              - screen
+                              - image
+                              - section
+                              - header
+                              - footer
+                              - nav
+                              - sidebar
+                              - toolbar
+                              - card
+                              - list
+                              - listItem
+                              - grid
+                              - heading
+                              - paragraph
+                              - label
+                              - link
+                              - button
+                              - iconButton
+                              - textarea
+                              - select
+                              - checkbox
+                              - radio
+                              - toggle
+                              - slider
+                              - tabs
+                              - tab
+                              - badge
+                              - chip
+                              - avatar
+                              - divider
+                              - icon
+                              - dialog
+                              - menu
+                              - menuItem
+                              - toast
+                              - tooltip
+                              - table
+                              - row
+                              - cell
+                              - progress
+                              - spacer
+                          - type: "null"
+                      hidden:
+                        type:
+                          - boolean
+                          - "null"
+                      opacity:
+                        type:
+                          - "null"
+                          - number
+                      width:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - hug
+                              - fill
+                          - type: "null"
+                          - type: number
+                      height:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - hug
+                              - fill
+                          - type: "null"
+                          - type: number
+                      x:
+                        type:
+                          - "null"
+                          - number
+                        description: Placement inside a box whose layout is "free".
+                      y:
+                        type:
+                          - "null"
+                          - number
+                      layout:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - row
+                              - column
+                              - free
+                          - type: "null"
+                      gap:
+                        type:
+                          - "null"
+                          - number
+                      padding:
+                        anyOf:
+                          - type: "null"
+                          - type: number
+                          - type: array
+                            items:
+                              type: number
+                        description: "CSS order: all, [vertical, horizontal] or [top, right, bottom, left]."
+                      align:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - start
+                              - center
+                              - end
+                          - type: "null"
+                      justify:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - start
+                              - center
+                              - end
+                              - between
+                          - type: "null"
+                      fill:
+                        type:
+                          - "null"
+                          - string
+                      stroke:
+                        type:
+                          - "null"
+                          - string
+                      strokeWidth:
+                        type:
+                          - "null"
+                          - number
+                      strokeSides:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - all
+                              - top
+                              - right
+                              - bottom
+                              - left
+                              - x
+                              - y
+                          - type: "null"
+                      radius:
+                        type:
+                          - "null"
+                          - number
+                      shadow:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - none
+                              - sm
+                              - md
+                              - lg
+                          - type: "null"
+                      clip:
+                        type:
+                          - boolean
+                          - "null"
+                      text:
+                        type:
+                          - "null"
+                          - string
+                      textStyle:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - title
+                              - heading
+                              - label
+                              - display
+                              - subheading
+                              - body
+                              - caption
+                          - type: "null"
+                      fontSize:
+                        type:
+                          - "null"
+                          - number
+                      fontWeight:
+                        type:
+                          - "null"
+                          - number
+                      lineHeight:
+                        type:
+                          - "null"
+                          - number
+                      color:
+                        type:
+                          - "null"
+                          - string
+                      textAlign:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - start
+                              - center
+                              - end
+                          - type: "null"
+                      src:
+                        type:
+                          - "null"
+                          - string
+                      alt:
+                        type:
+                          - "null"
+                          - string
+                      fit:
+                        anyOf:
+                          - type: string
+                            enum:
+                              - cover
+                              - contain
+                          - type: "null"
+                      icon:
+                        type:
+                          - "null"
+                          - string
+                required:
+                  - op
+                  - frame
+                  - node
+                  - set
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: node.move
+                  frame:
+                    type: string
+                  node:
+                    type: string
+                  parent:
+                    type: string
+                  index:
+                    type: number
+                required:
+                  - op
+                  - frame
+                  - node
+                  - parent
+              - type: object
+                properties:
+                  op:
+                    type: string
+                    const: node.remove
+                  frame:
+                    type: string
+                  node:
+                    type: string
+                required:
+                  - op
+                  - frame
+                  - node
+        baseRevision:
+          type: number
+          description: The revision the change was made against; applying it on a later one needs a refresh first.
+        createdAt:
+          type: string
+        author:
+          type: string
+          enum:
+            - user
+            - agent
+          description: "Who made it: the agent, or the user's draft of direct edits. Older changes are the agent's."
+      required:
+        - id
+        - summary
+        - ops
+        - baseRevision
+        - createdAt
+    CanvasOp:
+      anyOf:
+        - type: object
+          properties:
+            op:
+              type: string
+              const: room.add
+            title:
+              type: string
+            id:
+              type: string
+            brief:
+              type: string
+            role:
+              type: string
+              enum:
+                - app
+                - proposal
+            feature:
+              type: string
+            app:
+              type: string
+              description: "For a proposal: the id of the app room it is for; omit for the first app."
+            application:
+              type: string
+              description: "For an app room: the project application it shows."
+          required:
+            - op
+            - title
+        - type: object
+          properties:
+            op:
+              type: string
+              const: room.update
+            room:
+              type: string
+            title:
+              type: string
+            brief:
+              type: string
+            feature:
+              type: string
+            app:
+              type: string
+          required:
+            - op
+            - room
+        - type: object
+          properties:
+            op:
+              type: string
+              const: room.remove
+            room:
+              type: string
+          required:
+            - op
+            - room
+        - type: object
+          properties:
+            op:
+              type: string
+              const: room.current
+            room:
+              type: string
+          required:
+            - op
+            - room
+        - type: object
+          properties:
+            op:
+              type: string
+              const: room.merge
+            room:
+              type: string
+          required:
+            - op
+            - room
+        - type: object
+          properties:
+            op:
+              type: string
+              const: rooms.combine
+            title:
+              type: string
+            frames:
+              type: array
+              items:
+                type: string
+            id:
+              type: string
+            brief:
+              type: string
+            feature:
+              type: string
+            app:
+              type: string
+          required:
+            - op
+            - title
+            - frames
+        - type: object
+          properties:
+            op:
+              type: string
+              const: frame.add
+            room:
+              type: string
+            name:
+              type: string
+            heading:
+              type: string
+            detail:
+              type: string
+            action:
+              type: string
+            next:
+              type:
+                - "null"
+                - string
+            x:
+              type: number
+            y:
+              type: number
+            note:
+              type: string
+            proposal:
+              type:
+                - "null"
+                - string
+            style:
+              type: string
+              enum:
+                - project
+                - local
+            kind:
+              type: string
+              enum:
+                - design
+                - screen
+                - html
+                - image
+            html:
+              type: string
+            image:
+              type: string
+            design:
+              anyOf:
+                - type: "null"
+                - $ref: "#/components/schemas/DesignNode"
+            id:
+              type: string
+          required:
+            - op
+            - room
+        - type: object
+          properties:
+            op:
+              type: string
+              const: frame.update
+            frame:
+              type: string
+            name:
+              type: string
+            heading:
+              type: string
+            detail:
+              type: string
+            action:
+              type: string
+            next:
+              type:
+                - "null"
+                - string
+            x:
+              type: number
+            y:
+              type: number
+            note:
+              type: string
+            proposal:
+              type:
+                - "null"
+                - string
+            style:
+              type: string
+              enum:
+                - project
+                - local
+            kind:
+              type: string
+              enum:
+                - design
+                - screen
+                - html
+                - image
+            html:
+              type: string
+            image:
+              type: string
+            design:
+              anyOf:
+                - type: "null"
+                - $ref: "#/components/schemas/DesignNode"
+            room:
+              type: string
+          required:
+            - op
+            - frame
+        - type: object
+          properties:
+            op:
+              type: string
+              const: frame.remove
+            frame:
+              type: string
+          required:
+            - op
+            - frame
+        - type: object
+          properties:
+            op:
+              type: string
+              const: node.add
+            frame:
+              type: string
+            parent:
+              type: string
+            node:
+              $ref: "#/components/schemas/DesignNode"
+            index:
+              type: number
+          required:
+            - op
+            - frame
+            - parent
+            - node
+        - type: object
+          properties:
+            op:
+              type: string
+              const: node.update
+            frame:
+              type: string
+            node:
+              type: string
+            set:
+              type: object
+              properties:
+                name:
+                  type:
+                    - "null"
+                    - string
+                role:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - input
+                        - screen
+                        - image
+                        - section
+                        - header
+                        - footer
+                        - nav
+                        - sidebar
+                        - toolbar
+                        - card
+                        - list
+                        - listItem
+                        - grid
+                        - heading
+                        - paragraph
+                        - label
+                        - link
+                        - button
+                        - iconButton
+                        - textarea
+                        - select
+                        - checkbox
+                        - radio
+                        - toggle
+                        - slider
+                        - tabs
+                        - tab
+                        - badge
+                        - chip
+                        - avatar
+                        - divider
+                        - icon
+                        - dialog
+                        - menu
+                        - menuItem
+                        - toast
+                        - tooltip
+                        - table
+                        - row
+                        - cell
+                        - progress
+                        - spacer
+                    - type: "null"
+                hidden:
+                  type:
+                    - boolean
+                    - "null"
+                opacity:
+                  type:
+                    - "null"
+                    - number
+                width:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - hug
+                        - fill
+                    - type: "null"
+                    - type: number
+                height:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - hug
+                        - fill
+                    - type: "null"
+                    - type: number
+                x:
+                  type:
+                    - "null"
+                    - number
+                  description: Placement inside a box whose layout is "free".
+                y:
+                  type:
+                    - "null"
+                    - number
+                layout:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - row
+                        - column
+                        - free
+                    - type: "null"
+                gap:
+                  type:
+                    - "null"
+                    - number
+                padding:
+                  anyOf:
+                    - type: "null"
+                    - type: number
+                    - type: array
+                      items:
+                        type: number
+                  description: "CSS order: all, [vertical, horizontal] or [top, right, bottom, left]."
+                align:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - start
+                        - center
+                        - end
+                    - type: "null"
+                justify:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - start
+                        - center
+                        - end
+                        - between
+                    - type: "null"
+                fill:
+                  type:
+                    - "null"
+                    - string
+                stroke:
+                  type:
+                    - "null"
+                    - string
+                strokeWidth:
+                  type:
+                    - "null"
+                    - number
+                strokeSides:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - all
+                        - top
+                        - right
+                        - bottom
+                        - left
+                        - x
+                        - y
+                    - type: "null"
+                radius:
+                  type:
+                    - "null"
+                    - number
+                shadow:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - none
+                        - sm
+                        - md
+                        - lg
+                    - type: "null"
+                clip:
+                  type:
+                    - boolean
+                    - "null"
+                text:
+                  type:
+                    - "null"
+                    - string
+                textStyle:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - title
+                        - heading
+                        - label
+                        - display
+                        - subheading
+                        - body
+                        - caption
+                    - type: "null"
+                fontSize:
+                  type:
+                    - "null"
+                    - number
+                fontWeight:
+                  type:
+                    - "null"
+                    - number
+                lineHeight:
+                  type:
+                    - "null"
+                    - number
+                color:
+                  type:
+                    - "null"
+                    - string
+                textAlign:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - start
+                        - center
+                        - end
+                    - type: "null"
+                src:
+                  type:
+                    - "null"
+                    - string
+                alt:
+                  type:
+                    - "null"
+                    - string
+                fit:
+                  anyOf:
+                    - type: string
+                      enum:
+                        - cover
+                        - contain
+                    - type: "null"
+                icon:
+                  type:
+                    - "null"
+                    - string
+          required:
+            - op
+            - frame
+            - node
+            - set
+        - type: object
+          properties:
+            op:
+              type: string
+              const: node.move
+            frame:
+              type: string
+            node:
+              type: string
+            parent:
+              type: string
+            index:
+              type: number
+          required:
+            - op
+            - frame
+            - node
+            - parent
+        - type: object
+          properties:
+            op:
+              type: string
+              const: node.remove
+            frame:
+              type: string
+            node:
+              type: string
+          required:
+            - op
+            - frame
+            - node
+    CanvasTicket:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        status:
+          type: string
+        feature:
+          type: string
+          description: The feature ticket the design serves, by title.
+        view:
+          type:
+            - "null"
+            - string
+          description: The view on the app canvas this ticket is about, when one is known.
+        viewName:
+          type: string
+        picked:
+          type: boolean
+          description: Picked up from the canvas (it has an isolated canvas link).
+        rounds:
+          type: number
+        proposals:
+          type: number
+        chosen:
+          type:
+            - "null"
+            - string
+        approved:
+          type:
+            - "null"
+            - string
+          description: The proposal approved and pinned for engineering, once it is.
+        conversationId:
+          type:
+            - "null"
+            - string
+      required:
+        - id
+        - title
+        - status
+        - feature
+        - view
+        - viewName
+        - picked
+        - rounds
+        - proposals
+        - chosen
+        - approved
+        - conversationId
+      description: A ticket as the Canvas view lists it.
+    CanvasVersion:
+      type: object
+      properties:
+        revision:
+          type: number
+        title:
+          type: string
+        author:
+          type: string
+          enum:
+            - user
+            - agent
+        at:
+          type: string
+        rooms:
+          type: array
+          items:
+            $ref: "#/components/schemas/CanvasRoom"
+        frames:
+          type: array
+          items:
+            $ref: "#/components/schemas/CanvasFrame"
+      required:
+        - revision
+        - title
+        - author
+        - at
+        - rooms
+        - frames
+    DesignTokens:
+      type: object
+      properties:
+        colors:
+          type: object
+          properties:
+            background:
+              type: string
+            surface:
+              type: string
+            surfaceAlt:
+              type: string
+            text:
+              type: string
+            muted:
+              type: string
+            border:
+              type: string
+            primary:
+              type: string
+            onPrimary:
+              type: string
+            accent:
+              type: string
+            danger:
+              type: string
+            success:
+              type: string
+            warning:
+              type: string
+          required:
+            - background
+            - surface
+            - surfaceAlt
+            - text
+            - muted
+            - border
+            - primary
+            - onPrimary
+            - accent
+            - danger
+            - success
+            - warning
+        type:
+          type: object
+          properties:
+            display:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+            title:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+            heading:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+            subheading:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+            body:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+            label:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+            caption:
+              type: object
+              properties:
+                size:
+                  type: number
+                lineHeight:
+                  type: number
+                weight:
+                  type: number
+              required:
+                - size
+                - lineHeight
+                - weight
+          required:
+            - display
+            - title
+            - heading
+            - subheading
+            - body
+            - label
+            - caption
+          description: Size, line height and weight of each text style.
+        grid:
+          type: number
+          description: Spacing, padding and gaps sit on this grid.
+        radius:
+          type: object
+          properties:
+            sm:
+              type: number
+            md:
+              type: number
+            lg:
+              type: number
+            full:
+              type: number
+          required:
+            - sm
+            - md
+            - lg
+            - full
+        minTarget:
+          type: number
+          description: The smallest a pointer target (a button, input, link…) may be, in points.
+        contrast:
+          type: object
+          properties:
+            body:
+              type: number
+            large:
+              type: number
+          required:
+            - body
+            - large
+          description: WCAG AA contrast for body text, and for large text (24pt, or 18.66pt bold).
+      required:
+        - colors
+        - type
+        - grid
+        - radius
+        - minTarget
+        - contrast
+    TicketLink:
+      type: object
+      properties:
+        view:
+          type:
+            - "null"
+            - string
+          description: The app-room frame (view) the ticket was picked up for, if any.
+        chosen:
+          type:
+            - "null"
+            - string
+          description: The proposal (frame) the user chose, not yet approved.
+        approved:
+          type:
+            - "null"
+            - string
+          description: The proposal approved and handed to engineering; the choice is closed after it.
+        pickedAt:
+          type: string
+      required:
+        - view
+        - chosen
+        - approved
+        - pickedAt
+      description: What is kept beside a ticket's isolated canvas.
+    VersionSummary:
+      type: object
+      properties:
+        revision:
+          type: number
+        title:
+          type: string
+        author:
+          type: string
+          enum:
+            - user
+            - agent
+        at:
+          type: string
+      required:
+        - revision
+        - title
+        - author
+        - at
+      description: What a version list entry carries; the frames are read one version at a time.
