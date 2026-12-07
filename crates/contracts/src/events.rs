@@ -26,8 +26,9 @@ pub struct WorkstreamCreated {
     pub goal: String,
     pub branch: String,
     pub base_branch: String,
+    /// Absent for an investigation, which has no repository.
     #[contract(id)]
-    pub repo_id: String,
+    pub repo_id: Option<String>,
 }
 
 #[contract]

@@ -628,9 +628,10 @@ pub async fn refresh_workstream(tx: &mut PgConnection, workstream_id: &str) -> s
     let link = projection.change_request.clone().or_else(|| observed_change_link(ws.pr_status.as_ref()));
     let pr_number = link.as_ref().map(|link| link.number).filter(|number| *number != 0.0 && !number.is_nan()).map(js::number);
 
+    // An investigation has no change request to merge: a completed run is its finished state.
     sqlx::query(
         "update workstreams
-            set status = $2, stats = $3::jsonb, updated_at = now(),
+            set status = case when kind = 'investigation' and $2::text = 'ready_to_merge' then 'done' else $2::text end, stats = $3::jsonb, updated_at = now(),
                 pr_url = coalesce($4, pr_url),
                 pr_number = coalesce($5::text::integer, pr_number),
                 pr_provider = coalesce($6, pr_provider),

@@ -177,6 +177,28 @@ const PlanningActionBase = z.discriminatedUnion("kind", [
    */
   z.object({ kind: z.literal("message_workstream"), ...WorkstreamTarget, text: z.string().trim().min(1).max(30000) }),
   /**
+   * Start a read-only investigation engineer for evidence the PM cannot get
+   * itself (production errors, service logs, repository state). It runs as a
+   * workstream with no branch, checkout or change request; its findings report
+   * returns to this conversation as a message that starts a turn. It starts a
+   * worker, so it follows the worker-start rules and the worker limit.
+   */
+  z.object({
+    kind: z.literal("start_investigation"),
+    question: z.string().trim().min(1).max(20000),
+    /** Where to look and what is out of bounds; optional. */
+    scope: z.string().trim().min(1).max(10000).optional(),
+    /** A short name for the workstream; derived from the question when omitted. */
+    title: z.string().trim().min(1).max(300).optional(),
+    /**
+     * The computer (name or id) to run on, when the evidence needs a tool or
+     * login only that computer has (a cloud CLI, say). Default: any computer.
+     */
+    computer: z.string().trim().min(1).max(200).optional(),
+    /** Filled by the control plane from `computer`. */
+    runtimeId: z.string().min(1).max(120).optional(),
+  }),
+  /**
    * Resolve an open discovery on one of the project's tickets: split it into
    * the packages (as suggested or adjusted), or accept the risk and continue.
    * `taskTitle` is filled by the control plane when the action is proposed, so

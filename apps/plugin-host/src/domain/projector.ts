@@ -555,7 +555,7 @@ async function writeProjection(tx: Db, workstreamId: string): Promise<void> {
 
   await tx.rows(
     `update workstreams
-        set status = $2, stats = $3::jsonb, updated_at = now(),
+        set status = case when kind = 'investigation' and $2::text = 'ready_to_merge' then 'done' else $2::text end, stats = $3::jsonb, updated_at = now(),
             pr_url = coalesce($4, pr_url),
             pr_number = coalesce($5, pr_number),
             pr_provider = coalesce($6, pr_provider),

@@ -1189,6 +1189,7 @@ pub fn apply_label(action: &Value) -> &'static str {
     let input = &action["action"];
     match text_at(input, "kind").as_str() {
         "delegate" => "Approve worker start",
+        "start_investigation" => "Approve investigation",
         "archive_workstream" => "Archive workstream",
         "unarchive_workstream" => "Unarchive workstream",
         "stop_workstream" => "Stop run",
@@ -1213,6 +1214,7 @@ fn action_label(input: &Value, target: &str) -> String {
         "update_task" if text_at(input, "status") == "cancelled" => format!("Cancel task: {target}"),
         "update_task" => format!("Update task: {target}"),
         "delegate" => format!("Start worker for {target}"),
+        "start_investigation" => format!("Investigate (read-only, no PR): {target}"),
         "archive_workstream" => format!("Archive workstream: {target}"),
         "unarchive_workstream" => format!("Unarchive workstream: {target}"),
         "stop_workstream" => format!("Stop the run in workstream: {target}"),
@@ -1857,6 +1859,9 @@ mod tests {
         let delegate = json!({ "action": { "kind": "delegate", "taskId": "t1" } });
         assert_eq!(action_title(&delegate), "t1");
         assert_eq!(apply_label(&delegate), "Approve worker start");
+        let investigate = json!({ "action": { "kind": "start_investigation", "title": "Render errors" } });
+        assert_eq!(apply_label(&investigate), "Approve investigation");
+        assert_eq!(action_title(&investigate), "Render errors");
         let create = json!({ "action": { "kind": "create_task", "title": "Ship it" } });
         assert_eq!(action_title(&create), "Ship it");
         assert_eq!(action_kind(&create), "create task");

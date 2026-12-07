@@ -392,6 +392,8 @@ async fn start_now(reach: &Reach<'_>, task_id: &str, actor: &str, trigger: &str,
         requires_approval: Some(requires_approval),
         attachments: Vec::new(),
         project_task_id: Some(task_id.to_string()),
+        investigation: false,
+        runtime_id: None,
     };
     let created = match tasks::create_task(reach, &create, actor).await? {
         Ok(created) => created,

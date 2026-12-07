@@ -776,6 +776,78 @@
         "needsAction": false,
         "stopped": false
       }
+    },
+    {
+      "name": "a finished investigation reported its findings",
+      "input": {
+        "status": "done",
+        "archived": false,
+        "branch": "",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "completed",
+        "investigation": true
+      },
+      "expected": {
+        "state": "reported",
+        "label": "Findings reported",
+        "tone": "green",
+        "group": "recent",
+        "active": false,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a queued investigation has no branch to wait for",
+      "input": {
+        "status": "queued",
+        "archived": false,
+        "branch": "",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "queued",
+        "investigation": true
+      },
+      "expected": {
+        "state": "queued",
+        "label": "Queued",
+        "tone": "faint",
+        "group": "queued",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
+    },
+    {
+      "name": "a running investigation is working",
+      "input": {
+        "status": "running",
+        "archived": false,
+        "branch": "",
+        "prNumber": null,
+        "prUrl": null,
+        "changeRequest": null,
+        "ci": null,
+        "attentionCount": 0,
+        "latestRunStatus": "running",
+        "investigation": true
+      },
+      "expected": {
+        "state": "working",
+        "label": "Working",
+        "tone": "amber",
+        "group": "running",
+        "active": true,
+        "needsAction": false,
+        "stopped": false
+      }
     }
   ]
 }
