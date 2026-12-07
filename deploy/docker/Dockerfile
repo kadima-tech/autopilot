@@ -65,6 +65,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY apps/worker apps/worker
 COPY apps/server apps/server
+COPY apps/plugin-runner apps/plugin-runner
 COPY plugins plugins
 COPY packages/contracts/src packages/contracts/src
 RUN sed -i -e '/"apps\/native\//d' Cargo.toml
@@ -83,8 +84,8 @@ RUN --mount=type=cache,id=autopilot-cargo-registry-${TARGETARCH},target=/usr/loc
       env=$(echo "$triple" | tr 'a-z-' 'A-Z_') \
    && export "CARGO_TARGET_${env}_LINKER=$gcc-gcc" "CC_$(echo "$triple" | tr - _)=$gcc-gcc"; \
     fi \
- && cargo build --release -p autopilot-worker -p autopilot-server --target "$triple" \
- && cp "target/$triple/release/autopilot-worker" "target/$triple/release/autopilot-server" /usr/local/bin/
+ && cargo build --release -p autopilot-worker -p autopilot-server -p autopilot-plugin-runner --target "$triple" \
+ && cp "target/$triple/release/autopilot-worker" "target/$triple/release/autopilot-server" "target/$triple/release/autopilot-plugin-runner" /usr/local/bin/
 
 # OS packages and the entrypoint: independent of the source, so a code change
 # never rebuilds them.
@@ -131,6 +132,8 @@ RUN mkdir -p /home/node/.claude /home/node/.codex /home/node/.config/opencode /h
 FROM os AS api
 COPY --from=deps --chown=root:root /app /app
 COPY --from=rust-build /usr/local/bin/autopilot-server /usr/local/bin/autopilot-server
+# Installed WebAssembly plugins run in it; the server finds it beside itself.
+COPY --from=rust-build /usr/local/bin/autopilot-plugin-runner /usr/local/bin/autopilot-plugin-runner
 ARG AUTOPILOT_COMMIT=unknown
 ENV AUTOPILOT_COMMIT=${AUTOPILOT_COMMIT} \
     AUTOPILOT_HOST=0.0.0.0 \

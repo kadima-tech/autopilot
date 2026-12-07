@@ -10,9 +10,9 @@ Rust (`apps/worker`, the `autopilot-worker` binary). The control plane is
 `apps/server` (`autopilot-server`): every route, the database, the workers'
 sockets, the stream and the plugin host (`docs/server.md`). The TypeScript
 API it replaced is gone. `apps/plugin-host` is the Node side of the plugin
-host: the built-in plugins' process (`src/plugins/host-process.ts`), each
-installed plugin's process (`src/plugins/plugin-process.mjs`) and the
-TypeScript modules the plugins import. New
+host: the built-in plugins' process (`src/plugins/host-process.ts`) and the
+TypeScript modules the plugins import. Installed plugins are WebAssembly
+components (Rust SDK in `crates/plugin-sdk`) run by `apps/plugin-runner`. New
 routes go in `apps/server`.
 
 ## Code structure: one implementation, reused

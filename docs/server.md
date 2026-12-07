@@ -805,8 +805,8 @@ The GitHub, GitLab and Linear integrations, the canvas, review, discovery,
 tech debt and CI nodes are plugins. A built-in plugin's server half is either
 TypeScript the built-in Node host runs or native Rust compiled into this
 server (`"runtime": "native"`: the harness plugins, the CI responder, discovery,
-technical debt, review, the canvas, the GitLab forge and Linear so far, in `src/plugins`); an installed plugin's is JavaScript in
-its own process. The host is this server (`src/plugin_host`): it starts the plugin
+technical debt, review, the canvas, the GitLab forge and Linear so far, in `src/plugins`); an installed plugin's is a
+WebAssembly component (`"runtime": "wasm"`) in a runner process of its own. The host is this server (`src/plugin_host`): it starts the plugin
 processes, decides which plugins are in effect, calls them and publishes
 what they provide.
 
@@ -815,8 +815,8 @@ autopilot-server (Rust) ── plugin_host ──┬─► built-in host (one No
   decides what is in effect,             │     every built-in plugin's setup and
   publishes plugin_runtime,              │     handlers, with the trusted host
   runs plugin.* commands,                │
-  calls forges, trackers, tools,         └─► one Node process per installed plugin
-  workflow and turn handlers, routes          plugin-process.mjs, permission model,
+  calls forges, trackers, tools,         └─► one autopilot-plugin-runner per installed plugin
+  workflow and turn handlers, routes          a WebAssembly component, fresh per call,
                                               empty environment, its own storage
 ```
 
@@ -830,15 +830,19 @@ The built-in host adds `{ kind: "ready" }` once its modules have loaded, and
 keeps its state (`no_connection`, …) across the boundary. The Rust side is
 `plugin_host::process::PluginProcess`.
 
-**Installed plugins** run as `node --permission
---allow-fs-read=<plugin-process.mjs> --allow-fs-read=<folder>/*
-plugin-process.mjs` (`--experimental-permission` on an older Node, refused
-on one with neither), cwd the plugin's folder, an environment holding only
-the channel's two variables, stdout dropped and stderr logged. What it asks
-of the control plane (`storage.get/put/delete/list`, `turns.enqueue`) is
-answered by this server (`plugin_host::storage`, `domain::node_turns`),
-bound to the plugin's id; anything else is refused. Network access is
-unrestricted. Fetching a source (`git` without our environment, or a
+**Installed plugins** run as `autopilot-plugin-runner <folder>`
+(`apps/plugin-runner`, found beside this server or at
+`AUTOPILOT_PLUGIN_RUNNER`), cwd the plugin's folder, an environment holding
+only the channel's two variables, stdout dropped and stderr logged. It speaks
+the same protocol: `setup` (with the plugin, its entry and its
+`server.network` hosts) loads the component, and each later request runs in
+a fresh instance under wasmtime with an epoch deadline and a memory limit.
+The component's imports (`autopilot:plugin/host` in
+`crates/plugin-sdk/wit/plugin.wit`) become the runner's requests to the
+control plane (`storage.get/put/delete/list`, `turns.enqueue`), answered by
+this server (`plugin_host::storage`, `domain::node_turns`), bound to the
+plugin's id; anything else is refused. WASI gives it no files, environment or
+arguments; outgoing HTTP reaches only the listed hosts. Fetching a source (`git` without our environment, or a
 `path`) is `plugin_host::source`.
 
 **Built-in plugins** are trusted: they import `apps/plugin-host` modules (the

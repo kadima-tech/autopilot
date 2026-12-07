@@ -89,6 +89,8 @@ impl Parameter {
 }
 
 type ToolHandler = Box<dyn Fn(Value, &ToolContext) -> Result<Value>>;
+type TrackerList = Box<dyn Fn(&TrackerContext) -> Result<Vec<Ticket>>>;
+type WorkflowHandle = Box<dyn Fn(&WorkflowEvent) -> Result<Value>>;
 
 /// A tool an agent can call with `autopilot tool <plugin>.<id> '<json>'`.
 pub struct Tool {
@@ -169,14 +171,14 @@ impl Tool {
 struct Tracker {
     id: String,
     label: String,
-    list: Box<dyn Fn(&TrackerContext) -> Result<Vec<Ticket>>>,
+    list: TrackerList,
 }
 
 struct WorkflowHandler {
     agent: String,
     capability: String,
     event: String,
-    handle: Box<dyn Fn(&WorkflowEvent) -> Result<Value>>,
+    handle: WorkflowHandle,
 }
 
 struct TurnHandler {

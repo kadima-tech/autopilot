@@ -133,6 +133,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          # Installed plugins are WebAssembly components (crates/plugin-sdk).
+          targets: wasm32-wasip2
       # pglite-rs-sys downloads the PGlite engine into ~/.cache/pglite-rs from
       # its build script, and cargo does not rerun that script once target/ is
       # restored. Keep the engine in the same cache entry, so a runner gets
@@ -142,8 +144,15 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: pglite-engine
           cache-directories: ~/.cache/pglite-rs
-      - run: cargo test -p autopilot-server
-      - run: cargo clippy -p autopilot-server --all-targets -- -D warnings
+      # The example plugins and the runner's probe, and the runner the server
+      # starts them in: the tests that install them need both, and fail
+      # rather than skip when either is missing.
+      - run: node scripts/wasm-plugins.mjs
+      - run: cargo build -p autopilot-plugin-runner
+      - run: cargo test -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk
+        env:
+          AUTOPILOT_REQUIRE_WASM_PLUGINS: "1"
+      - run: cargo clippy -p autopilot-server -p autopilot-plugin-runner -p autopilot-plugin-sdk --all-targets -- -D warnings
 
   # The API suite is most of the test time; Node's own sharding splits its
   # files across runners. Four shards: each runner's install is about 30 s, the

@@ -10175,6 +10175,13 @@
                     "type": "number",
                     "description": "The server plugin API version it was written against."
                   },
+                  "network": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The hosts a WebAssembly server half may send HTTP requests to; it reaches no other. Needs the `network:fetch` permission."
+                  },
                   "entry": {
                     "type": "string",
                     "description": "The module inside the source the plugin host loads; none for a native one, whose code is compiled into the server."
@@ -10183,13 +10190,15 @@
                     "type": "string",
                     "enum": [
                       "native",
-                      "node"
+                      "node",
+                      "wasm"
                     ],
                     "description": "Where it runs: `node` (the default), a module the plugin host loads; `native`, code compiled into the server, for a built-in plugin only."
                   }
                 },
                 "required": [
-                  "api"
+                  "api",
+                  "network"
                 ],
                 "additionalProperties": {},
                 "description": "The control-plane half: the module whose default export has `setup(host)`."
