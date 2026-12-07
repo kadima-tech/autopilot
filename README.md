@@ -16,8 +16,9 @@ state.
 Autopilot's goal is to be the one place that owns that work, whatever agent
 does the typing:
 
-- **The platform owns git.** Every workstream gets its own worktree and branch.
-  Agents change files; the platform commits, pushes and opens the pull request.
+- **The platform owns the hand-off, not the agent's git.** Every workstream
+  gets its own worktree and branch, where agents use git freely; the platform
+  pushes the branch, opens the pull request and keeps main behind review.
 - **Agents are plugins.** A harness (Claude Code, Codex, OpenCode, Grok, …)
   plugs in behind one adapter interface. Switching agents does not change how
   work is planned, run or reviewed.

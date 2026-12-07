@@ -658,10 +658,10 @@ pub async fn fix_conflicts(reach: &Reach<'_>, workstream_id: &str, actor_id: &st
         prompt.push(format!("   If the forge refuses that fetch, carry on: `origin/{base}` was fetched when this run started."));
     }
     prompt.extend([
-        format!("2. Start the merge without committing it: `git merge --no-ff --no-commit origin/{base}`."),
-        "3. Resolve every conflicted file, then stage the resolved files with `git add`. Do not leave conflict markers.".to_string(),
+        format!("2. Merge it into this branch: `git merge --no-ff origin/{base}`."),
+        "3. Resolve every conflicted file, stage it with `git add` and commit the merge (`git commit --no-edit`). Do not leave conflict markers; a merge left staged but uncommitted is committed by the platform with both parents.".to_string(),
         "4. Run the checks that cover the resolved files.".to_string(),
-        format!("Do not commit, push, rebase or reset, and do not merge the {noun}. The platform creates the merge commit (so it has both parents) and pushes the branch when this run finishes."),
+        format!("Do not push and do not merge the {noun}; the platform pushes this branch when this run finishes."),
         "If a conflict cannot be resolved, run `git merge --abort`, leave the tree clean, and report the conflicting paths and both sides of each conflict.".to_string(),
     ]);
     let prompt = prompt.join("\n");
