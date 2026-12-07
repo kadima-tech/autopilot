@@ -781,6 +781,8 @@
       "project.import": "projects"
     }
   },
+  "DEFAULT_PROFILE_ID": "profile_default",
+  "DEFAULT_PROFILE_NAME": "Default",
   "DEFAULT_PROJECT_WORKFLOW": {
     "version": 1,
     "name": "Default",

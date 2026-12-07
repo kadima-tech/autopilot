@@ -1,3 +1,12 @@
+-- Stable user identity, separate from harness account profiles.
+create table if not exists profiles (
+  id text primary key,
+  name text not null,
+  status text not null default 'active' check (status in ('active', 'disabled')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- The database both processes share, applied at every boot before anything
 -- reads it (`autopilot_contracts::database`, `@autopilot/contracts/database`).
 --
