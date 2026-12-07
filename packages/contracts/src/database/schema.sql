@@ -686,8 +686,9 @@ create table if not exists runs (
   workstream_id  text not null references workstreams(id) on delete cascade,
   attempt        integer not null default 1,
   status         text not null default 'queued',
-  -- 'work' for normal turns and 'conflict_fix' for a run asked to merge the
-  -- latest base. The worker uses it to grant the narrow git exception.
+  -- 'work' for normal turns, 'conflict_fix' for a run asked to merge the
+  -- latest base (the worker uses it to grant the narrow git exception), and
+  -- 'question' for a question answered from the conversation with no checkout.
   mode           text not null default 'work',
   adapter        text not null,
   model          text,
