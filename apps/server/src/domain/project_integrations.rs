@@ -4,7 +4,8 @@
 //! What a connection's tracker computes from its config and credentials (the
 //! public config, `configured`, the auth state) is plugin code. The plugin
 //! host stores the result on the row (`published`) after every write and
-//! plugin reload, and this reads it. A row never published reads as the
+//! plugin reload, and this reads it; a native tracker's connections are
+//! published here (`publish_native_views`). A row never published reads as the
 //! TypeScript view reads a connection whose tracker is not in effect.
 //!
 //! Connections are saved and deleted here (`save`, `delete`; the commands are
@@ -81,15 +82,59 @@ fn published(row: &PgRow) -> sqlx::Result<Option<PublishedIntegration>> {
     Ok(Some(published))
 }
 
+/// What a connection with no tracker to read it publishes: its config
+/// redacted, configured when it has an API key.
+fn unread(raw: &Map<String, Value>) -> (Map<String, Value>, bool) {
+    (redact_config(raw), js::truthy(raw.get("apiKey")))
+}
+
+fn default_auth(configured: bool) -> ProjectIntegrationAuth {
+    let state = if configured { ProjectIntegrationAuthState::Connected } else { ProjectIntegrationAuthState::Disconnected };
+    ProjectIntegrationAuth { state, message: None, reconnectable: false }
+}
+
+/// `publishIntegrationViews` for the native trackers' connections that
+/// `only` names (`{ id }`, `{ provider }`, or `{}` for all): each tracker in
+/// effect (`in_effect`, by provider) reads its own; a connection whose tracker
+/// is off, or whose config does not parse, is published unread.
+pub async fn publish_native_views(db: &PgPool, only: &Value, in_effect: &[String]) -> anyhow::Result<()> {
+    let providers: Vec<String> = crate::plugins::native::native_tracker_providers().into_iter().map(str::to_string).collect();
+    let rows = sqlx::query(
+        "select id, provider, config from project_integrations
+          where provider = any($1) and ($2::text is null or id = $2) and ($3::text is null or provider = $3)
+          order by created_at asc",
+    )
+    .bind(&providers)
+    .bind(only.get("id").and_then(Value::as_str))
+    .bind(only.get("provider").and_then(Value::as_str))
+    .fetch_all(db)
+    .await?;
+    for row in rows {
+        let provider: String = row.try_get("provider")?;
+        let raw = stored_object(row.try_get("config")?);
+        let tracker = crate::plugins::native::native_tracker(&provider).filter(|_| in_effect.contains(&provider));
+        let read = tracker.and_then(|tracker| tracker.view(&Value::Object(raw.clone())).ok());
+        let (config, configured) = match read {
+            Some((Value::Object(config), configured)) => (config, configured),
+            _ => unread(&raw),
+        };
+        let published = PublishedIntegration { config, configured, auth: default_auth(configured), auth_from: None };
+        sqlx::query("update project_integrations set published = $2::jsonb where id = $1")
+            .bind(row.try_get::<String, _>("id")?)
+            .bind(serde_json::to_value(&published)?)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
 fn map_view(row: &PgRow, trackers: &[TrackerInEffect]) -> sqlx::Result<ProjectIntegrationView> {
     let provider: String = row.try_get("provider")?;
     let (config, configured, auth) = match published(row)? {
         Some(published) => (published.config, published.configured, published.auth),
         None => {
-            let raw = stored_object(row.try_get("config")?);
-            let configured = js::truthy(raw.get("apiKey"));
-            let state = if configured { ProjectIntegrationAuthState::Connected } else { ProjectIntegrationAuthState::Disconnected };
-            (redact_config(&raw), configured, ProjectIntegrationAuth { state, message: None, reconnectable: false })
+            let (config, configured) = unread(&stored_object(row.try_get("config")?));
+            (config, configured, default_auth(configured))
         }
     };
     let stored = stored_object(row.try_get("status")?);

@@ -20,7 +20,7 @@ import {
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { connectPg } from "../db";
 import { setNodeTurnHandlers } from "../domain/chat/node-turns";
-import { publishIntegrationViews } from "../domain/project-integrations";
+import { publishIntegrationViews, setNativeTrackers } from "../domain/project-integrations";
 import { setForges, type RepoProvider } from "../domain/providers";
 import { EventStore } from "../domain/store";
 import { forwardToStream } from "../domain/stream-bridge";
@@ -124,7 +124,12 @@ async function setup(pluginId: string) {
  * plus a proxy for each installed plugin's tracker (its process is the
  * server's), so code here that reads the registries sees every tracker.
  */
-function activate(params: { plugins?: string[]; isolatedTrackers?: Array<{ key: string; label: string }>; harnesses?: HarnessDefinition[] }) {
+function activate(params: {
+  plugins?: string[];
+  isolatedTrackers?: Array<{ key: string; label: string }>;
+  harnesses?: HarnessDefinition[];
+  nativeTrackers?: string[];
+}) {
   const next = new Map<string, Provided>();
   for (const id of params.plugins ?? []) {
     const provided = staged.get(id) ?? active.get(id);
@@ -143,6 +148,7 @@ function activate(params: { plugins?: string[]; isolatedTrackers?: Array<{ key: 
   ];
   setPluginTools([...tools.values()].map((tool) => tool.entry));
   setTrackers(trackers);
+  setNativeTrackers(params.nativeTrackers ?? []);
   setForges(forges);
   setHarnessDefinitions(params.harnesses ?? all.flatMap((provided) => provided.harnesses));
   setAgentExtensions(all.flatMap((provided) => provided.agents));

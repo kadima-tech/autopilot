@@ -239,8 +239,8 @@ test("the record names the trackers and forges in effect, and each connection's 
   await runtime.reload();
   const { provides } = (await db.one<{ provides: PluginsInEffect }>(`select provides from plugin_runtime where id = 'current'`))!;
   assert.deepEqual(
-    provides.trackers.find((tracker) => tracker.provider === "linear"),
-    { provider: "linear", label: "Linear" },
+    provides.trackers.find((tracker) => tracker.provider === "github"),
+    { provider: "github", label: "GitHub Issues" },
   );
   assert.deepEqual(
     provides.forges.find((forge) => forge.id === "github"),

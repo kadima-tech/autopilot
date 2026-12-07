@@ -28,6 +28,7 @@ pub mod discovery_assess;
 pub mod canvas;
 pub mod canvas_store;
 pub mod gitlab;
+pub mod linear;
 pub mod review;
 pub mod review_route;
 pub mod tech_debt;
