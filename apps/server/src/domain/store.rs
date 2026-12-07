@@ -83,6 +83,13 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
     Ok(seqs)
 }
 
+pub async fn revise_workstream_event(tx: &mut PgConnection, seq: i64, kind: &str, payload: &Value) -> Result<()> {
+    let payload = bounded_payload(kind, payload)?;
+    sqlx::query("update events set payload = $2::jsonb where seq = $1").bind(seq).bind(Value::Object(payload)).execute(&mut *tx).await?;
+    publish(tx, &event_pointer(seq)).await?;
+    Ok(())
+}
+
 fn stored_event(row: &PgRow) -> sqlx::Result<StoredEvent> {
     let payload: Value = row.try_get("payload")?;
     Ok(cap_stored_event(&StoredEvent {
