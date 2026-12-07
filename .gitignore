@@ -26,6 +26,4 @@ tools/codebase-graphs/snapshot/
 /.toolchains/
 # Built by scripts/wasm-plugins.mjs
 examples/plugins/*/server.wasm
-examples/plugins/*/server/Cargo.lock
 apps/plugin-runner/tests/probe/probe.wasm
-apps/plugin-runner/tests/probe/Cargo.lock

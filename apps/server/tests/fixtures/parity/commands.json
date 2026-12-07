@@ -1661,6 +1661,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1713,6 +1714,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1762,6 +1764,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1791,7 +1794,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts"
+                  "entry": "server.ts",
+                  "network": []
                 },
                 "source": {
                   "kind": "builtin"
@@ -1812,6 +1816,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1835,6 +1840,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1858,6 +1864,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1881,6 +1888,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1902,6 +1910,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1925,6 +1934,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1948,6 +1958,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1971,6 +1982,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -2000,6 +2012,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -2049,6 +2062,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -2111,6 +2125,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3205,6 +3220,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3257,6 +3273,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3306,6 +3323,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3335,7 +3353,8 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
-                  "entry": "server.ts"
+                  "entry": "server.ts",
+                  "network": []
                 },
                 "source": {
                   "kind": "builtin"
@@ -3356,6 +3375,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3379,6 +3399,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3402,6 +3423,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3425,6 +3447,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3446,6 +3469,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3469,6 +3493,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3492,6 +3517,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3515,6 +3541,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3544,6 +3571,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3593,6 +3621,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -3655,6 +3684,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {

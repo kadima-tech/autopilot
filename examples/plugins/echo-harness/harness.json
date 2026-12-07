@@ -1,0 +1,8 @@
+{
+  "id": "echo",
+  "name": "Echo",
+  "binaries": ["node"],
+  "versionArgs": ["--version"],
+  "homepage": "https://example.com/echo-harness",
+  "catalogOrder": 900
+}
