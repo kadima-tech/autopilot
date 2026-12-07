@@ -20992,6 +20992,10 @@
               "null"
             ]
           },
+          "owner_profile_id": {
+            "type": "string",
+            "description": "The profile the run belongs to (`profile_default` for the single-user setup); not `profile_id`, which is the harness account it ran with."
+          },
           "started_at": {
             "type": [
               "string",
@@ -29045,7 +29049,7 @@
     "/api/auth/session": {
       "get": {
         "summary": "Read the session state",
-        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`). It needs no credential, so a client calls it\nfirst to decide whether to ask for the token. With no operator token\nconfigured, every request is authenticated.\n",
+        "description": "Whether the control plane requires the operator token (`required`) and\nwhether this request's bearer token or session cookie would be\naccepted (`authenticated`), and the profile those credentials act as\n(`profileId`). It needs no credential, so a client calls it first to\ndecide whether to ask for the token. With no operator token configured,\nevery request is authenticated. The operator token and its session act\nas the default profile, `profile_default`.\n",
         "security": [],
         "responses": {
           "200": {
@@ -29062,16 +29066,25 @@
                     "authenticated": {
                       "type": "boolean",
                       "description": "Whether this request's credentials are accepted."
+                    },
+                    "profileId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The profile this request's credentials act as; null when they are not accepted."
                     }
                   },
                   "required": [
                     "required",
-                    "authenticated"
+                    "authenticated",
+                    "profileId"
                   ]
                 },
                 "example": {
                   "required": true,
-                  "authenticated": false
+                  "authenticated": false,
+                  "profileId": null
                 }
               }
             }
