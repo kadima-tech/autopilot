@@ -315,10 +315,52 @@ async fn fail_claim(db: &PgPool, host: &PluginHost, turn: &serde_json::Map<Strin
     finish(db, host, &turn, "failed", Some(error), None, &Value::Null).await.map(drop)
 }
 
+/// How a runtime reaches a workspace, as its connection advertised it.
+#[derive(Clone, Copy)]
+pub struct Reaches {
+    pub git: bool,
+    pub forge_workspace: bool,
+}
+
+/// A node turn's checkout of its workstream's branch, read-only: the `git`
+/// block, the branch, its base and what the agent is told about it. `None`
+/// when the runtime cannot fetch from the forge, the branch does not live on
+/// one, or no credential can be sealed to the runtime.
+async fn workstream_checkout(db: &PgPool, host: &PluginHost, runtime_id: &str, reaches: Reaches, workstream_id: &str) -> anyhow::Result<Option<(Value, String, String, String)>> {
+    use crate::domain::forge_workspace::{fixed_workspace_mode, FORGE_ACCESS_PATH};
+    if !reaches.git || !reaches.forge_workspace {
+        return Ok(None);
+    }
+    let row: Option<(String, String, Option<String>, Option<String>, Option<bool>, Option<String>, Option<String>)> = sqlx::query_as(
+        "select w.branch, w.base_branch, w.head_sha, w.workspace_mode, w.repo_ready, w.repo_id, r.remote_url
+           from workstreams w join repos r on r.id = w.repo_id where w.id = $1",
+    )
+    .bind(workstream_id)
+    .fetch_optional(db)
+    .await?;
+    let Some((branch, base, head, mode, ready, Some(repo_id), Some(url))) = row else { return Ok(None) };
+    if fixed_workspace_mode(mode.as_deref(), ready) != Some("forge") || url.trim().is_empty() {
+        return Ok(None);
+    }
+    let key: Option<Option<String>> = sqlx::query_scalar("select public_key from runtimes where id = $1").bind(runtime_id).fetch_optional(db).await?;
+    let access = host.sealed_forge_access(&url, key.flatten().as_deref().filter(|key| !key.is_empty())).await;
+    if access.is_null() {
+        return Ok(None);
+    }
+    let note = format!(
+        "Working directory: a checkout of {url} on the branch {branch} under review (base {base}), the same checkout the engineer worked in. You have read access only: read and run what you need to check the change, such as the code, the tests and the CI results through the forge's command line when it is installed, but never edit, commit, push or merge. The platform posts your comments and merges."
+    );
+    let git = json!({
+        "mode": "forge", "repoId": repo_id, "branch": branch, "baseBranch": base, "expectedHead": head.filter(|head| !head.is_empty()),
+        "forge": { "url": url, "access": access, "refreshUrl": FORGE_ACCESS_PATH },
+    });
+    Ok(Some((git, branch, base, note)))
+}
+
 /// `NodeTurnSource.claimTurn`: lease the queued turn dispatch chose for this
 /// runtime (its account, credential, billing and frame), or `None` when it
 /// waits or failed.
-pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Path, runtime_id: &str, turn_id: &str) -> anyhow::Result<Option<Value>> {
+pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Path, runtime_id: &str, reaches: Reaches, turn_id: &str) -> anyhow::Result<Option<Value>> {
     use crate::domain::harness_resolver::check_harness_access;
     use autopilot_contracts::views::{project_harness_account, project_harness_policy};
 
@@ -386,6 +428,11 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Pa
             Some(workstream_id) => crate::domain::harness_session::resume_session_id(db, workstream_id, &adapter, runtime_id).await?,
             None => None,
         };
+        let wants_checkout = chat.as_ref().is_some_and(|chat| chat.workspace == autopilot_contracts::chat::ChatWorkspace::GitWorktree);
+        let checkout = match (&workstream_id, wants_checkout) {
+            (Some(workstream_id), true) => workstream_checkout(db, host, runtime_id, reaches, workstream_id).await?,
+            _ => None,
+        };
         let workspace = match (&workstream_id, harness_resume) {
             (Some(workstream_id), true) => data_dir.join("node-turns").join(workstream_id).join("session"),
             _ => data_dir.join("node-turns").join(turn_id),
@@ -398,7 +445,12 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Pa
         if let Some(mcp) = mcp {
             lease.insert("mcp".into(), mcp);
         }
-        lease.insert("chat".into(), serde_json::to_value(&chat)?);
+        let mut chat_block = serde_json::to_value(&chat)?;
+        if wants_checkout && checkout.is_none() {
+            // No checkout could be prepared on this computer: the turn works from what its objective carries.
+            chat_block["workspace"] = json!("scratch");
+        }
+        lease.insert("chat".into(), chat_block);
         lease.insert("leaseId".into(), json!(lease_id));
         lease.insert("epoch".into(), json!(epoch));
         lease.insert("runId".into(), json!(turn_id));
@@ -412,8 +464,21 @@ pub async fn claim_turn(db: &PgPool, host: &PluginHost, data_dir: &std::path::Pa
             lease.insert("broker".into(), broker);
         }
         lease.insert("resumeSessionId".into(), json!(resume));
-        lease.insert("task".into(), json!({ "title": field("title"), "objective": field("objective"), "risk": "low" }));
-        lease.insert("workspace".into(), json!({ "path": workspace.to_string_lossy(), "branch": "", "baseBranch": "", "baseRef": "", "repoPath": "" }));
+        let objective = match &checkout {
+            Some((.., note)) => format!("{note}\n\n{}", field("objective")),
+            None => field("objective"),
+        };
+        lease.insert("task".into(), json!({ "title": field("title"), "objective": objective, "risk": "low" }));
+        match checkout {
+            Some((git, branch, base, _)) => {
+                lease.insert("git".into(), git);
+                lease.insert("readOnly".into(), json!(true));
+                lease.insert("workspace".into(), json!({ "path": "", "branch": branch, "baseBranch": base, "baseRef": "", "repoPath": "" }));
+            }
+            None => {
+                lease.insert("workspace".into(), json!({ "path": workspace.to_string_lossy(), "branch": "", "baseBranch": "", "baseRef": "", "repoPath": "" }));
+            }
+        }
         anyhow::Ok(Ok(Value::Object(lease)))
     }
     .await;

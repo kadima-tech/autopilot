@@ -17,7 +17,7 @@
       "emits": ["work.state_changed", "ticket.ready"],
       "harnessChoice": true,
       "prompt": ["role.review"],
-      "workspace": "scratch",
+      "workspace": "git-worktree",
       "leaseSession": true,
       "output": { "kind": "json-file", "file": "verdict.json", "maxBytes": 65536 }
     }

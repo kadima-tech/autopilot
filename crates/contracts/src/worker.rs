@@ -473,6 +473,9 @@ pub struct Lease {
     pub mcp: Option<crate::project_mcps::LeaseMcp>,
     #[contract(optional)]
     pub git: Option<LeaseGit>,
+    /// The checkout is for reading only: the worker never commits or pushes it.
+    #[contract(optional)]
+    pub read_only: Option<bool>,
     /// The playbook's command that installs dependencies in a fresh checkout;
     /// without it the worker works one out from the lockfile.
     #[contract(optional)]
