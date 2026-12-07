@@ -654,6 +654,13 @@ export const EventPayloads = {
     decision: z.enum(["split", "accept_risk"]),
     message: z.string().default(""),
   }),
+  /** The workflow acted on a review's result by itself; the message says why. */
+  "review.automated": z.object({
+    action: z.enum(["retrigger", "round_limit", "merge", "merge_blocked"]),
+    message: z.string().default(""),
+    round: z.number().int().min(0).optional(),
+    maxRounds: z.number().int().min(0).optional(),
+  }),
   "routing.decided": z.object({
     taskId: Id,
     /**
@@ -1057,6 +1064,7 @@ export const EVENT_TEXT_LIMITS: Record<string, Record<string, number>> = {
   "project_task.started": { message: 2_000 },
   "discovery.recorded": { message: 16_000 },
   "discovery.decided": { message: 8_000 },
+  "review.automated": { message: 8_000 },
   "workstream.created": { goal: 1_000_000 },
   "user.message": { text: 1_000_000 },
   "agent.message": { text: 256_000 },

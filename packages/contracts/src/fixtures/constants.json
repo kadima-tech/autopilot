@@ -1208,6 +1208,9 @@
     "discovery.decided": {
       "message": 8000
     },
+    "review.automated": {
+      "message": 8000
+    },
     "workstream.created": {
       "goal": 1000000
     },

@@ -755,6 +755,7 @@ function workstreamLine(row: ChatEventRow): string {
     // Discovery's own account of itself: one text, shared with the ticket.
     case "discovery.recorded":
     case "discovery.decided":
+    case "review.automated":
       return str(p.message) || row.type;
     case "workstream.integrated":
       return `Merged into ${str(p.branch)}`;

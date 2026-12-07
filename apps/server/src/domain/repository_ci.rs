@@ -138,6 +138,14 @@ fn workstream_commits(ws: &Map<String, Value>, change_head: &str) -> Vec<String>
     commits
 }
 
+/// The runs of the newest commit in `runs` (newest first); none when there are none.
+fn latest_commit_runs(runs: &[Value]) -> Vec<Value> {
+    match runs.first().and_then(|run| run.get("sha")).filter(|sha| js::truthy(Some(sha))) {
+        Some(sha) => runs.iter().filter(|run| run.get("sha") == Some(sha)).cloned().collect(),
+        None => Vec::new(),
+    }
+}
+
 fn text<'a>(row: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str)
 }
@@ -281,6 +289,15 @@ impl<'a> RepositoryCi<'a> {
         }
     }
 
+    /// The rolled-up status (`passed`, `failed`, `running`, …) of the workstream's newest commit, or
+    /// `None` when no run is known for it or CI cannot be read.
+    pub async fn latest_status(&self, workstream_id: &str) -> Result<Option<&'static str>> {
+        let Ok(view) = self.view(workstream_id).await? else { return Ok(None) };
+        let runs = view.get("runs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let latest = latest_commit_runs(runs);
+        Ok((!latest.is_empty()).then(|| rollup_status(&latest)))
+    }
+
     /// `view`: the runs of the workstream's branch and its change request, newest first.
     pub async fn view(&self, workstream_id: &str) -> Result<CiAnswer> {
         let (ws, repo) = match self.workstream(workstream_id).await? {
@@ -340,10 +357,7 @@ impl<'a> RepositoryCi<'a> {
     /// `remember` and `ciObserver`: record the reading, and a changed one as `ci.observed`.
     async fn observe(&self, workstream_id: &str, view: &Map<String, Value>) -> Result<()> {
         let runs = view.get("runs").and_then(Value::as_array).cloned().unwrap_or_default();
-        let latest: Vec<Value> = match runs.first().and_then(|run| run.get("sha")).filter(|sha| js::truthy(Some(sha))) {
-            Some(sha) => runs.iter().filter(|run| run.get("sha") == Some(sha)).cloned().collect(),
-            None => Vec::new(),
-        };
+        let latest = latest_commit_runs(&runs);
         let status = (!latest.is_empty()).then(|| rollup_status(&latest));
         let conclusion = status
             .and_then(|status| latest.iter().find(|run| status_of(run) == status && js::truthy(run.get("conclusion"))))
