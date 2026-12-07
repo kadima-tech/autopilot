@@ -857,6 +857,21 @@ pub fn note_listing<'a>(
     }
 }
 
+pub fn notes_should_reload(
+    showing_notes: bool,
+    has_project: bool,
+    list_for_project: bool,
+    notes_hint: bool,
+) -> bool {
+    if !has_project {
+        return false;
+    }
+    if notes_hint {
+        return showing_notes || list_for_project;
+    }
+    showing_notes
+}
+
 /// `CHAT_SPECS.planning.composer`: Stop and a harness picker; a message sent
 /// while the PM works queues, and ⌘↵ steers the running turn.
 pub fn planning_composer() -> ComposerSpec {
@@ -2176,6 +2191,23 @@ mod tests {
         for filter in NoteFilter::ALL {
             assert_eq!(NoteFilter::from_index(filter.index()), filter);
         }
+    }
+
+    #[test]
+    fn a_held_notes_list_is_reread_after_promotion_or_refinement() {
+        assert!(
+            notes_should_reload(true, true, true, false),
+            "reopening Notes must read again; a held list still shows archived notes as open"
+        );
+        assert!(
+            notes_should_reload(false, true, true, true),
+            "a notes hint must refresh a held list even from another tab"
+        );
+        assert!(notes_should_reload(true, true, false, false));
+        assert!(notes_should_reload(true, true, false, true));
+        assert!(!notes_should_reload(false, true, false, true));
+        assert!(!notes_should_reload(true, false, false, false));
+        assert!(!notes_should_reload(false, false, true, true));
     }
 
     #[test]
