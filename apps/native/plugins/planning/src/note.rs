@@ -94,7 +94,6 @@ impl PlanningScreen {
 
     /// Read the list again now, even if a read is already counted as running.
     fn reload_notes(&mut self, cx: &mut Context<Self>) {
-        self.notes.loading = false;
         self.load_notes(cx);
     }
 
