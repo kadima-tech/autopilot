@@ -13243,6 +13243,14 @@
                   "title": {
                     "type": "string",
                     "description": "A short name for the workstream; derived from the question when omitted."
+                  },
+                  "computer": {
+                    "type": "string",
+                    "description": "The computer (name or id) to run on, when the evidence needs a tool or login only that computer has (a cloud CLI, say). Default: any computer."
+                  },
+                  "runtimeId": {
+                    "type": "string",
+                    "description": "Filled by the control plane from `computer`."
                   }
                 },
                 "required": [

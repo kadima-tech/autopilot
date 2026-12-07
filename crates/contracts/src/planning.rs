@@ -329,7 +329,7 @@ pub struct StartInvestigationAction {
     #[contract(trim, min = 1, max = 200)]
     pub computer: Option<String>,
     /// Filled by the control plane from `computer`.
-    #[contract(id)]
+    #[contract(min = 1, max = 120)]
     pub runtime_id: Option<String>,
 }
 
