@@ -485,7 +485,13 @@ async fn turn(
             let on_fallback = move |reason: &str| {
                 fallback_sink.log(&format!("could not fetch {forge_url} directly ({reason}); fetching the base from the control plane"))
             };
-            let prepared = prepare_git_worktree(config, &lease.workstream_id, git, &lease.workspace.base_branch, &git_state.credential, &on_fallback, &fetching).await?;
+            let prepared = prepare_git_worktree(
+                config,
+                &lease.workstream_id,
+                git,
+                &lease.workspace.base_branch,
+                lease.commit_limit_override.as_deref(),
+                &git_state.credential, &on_fallback, &fetching).await?;
             worktree = prepared.path.clone();
             unpushed = prepared.unpushed;
             git_env = prepared.git_env.clone();
@@ -632,6 +638,7 @@ async fn turn(
         branch: lease.workspace.branch.clone(),
         base_branch: Some(lease.workspace.base_branch.clone()),
         workstream_branch: Some(lease.workspace.base_ref.clone()),
+        commit_limit_override: lease.commit_limit_override.clone(),
         model: lease.model.clone(),
         task,
         sink: sink.clone(),

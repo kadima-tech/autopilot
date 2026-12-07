@@ -31,7 +31,7 @@ use crate::domain::hosted_commands::Reach;
 use crate::domain::lease_fence::Lease;
 use crate::domain::project_playbook::project_playbook;
 use crate::domain::repeat_report::investigation_hands_off;
-use crate::domain::repo_manager::{branch_diff_stat, check_merge, commit_all, diff_names, diff_stat, home_path, merge_fast_forward, mirror_path, DiffStat, Mirrors, GIT_NETWORK_TIMEOUT_MS};
+use crate::domain::repo_manager::{branch_diff_stat, check_merge, commit_all, diff_names, diff_stat, home_path, adopt_run_head, mirror_path, DiffStat, Mirrors, GIT_NETWORK_TIMEOUT_MS};
 use crate::domain::repo_switch::{repo_switch_message, repo_switch_objective, repo_switch_of, RepoSwitchRequest};
 use crate::domain::run_checkpoint::observe_checkpoint_event;
 use crate::domain::store::append_workstream;
@@ -216,7 +216,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         if js::truthy(ws.get("repo_id")) {
             let message = js::slice(&format!("Interrupted: {}", text(ws, "title")), 0, 120);
             if let Ok(Some(_)) = commit_all(Path::new(worktree), &message).await {
-                if merge_fast_forward(&home_path(reach.data_dir, &workstream_id), branch).await.is_ok() {
+                if adopt_run_head(&home_path(reach.data_dir, &workstream_id), branch).await.is_ok() {
                     preserved_partial = true;
                 }
             }
@@ -288,7 +288,7 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
                     branch_diffstat = branch_diff_stat(&mirror, &base_branch, branch).await.ok();
                 }
             }
-            match merge_fast_forward(&home_path(reach.data_dir, &workstream_id), branch).await {
+            match adopt_run_head(&home_path(reach.data_dir, &workstream_id), branch).await {
                 Ok(_) => integrated = true,
                 Err(err) => integration_error = Some(err),
             }
@@ -397,6 +397,10 @@ pub async fn complete_run(hub: &WorkerHub, reach: &Reach<'_>, lease: &Lease, fin
         ("run.cancelled", json!({ "runId": run_id, "reason": reason }))
     };
     append(db, &workstream_id, &[event], "worker").await?;
+    // A change refused for its size: the user may approve committing it anyway.
+    if let (true, Some(error), None) = (final_status == "failed", stored_error.as_deref(), pause.as_ref()) {
+        crate::domain::commit_limit::open_approval(db, &run, &workstream_id, error).await?;
+    }
 
     if let (Some(request), Some(ws)) = (repo_switch, &ws) {
         return apply_repo_switch(reach, &run, ws, &request).await;

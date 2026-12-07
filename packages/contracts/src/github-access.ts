@@ -32,8 +32,9 @@ export interface GithubIntercept {
   words: string[];
   /**
    * Arguments after `words`, any of which makes the entry match: `--flag`
-   * (also `--flag=value`), `-x` (also inside combined short flags) or a
-   * prefix ending in `*`. Empty: no argument is needed.
+   * (also `--flag=value`), `-x` (also inside combined short flags), a
+   * prefix ending in `*`, a suffix starting with `*` (`*:main`) or the exact
+   * word. Empty: no argument is needed.
    */
   args: string[];
   /** `gh api` only: the HTTP methods it covers (`MUTATION` is a GraphQL mutation). Empty: every method. */
@@ -61,6 +62,8 @@ function entry(fields: Partial<GithubIntercept> & Pick<GithubIntercept, "operati
   return { args: [], methods: [], path: null, instead: null, ...fields };
 }
 
+/** The names a push to the default branch takes; the table cannot know a project's own base branch. */
+const DEFAULT_BRANCH_PUSH_TARGETS = ["main", "master"].flatMap((name) => [name, `+${name}`, `refs/heads/${name}`, `*:${name}`, `*:refs/heads/${name}`]);
 const PUSHED_BY_PLATFORM =
   "The platform pushes this run's branch when the run ends and records what it pushed; a push from the run would bypass that record.";
 const PR_INSTEAD = "`autopilot pr open --title … --body …`; the platform opens the pull request when the run ends";
@@ -100,14 +103,32 @@ export const GITHUB_INTERCEPTS: readonly GithubIntercept[] = [
     why: "Closing a pull request changes the state the platform tracks for its workstream.",
     examples: ["gh pr close 12 --delete-branch"],
   }),
-  // Pushes: force and delete are destructive, any other push is the platform's.
+  // Pushes: main only changes through the pull request, force and delete are
+  // destructive, and any other push is the platform's.
+  entry({
+    operation: "git push to main",
+    words: ["git", "push"],
+    args: DEFAULT_BRANCH_PUSH_TARGETS,
+    handling: "platform",
+    why: "A workstream never changes main directly: main changes only through the workstream's pull request, which the user reviews and merges.",
+    instead: "commit on this run's own branch (merging main into it is fine); the platform pushes that branch and opens the pull request",
+    examples: [
+      "git push origin main",
+      "git push origin HEAD:main",
+      "git push origin HEAD:refs/heads/master",
+      "git push --force origin main",
+      "git push origin +main",
+      "git push origin --delete main",
+      "git push origin :main",
+    ],
+  }),
   entry({
     operation: "git push --force",
     words: ["git", "push"],
     args: ["-f", "--force", "--force-with-lease", "--force-if-includes", "+*", "--mirror"],
     handling: "approval",
     why: "A force push rewrites published history, which cannot be undone from the run.",
-    examples: ["git push --force origin main", "git push -f", "git push origin +main", "git push --force-with-lease=main origin main"],
+    examples: ["git push --force origin feature", "git push -f", "git push origin +feature", "git push --force-with-lease=feature origin feature"],
   }),
   entry({
     operation: "git push --delete",
@@ -355,6 +376,7 @@ function commandsOf(words: string[], depth: number): string[][] {
 
 function argumentMatches(pattern: string, word: string): boolean {
   if (pattern.endsWith("*")) return word.startsWith(pattern.slice(0, -1));
+  if (pattern.startsWith("*")) return word.endsWith(pattern.slice(1));
   if (pattern.startsWith("--")) return word === pattern || word.startsWith(`${pattern}=`);
   if (/^-[A-Za-z]$/.test(pattern)) return /^-[A-Za-z]+$/.test(word) && word.includes(pattern[1]!);
   return word === pattern;

@@ -93,7 +93,7 @@ pub async fn prepare(
     let branch = branch_of(&checkout.git).to_owned();
     on_progress(&format!("Preparing a checkout of {branch} from {}", source_of(&checkout.git)));
     let fallback = |reason: &str| on_progress(&format!("Could not reach the forge ({reason}); fetching from the control plane"));
-    let prepared = tokio::time::timeout(ttl, prepare_git_worktree(config, workstream_id, &checkout.git, &checkout.base_branch, &credential, &fallback, on_progress)).await;
+    let prepared = tokio::time::timeout(ttl, prepare_git_worktree(config, workstream_id, &checkout.git, &checkout.base_branch, None, &credential, &fallback, on_progress)).await;
     drop(credential);
     let prepared = match prepared {
         Err(_) => return Err(refuse(ExecCheckout::Error, "Preparing the checkout took longer than its lease allows.")),

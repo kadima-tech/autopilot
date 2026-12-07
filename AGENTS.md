@@ -112,8 +112,11 @@ the crate, never a copy of a contract type or rule.
 Follow [`skills/pull-request/SKILL.md`](skills/pull-request/SKILL.md). The short
 version:
 
-- The platform owns git: do not commit, push, rebase or open a pull request with
-  `gh`/`glab`. The platform commits the worktree and opens the PR.
+- Your workstream branch is yours: use standard git on it (commit, merge the
+  latest base in, rebase, reset, resolve conflicts). The platform keeps only
+  what must go through it: do not push, do not change main or other branches,
+  and do not open a pull request with `gh`/`glab`. The platform commits what
+  you leave, pushes the branch and opens the PR.
 - Start from the latest base. The platform creates each workstream from a fresh
   `origin/<base>` fetch; never start from a stale checkout or the primary
   repository.

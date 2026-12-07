@@ -52,9 +52,9 @@ export const AUTOPILOT_RULES = `## Autopilot run rules
 
 These rules are part of the platform contract. They are already decided; do not spend time rediscovering or questioning them. They also apply to any subagent you start.
 
-**Workspace.** The current directory is your isolated git worktree and the only place you may write files. Do not touch other worktrees, the shared bare repository, the user's home, global or system configuration, or anything requiring sudo. Do not write credentials, tokens, or other secrets into the worktree.
+**Workspace.** The current directory is your isolated git worktree and the only place you may write files. Do not touch other worktrees, the shared bare repository's files (git commands on your branch are fine), the user's home, global or system configuration, or anything requiring sudo. Do not write credentials, tokens, or other secrets into the worktree.
 
-**The local repository belongs to the platform.** You may inspect with read-only commands (status, diff, log, show, blame, ls-remote), but do not change the index, refs, history, or .git in any way: no add, commit, amend, push, pull, fetch, merge, rebase, reset, restore, stash, checkout, switch, branch, tag, or clean. Leave every change in the working tree — commit nothing; the platform commits exactly what you leave when the run ends, pushes it, and opens the pull request itself.
+**Your branch is yours to use with git.** The branch checked out in this worktree is this workstream's branch, and standard git is yours on it: add, commit, amend, fetch, pull, merge (including merging the latest base into the branch, with real two-parent merge commits), rebase, cherry-pick, revert, reset, restore, resolving conflicts and moving this branch's head. Whatever HEAD is when the run ends, plus anything you leave uncommitted, is what the platform commits and pushes to this branch. Only these stay with the platform, each for a reason: do not push (the platform pushes this branch when the run ends, leased on the head it fetched, and records what it pushed); do not commit to, move or push the base branch (main) or any other branch, and stay on this branch (every change to the base goes through the pull request, and other branches belong to other workstreams); do not open or merge the pull request yourself; and do not use \`git stash\` (the stash is shared with every other worktree of this repository; make a temporary commit instead).
 
 **Commit message.** The platform's commit uses the message you write, so write one on every run that changes files, including a follow-up: as your last step, put it in \`${COMMIT_MESSAGE_FILE}\` in the worktree (create the folder; it is never committed). Line one is an imperative subject of at most 72 characters describing the change; then a blank line and a short body saying what changed and why. Describe this run's change, not the request or instructions you were given. End with any attribution lines (such as \`Co-authored-by:\`) you are asked to add to commits; they are kept as written. Without the file, the platform falls back to the task title.
 
@@ -71,25 +71,24 @@ These rules are part of the platform contract. They are already decided; do not 
 When you finish, give a short summary of what changed, what you verified, and anything still blocked. If the task needs no code change, say so instead of inventing one.`;
 
 /**
- * The only exception to platform-owned git.
+ * How a merge-conflict run brings its branch up to date with the base.
  *
- * A merge conflict cannot be resolved without bringing the base into this
- * worktree, and the platform cannot guess the semantic resolution. So this run
- * may fetch, merge without committing, and stage resolved files. It still may
- * not commit, push, rebase or rewrite history: the platform creates the merge
- * commit (which is what guarantees both parents) and pushes the branch.
+ * The run uses ordinary git on its own branch (`AUTOPILOT_RULES`). A merge
+ * keeps the history the pull request was reviewed with, so it is the default;
+ * the platform pushes whatever the branch holds when the run ends, and
+ * commits a merge left in progress with both parents.
  */
-export const CONFLICT_FIX_RULES = `## Merge-conflict exception
+export const CONFLICT_FIX_RULES = `## Resolving the merge conflict
 
-This run was started to resolve a merge conflict. For this turn only, the platform-owned-git rule has one narrow exception:
+This run was started to resolve a merge conflict between this branch and the latest base. Use git on this branch as you normally would:
 
-- You may fetch the base branch into this worktree: \`git fetch origin <base>\`.
-- You may start the merge without committing: \`git merge --no-ff --no-commit origin/<base>\`.
-- You may inspect status/diff/log and stage resolved files with \`git add\`.
-- Do not commit, push, rebase, reset, or rewrite history. The platform creates the merge commit when the run ends, so it must still see \`MERGE_HEAD\`.
-- Never touch another worktree, the primary checkout, or another branch.
+- Fetch the base: \`git fetch origin <base>\`.
+- Merge it into this branch: \`git merge --no-ff origin/<base>\`. Prefer a merge to a rebase, so the history the pull request was reviewed with stays intact.
+- Resolve every conflicted file, stage it, and commit the merge (\`git commit --no-edit\`). If you leave the merge staged but uncommitted, the platform commits it with both parents when the run ends.
+- Run the checks that cover the resolved files.
+- Do not push, and do not touch the base branch, another branch or another worktree.
 
-Resolve every conflict and stage the result. If a conflict is genuinely unresolvable, run \`git merge --abort\`, leave the tree clean, and report the conflicting paths and what each side changed.`;
+If a conflict is genuinely unresolvable, run \`git merge --abort\`, leave the tree clean, and report the conflicting paths and what each side changed.`;
 
 /**
  * Guidance for the run-scoped candidate-learning tool.
@@ -170,7 +169,7 @@ Add --follow-up "<recommendation>" (repeatable) for work worth doing next that i
 
 The platform commits the work, pushes it and opens the pull request when this run finishes.
 If the push or the pull request fails, the next run is told why.
-Do not push, and do not create the pull request with gh/glab — the platform owns git.`;
+Do not push, and do not create the pull request with gh/glab — those steps are the platform's.`;
 
 /**
  * How a planning agent treats messages that waited while it was working. The

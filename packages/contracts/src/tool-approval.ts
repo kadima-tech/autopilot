@@ -60,6 +60,11 @@ export const DEFAULT_TOOL_APPROVAL_RULES: readonly string[] = [
   // No `rg` (`--pre` runs a program) and no `find` (`-exec`, `-delete`).
   ...["ls", "pwd", "cat", "head", "tail", "wc", "grep", "which", "echo", "true", "cd", "diff", "file", "stat"],
   ...["git status", "git diff", "git log", "git show", "git blame", "git rev-parse", "git ls-files", "git grep"],
+  ...["git rev-list", "git merge-base", "git merge-tree", "git cat-file", "git show-ref", "git describe", "git shortlog", "git range-diff"],
+  // Standard git on the run's own branch: these move only the checked-out
+  // branch and the worktree. Switching branches, branch/tag/ref edits, the
+  // shared stash and worktrees still ask; pushes are intercepted (`github-access.ts`).
+  ...["git add", "git rm", "git mv", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git revert", "git reset", "git restore"],
   ...["test", "typecheck", "lint", "build", "check"].flatMap((script) => [
     `pnpm ${script}`,
     `pnpm run ${script}`,
