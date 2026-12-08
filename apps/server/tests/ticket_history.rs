@@ -52,7 +52,14 @@ async fn a_cancelled_run_continued_on_another_harness_reads_as_finished() {
     let continuation = answer.pointer("/result/workstreamId").and_then(Value::as_str).unwrap_or_else(|| panic!("no workstream in {answer}")).to_string();
 
     let (from, archived): (Option<String>, bool) =
-        sqlx::query_as("select (select continued_from from workstreams where id = $1), (select archived from workstreams where id = 'ws_src')").bind(&continuation).fetch_one(&db).await.unwrap();
+        sqlx::query_as(
+            "select (select from_workstream_id from workstream_links where to_workstream_id = $1 and relation = 'continue'),
+                    (select archived from workstreams where id = 'ws_src')",
+        )
+        .bind(&continuation)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(from.as_deref(), Some("ws_src"), "the continuation is linked to its source");
     assert!(archived, "the source is archived");
 
@@ -118,8 +125,9 @@ async fn continuations_from_before_the_link_are_backfilled() {
     ])
     .await;
     autopilot_server::db::apply_schema(&db).await.unwrap();
-    let links: Vec<(String, Option<String>)> = sqlx::query_as("select id, continued_from from workstreams order by id").fetch_all(&db).await.unwrap();
-    assert_eq!(links, vec![("ws_gone".into(), None), ("ws_new".into(), Some("ws_old".into())), ("ws_old".into(), None)]);
+    let links: Vec<(String, String, String)> =
+        sqlx::query_as("select from_workstream_id, to_workstream_id, relation from workstream_links order by id").fetch_all(&db).await.unwrap();
+    assert_eq!(links, vec![("ws_old".into(), "ws_new".into(), "continue".into())]);
 
     drop(server);
     db.close().await;

@@ -4048,6 +4048,15 @@
           "workstream_id": "ws_close"
         },
         {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
+          "workstream_id": "ws_close"
+        },
+        {
           "actor_id": "local-user",
           "payload": {
             "reason": "archived by user"
@@ -4435,6 +4444,15 @@
           },
           "run_id": "run_close",
           "type": "run.cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
           "workstream_id": "ws_close"
         },
         {
@@ -4830,6 +4848,15 @@
           },
           "run_id": "run_close",
           "type": "run.cancelled",
+          "workstream_id": "ws_close"
+        },
+        {
+          "actor_id": "system",
+          "payload": {
+            "reason": "finished: cancelled"
+          },
+          "run_id": null,
+          "type": "workstream.archived",
           "workstream_id": "ws_close"
         },
         {

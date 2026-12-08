@@ -24,6 +24,15 @@ pub struct Config {
     pub repo_root: PathBuf,
     /// The Node binary that runs them (`AUTOPILOT_NODE`, default `node`).
     pub node: PathBuf,
+    /// The binary that runs an installed WebAssembly plugin
+    /// (`AUTOPILOT_PLUGIN_RUNNER`, default `autopilot-plugin-runner` beside this server).
+    pub plugin_runner: PathBuf,
+}
+
+/// `autopilot-plugin-runner` beside this server's binary, as a build or an image puts it.
+pub fn default_plugin_runner() -> PathBuf {
+    let name = format!("autopilot-plugin-runner{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(&name))).unwrap_or_else(|| PathBuf::from(name))
 }
 
 impl Config {
@@ -82,6 +91,7 @@ impl Config {
             public_url,
             repo_root,
             node: var("AUTOPILOT_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node")),
+            plugin_runner: var("AUTOPILOT_PLUGIN_RUNNER").map(PathBuf::from).unwrap_or_else(default_plugin_runner),
         })
     }
 }

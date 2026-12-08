@@ -6,6 +6,7 @@
 
 use crate::actions::{ActionKind, PrimaryAction};
 use crate::api::{ChangeRequest, Workstream};
+use autopilot_contracts::views::WorkstreamKind;
 use crate::present::{glyph, StateMark, Tone};
 use autopilot_contracts::change_request::ChangeRequestStatus;
 use autopilot_contracts::workstream_presentation::{workstream_presentation, PresentationInput, PresentationTone, WorkstreamPresentation};
@@ -15,6 +16,30 @@ pub use autopilot_contracts::workstream_presentation::WorkstreamState as BranchS
 
 /// What marks an investigation wherever a workstream is listed or shown: it reports findings to the PM and has no branch or change request.
 pub const INVESTIGATION_BADGE: &str = "Investigation · no PR";
+
+/// The mark that says which step of the workflow a workstream is, wherever it
+/// is listed or shown, or `None` for engineering, which looks as it always has.
+pub fn kind_badge(ws: &Workstream) -> Option<&'static str> {
+    match ws.kind() {
+        WorkstreamKind::Work => None,
+        WorkstreamKind::Investigation => Some(INVESTIGATION_BADGE),
+        kind => Some(kind.label()),
+    }
+}
+
+/// How the header names a hand-off, read from `ws`'s side: `incoming` for a
+/// workstream that handed control to it (`previous`), else one it handed
+/// control to (`next`).
+pub fn link_label(relation: &str, incoming: bool) -> &'static str {
+    match (relation, incoming) {
+        ("continue", true) => "Continues",
+        ("continue", false) => "Continued in",
+        ("return", true) => "Returned by",
+        ("return", false) => "Returned to",
+        (_, true) => "From",
+        (_, false) => "Then",
+    }
+}
 
 /// The glyph for merge conflicts: two lines that do not meet.
 pub const CONFLICT_GLYPH: &str = "≠";
@@ -33,7 +58,8 @@ pub fn presentation(ws: &Workstream) -> WorkstreamPresentation {
             ci: ws.ci.clone(),
             attention_count: ws.attentions.len() as i64,
             latest_run_status: ws.latest_run.as_ref().map(|run| run.status.clone()),
-            investigation: ws.is_investigation(),
+            // Every read-only step reports rather than merges, as the control plane decides it.
+            investigation: ws.kind().read_only(),
         })
     })
 }
@@ -153,6 +179,20 @@ mod tests {
         assert_eq!(branch_state(&investigation).label(), "Findings reported");
         let queued = Workstream { status: "queued".into(), ..investigation };
         assert_eq!(branch_state(&queued), BranchState::Queued, "an investigation has no branch to wait for");
+    }
+
+    #[test]
+    fn every_step_but_engineering_is_marked() {
+        let of = |kind: Option<&str>| kind_badge(&Workstream { kind: kind.map(str::to_owned), ..Default::default() });
+        assert_eq!(of(None), None, "engineering looks as it always has");
+        assert_eq!(of(Some("work")), None);
+        assert_eq!(of(Some("investigation")), Some(INVESTIGATION_BADGE));
+        assert_eq!(of(Some("discovery")), Some("Discovery"));
+        assert_eq!(of(Some("review")), Some("Review"));
+        assert_eq!(of(Some("debt")), Some("Tech debt"));
+        let review = Workstream { status: "done".into(), kind: Some("review".into()), ..Default::default() };
+        assert_eq!(branch_state(&review), BranchState::Reported, "a finished review reports, it has nothing to merge");
+        assert_eq!((link_label("next", true), link_label("return", false), link_label("continue", true)), ("From", "Returned to", "Continues"));
     }
 
     #[test]

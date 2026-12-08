@@ -166,7 +166,7 @@ test("fields and kinds this build does not know are kept, not rejected or stripp
   assert.equal(manifest.manifestVersion, 1, "absent means 1");
   assert.deepEqual(manifest.source, future.source);
   assert.deepEqual(manifest.client, future.client);
-  assert.deepEqual(manifest.server, future.server);
+  assert.deepEqual(manifest.server, { ...future.server, network: [] }, "a field this build adds gets its default");
   assert.deepEqual((manifest as Record<string, unknown>).marketplace, future.marketplace);
   assert.equal(manifest.contributes[1]!.kind, "dock.item");
   assert.equal((manifest.contributes[1] as Record<string, unknown>).position, "left");

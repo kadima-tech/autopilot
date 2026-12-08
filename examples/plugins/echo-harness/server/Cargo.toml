@@ -1,0 +1,20 @@
+[package]
+name = "autopilot-example-echo-harness-server"
+version = "0.1.0"
+description = "The Echo harness example plugin's server half: it describes the harness its worker half runs"
+edition = "2021"
+publish = false
+
+# Built on its own for wasm32-wasip2, not as part of the repository's workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+autopilot-plugin-sdk = { path = "../../../../crates/plugin-sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

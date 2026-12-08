@@ -4,8 +4,20 @@
   "name": "Echo harness",
   "version": "0.1.0",
   "description": "An example harness: it writes the task into a note and commits it, without calling a model.",
-  "source": { "kind": "path", "path": "." },
-  "permissions": ["worker:execute"],
-  "server": { "entry": "server.mjs", "api": 1 },
-  "worker": { "entry": "worker.mjs", "api": 1 }
+  "source": {
+    "kind": "path",
+    "path": "."
+  },
+  "permissions": [
+    "worker:execute"
+  ],
+  "server": {
+    "runtime": "wasm",
+    "entry": "server.wasm",
+    "api": 2
+  },
+  "worker": {
+    "entry": "worker.mjs",
+    "api": 1
+  }
 }

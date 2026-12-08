@@ -142,6 +142,16 @@ pub(crate) async fn event(db: &PgPool, surface: ChatSurface, conversation_id: &s
     Ok(())
 }
 
+/// A worker's `agent.message` as a chat stores it: its text, and whether it
+/// is still streaming (`partial`), so the chat grows one row while it does.
+pub(crate) fn streamed_text(text: &str, payload: &Value) -> Value {
+    let mut said = json!({ "text": js::truncate(text, 100000) });
+    if let Some(partial) = payload.get("partial").filter(|partial| partial.is_boolean()) {
+        said["partial"] = partial.clone();
+    }
+    said
+}
+
 /// `changed`: the project's planning view changed.
 pub(crate) async fn changed(db: &PgPool, project_id: &str, conversation_id: &str) -> Result<()> {
     publish_planning(&mut *db.acquire().await?, project_id, conversation_id).await?;
@@ -813,7 +823,7 @@ pub async fn handle(hub: &WorkerHub, runtime_id: &str, kind: &str, message: &Val
     }
     if event_kind == "agent.message" {
         if let Some(text) = payload.get("text").and_then(Value::as_str) {
-            event(db, surface, &conversation_id, Some(&turn_id), "agent.message", json!({ "text": js::truncate(text, 100000) })).await?;
+            event(db, surface, &conversation_id, Some(&turn_id), "agent.message", streamed_text(text, &payload)).await?;
         }
     }
     if let Some(session) = session {

@@ -13,11 +13,13 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use autopilot_contracts::js;
+use autopilot_contracts::views::WorkstreamLinkRelation;
 use serde_json::{json, Map, Value};
 use sqlx::{PgPool, Row};
 
 use crate::db::iso_opt;
 use crate::domain::views::parse_stored_change;
+use crate::domain::workstream_steps;
 
 /// Runs still under way (or waiting to start): the chain is still working.
 pub const IN_PROGRESS_RUN_STATUSES: [&str; 5] = ["queued", "leased", "running", "recovering", "pending_approval"];
@@ -236,13 +238,14 @@ pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<Str
         return Ok(HashMap::new());
     }
     let rows = sqlx::query(
-        "select id, project_task_id, title, status, archived, continued_from, created_at, pr_number, pr_url, pr_status
+        "select id, project_task_id, title, status, archived, created_at, pr_number, pr_url, pr_status
            from workstreams where project_task_id = any($1) order by created_at asc, id asc",
     )
     .bind(task_ids)
     .fetch_all(db)
     .await?;
     let ids: Vec<String> = rows.iter().map(|row| row.try_get("id")).collect::<sqlx::Result<_>>()?;
+    let mut links = links(db, &ids).await?;
     let mut runs: HashMap<String, Vec<ChainRun>> = HashMap::new();
     if !ids.is_empty() {
         let found = sqlx::query(
@@ -270,11 +273,11 @@ pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<Str
         let task: String = row.try_get("project_task_id")?;
         chains.entry(task).or_default().push(ChainWorkstream {
             runs: runs.remove(&id).unwrap_or_default(),
+            continued_from: links.remove(&id).and_then(|(from, _)| from),
             id,
             title: row.try_get("title")?,
             status: row.try_get("status")?,
             archived: row.try_get("archived")?,
-            continued_from: row.try_get("continued_from")?,
             created_at: iso_opt(row.try_get("created_at")?),
             pr_number: row.try_get::<Option<i32>, _>("pr_number")?.map(i64::from),
             pr_url: row.try_get("pr_url")?,
@@ -284,28 +287,22 @@ pub async fn load_chains(db: &PgPool, task_ids: &[String]) -> Result<HashMap<Str
     Ok(chains)
 }
 
-/// Each workstream's continuation links among `ids`: what it continues and
-/// what continues it.
+/// Each workstream's continuation links among `ids` (`continue` in
+/// `workstream_links`, see `workstream_steps`): what it continues and what
+/// continues it.
 pub async fn links(db: &PgPool, ids: &[String]) -> Result<HashMap<String, (Option<String>, Vec<String>)>> {
-    let mut out: HashMap<String, (Option<String>, Vec<String>)> = HashMap::new();
-    if ids.is_empty() {
-        return Ok(out);
-    }
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "select id, continued_from from workstreams where continued_from is not null and (id = any($1) or continued_from = any($1)) order by created_at asc, id asc",
-    )
-    .bind(ids)
-    .fetch_all(db)
-    .await?;
-    for (id, from) in rows {
-        if ids.contains(&id) {
-            out.entry(id.clone()).or_default().0 = Some(from.clone());
-        }
-        if ids.contains(&from) {
-            out.entry(from).or_default().1.push(id);
-        }
-    }
-    Ok(out)
+    let continued = |ends: Vec<Value>| -> Vec<String> {
+        ends.into_iter()
+            .filter(|end| end.get("relation").and_then(Value::as_str) == Some(WorkstreamLinkRelation::Continue.as_str()))
+            .filter_map(|end| end.get("workstreamId").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    Ok(workstream_steps::links_of(db, ids)
+        .await?
+        .into_iter()
+        .map(|(id, (previous, next))| (id, (continued(previous).pop(), continued(next))))
+        .filter(|(_, (from, by))| from.is_some() || !by.is_empty())
+        .collect())
 }
 
 /// Put `continuedFrom` and `continuedBy` on a workstream entry when it has either.
@@ -325,15 +322,17 @@ pub fn put_links(entry: &mut Value, links: Option<&(Option<String>, Vec<String>)
 pub async fn live_successor(db: &PgPool, workstream_id: &str) -> Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "with recursive chain(id, depth) as (
-            select id, 1 from workstreams where continued_from = $1
+            select to_workstream_id, 1 from workstream_links where from_workstream_id = $1 and relation = $3
             union all
-            select w.id, c.depth + 1 from workstreams w join chain c on w.continued_from = c.id where c.depth < $2
+            select l.to_workstream_id, c.depth + 1 from workstream_links l join chain c on l.from_workstream_id = c.id
+             where l.relation = $3 and c.depth < $2
           )
           select w.id from chain c join workstreams w on w.id = c.id where not w.archived
            order by c.depth desc, w.created_at desc limit 1",
     )
     .bind(workstream_id)
     .bind(MAX_CHAIN_DEPTH)
+    .bind(WorkstreamLinkRelation::Continue.as_str())
     .fetch_optional(db)
     .await?)
 }

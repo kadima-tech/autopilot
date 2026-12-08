@@ -14,9 +14,11 @@ const PACKAGE_SKIPS: &[&str] = &[".git", "node_modules", "target"];
 
 /// `readPluginFiles`: a plugin's folder as files a worker writes out and
 /// loads, base64, bounded so a plugin cannot make every worker download a
-/// repository's worth of data.
-pub fn read_plugin_files(dir: &Path) -> Result<Vec<Value>, String> {
-    fn walk(dir: &Path, relative: &str, files: &mut Vec<Value>, bytes: &mut usize) -> Result<(), String> {
+/// repository's worth of data. `skip` is one file left out, by its path in the folder.
+pub fn read_plugin_files(dir: &Path, skip: Option<&str>) -> Result<Vec<Value>, String> {
+    let skip = skip.map(|path| path.trim_start_matches("./").to_string());
+    let walk_skip = skip.as_deref();
+    fn walk(dir: &Path, relative: &str, skip: Option<&str>, files: &mut Vec<Value>, bytes: &mut usize) -> Result<(), String> {
         let mut entries = std::fs::read_dir(dir.join(relative)).and_then(Iterator::collect::<std::io::Result<Vec<_>>>).map_err(|err| err.to_string())?;
         // In name order, as Node's `readdir` (libuv's `scandir`) lists them.
         entries.sort_by_key(std::fs::DirEntry::file_name);
@@ -28,8 +30,8 @@ pub fn read_plugin_files(dir: &Path) -> Result<Vec<Value>, String> {
             let child = if relative.is_empty() { name } else { format!("{relative}/{name}") };
             let kind = entry.file_type().map_err(|err| err.to_string())?;
             if kind.is_dir() {
-                walk(dir, &child, files, bytes)?;
-            } else if kind.is_file() {
+                walk(dir, &child, skip, files, bytes)?;
+            } else if kind.is_file() && skip != Some(child.as_str()) {
                 let content = std::fs::read(dir.join(&child)).map_err(|err| err.to_string())?;
                 *bytes += content.len();
                 if files.len() >= PACKAGE_MAX_FILES || *bytes > PACKAGE_MAX_BYTES {
@@ -44,7 +46,7 @@ pub fn read_plugin_files(dir: &Path) -> Result<Vec<Value>, String> {
         Ok(())
     }
     let (mut files, mut bytes) = (Vec::new(), 0);
-    walk(dir, "", &mut files, &mut bytes)?;
+    walk(dir, "", walk_skip, &mut files, &mut bytes)?;
     Ok(files)
 }
 

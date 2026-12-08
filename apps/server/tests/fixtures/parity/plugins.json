@@ -1270,6 +1270,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1322,6 +1323,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1371,6 +1373,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1400,6 +1403,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1421,6 +1425,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1444,6 +1449,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1467,6 +1473,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1490,6 +1497,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1511,6 +1519,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1534,6 +1543,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1557,6 +1567,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1580,6 +1591,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1609,6 +1621,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1683,6 +1696,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -1745,6 +1759,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -2698,6 +2713,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2753,6 +2769,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2805,6 +2822,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2837,6 +2855,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2869,6 +2888,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2895,6 +2915,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2921,6 +2942,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2947,6 +2969,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2971,6 +2994,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -2997,6 +3021,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -3023,6 +3048,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -3049,6 +3075,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -3081,6 +3108,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -3166,6 +3194,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -3231,6 +3260,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -4018,6 +4048,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4070,6 +4101,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4119,6 +4151,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4148,6 +4181,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4169,6 +4203,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4192,6 +4227,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4215,6 +4251,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4238,6 +4275,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4259,6 +4297,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4282,6 +4321,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4305,6 +4345,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4328,6 +4369,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4357,6 +4399,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4431,6 +4474,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -4493,6 +4537,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5668,6 +5713,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5720,6 +5766,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5769,6 +5816,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5798,6 +5846,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5819,6 +5868,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5842,6 +5892,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5865,6 +5916,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5888,6 +5940,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5909,6 +5962,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5932,6 +5986,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5955,6 +6010,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -5978,6 +6034,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -6007,6 +6064,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -6081,6 +6139,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -6143,6 +6202,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7108,6 +7168,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7160,6 +7221,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7209,6 +7271,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7238,6 +7301,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7259,6 +7323,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7282,6 +7347,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7305,6 +7371,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7328,6 +7395,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7349,6 +7417,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7372,6 +7441,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7395,6 +7465,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7418,6 +7489,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7447,6 +7519,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7521,6 +7594,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7583,6 +7657,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -7643,8 +7718,10 @@
                 ],
                 "requires": [],
                 "server": {
-                  "api": 1.0,
-                  "entry": "server.mjs"
+                  "api": 2.0,
+                  "entry": "server.wasm",
+                  "network": [],
+                  "runtime": "wasm"
                 },
                 "source": {
                   "kind": "path",
@@ -8977,6 +9054,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9032,6 +9110,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9084,6 +9163,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9116,6 +9196,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9148,6 +9229,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9174,6 +9256,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9200,6 +9283,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9226,6 +9310,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9250,6 +9335,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9276,6 +9362,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9302,6 +9389,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9328,6 +9416,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9360,6 +9449,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9445,6 +9535,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9510,6 +9601,7 @@
             "requires": [],
             "server": {
               "api": 1.0,
+              "network": [],
               "runtime": "native"
             },
             "source": {
@@ -9573,8 +9665,10 @@
             ],
             "requires": [],
             "server": {
-              "api": 1.0,
-              "entry": "server.mjs"
+              "api": 2.0,
+              "entry": "server.wasm",
+              "network": [],
+              "runtime": "wasm"
             },
             "source": {
               "kind": "path",
@@ -10362,6 +10456,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10414,6 +10509,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10463,6 +10559,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10492,6 +10589,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10513,6 +10611,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10536,6 +10635,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10559,6 +10659,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10582,6 +10683,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10603,6 +10705,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10626,6 +10729,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10649,6 +10753,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10672,6 +10777,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10701,6 +10807,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10775,6 +10882,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10837,6 +10945,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -10897,8 +11006,10 @@
                 ],
                 "requires": [],
                 "server": {
-                  "api": 1.0,
-                  "entry": "server.mjs"
+                  "api": 2.0,
+                  "entry": "server.wasm",
+                  "network": [],
+                  "runtime": "wasm"
                 },
                 "source": {
                   "kind": "path",
@@ -11840,6 +11951,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -11892,6 +12004,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -11941,6 +12054,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -11970,6 +12084,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -11991,6 +12106,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12014,6 +12130,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12037,6 +12154,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12060,6 +12178,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12081,6 +12200,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12104,6 +12224,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12127,6 +12248,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12150,6 +12272,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12179,6 +12302,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12253,6 +12377,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -12315,6 +12440,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13680,6 +13806,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13732,6 +13859,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13781,6 +13909,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13810,6 +13939,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13831,6 +13961,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13854,6 +13985,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13877,6 +14009,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13900,6 +14033,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13921,6 +14055,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13944,6 +14079,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13967,6 +14103,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -13990,6 +14127,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -14019,6 +14157,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -14093,6 +14232,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
@@ -14155,6 +14295,7 @@
                 "requires": [],
                 "server": {
                   "api": 1.0,
+                  "network": [],
                   "runtime": "native"
                 },
                 "source": {
