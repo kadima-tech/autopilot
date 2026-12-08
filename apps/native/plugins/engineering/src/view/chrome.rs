@@ -7,12 +7,7 @@ use autopilot_kit::sidebar::Sidebar;
 use autopilot_kit::sidebar::{Group, Row};
 use autopilot_plugin::HostRequest;
 use autopilot_shared::api::Workstream;
-use autopilot_shared::branch::{branch_state, BranchMarks, INVESTIGATION_BADGE};
-use autopilot_shared::present::{
-    self, project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup, SidebarRow,
-    StateMark, Tone,
-};
-use autopilot_shared::ci;
+use autopilot_shared::present::{project_filter, sidebar_groups, GroupKey, ProjectFilters, SidebarGroup};
 use autopilot_ui::list;
 use gpui::Context;
 use std::rc::Rc;
@@ -63,7 +58,11 @@ impl EngineeringScreen {
     fn select_row(&mut self, rows: &[RowRef], ix: usize, cx: &mut Context<Self>) {
         let Some(row) = rows.get(ix) else { return };
         self.row_cursor = Some(ix);
-        let id = row.workstream_id.clone();
+        self.open_listed(row.workstream_id.clone(), cx);
+    }
+
+    /// Open a listed workstream, archived ones included.
+    pub(super) fn open_listed(&mut self, id: String, cx: &mut Context<Self>) {
         if !self.workstreams.iter().any(|ws| ws.id == id) {
             if let Some(ws) = self.archived.iter().flatten().find(|ws| ws.id == id) {
                 self.workstreams.push(ws.clone());
@@ -71,6 +70,11 @@ impl EngineeringScreen {
         }
         self.select(id, cx);
         cx.notify();
+    }
+
+    /// A listed workstream by id, archived ones included.
+    pub(super) fn listed(&self, id: &str) -> Option<&Workstream> {
+        self.workstreams.iter().chain(self.archived.iter().flatten()).find(|ws| ws.id == id)
     }
 
     fn toggle_group(&mut self, key: &str, open: bool, cx: &mut Context<Self>) {
@@ -102,11 +106,6 @@ impl EngineeringScreen {
         );
     }
 
-    /// A workstream's CI as a mark: what the control plane last observed, or that nothing was.
-    pub(super) fn ci_mark(&self, ws: &Workstream) -> StateMark {
-        ci::observed_mark(ws.ci.as_ref(), present::now_seconds())
-    }
-
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> Sidebar {
         let visible = self.visible();
         let archived = self.archived.clone().unwrap_or_default();
@@ -128,7 +127,7 @@ impl EngineeringScreen {
                 let rows: Vec<Row> = group
                     .rows
                     .iter()
-                    .map(|row| self.row(group.key, row, &project_name))
+                    .map(|row| crate::marks::sidebar_row(group.key, row, &project_name))
                     .collect();
                 let selected = current
                     .filter(|ix| open && (offset..offset + rows.len()).contains(ix))
@@ -164,39 +163,6 @@ impl EngineeringScreen {
                     window.focus(&this.focus);
                 });
             }),
-        }
-    }
-}
-
-impl EngineeringScreen {
-    /// One selector row: where its branch stands as the leading glyph
-    /// (merge conflicts, ready to merge, CI failing, no branch…), then the
-    /// workstream's title and a short line. The state's words and the full
-    /// status are on hover.
-    fn row(&self, key: GroupKey, row: &SidebarRow<'_>, project: &dyn Fn(&str) -> String) -> Row {
-        let ws = row.workstream;
-        let mut state = branch_state(ws).mark();
-        if let Some(item) = row.attention {
-            state.tone = if item.severity == "urgent" { Tone::Red } else { Tone::Amber };
-        }
-        let short = match key {
-            GroupKey::NeedsAction => ws.title.clone(),
-            _ => project(&ws.project_id),
-        };
-        let short = if ws.is_investigation() { format!("{INVESTIGATION_BADGE} · {short}") } else { short };
-        // The CI's own words, with the read's age when it is old, so a stale result never reads as live.
-        let detail = format!(
-            "{} · CI: {} · {}",
-            state.label,
-            self.ci_mark(ws).label,
-            row.sub(key, project)
-        );
-        Row {
-            title: row.title().to_owned().into(),
-            sub: short.into(),
-            dot: None,
-            state: Some(state),
-            detail: Some(detail.into()),
         }
     }
 }
