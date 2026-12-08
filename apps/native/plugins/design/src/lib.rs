@@ -18,7 +18,7 @@ mod widgets;
 
 pub use plugin::DesignPlugin;
 
-use autopilot_kit::screen::{self, header, list_column, list_note, ScreenEvent};
+use autopilot_kit::screen::{self, list_column, list_note, ScreenEvent};
 use autopilot_kit::sidebar::{tools, Row, RowGroup};
 use autopilot_chat::{
     chat_view, ApiChatSource, ChatBackend, ChatIntent, ChatView, Extras, Outcome, SendRequest,
@@ -698,7 +698,7 @@ impl DesignScreen {
 
     fn render_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         tools(
-            SearchField::new("design-search").field(self.query.clone()),
+            Some(SearchField::new("design-search").field(self.query.clone())),
             Button::new("design-new", format!("+ {NEW_DESIGN}")).on_click(cx.listener(
                 |this, _: &gpui::ClickEvent, window, cx| this.show_new_design(window, cx),
             )),
@@ -763,14 +763,12 @@ impl DesignScreen {
             }
             None => (task.status.as_str(), task.status.replace('_', " ")),
         };
-        let sub = div()
-            .child(Pill::new(status.to_owned(), label))
-            .when_some(task.design.as_ref(), |el, design| {
-                el.child(Tag::new(stage_label(&design.stage)))
-            })
-            .when_some(task.design_for_task_title.clone(), |el, title| {
-                el.child(format!("For “{title}”"))
-            });
+        // Where the review stands, beside the tabs; the list says which one.
+        let facts = || -> Vec<AnyElement> {
+            std::iter::once(Pill::new(status.to_owned(), label.clone()).into_any_element())
+                .chain(task.design.as_ref().map(|design| Tag::new(stage_label(&design.stage)).into_any_element()))
+                .collect()
+        };
         let Some(open) = &self.open else {
             return div()
                 .flex_1()
@@ -778,12 +776,7 @@ impl DesignScreen {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(header(
-                    task.design_title().to_owned(),
-                    sub,
-                    vec![],
-                    None,
-                ))
+                .child(screen::toolbar(None, facts()))
                 .child(EmptyNote::new(
                     "No design review is attached yet. Start a design from the Design screen.",
                 ))
@@ -822,12 +815,7 @@ impl DesignScreen {
             .h_full()
             .flex()
             .flex_col()
-            .child(header(
-                task.design_title().to_owned(),
-                sub,
-                vec![],
-                Some(div().mb(px(-12.)).child(tabs).into_any_element()),
-            ))
+            .child(screen::toolbar(Some(tabs.into_any_element()), facts()))
             .child(self.render_session(open.review.as_ref(), cx))
             .when_some(self.pick_error.clone(), |el, error| {
                 el.child(div().px(px(20.)).pt(px(8.)).child(Banner::error(error)))

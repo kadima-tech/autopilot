@@ -263,7 +263,9 @@ impl RenderOnce for Tabs {
                             .text_color(color(base.text))
                     })
                     .when(!active, |el| {
-                        el.border_color(color(base.bg))
+                        // No line under an idle tab, whatever surface the
+                        // strip sits on (the navbar, a view's toolbar).
+                        el.border_color(gpui::transparent_black())
                             .text_color(color(base.dim))
                             .hover(move |el| el.text_color(color(base.text)))
                     })

@@ -12,21 +12,21 @@ All colours are CSS custom properties on `:root`. There is one theme (dark).
 
 | Token | Value | Use |
 |---|---|---|
-| `--bg` | `#0c0d0f` | App background, code/pre wells |
-| `--panel` | `#121316` | Top bar, status bar, sidebar, modals |
-| `--panel-2` | `#17191d` | Inputs, buttons, segmented controls |
-| `--panel-3` | `#1d2025` | Hover and active fill, count badges |
-| `--line` | `#262930` | Default 1px borders |
-| `--line-soft` | `#1e2126` | Inner dividers, quiet wells |
-| `--text` | `#e9eaed` | Primary text, hover text |
-| `--dim` | `#9aa0a9` | Secondary text, idle buttons |
-| `--faint` | `#6a707a` | Labels, metadata, status bar text, idle icons |
-| `--accent` | `#6b96f5` | Primary buttons, focus rings, links |
-| `--accent-dim` | `#2a3a5e` | Focused input border |
-| `--green` | `#3fb950` | Live / success / done |
-| `--amber` | `#d29922` | Attention, waiting, warnings, UI stalls |
-| `--red` | `#f2604a` | Errors, destructive actions, the bug report mark |
-| `--violet` | `#a98bf5` | Design workspace and agent activity |
+| `--bg` | `#10131a` | App background, code/pre wells |
+| `--panel` | `#151923` | Top bar, status bar, sidebar, modals |
+| `--panel-2` | `#1b2030` | Inputs, buttons, segmented controls |
+| `--panel-3` | `#222839` | Hover and active fill, count badges |
+| `--line` | `#2b3246` | Default 1px borders |
+| `--line-soft` | `#212738` | Inner dividers, quiet wells |
+| `--text` | `#e6e9f2` | Primary text, hover text |
+| `--dim` | `#9ba3b8` | Secondary text, idle buttons |
+| `--faint` | `#6c748b` | Labels, metadata, status bar text, idle icons |
+| `--accent` | `#7c9ef8` | Primary buttons, focus rings, links |
+| `--accent-dim` | `#2c3b66` | Focused input border |
+| `--green` | `#4cc38a` | Live / success / done |
+| `--amber` | `#e0a84a` | Attention, waiting, warnings, UI stalls |
+| `--red` | `#f26b5b` | Errors, destructive actions, the bug report mark |
+| `--violet` | `#ae93f7` | Design workspace and agent activity |
 
 State tints are hand-mixed dark fills behind the semantic colour, not opacity:
 error banner `#241314` / border `#3d2220` / text `#ffb3a6`; attention button

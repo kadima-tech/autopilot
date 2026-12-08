@@ -18,7 +18,7 @@ impl AppWindow {
         let app = self.app(cx);
         match app.scope.project_id() {
             Some(project) => navigation::project_views(self.workflows.get(project), &app.config),
-            None => navigation::top_level_views(&app.config, intents::PROJECT_CLOSE, intents::WORKSTREAM_OPEN),
+            None => navigation::top_level_views(&app.config, intents::PROJECT_CLOSE),
         }
     }
 

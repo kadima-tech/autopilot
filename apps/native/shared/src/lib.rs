@@ -67,6 +67,7 @@ pub mod attachments;
 pub mod attention;
 pub mod branch;
 pub mod broker;
+pub mod checks;
 pub mod ci;
 pub mod bug_report;
 pub mod capture;

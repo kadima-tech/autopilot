@@ -1669,25 +1669,12 @@
             "source": "platform"
           },
           "design": null,
-          "designBlock": {
-            "awaitingGate": null,
-            "designTaskId": "<generated>",
-            "designTaskTitle": "Design: Refined again",
-            "stage": "brief"
-          },
+          "designBlock": null,
           "designForTaskId": null,
           "designForTaskTitle": null,
           "designSkip": null,
           "designSpec": null,
-          "designTicket": {
-            "awaitingGate": null,
-            "id": "<generated>",
-            "intent": "new_feature",
-            "mode": "annotated-spec",
-            "stage": "brief",
-            "status": "backlog",
-            "title": "Design: Refined again"
-          },
+          "designTicket": null,
           "discovery": null,
           "externalId": null,
           "externalIdentifier": null,
@@ -1699,7 +1686,7 @@
           "ignored": false,
           "investigation": null,
           "kind": "feature",
-          "needsDesign": true,
+          "needsDesign": false,
           "objective": "## Outcome\nUsers can export twice.\n\n## Boundaries\nCSV and JSON.\n\n## Acceptance criteria\nTwo files.\n\n## Design decision\n\nNot required — Still a new screen.",
           "originNote": {
             "id": "note_refine",
@@ -1885,25 +1872,6 @@
         "title": "Design: Skipped design"
       },
       {
-        "application_id": null,
-        "assignee_name": null,
-        "design_for": "Refined again",
-        "design_intent": "new_feature",
-        "design_mode": "annotated-spec",
-        "design_pack_id": "discovery-shotgun",
-        "design_skip_reason": null,
-        "design_skipped_by": null,
-        "external_number": null,
-        "external_source": null,
-        "kind": "design",
-        "needs_design": false,
-        "objective": "# Design brief — Refined ticket\n\n## Intent\n\nNew feature.\n\n## The idea\n\n## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nRequired — It has a new screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
-        "project_id": "proj_board",
-        "sort_order": 9.0,
-        "status": "backlog",
-        "title": "Design: Refined again"
-      },
-      {
         "application_id": "web-app",
         "assignee_name": "Ada",
         "design_for": null,
@@ -1934,7 +1902,7 @@
         "external_number": null,
         "external_source": null,
         "kind": "feature",
-        "needs_design": true,
+        "needs_design": false,
         "objective": "## Outcome\nUsers can export twice.\n\n## Boundaries\nCSV and JSON.\n\n## Acceptance criteria\nTwo files.\n\n## Design decision\n\nNot required — Still a new screen.",
         "project_id": "proj_board",
         "sort_order": 1.0,
@@ -2065,25 +2033,6 @@
         "status": "in_progress",
         "ticket": "Design: New screen",
         "title": "Design: New screen"
-      },
-      {
-        "brief": "# Design brief — Refined ticket\n\n## Intent\n\nNew feature.\n\n## The idea\n\n## Outcome\nUsers can export.\n\n## Boundaries\nCSV only.\n\n## Acceptance criteria\nA file downloads.\n\n## Design decision\n\nRequired — It has a new screen.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",
-        "context": {
-          "components": [],
-          "evidence": "",
-          "patterns": [],
-          "route": "",
-          "screens": []
-        },
-        "design_count": 4.0,
-        "feature": "Refined again",
-        "intent": "new_feature",
-        "mode": "annotated-spec",
-        "pack_id": "discovery-shotgun",
-        "stage": "brief",
-        "status": "in_progress",
-        "ticket": "Design: Refined again",
-        "title": "Design: Refined ticket"
       },
       {
         "brief": "# Design brief — Skipped design\n\n## Intent\n\nNew feature.\n\n## The idea\n\nWas skipped.\n\n## Existing patterns to reuse\n\n- Identify and reuse the existing product patterns.\n\n## Success criteria\n\n- A first-time user can describe what the surface is for without a walkthrough.\n- The primary user goal has a clear path and a testable outcome.\n\n## States and edge cases to design\n\n- Empty, loading, error, long content and keyboard-only use.\n\n## Open questions\n\n- Which existing pattern should this feature reuse rather than invent?",

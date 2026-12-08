@@ -122,8 +122,8 @@ pub const DARK_THEME: Theme = Theme {
         bg: DARK.accent,
         border: DARK.accent,
         fg: DARK.bg,
-        hover_bg: 0x86a9f7,
-        pressed_bg: 0x5a86e6,
+        hover_bg: 0x96b1fa,
+        pressed_bg: 0x678ceb,
     },
     button_danger: ButtonColors {
         bg: 0x241314,
@@ -136,8 +136,8 @@ pub const DARK_THEME: Theme = Theme {
         bg: DARK.green,
         border: DARK.green,
         fg: DARK.bg,
-        hover_bg: 0x56c766,
-        pressed_bg: 0x34a145,
+        hover_bg: 0x63cf9b,
+        pressed_bg: 0x3caf78,
     },
     button_warning: ButtonColors {
         bg: 0x2a2112,
@@ -157,11 +157,11 @@ pub const DARK_THEME: Theme = Theme {
         remove_fg: 0xf2b8ae,
         hunk_bg: 0x141a26,
     },
-    hover_border: 0x3a404b,
-    backdrop: 0x0506089e,
-    drop_target: 0x6b96f50f,
-    image_backdrop: 0x030406d6,
-    image_stage: 0x08090b,
+    hover_border: 0x3b4560,
+    backdrop: 0x070a109e,
+    drop_target: 0x7c9ef80f,
+    image_backdrop: 0x04060bd6,
+    image_stage: 0x0b0e14,
 };
 
 /// The active theme. There is one (dark), as on the web.
