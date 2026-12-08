@@ -466,7 +466,12 @@ fn report(reported: &mut HashMap<String, String>, workstream_id: &str, error: St
 async fn sync_all(core: &Core, reported: &mut HashMap<String, String>) -> Result<()> {
     let reach = core.reach();
     let ids: Vec<String> = sqlx::query_scalar(
-        "select id from workstreams where (pr_url is not null or pr_number is not null) and archived = false and status <> 'done' order by updated_at desc",
+        // A merged change archives its workstream at once; it is still synced
+        // here until it is integrated (ticket Done, `pr.merged`, checkouts released).
+        "select id from workstreams
+          where (pr_url is not null or pr_number is not null) and status <> 'done'
+            and (archived = false or coalesce(pr_status->>'merged', 'false') = 'true')
+          order by updated_at desc",
     )
     .fetch_all(reach.db)
     .await?;

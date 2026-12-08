@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AttentionItem, CiObservation, StoredEvent } from "@autopilot/contracts";
-import { autoArchiveReason, linkedChangeFlags, PushRefusalKind, unpushedAttentionDetail, unpushedRefusedAttention, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
+import { autoArchiveReason, changeMerged, linkedChangeFlags, PushRefusalKind, unpushedAttentionDetail, unpushedRefusedAttention, WorkspaceMode, WorkstreamStatus } from "@autopilot/contracts";
 import { discoveryAttention } from "@autopilot/contracts/discovery";
 import type { Db } from "../db";
 import { loadWorkstreamView } from "./views";
@@ -41,6 +41,8 @@ export interface Projection {
    * must not be silently unarchived by a rebuild.
    */
   archivedChanged: boolean;
+  /** The work finished (merged or integrated) after the last archive decision, so a restore made before the merge no longer holds it. */
+  finishedSinceDecision: boolean;
   attentions: DerivedAttention[];
   stats: WorkstreamStats;
   /** Opened review request, if any. Derived so a rebuild cannot lose the link. */
@@ -122,6 +124,7 @@ export function project(events: StoredEvent[]): Projection {
   let integrated = false;
   let archived = false;
   let archivedChanged = false;
+  let finishedSinceDecision = false;
   // Adoption from an external tool is a fallback state only: as soon as a run
   // exists, the run lifecycle below decides the workstream's state. The source
   // status travels on the import event, so a rebuilt projection recovers it
@@ -257,6 +260,7 @@ export function project(events: StoredEvent[]): Projection {
         break;
       case "workstream.integrated":
         integrated = true;
+        finishedSinceDecision = true;
         break;
       case "workstream.imported":
         imported = true;
@@ -302,9 +306,13 @@ export function project(events: StoredEvent[]): Projection {
       case "git.pushed":
         if (typeof p.sha === "string" && p.sha) workspace.headSha = p.sha;
         break;
-      case "change.observed":
+      case "change.observed": {
+        const wasMerged = readingMerged(workspace.prStatus);
         workspace.prStatus = p.status && typeof p.status === "object" ? (p.status as Record<string, unknown>) : null;
+        // Only the reading that first says merged finishes the work again.
+        if (!wasMerged && readingMerged(workspace.prStatus)) finishedSinceDecision = true;
         break;
+      }
       case "ci.observed":
         workspace.ci = {
           state: String(p.state ?? ""),
@@ -333,10 +341,12 @@ export function project(events: StoredEvent[]): Projection {
       case "workstream.archived":
         archived = true;
         archivedChanged = true;
+        finishedSinceDecision = false;
         break;
       case "workstream.unarchived":
         archived = false;
         archivedChanged = true;
+        finishedSinceDecision = false;
         break;
       case "change.opened":
         changeRequest = { provider: String(p.provider), number: Number(p.number), url: String(p.url) };
@@ -485,6 +495,7 @@ export function project(events: StoredEvent[]): Projection {
     status,
     archived,
     archivedChanged,
+    finishedSinceDecision,
     attentions,
     changeRequest,
     workspace,
@@ -540,13 +551,20 @@ function finishArchiveReason(projection: Projection, kind: string | null, stored
   return autoArchiveReason({
     status,
     archived,
-    archiveDecided: projection.archivedChanged,
+    archiveDecided: projection.archivedChanged && !projection.finishedSinceDecision,
+    changeMerged: readingMerged(pr),
     liveRun: [...projection.runStatuses.values()].some((run) => LIVE_RUN_STATUSES.has(run)),
     unpushed: projection.workspace.unpushed != null,
     openChange,
     changeClosed,
     attentionCount: projection.attentions.length,
   });
+}
+
+/** Whether a stored forge reading (`prStatus`) says the change request merged. */
+function readingMerged(status: Record<string, unknown> | null): boolean {
+  if (!status) return false;
+  return changeMerged({ state: typeof status.state === "string" ? status.state : null, merged: status.merged === true });
 }
 
 function observedChangeLink(status: Record<string, unknown> | null): { provider: string; number: number; url: string } | null {

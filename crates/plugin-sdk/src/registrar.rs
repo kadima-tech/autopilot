@@ -228,6 +228,10 @@ impl Registrar {
     }
 
     /// React to `event` for the node container `agent` (`<plugin id>/<contribution>`).
+    ///
+    /// `event` may also be a signal, a user action delivered without a link
+    /// to every project whose workflow has the node: `signal.pr.merged`,
+    /// `signal.pr.closed`, `signal.ticket.moved` or `signal.design.approved`.
     pub fn workflow(&mut self, agent: &str, capability: &str, event: &str, handle: impl Fn(&WorkflowEvent) -> Result<Value> + 'static) {
         self.workflow.push(WorkflowHandler { agent: agent.into(), capability: capability.into(), event: event.into(), handle: Box::new(handle) });
     }

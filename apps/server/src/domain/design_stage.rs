@@ -1265,6 +1265,15 @@ pub async fn pin_approved_spec(tx: &mut PgConnection, pin: &Pin<'_>) -> Result<R
     .execute(&mut *tx)
     .await?;
     mark_design_done(tx, nullable(pin.review, "project_task_id")).await?;
+    let signal = crate::domain::signals::Signal {
+        kind: crate::domain::signals::SignalKind::DesignApproved,
+        project_id: None,
+        workstream_id: None,
+        task_id: Some(task_id.clone()),
+        payload: json!({ "designTaskId": nullable(pin.review, "project_task_id"), "reviewId": review_id, "specVersionId": spec.id, "handoffVersionId": handoff_id }),
+        actor_id: pin.actor_id.to_string(),
+    };
+    crate::domain::signals::record(tx, &signal).await?;
     Ok(Ok(task_id))
 }
 

@@ -172,6 +172,37 @@ A plugin step's turn is queued on the harness `node_turn_harness`
 branch-failure listener, in `apps/server/src/plugins/ci_responder.rs`), each
 doing nothing while the plugin is disabled.
 
+### Signals: the user's actions
+
+A user action is recorded as a *signal* where it happens
+(`apps/server/src/domain/signals.rs`): `signal.pr.merged` and
+`signal.pr.closed` when a forge reading first says so (in the event store,
+whoever merged or closed it), `signal.ticket.moved` when a ticket changes
+column, and `signal.design.approved` when a proposal is handed to engineering.
+Signals are rows in `signals`, so each is delivered once and survives a
+restart. The dispatcher hands each one to two kinds of subscriber:
+
+- **Workstream types.** The workstream the action happened to (the subject)
+  and the step workstreams whose node turns judge it (attached) each react as
+  their kind says in one table, `signals::reaction`: work is archived when its
+  change request merges or closes, a review is cancelled because a merged or
+  closed change needs no review, and tech debt keeps working after a merge.
+  A kind's reaction to anything the table does not name is to ignore it, so
+  running and unmerged work is never stopped by a signal. A merged change's
+  own workstream is archived by the projector in the transaction that records
+  the merge, as its type's reaction says, so it never shows in Needs Action
+  in between. A live run, unpushed commits or a restore after the merge keep
+  it listed.
+- **Plugins.** A plugin subscribes to a signal the way it subscribes to a
+  workflow event: a handler for the signal's name on one of its node
+  containers (`host.workflow.handle`, `Registrar::workflow`,
+  `NativePlugin::workflow`). It is called for every project whose workflow
+  has that node, with no link needed, and with `delivery.signal` set.
+
+At boot, finished work an older server left in the live list (a merge it
+observed but did not archive, and a review still waiting on it) is archived
+and cancelled the same way, without telling plugins again.
+
 A Node plugin's `server.entry` module default-exports an object with
 `setup(host)`. `setup` registers what the plugin provides, one method per
 extension point, and is run again whenever the plugins in effect change, so

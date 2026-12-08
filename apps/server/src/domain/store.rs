@@ -15,6 +15,7 @@ use sqlx::{PgConnection, PgPool, Row};
 
 use crate::db::iso;
 use crate::domain::projector::refresh_workstream;
+use crate::domain::signals;
 use crate::stream::publish;
 
 /// `boundedEvent`: an event parsed by its type's schema, then capped.
@@ -52,6 +53,34 @@ pub async fn append_workstream_at(tx: &mut PgConnection, workstream_id: &str, in
     let projects = events.iter().any(|(kind, payload, _)| affects_projection(kind, payload));
     if projects {
         crate::domain::projector::lock_workstream(tx, workstream_id).await?;
+    }
+    // A forge reading that first says merged or closed is a user action: signal it.
+    if events.iter().any(|(kind, ..)| *kind == "change.observed") {
+        let mut before: Option<Value> = sqlx::query_scalar::<_, Option<Value>>("select pr_status from workstreams where id = $1")
+            .bind(workstream_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten()
+            .map(|stored| crate::db::stored_json(&stored));
+        for (kind, payload, _) in &events {
+            if *kind != "change.observed" {
+                continue;
+            }
+            let after = payload.get("status").filter(|status| status.is_object()).cloned();
+            if let Some(signal) = signals::change_signal(before.as_ref(), after.as_ref()) {
+                let change = after.clone().unwrap_or(Value::Null);
+                let signal = signals::Signal {
+                    kind: signal,
+                    project_id: None,
+                    workstream_id: Some(workstream_id.to_string()),
+                    task_id: None,
+                    payload: json!({ "change": change }),
+                    actor_id: actor_id.to_string(),
+                };
+                signals::record(tx, &signal).await?;
+            }
+            before = after;
+        }
     }
     let mut seqs = Vec::with_capacity(events.len());
     for (kind, payload, created_at) in &events {
@@ -124,16 +153,18 @@ async fn revise_streamed_message(tx: &mut PgConnection, surface: ChatSurface, ch
     Ok(Some(seq))
 }
 
+/// Archive every workstream the projector judges finished but the live list
+/// still shows: done, cancelled or failed work, a closed change request, and
+/// a change request the forge reports merged whose mirror never caught up.
+/// Run at boot; what someone restored after it finished stays.
 pub async fn archive_finished_workstreams(pool: &PgPool) -> Result<u32> {
     let ids: Vec<String> = sqlx::query_scalar(
         "select id from workstreams
           where archived = false
             and (
               status in ('done', 'cancelled', 'failed')
-              or (
-                coalesce(pr_status->>'state', '') in ('closed', 'locked')
-                and coalesce(pr_status->>'merged', 'false') <> 'true'
-              )
+              or coalesce(pr_status->>'merged', 'false') = 'true'
+              or lower(coalesce(pr_status->>'state', '')) in ('closed', 'locked', 'merged')
             )",
     )
     .fetch_all(pool)
@@ -149,7 +180,8 @@ pub async fn archive_finished_workstreams(pool: &PgPool) -> Result<u32> {
     Ok(archived)
 }
 
-async fn archive_if_finished(pool: &PgPool, id: &str) -> Result<bool> {
+/// Archive `id` when the projector judges it finished; whether this did.
+pub async fn archive_if_finished(pool: &PgPool, id: &str) -> Result<bool> {
     let mut tx = pool.begin().await?;
     let Some(seq) = refresh_workstream(&mut tx, id).await? else {
         tx.rollback().await?;
